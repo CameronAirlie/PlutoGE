@@ -6,7 +6,8 @@
 #include <algorithm>
 #include "FoliageWindDraws.h"
 #include "SurfaceFeatures.h"
-#include "DeferredLocalLights.h"
+#include "DeferredSurfaceLighting.h"
+#include "Shadowmask.h"
 
 namespace PlutoGE::render
 {
@@ -163,11 +164,15 @@ namespace PlutoGE::render
         // and the shading pass drops the discard, letting depth be tested before shading (kSurfacePrepassedCoverage).
         const bool prepassedCoverage = !depthOnly && prepassed && m_prepassedCoverage && draw.alphaMode == 1 &&
             !draw.shaderGraphProgram && !impostor;
+        const bool shadowMaskOnly = shadowMask && ShadowMaskOnly(draw);
+        const bool deferredCaptures = !depthOnly && standard && !terrain && !impostor && !grass &&
+            DefersCaptures(draw, features, shadowMaskOnly, layout);
         const GeometryPipelineKey key{
             static_cast<unsigned>(layout) | (unsigned(instanced) << 3) | (unsigned(standard) << 4) |
                 (unsigned(cull) << 5) | (unsigned(depthOnly) << 7) | (unsigned(prepassed) << 8) | (unsigned(depthResources) << 9) |
                 (unsigned(terrain) << 11) | (unsigned(impostor) << 12) | (unsigned(shadowMask) << 13) |
-                (unsigned(deferredLocalLights) << 14) | (unsigned(prepassedCoverage) << 15) | (unsigned(grass) << 16),
+                (unsigned(deferredLocalLights) << 14) | (unsigned(prepassedCoverage) << 15) | (unsigned(grass) << 16) |
+                (unsigned(shadowMaskOnly) << 17) | (unsigned(deferredCaptures) << 18),
             features, graphFragment ? ShaderGraphStructureHash(*draw.shaderGraphProgram) : 0};
         if (!standard && draw.shaderGraphProgram && draw.shaderGraphProgram->data.header.x > 0 &&
             !(depthOnly && depthResources != DepthResources::Full))
@@ -253,6 +258,8 @@ namespace PlutoGE::render
         ApplySurfaceShadowMask(descriptor, shadowMask);
         ApplySurfaceDeferredLocalLights(descriptor, deferredLocalLights);
         ApplySurfacePrepassedCoverage(descriptor, prepassedCoverage);
+        ApplySurfaceShadowMaskOnly(descriptor, shadowMaskOnly);
+        ApplySurfaceDeferredCaptures(descriptor, deferredCaptures);
         if (prepassedCoverage) descriptor.depthCompare = rhi::CompareOperation::Equal;
         descriptor.debugName = grass ? (depthOnly ? "Detail grass coverage" : "Detail grass")
             : impostor ? (depthOnly ? "Impostor coverage" : "Impostor cards")
@@ -276,6 +283,24 @@ namespace PlutoGE::render
         return handle;
     }
 
+    bool BasicRenderer::ShadowMaskOnly(const BasicDraw &draw) const noexcept
+    {
+        return m_shadowMaskOnlyActive && DirectionalShadowMaskExactFor(draw);
+    }
+
+    bool BasicRenderer::DefersCaptures(const BasicDraw &draw, std::uint32_t features, bool shadowMaskOnly,
+                                       GeometryOutputLayout layout) const noexcept
+    {
+        if (!m_deferredCapturesActive || !(features & SurfaceReflectionCaptures) || !DeferredCaptureEligible(draw) ||
+            layout < GeometryOutputLayout::Surface || layout == GeometryOutputLayout::SurfaceIndirect ||
+            layout == GeometryOutputLayout::Diagnostics)
+            return false;
+        // Deferring captures alone leaves the shader at the in-shader shadow filter's register peak
+        // (DeferredCapturePolicy): with the policy's pairing, only draws that drop the filter too defer.
+        const bool shadowFilterCompiled = (features & (SurfaceVirtualShadows | SurfaceCascadedShadows)) != 0;
+        return !m_deferredCapturePolicy.requireExactDirectionalShadow || shadowMaskOnly || !shadowFilterCompiled;
+    }
+
     BindlessMaterialFallbacks BasicRenderer::MaterialFallbacks() const
     {
         return {m_fallbackTexture.Get(), m_fallbackNormalTexture.Get(), m_fallbackDataTexture.Get(), m_fallbackSampler.Get()};
@@ -289,9 +314,12 @@ namespace PlutoGE::render
         const bool shadowMask = prepassed && m_shadowMaskActive;
         const bool deferredLocalLights = m_deferredLocalLightsActive && DeferredLocalLightEligible(draw) &&
             layout >= GeometryOutputLayout::Surface && layout != GeometryOutputLayout::SurfaceIndirect;
+        const bool shadowMaskOnly = shadowMask && ShadowMaskOnly(draw);
+        const bool deferredCaptures = DefersCaptures(draw, features, shadowMaskOnly, layout);
         // Pipeline state in the low word, the surface features in the high one.
         const std::uint64_t key = static_cast<unsigned>(layout) | (unsigned(cull) << 3) | (unsigned(prepassed) << 5) |
                                   (unsigned(shadowMask) << 6) | (unsigned(deferredLocalLights) << 7) |
+                                  (unsigned(shadowMaskOnly) << 8) | (unsigned(deferredCaptures) << 9) |
                                   (std::uint64_t(features) << 32);
         if (const auto found = m_bindlessGeometryPipelines.find(key); found != m_bindlessGeometryPipelines.end())
             return found->second.Get();
@@ -319,6 +347,8 @@ namespace PlutoGE::render
         ApplySurfaceFeatures(descriptor, features);
         ApplySurfaceShadowMask(descriptor, shadowMask);
         ApplySurfaceDeferredLocalLights(descriptor, deferredLocalLights);
+        ApplySurfaceShadowMaskOnly(descriptor, shadowMaskOnly);
+        ApplySurfaceDeferredCaptures(descriptor, deferredCaptures);
         descriptor.debugName = "GPU-driven opaque geometry";
         auto pipeline = rhi::GraphicsPipeline(*m_device, m_device->CreateGraphicsPipeline(descriptor));
         const auto handle = pipeline.Get();

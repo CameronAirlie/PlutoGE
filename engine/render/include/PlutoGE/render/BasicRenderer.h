@@ -19,6 +19,7 @@
 #include "PlutoGE/render/ShaderGraph.h"
 #include "PlutoGE/render/TerrainLayerLimits.h"
 #include "PlutoGE/render/TextureCompression.h"
+#include "PlutoGE/render/DeferredCapturePolicy.h"
 #include "PlutoGE/render/DeferredLocalLightPolicy.h"
 #include "PlutoGE/render/FogFroxels.h"
 #include "PlutoGE/render/FogTerrainShadow.h"
@@ -72,7 +73,7 @@ namespace PlutoGE::render
     class RayQueryLightOcclusionSource;
     struct DdgiVoxelScene;
     class DirectionalShadowMask;
-    class DeferredLocalLights;
+    class DeferredSurfaceLighting;
     class OutlinePass;
     class DdgiVolume;
     class VoxelDdgiRaySource;
@@ -427,8 +428,10 @@ namespace PlutoGE::render
         } lightVisibility;
         // The directional shadow mask (DirectionalShadowMask.slang, Vulkan); without it surfaces filter in place.
         BasicPostProcessShaderPackage directionalShadowMask;
-        // Deferred local lights (DeferredLocalLights.slang, Vulkan); without it surfaces light local lights in place.
-        BasicPostProcessShaderPackage deferredLocalLights;
+        // Deferred surface lighting (DeferredSurfaceLighting.slang, Vulkan): local lights and reflection captures from
+        // the G-buffer, adding to the scene colour, and to the environment reflection target too. Without them surfaces
+        // light every term in place.
+        BasicPostProcessShaderPackage deferredSurfaceLighting, deferredSurfaceLightingReflections;
         // Reduced-resolution trace and full-resolution composite of deferred probe irradiance.
         BasicPostProcessShaderPackage diffuseProbeTrace, diffuseProbeComposite;
         // Optional: the resolve that also applies baked reflection terms (DiffuseProbeResolve.slang).
@@ -1246,8 +1249,15 @@ namespace PlutoGE::render
         bool virtualShadowsActive = false;
         // Prepassed surfaces read the directional shadow from the per-pixel mask (DirectionalShadowMask.h).
         bool directionalShadowMask = false;
-        // Eligible opaque surfaces took their local lights from the deferred pass (DeferredLocalLights.h).
+        // Eligible opaque surfaces took their local lights from the deferred pass (DeferredSurfaceLighting.h).
         bool deferredLocalLights = false;
+        // Eligible lightmapped surfaces took capture reflections from the deferred pass (DeferredSurfaceLighting.h),
+        // and the pixels it covered (zero when none could defer).
+        bool deferredCaptures = false;
+        std::uint64_t deferredCapturePixels = 0;
+        // Prepassed static surfaces read the exact shadow mask without an in-shader filter (Shadowmask.h
+        // DirectionalShadowMaskExact).
+        bool directionalShadowMaskOnly = false;
         std::string directionalShadowStatus = "Disabled";
         std::size_t shadowObjectUploads = 0;
         // Distinct cascade caster materials this frame (each shared by every draw using it).
@@ -1395,9 +1405,18 @@ namespace PlutoGE::render
         // DirectionalShadowMask.h, Vulkan). On by default; off filters in each surface shader, for comparisons.
         void SetDirectionalShadowMask(bool enabled) noexcept { m_shadowMaskEnabled = enabled; }
         // Lights point, spot and rectangle lights once per pixel from the G-buffer for eligible opaque surfaces
-        // (src/DeferredLocalLights.h, Vulkan). The policy decides per frame; enabled = false lights them in each
+        // (src/DeferredSurfaceLighting.h, Vulkan). The policy decides per frame; enabled = false lights them in each
         // surface shader, for comparisons.
         void SetDeferredLocalLights(const DeferredLocalLightPolicy &policy) noexcept { m_deferredLocalLightPolicy = policy; }
+        // Adds reflection captures' reflections once per pixel from the G-buffer for eligible lightmapped surfaces
+        // (src/DeferredSurfaceLighting.h, Vulkan). The policy decides per frame; enabled = false blends them in each
+        // surface shader, for comparisons.
+        void SetDeferredCaptures(const DeferredCapturePolicy &policy) noexcept { m_deferredCapturePolicy = policy; }
+        [[nodiscard]] const DeferredCapturePolicy &GetDeferredCaptures() const noexcept { return m_deferredCapturePolicy; }
+        // Static prepassed surfaces take the directional shadow from the mask alone where it is exact for them
+        // (kSurfaceShadowMaskOnly, Shadowmask.h DirectionalShadowMaskExact). On by default; off keeps the in-shader
+        // filter at terminators, for comparisons.
+        void SetDirectionalShadowMaskOnly(bool enabled) noexcept { m_shadowMaskOnlyEnabled = enabled; }
         // Prepassed alpha-tested standard surfaces shade with an equal depth test and no discard, so depth is tested
         // before shading (kSurfacePrepassedCoverage, Vulkan). On by default; off keeps the discard, for comparisons.
         void SetPrepassedCoverage(bool enabled) noexcept { m_prepassedCoverage = enabled; }
@@ -1509,6 +1528,12 @@ namespace PlutoGE::render
         // The GPU-driven (bindless) standard opaque pipeline matching GeometryPipeline for a shading draw.
         [[nodiscard]] rhi::PipelineHandle BindlessGeometryPipeline(const BasicDraw &draw, GeometryOutputLayout layout,
                                                                    bool prepassed);
+        // Per-draw halves of this frame's decisions, shared by both pipeline builders: whether a prepassed draw reads
+        // the shadow mask without the in-shader fallback (kSurfaceShadowMaskOnly), and whether a shading draw with
+        // `features` leaves capture reflections to the deferred pass (kSurfaceDeferredCaptures).
+        [[nodiscard]] bool ShadowMaskOnly(const BasicDraw &draw) const noexcept;
+        [[nodiscard]] bool DefersCaptures(const BasicDraw &draw, std::uint32_t features, bool shadowMaskOnly,
+                                          GeometryOutputLayout layout) const noexcept;
         // The fallback maps and sampler bound-path materials use, for bindless materials.
         [[nodiscard]] BindlessMaterialFallbacks MaterialFallbacks() const;
         // The material texture LOD bias this frame's temporal reconstruction needs (src/TemporalSampling.h).
@@ -1678,9 +1703,12 @@ namespace PlutoGE::render
         std::unique_ptr<DdgiVoxelScene> m_lastVoxelScene;
         std::uint64_t m_lastVoxelSceneFrame = 0, m_lastRayTracingSceneFrame = 0;
         std::unique_ptr<DirectionalShadowMask> m_shadowMask;
-        std::unique_ptr<DeferredLocalLights> m_deferredLocalLights;
+        // One pass for every deferred term; each term's policy decides whether the frame defers it.
+        std::unique_ptr<DeferredSurfaceLighting> m_deferredSurfaceLighting;
         DeferredLocalLightPolicy m_deferredLocalLightPolicy;
         bool m_deferredLocalLightsActive = false;
+        DeferredCapturePolicy m_deferredCapturePolicy;
+        bool m_deferredCapturesActive = false;
         bool m_prepassedCoverage = true;
         FogFroxelSettings m_fogFroxelSettings;
         std::unique_ptr<FogFroxelVolume> m_fogFroxels;
@@ -1688,6 +1716,10 @@ namespace PlutoGE::render
         std::array<rhi::GraphicsPipeline, 2> m_fogFroxelMarchPipelines; // full resolution, trace
         // Whether this frame's prepassed shading pipelines read m_shadowMask (BasicRenderer::Render).
         bool m_shadowMaskActive = false;
+        // Whether prepassed static surfaces may read it without the in-shader fallback this frame (Shadowmask.h
+        // DirectionalShadowMaskExact), and whether that is allowed at all.
+        bool m_shadowMaskOnlyActive = false;
+        bool m_shadowMaskOnlyEnabled = true;
         // Under shadowmask, the rectangles the directional shadow mask filters this frame (Shadowmask.h
         // RealtimeShadowRegion); empty optional for the whole view.
         std::optional<std::vector<rhi::Scissor>> m_realtimeShadowRectangles;

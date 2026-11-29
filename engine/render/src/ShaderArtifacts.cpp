@@ -177,7 +177,9 @@ namespace PlutoGE::render
         result.lightVisibility = {.contact = Load("LightVisibility", "compute"), .voxel = Load("LightVisibilityVoxel", "compute"),
                                   .rayQuery = Load("LightVisibilityRayQuery", "compute")};
         result.directionalShadowMask = {Load("DirectionalShadowMask", "vertex"), Load("DirectionalShadowMask", "fragment")};
-        result.deferredLocalLights = {Load("DeferredLocalLights", "vertex"), Load("DeferredLocalLights", "fragment")};
+        result.deferredSurfaceLighting = {Load("DeferredSurfaceLighting", "vertex"), Load("DeferredSurfaceLighting", "fragment")};
+        result.deferredSurfaceLightingReflections = {Load("DeferredSurfaceLightingReflections", "vertex"),
+                                                     Load("DeferredSurfaceLightingReflections", "fragment")};
         result.diffuseProbeTrace = {Load("DiffuseProbeTrace", "vertex"), Load("DiffuseProbeTrace", "fragment")};
         result.diffuseProbeComposite = {Load("DiffuseProbeComposite", "vertex"), Load("DiffuseProbeComposite", "fragment")};
         result.diffuseProbeTraceReflections = {Load("DiffuseProbeTraceReflections", "vertex"), Load("DiffuseProbeTraceReflections", "fragment")};

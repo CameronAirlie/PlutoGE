@@ -1431,7 +1431,8 @@ DirectionalShadowSample evaluateDirectionalShadow(float3 worldPosition, float3 s
 }
 
 // The receiver of local lights: everything the point, spot and rectangle loop reads of a shaded surface. The geometry
-// pass fills it from the fragment; the deferred local-light pass (DeferredLocalLights.slang) from the G-buffer and depth.
+// pass fills it from the fragment; the deferred surface lighting pass (DeferredSurfaceLighting.slang) from the G-buffer
+// and depth.
 struct LocalLightReceiver
 {
     float3 position;             // world position
@@ -1707,6 +1708,13 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
     // ambient volumes, and a lightmapped surface takes its ambient light (and the sun's static shadows) from its texels.
     const float sunIntensity = directionalLightBaked() ? 0.0 : directionalDirectionIntensity.w;
     const LightmapSample lightmap = sampleLightmap(input.lightmapUv);
+    // What relights the captures a pipeline defers (kSurfaceDeferredCaptures), for the material target: deferred
+    // surfaces relight from their lightmap's sky-visibility texel (lightmapEnvironment below), never from a grid sample.
+    const float deferredCaptureRelight = kSurfaceDeferredCaptures
+        ? encodeCaptureRelight(lightmap.present && lightmap.hasSkyVisibility, bakedLuminance(lightmap.radiance),
+                               lightmapLayers.w, interleavedGradientNoise(floor(input.position.xy),
+                                   temporalClipOffset.z > 0.5 ? temporalClipOffset.w : 0.0))
+        : 0.0;
     const float3 viewDirection = normalize(cameraPositionAmbient.xyz - input.worldPosition);
     const float ndotl = saturate(dot(normal, lightDirection));
     const float dielectricF0 = pow((glassParameters.z - 1.0) / (glassParameters.z + 1.0), 2.0);
@@ -1768,8 +1776,10 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
     if (shadowsEnabled != 0 && pointParameters.w != 2.0 && needsDirectionalShadow)
     {
 #ifndef PLUTO_GLASS
-        // The mask's receiver has no smooth normal to lift along: terminator pixels filter here instead.
-        if (kSurfaceShadowMask && farSunNdotL <= 0.0 && terminatorLift <= 0.0)
+        // The mask's receiver has no smooth normal to lift along: terminator pixels filter here instead, unless the
+        // mask is exact for this surface (kSurfaceShadowMaskOnly: under shadowmask a static receiver is not in the
+        // realtime maps, so it cannot shadow itself at a terminator). Then the filter below compiles out.
+        if (kSurfaceShadowMask && (kSurfaceShadowMaskOnly || (farSunNdotL <= 0.0 && terminatorLift <= 0.0)))
         {
             // A prepassed pipeline reads the shadow DirectionalShadowMask.slang filtered at this pixel's coverage
             // depth, which is this fragment's: the shaded pass tests depth for equality.
@@ -1840,6 +1850,9 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
         captureWeightSum += captureWeights[i];
     }
     const float captureCoverage = saturate(captureWeightSum);
+    // A pipeline whose captures the deferred pass adds (kSurfaceDeferredCaptures) keeps only their coverage: the sky
+    // reflection is scaled by what they leave, and DeferredSurfaceLighting.slang adds their share from the G-buffer.
+    const bool capturesDeferred = kSurfaceDeferredCaptures && !transparentPass;
     // Use the actual receiver plane for hemisphere rejection and ray offsets;
     // normal maps affect SH evaluation, not which side of a wall a probe is on.
     float3 ambientReceiverNormal=pointReceiverNormal;
@@ -1914,7 +1927,15 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
             skySpecularShare = (1.0 - captureCoverage) * skyVisibility;
         }
     }
-    if (captureWeightSum > 0)
+    if (capturesDeferred)
+    {
+        // Deferred surfaces are lightmapped (render/src/DeferredSurfaceLighting.h DeferredCaptureEligible): under
+        // captures their diffuse light is still their texels', so only the sky reflection gives way to the captures'
+        // share, which the pass adds.
+        ambient = lerp(ambient, lightmapDiffuse, captureCoverage);
+        environmentSpecular *= 1.0 - captureCoverage;
+    }
+    else if (captureWeightSum > 0)
     {
         float3 capturedAmbient = float3(0);
         float3 capturedSpecular = float3(0);
@@ -1938,8 +1959,10 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
     }
 #ifndef PLUTO_GLASS
     // Ambient light reaching the far side of a thin surface, from the same environment layers as the near side's. A
-    // deferred grid and DDGI replace this with their own (DiffuseProbeResolve.slang, DDGIApply.slang).
-    if (transmits)
+    // deferred grid and DDGI replace this with their own (DiffuseProbeResolve.slang, DDGIApply.slang). Surfaces that
+    // defer captures never transmit (render/src/DeferredSurfaceLighting.h DeferredCaptureEligible), so their
+    // pipelines compile this out.
+    if (transmits && !kSurfaceDeferredCaptures)
     {
         const float3 farNormal = -normal;
         const float3 farResponse = diffuseTransmittance;
@@ -2053,11 +2076,18 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
                  lightmap.present ? BakedIndirectAlpha : transmits ? FoliageIndirectAlpha : 1.0);
     // Alpha marks what the probe resolve and the deferred local lights add (encodeSurfaceNormalMarks); unlit graphs
     // never receive the grid.
+    // Captures are marked only where they cover the pixel, so the deferred pass leaves the rest at once.
+    const bool capturesMarked = capturesDeferred && captureCoverage > 0.0;
     output.normal = float4(normal * 0.5 + 0.5,
         encodeSurfaceNormalMarks(shaderGraph.header.y == 0 && !glass ? gridMark : SurfaceProbeNone,
-                                 kSurfaceDeferredLocalLights && !transparentPass));
-    // Alpha is the material occlusion that passes rebuilding ambient light apply (DiffuseResponse.slang).
-    output.material = float4(materialMetallic, materialRoughness, length(surfaceEmission), materialOcclusion);
+                                 kSurfaceDeferredLocalLights && !transparentPass, capturesMarked));
+    // Alpha is the material occlusion that passes rebuilding ambient light apply (DiffuseResponse.slang). z is the
+    // emission's strength, which only the material debug view shows, or in pipelines deferring captures what relights
+    // them. Those write it on every pixel, marked or not: choosing by coverage here kept enough values live to the end
+    // that the lightmapped variant rose from 123 to 150 VGPRs on GCN, one wave instead of two.
+    output.material = float4(materialMetallic, materialRoughness,
+        kSurfaceDeferredCaptures ? deferredCaptureRelight : length(surfaceEmission),
+        materialOcclusion);
     const float2 currentNdc = input.currentClip.xy / max(abs(input.currentClip.w), 0.00001);
     const float2 previousNdc = input.previousClip.xy / max(abs(input.previousClip.w), 0.00001);
     // Signed current-minus-previous displacement in normalized Y-up units.

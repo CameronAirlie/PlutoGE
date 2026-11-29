@@ -392,6 +392,9 @@ int main(int argc, char **argv) try
         std::cout << ", realtime shadow over " << stats.realtimeShadowPixels << " pixels, static casters "
                   << (stats.shadowmaskStaticCastersKept ? stats.shadowmaskStaticCastersKept : "baked only");
     std::cout << '\n';
+    std::cout << "Deferred capture reflections: "
+              << (stats.deferredCaptures ? std::to_string(stats.deferredCapturePixels) + " pixels" : std::string("off"))
+              << "; shadow mask alone on static surfaces: " << (stats.directionalShadowMaskOnly ? "yes" : "no") << '\n';
     std::cout << "Draws: " << stats.visibleDrawCount << " visible packets, " << stats.visibleInstanceCount << " instances\n";
     const auto image = device.ReadTextureRgba8(renderer.GetColorTexture());
     const std::filesystem::path output(argv[3]);

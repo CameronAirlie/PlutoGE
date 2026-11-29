@@ -47,7 +47,7 @@ add_library(PlutoGERender
     src/atmosphere/CloudTemporalFilter.cpp
     src/atmosphere/FogFroxelVolume.cpp
     src/DirectionalShadowMask.cpp
-    src/DeferredLocalLights.cpp
+    src/DeferredSurfaceLighting.cpp
     src/OutlinePass.cpp
     src/InstanceStorage.cpp
     src/InstanceBinning.cpp
@@ -165,7 +165,7 @@ if (PLUTO_SLANGC_EXECUTABLE)
         endif()
         # Every module whose source includes BasicLit.slang (directly or through BasicLitStandard.slang): its object
         # and vertex layouts must rebuild with it, or depth and shading passes disagree about them.
-        if (MODULE MATCHES "^(BasicLit|GeometryDepth|DeferredLocalLights|DirectionalShadowMask)" OR MODULE STREQUAL "Glass" OR
+        if (MODULE MATCHES "^(BasicLit|GeometryDepth|DeferredSurfaceLighting|DirectionalShadowMask)" OR MODULE STREQUAL "Glass" OR
             MODULE STREQUAL "ParticleBoundary")
             set(material_dependencies
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/BasicLit.slang"
@@ -419,8 +419,12 @@ if (PLUTO_SLANGC_EXECUTABLE)
     pluto_add_slang_compute_shader(LightVisibilityVoxel "${CMAKE_CURRENT_SOURCE_DIR}/shaders/LightVisibilityVoxel.slang" computeMain)
     pluto_add_slang_graphics_shader(DirectionalShadowMask "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DirectionalShadowMask.slang" shadowMaskVertex shadowMaskFragment
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/BasicLit.slang")
-    pluto_add_slang_graphics_shader(DeferredLocalLights "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DeferredLocalLights.slang"
-        deferredLocalLightsVertex deferredLocalLightsFragment "${CMAKE_CURRENT_SOURCE_DIR}/shaders/BasicLit.slang")
+    pluto_add_slang_graphics_shader(DeferredSurfaceLighting "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DeferredSurfaceLighting.slang"
+        deferredSurfaceLightingVertex deferredSurfaceLightingFragment "${CMAKE_CURRENT_SOURCE_DIR}/shaders/BasicLit.slang"
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DepthReceiver.slang")
+    pluto_add_slang_graphics_shader(DeferredSurfaceLightingReflections "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DeferredSurfaceLighting.slang"
+        deferredSurfaceLightingVertex deferredSurfaceLightingReflectionsFragment "${CMAKE_CURRENT_SOURCE_DIR}/shaders/BasicLit.slang"
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DepthReceiver.slang")
     pluto_add_slang_graphics_shader(DiffuseProbeTrace "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DiffuseProbeResolve.slang" vertexMain traceMain)
     pluto_add_slang_graphics_shader(DiffuseProbeComposite "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DiffuseProbeResolve.slang" vertexMain compositeMain)
     pluto_add_slang_graphics_shader(DiffuseProbeTraceReflections "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DiffuseProbeResolve.slang" vertexMain traceReflectionsMain)

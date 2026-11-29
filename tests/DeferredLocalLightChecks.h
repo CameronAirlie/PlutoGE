@@ -1,5 +1,5 @@
 #pragma once
-// Deferred local lights (src/DeferredLocalLights.h) light eligible surfaces like the forward loop they replace, within
+// Deferred local lights (src/DeferredSurfaceLighting.h) light eligible surfaces like the forward loop they replace, within
 // the G-buffer normal's 8-bit precision; ineligible surfaces (clear coat) keep forward lighting and are not lit twice.
 #include "PlutoGE/render/BasicRenderer.h"
 

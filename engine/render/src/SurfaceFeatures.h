@@ -30,7 +30,7 @@ namespace PlutoGE::render
     };
     inline constexpr std::uint32_t SurfaceFeatureCount = 7;
     inline constexpr std::uint32_t AllSurfaceFeatures = (1u << SurfaceFeatureCount) - 1u;
-    // Ids 6 to 8 are the non-feature constants below.
+    // Ids 6 to 8, 10 and 11 are the non-feature constants below.
     inline constexpr std::array<std::uint32_t, SurfaceFeatureCount> SurfaceFeatureConstantIds{0, 1, 2, 3, 4, 5, 9};
 
     // Whether the draw's material has clear coat or sheen, as BasicSurfaceParameters clamps them for the shader.
@@ -83,7 +83,7 @@ namespace PlutoGE::render
         if (shadowMask) descriptor.specializationConstants.push_back({SurfaceShadowMaskConstant, 1u});
     }
 
-    // kSurfaceDeferredLocalLights' id: the pipeline leaves local lights to the deferred pass (DeferredLocalLights.h)
+    // kSurfaceDeferredLocalLights' id: the pipeline leaves local lights to the deferred pass (DeferredSurfaceLighting.h)
     // and marks its pixels. Off in the general shader.
     inline constexpr std::uint32_t SurfaceDeferredLocalLightsConstant = 7;
 
@@ -99,5 +99,23 @@ namespace PlutoGE::render
     inline void ApplySurfacePrepassedCoverage(rhi::GraphicsPipelineDescriptor &descriptor, bool prepassed)
     {
         if (prepassed) descriptor.specializationConstants.push_back({SurfacePrepassedCoverageConstant, 1u});
+    }
+
+    // kSurfaceDeferredCaptures' id: the pipeline leaves reflection captures' reflections to the deferred capture pass
+    // (DeferredSurfaceLighting.h) and marks its covered pixels. Off in the general shader.
+    inline constexpr std::uint32_t SurfaceDeferredCapturesConstant = 10;
+
+    inline void ApplySurfaceDeferredCaptures(rhi::GraphicsPipelineDescriptor &descriptor, bool deferred)
+    {
+        if (deferred) descriptor.specializationConstants.push_back({SurfaceDeferredCapturesConstant, 1u});
+    }
+
+    // kSurfaceShadowMaskOnly's id: with the shadow mask, the pipeline takes every pixel's directional shadow from it and
+    // compiles the in-shader filter out (Shadowmask.h DirectionalShadowMaskExact). Off in the general shader.
+    inline constexpr std::uint32_t SurfaceShadowMaskOnlyConstant = 11;
+
+    inline void ApplySurfaceShadowMaskOnly(rhi::GraphicsPipelineDescriptor &descriptor, bool maskOnly)
+    {
+        if (maskOnly) descriptor.specializationConstants.push_back({SurfaceShadowMaskOnlyConstant, 1u});
     }
 }

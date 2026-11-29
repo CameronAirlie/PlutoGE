@@ -517,6 +517,9 @@ namespace PlutoGE::ui
                            : std::string("baked only")) << "\n";
         else
             report << "RHI shadowmask: off\n";
+        report << "RHI deferred capture reflections: "
+               << (rhiScene.deferredCaptures ? std::to_string(rhiScene.deferredCapturePixels) + " pixels" : std::string("off"))
+               << "; shadow mask alone on static surfaces: " << (rhiScene.directionalShadowMaskOnly ? "yes" : "no") << "\n";
         if (rhiScene.virtualShadowsActive)
         {
             const auto &pages = rhiScene.virtualShadows;

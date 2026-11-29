@@ -88,6 +88,28 @@ the trace evaluates the grid at half resolution and the composite upsamples only
 grid sample is the most expensive path in `BasicLit.slang`: on RocketLeg at 2008x1188 on a Vega 8 it cost about
 12 ms of a 28 ms opaque pass when every lightmapped pixel took it.
 
+### Deferred capture reflections
+
+Under reflection captures a lightmapped surface's diffuse light stays its texels'; only its reflection changes. On
+Vulkan, when lightmaps hold sky visibility, those surfaces leave the capture blend to a screen-space pass: the
+capture term of `DeferredSurfaceLighting`, decided by `DeferredCapturePolicy`. It shares the pass with deferred local
+lights (docs/dev/deferred-local-lights.md), so a frame deferring both reads the G-buffer once. Their pipelines (`kSurfaceDeferredCaptures`) still weigh the
+captures, which is box tests on uniforms. They scale the sky reflection by the coverage the captures leave and mark
+covered pixels in the normal's alpha (`SurfaceNormalMarks.slang`). The pass then adds coverage times the blended,
+relit capture reflection to the scene colour, and to the environment reflection target when there is one. It runs
+straight after the geometry pass, over the screen tiles where eligible draws meet a capture's box
+(`DeferredCapturePixelRegion`).
+
+Relighting needs the luminance of the pixel's lightmap texel, which the G-buffer did not hold. It travels in the
+material target's z, the emission strength that only the material debug view shows. It is log-encoded in 8 bits
+against the brightest relighting capture's mean radiance (`encodeCaptureRelight`, `CaptureRelightReference`), 1/16
+stop apart and dithered. Code 0 means the pixel has none.
+
+Eligible draws are lightmapped standard materials, opaque or alpha-tested, without clear coat, sheen or transmission
+(`DeferredCaptureEligible`). Others blend captures in place. The point is the surface shader's registers, not its
+arithmetic (docs/dev/rendering-performance.md, "Surface specialisation"). `PLUTO_DEFERRED_CAPTURES=0` or
+`BasicRenderer::SetDeferredCaptures` turns the pass off for comparisons.
+
 ## Code map
 
 | Piece | File |
@@ -100,6 +122,7 @@ grid sample is the most expensive path in `BasicLit.slang`: on RocketLeg at 2008
 | Probe sampling | `AmbientProbeSampling.slang` (`DiffuseGridSample`, `liveSkyRadiance`) |
 | Reflection terms | `BakedEnvironment.slang`, used by `BasicLit.slang` and `DiffuseProbeResolve.slang` |
 | Deferred resolve | `DeferredProbeIrradiance` (reflection pipelines and output target) |
+| Deferred capture reflections | `DeferredSurfaceLighting.{h,cpp,slang}` (`DeferredCaptureTerm`), `DeferredCapturePolicy.h`, `encodeCaptureRelight` in `BakedEnvironment.slang` |
 
 To extend: new per-probe data goes in the atlas (`PLUTO_AMBIENT_PROBE_ROWS`; rows 6–9 still have free `.w`
 channels). New per-volume data goes in `AmbientProbeVolumeParameters` (`worldToGridRows[2].w` is free). New
@@ -119,3 +142,7 @@ steps:
 - `PlutoGEVulkanIblTests` / `PlutoGEOpenGLIblTests` (`CheckBakedEnvironmentRendering`): live sky brightness, enclosed
   probes, baked mode, sky reflection occlusion at strengths 0, 0.5 and 1, and capture relighting. Each check runs on
   the forward path and the deferred resolve, and the two paths must agree.
+- `PlutoGEDeferredCaptureTests` (CPU): the policy, eligibility, the pass's screen region and the relight reference.
+  `PlutoGEVulkanDeferredCaptureTests` (`DeferredCaptureChecks.h`): deferred captures and the exact shadow mask against
+  the forward path on a lightmapped scene under shadowmask, with two overlapping captures, one relighting and fading
+  out.

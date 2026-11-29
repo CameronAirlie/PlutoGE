@@ -196,6 +196,12 @@ Pixels are written by `BasicLit.slang` into the albedo target (`LightmapSampling
     `probeSunVisibility` (`AmbientProbeSampling.slang`, the probes' sun visibility in SH row 6's .w).
   - `SelectLightVisibilitySlots` leaves out the sun's contact slot.
   - `DescribeMixedShadows` gives the editor the same decision with the reason it is off.
+  - Once static casters have left the realtime maps, a static receiver cannot shadow itself in them. So the directional
+    shadow mask is its exact realtime shadow, terminators included (`DirectionalShadowMaskExact`). Its prepassed
+    pipelines read the mask alone and compile the in-shader filter out (`kSurfaceShadowMaskOnly`, Vulkan). Surfaces
+    that transmit light keep that filter for their far side. `PLUTO_SHADOW_MASK_ONLY=0` or
+    `BasicRenderer::SetDirectionalShadowMaskOnly` keeps it, for comparisons. Together with deferred capture
+    reflections (BAKED_ENVIRONMENT_LIGHTING.md) this takes lightmapped surfaces' shaders under 128 VGPRs on GCN.
 
 **Performance.** What baking saves depends on the lights' modes and Mixed Shadows. With **All Realtime**, a Mixed sun
 keeps all of its realtime cost (shadow maps, shadow mask, contact shadows, direct shading): only the ambient term
@@ -244,6 +250,9 @@ cost of moving objects' realtime sun shadows.
 - `PlutoGEShadowmaskRenderTests` (CPU) covers the screen tile grid (disjoint rectangles, eye-plane and off-screen
   cases), the realtime shadow region of moving casters, when static casters leave the shadow maps, and the sun's
   contact slot.
+- `PlutoGEDeferredCaptureTests` (CPU) covers which receivers the exact shadow mask speaks for;
+  `PlutoGEVulkanDeferredCaptureTests` renders a static sphere's terminator and a moving caster's shadow with the mask
+  alone and with the in-shader fallback, which must match.
 - `PlutoGESceneEditHistoryTests` round-trips ambient volume bakes, including version 4's sun visibility.
 - `PlutoGEVulkanRhiTests` checks that streamed and bound recording still match, with the new object constants.
 - `PlutoGEVulkanRhiTests` and `PlutoGEOpenGLRhiTests` (`--lightmap-debug-views` runs only this check) render a

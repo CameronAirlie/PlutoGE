@@ -263,10 +263,40 @@ RocketLeg (2008x1188, Vega 8) the lightmapped variant went from 206 to 152 VGPRs
 6.6 ms. `PLUTO_VULKAN_SHADER_STATS` prints each pipeline's specialisation constants, to tie registers to variants.
 
 Still one wave per SIMD at 152 VGPRs. Two paths each set that peak: reflection captures and the in-shader directional
-filter that prepassed pipelines keep for shadow terminators. With both compiled out the lightmapped variant drops to
-128 VGPRs (two waves) and the pass to 4.3 ms; with either alone it stays at 146 to 152. Things that did not help:
-keeping the capture loop rolled, one capture slot instead of four, dropping capture relighting, and evaluating the
-environment terms before the direct lights (220 VGPRs: their results then live across the lights).
+filter that prepassed pipelines keep for shadow terminators. With either alone compiled out the variant stays at 146
+to 152. Things that did not help: keeping the capture loop rolled, one capture slot instead of four, dropping capture
+relighting, and evaluating the environment terms before the direct lights (220 VGPRs: their results then live across
+the lights).
+
+Both now leave lightmapped surfaces together (`DeferredCapturePolicy`):
+
+- `kSurfaceShadowMaskOnly` (constant 11). Under shadowmask, once static casters have left the realtime maps, the
+  shadow mask is exact for static receivers, so their prepassed pipelines drop the filter (Shadowmask.h
+  `DirectionalShadowMaskExact`).
+- `kSurfaceDeferredCaptures` (constant 10). The capture blend moves to a screen-space pass after the geometry
+  (the capture term of `DeferredSurfaceLighting`, docs/BAKED_ENVIRONMENT_LIGHTING.md), which needs no new render
+  target. It shares that pass with deferred local lights: on this GPU a full-screen pass costs mostly what it reads
+  and blends, so two terms in one pass pay for the G-buffer and colour traffic once.
+
+On RocketLeg (1600x900 benchmark camera, Vega 8, medians of three interleaved runs) the lightmapped GPU-driven variant
+went from 159 to 123 VGPRs, two waves:
+
+| | Forward | Deferred | Change |
+| --- | --- | --- | --- |
+| Opaque pass | 9.93 ms | 6.57 ms | -3.4 ms |
+| Capture pass | none | 2.21 ms | +2.2 ms |
+| Scene GPU | 31.16 ms | 29.18 ms | -2.0 ms |
+
+The capture pass is bound by what it reads and blends on this shared-memory GPU. It covers the whole view there,
+because an automatic capture spans the arena. So it reads the mark first, and albedo only for metals.
+
+Mind the cliff: ACO packs a shader into 128 VGPRs only while it can. A choice at the end of BasicLit between the relight
+code and the emission strength for the material target's z raised the variant from 123 to 150. Computing the code
+earlier did not help, because the compiler sinks it back. Deferring pipelines now write the code on every pixel.
+Check `PLUTO_VULKAN_SHADER_STATS` after any change to these variants. `PLUTO_DEFERRED_CAPTURES=0` and
+`PLUTO_SHADOW_MASK_ONLY=0` restore the forward paths in any host, for A/B runs. On a machine with a discrete GPU too,
+`PLUTOGE_DISABLE_STREAMLINE=1 VK_LOADER_DRIVERS_SELECT=*amd*` selects the integrated Radeon. The benchmark CSV's
+`deferred_capture_pixels` column reports the pass's coverage.
 
 The specialised Wind Fields pipelines use 122–126 VGPRs (two waves) and no scratch. A pipeline compiles on first use
 of a new feature set, for example when the first local light appears, so expect one compile hitch per feature set.

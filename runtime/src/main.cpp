@@ -905,7 +905,8 @@ int RunRuntime(int argc, char **argv)
                         static_cast<double>(render.instanceCulling.drawn), static_cast<double>(render.instanceCulling.triangles),
                         render.rayTracedSceneRebuilt ? 1.0 : 0.0, static_cast<double>(render.rebuiltOpaqueBatchGroups),
                         static_cast<double>(render.rebuiltOpaqueBatchDraws), static_cast<double>(render.visibleDrawCount),
-                        static_cast<double>(render.gpuBinnedDraws), static_cast<double>(render.gpuBinnedBatches), 0};
+                        static_cast<double>(render.gpuBinnedDraws), static_cast<double>(render.gpuBinnedBatches),
+                        static_cast<double>(render.deferredCapturePixels), 0};
                     const auto addCpuScopes = [&](std::string_view group, const auto &timings)
                     {
                         for (const auto &timing : timings)

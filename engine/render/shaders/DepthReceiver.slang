@@ -1,6 +1,6 @@
 // Surface receivers rebuilt from the coverage depth, for screen passes that light or shadow what the geometry pass drew
-// (DirectionalShadowMask.slang, DeferredLocalLights.slang): a pixel's world position under the inverse of the jittered
-// view-projection the depth was rasterized with, its screen derivatives from the neighbour on the same surface (the
+// (DirectionalShadowMask.slang, DeferredSurfaceLighting.slang): a pixel's world position under the inverse of the
+// jittered view-projection the depth was rasterized with, its screen derivatives from the neighbour on the same surface (the
 // nearer one in world space) on each axis, and its plane normal from those, turned to face the camera as a shaded side
 // does. Device depth is [0, 1] (these passes are Vulkan only); reversed Z, so 0 is the far plane.
 #ifndef PLUTO_DEPTH_RECEIVER_SLANG

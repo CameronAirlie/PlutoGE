@@ -68,6 +68,34 @@ float3 bakedReflectionLookup(float3 reflection, float3 normal, float roughness)
         ? dominant : normalize(dominant + normal * (BakedReflectionMinimumElevation - elevation));
 }
 
+// Deferred capture reflections (DeferredSurfaceLighting.slang) relight captures from the G-buffer, which holds the
+// luminance of the pixel's relighting irradiance (a grid sample's, or a lightmap's sky-visibility texel's) in the
+// material target's z: 8 bits, log-encoded against the frame's reference (lightmapLayers.w, the brightest relighting
+// capture's mean radiance). Code 0 says the pixel has none, so its captures reflect unscaled as without a volume;
+// codes 1 to 255 run evenly in log from CaptureRelightStopsBelow under the reference to CaptureRelightStopsAbove over
+// it, 1/16 stop (4.5%) apart. The relight factor is clamped to BakedCaptureRelightLimit, so luminance far above the
+// brightest capture is never needed, and far below it the reflection is nearly black. Writers dither the rounding
+// (unbiased; a temporal resolve averages it away), which keeps smooth lightmap gradients from banding.
+static const float CaptureRelightStopsBelow = 12.0;
+static const float CaptureRelightStopsAbove = 4.0;
+
+float encodeCaptureRelight(bool relit, float luminance, float reference, float dither)
+{
+    if (!relit) return 0.0;
+    const float stops = log2(max(luminance, 1e-30) / max(reference, 1e-30));
+    const float t = saturate((stops + CaptureRelightStopsBelow) / (CaptureRelightStopsBelow + CaptureRelightStopsAbove));
+    return (1.0 + min(floor(t * 254.0 + saturate(dither)), 254.0)) / 255.0;
+}
+
+// False for code 0 (no relighting irradiance); else `luminance` is the encoded one.
+bool decodeCaptureRelight(float encoded, float reference, out float luminance)
+{
+    const float code = round(saturate(encoded) * 255.0);
+    luminance = reference * exp2((code - 1.0) / 254.0 * (CaptureRelightStopsBelow + CaptureRelightStopsAbove) -
+                                 CaptureRelightStopsBelow);
+    return code >= 1.0;
+}
+
 // The share of a sky reflection the volume leaves visible.
 float bakedSkyReflectionVisibility(DiffuseGridSample grid, float3 reflection, float3 normal, float roughness)
 {

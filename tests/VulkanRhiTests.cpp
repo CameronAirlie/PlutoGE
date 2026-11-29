@@ -67,6 +67,7 @@
 #include "TextureMipRenderingChecks.h"
 #include "CompressedTextureRenderingChecks.h"
 #include "RenderScaleChecks.h"
+#include "DeferredCaptureChecks.h"
 #include "DeferredLocalLightChecks.h"
 #include "PrepassedCoverageChecks.h"
 #include "VctWorldCacheRenderingChecks.h"
@@ -119,8 +120,10 @@ int main(int argc, char **argv)
         shaders.cloudTemporal = { { .spirv = ReadSpirv("CloudTemporal.vertex.spv") }, { .spirv = ReadSpirv("CloudTemporal.fragment.spv") } };
         shaders.directionalShadowMask = { { .spirv = ReadSpirv("DirectionalShadowMask.vertex.spv") },
                                           { .spirv = ReadSpirv("DirectionalShadowMask.fragment.spv") } };
-        shaders.deferredLocalLights = { { .spirv = ReadSpirv("DeferredLocalLights.vertex.spv") },
-                                        { .spirv = ReadSpirv("DeferredLocalLights.fragment.spv") } };
+        shaders.deferredSurfaceLighting = { { .spirv = ReadSpirv("DeferredSurfaceLighting.vertex.spv") },
+                                            { .spirv = ReadSpirv("DeferredSurfaceLighting.fragment.spv") } };
+        shaders.deferredSurfaceLightingReflections = { { .spirv = ReadSpirv("DeferredSurfaceLightingReflections.vertex.spv") },
+                                                       { .spirv = ReadSpirv("DeferredSurfaceLightingReflections.fragment.spv") } };
         shaders.ssrStages[0] = {{.spirv = ReadSpirv("SSRTrace.vertex.spv")}, {.spirv = ReadSpirv("SSRTrace.fragment.spv")}};
         shaders.ssrStages[1] = {{.spirv = ReadSpirv("SSRResolve.vertex.spv")}, {.spirv = ReadSpirv("SSRResolve.fragment.spv")}};
         shaders.ssrStages[2] = {{.spirv = ReadSpirv("SSRFilter.vertex.spv")}, {.spirv = ReadSpirv("SSRFilter.fragment.spv")}};
@@ -771,6 +774,9 @@ int main(int argc, char **argv)
             return 0;
         CheckDeferredLocalLights(renderer, [&](auto texture) { return device.ReadTextureRgba8(texture); });
         if (argc > 1 && std::string_view(argv[1]) == "--deferred-local-lights")
+            return 0;
+        CheckDeferredCaptures(renderer, device, [&](auto texture) { return device.ReadTextureRgba8(texture); });
+        if (argc > 1 && std::string_view(argv[1]) == "--deferred-captures")
             return 0;
         CheckPrepassedCoverage(renderer, device, [&](auto texture) { return device.ReadTextureRgba8(texture); });
         if (argc > 1 && std::string_view(argv[1]) == "--prepassed-coverage")

@@ -11,7 +11,7 @@
 #include "PlutoGE/render/ShadowCasterLods.h"
 #include "SurfaceFeatures.h"
 #include "DirectionalShadowMask.h"
-#include "DeferredLocalLights.h"
+#include "DeferredSurfaceLighting.h"
 #include "OutlinePass.h"
 #include "FoliageWindDraws.h"
 #include "CascadedShadowLayers.h"
@@ -815,6 +815,13 @@ namespace PlutoGE::render
         // PLUTO_FOG_FROXELS=0 evaluates fog lighting at every march step, for comparisons.
         if (const char *value = std::getenv("PLUTO_FOG_FROXELS"); value && std::string_view(value) == "0")
             m_fogFroxelSettings.enabled = false;
+        // PLUTO_DEFERRED_CAPTURES=0 blends reflection captures in every surface shader, for comparisons.
+        if (const char *value = std::getenv("PLUTO_DEFERRED_CAPTURES"); value && std::string_view(value) == "0")
+            m_deferredCapturePolicy.enabled = false;
+        // PLUTO_SHADOW_MASK_ONLY=0 keeps the in-shader directional shadow filter fallback on static surfaces, for
+        // comparisons.
+        if (const char *value = std::getenv("PLUTO_SHADOW_MASK_ONLY"); value && std::string_view(value) == "0")
+            m_shadowMaskOnlyEnabled = false;
     }
 
     void BasicRenderer::SetFogFroxels(const FogFroxelSettings &settings)
@@ -1639,10 +1646,11 @@ namespace PlutoGE::render
             if (shadowMask->Initialize(device, m_geometryDescriptors[0], shaders.directionalShadowMask.vertex,
                                        shaders.directionalShadowMask.fragment))
                 m_shadowMask = std::move(shadowMask);
-            auto deferredLocalLights = std::make_unique<DeferredLocalLights>();
-            if (deferredLocalLights->Initialize(device, m_geometryDescriptors[0], shaders.deferredLocalLights.vertex,
-                                                shaders.deferredLocalLights.fragment))
-                m_deferredLocalLights = std::move(deferredLocalLights);
+            auto deferredSurfaceLighting = std::make_unique<DeferredSurfaceLighting>();
+            if (deferredSurfaceLighting->Initialize(device, m_geometryDescriptors[0],
+                    {shaders.deferredSurfaceLighting.vertex, shaders.deferredSurfaceLighting.fragment,
+                     shaders.deferredSurfaceLightingReflections.fragment}))
+                m_deferredSurfaceLighting = std::move(deferredSurfaceLighting);
             auto globalIllumination = std::make_unique<ScreenSpaceGlobalIllumination>();
             if (globalIllumination->Initialize(device, {shaders.ssgiTrace, fullscreen(shaders.ssgiFilter),
                                                         fullscreen(shaders.ssgiTemporal), fullscreen(shaders.ssgiComposite)}))
@@ -1855,8 +1863,10 @@ namespace PlutoGE::render
         m_globalIllumination.reset();
         m_shadowMask.reset();
         m_shadowMaskActive = false;
-        m_deferredLocalLights.reset();
+        m_deferredSurfaceLighting.reset();
         m_deferredLocalLightsActive = false;
+        m_deferredCapturesActive = false;
+        m_shadowMaskOnlyActive = false;
         m_lightVisibility.reset();
         m_rayQueryLightOcclusion.reset();
         m_voxelLightOcclusion.reset();
@@ -2677,7 +2687,7 @@ namespace PlutoGE::render
         // Deferred local lights read the G-buffer's normal, material and albedo, so the layout must write them.
         {
             const DeferredLocalLightPolicy::Frame deferredFrame{
-                .deviceSupported = m_deferredLocalLights && m_deferredLocalLights->Available(),
+                .deviceSupported = m_deferredSurfaceLighting && m_deferredSurfaceLighting->Available(),
                 .specialised = m_surfaceSpecialization && m_device->GetApi() == rhi::GraphicsApi::Vulkan,
                 .diagnosticOutput = geometryDebug || geometryLayout == GeometryOutputLayout::Diagnostics,
                 .localLights = lighting.pointLights.size() + lighting.spotLights.size() + lighting.rectLights.size(),
@@ -2689,6 +2699,29 @@ namespace PlutoGE::render
             else if (m_deferredLocalLightsActive && geometryLayout == GeometryOutputLayout::SurfaceIndirect)
                 geometryLayout = GeometryOutputLayout::SurfaceAllIndirect;
             m_frameStats.deferredLocalLights = m_deferredLocalLightsActive;
+        }
+        // Capture reflections for lightmapped surfaces from the G-buffer (DeferredCapturePolicy). The directional shadow
+        // is exact for static surfaces without their in-shader filter when there is none to filter, or when the shadow
+        // mask will serve them (the conditions m_shadowMaskActive is decided on below) and they are out of the maps.
+        {
+            const bool directionalShadows = lighting.shadowsEnabled && (receiverShadows || cascadedShadowsActive);
+            const bool shadowMaskExpected = m_shadowMask && m_shadowMaskEnabled && m_shadowMaskOnlyEnabled &&
+                depthPrepassActive && !geometryDebug && geometryLayout != GeometryOutputLayout::Diagnostics;
+            const DeferredCapturePolicy::Frame captureFrame{
+                .deviceSupported = m_deferredSurfaceLighting && m_deferredSurfaceLighting->Available(),
+                .specialised = m_surfaceSpecialization && m_device->GetApi() == rhi::GraphicsApi::Vulkan,
+                .diagnosticOutput = geometryDebug || geometryLayout == GeometryOutputLayout::Diagnostics,
+                .captures = std::ranges::any_of(lighting.iblCaptures, [](const BasicIblCapture &capture) { return static_cast<bool>(capture.atlas); }),
+                .lightmapSkyVisibility = lighting.bakedLighting.HasSkyVisibility(),
+                .exactDirectionalShadow = !directionalShadows || (shadowMaskExpected && DirectionalShadowMaskExact(lighting)),
+                .surfaceTargets = geometryLayout >= GeometryOutputLayout::Surface && geometryLayout != GeometryOutputLayout::SurfaceIndirect,
+            };
+            m_deferredCapturesActive = m_deferredCapturePolicy.Active(captureFrame);
+            if (m_deferredCapturesActive && geometryLayout < GeometryOutputLayout::Surface)
+                geometryLayout = GeometryOutputLayout::Surface;
+            else if (m_deferredCapturesActive && geometryLayout == GeometryOutputLayout::SurfaceIndirect)
+                geometryLayout = GeometryOutputLayout::SurfaceAllIndirect;
+            m_frameStats.deferredCaptures = m_deferredCapturesActive;
         }
         BasicFrameParameters frameParameters{
             viewProjection,
@@ -2753,7 +2786,8 @@ namespace PlutoGE::render
                 active && baked.directionalShadowMask ? 1.0f : 0.0f, active && baked.shadowmask ? 1.0f : 0.0f);
             frameParameters.lightmapLayers = glm::vec4(static_cast<float>(std::max<std::uint32_t>(baked.layerCount, 1u)),
                 baked.HasSkyVisibility() ? static_cast<float>(baked.skyVisibilityLayer) : -1.0f,
-                std::clamp(baked.reflectionOcclusion, 0.0f, 1.0f), 0.0f);
+                std::clamp(baked.reflectionOcclusion, 0.0f, 1.0f),
+                m_deferredCapturesActive ? CaptureRelightReference(lighting.iblCaptures) : 0.0f);
         }
         // Clouds shade the directional light through a map traced into the sky atlas before any receiver reads it.
         const CloudShadowMap cloudShadow = m_cloudShadowPipeline && m_cloudNoise && geometryMode != GeometryDiagnosticMode::ReferenceSky
@@ -2879,6 +2913,10 @@ namespace PlutoGE::render
         m_shadowMaskActive = m_shadowMask && m_shadowMaskEnabled && depthPrepassActive && frameParameters.shadowsEnabled != 0 &&
             geometryLayout != GeometryOutputLayout::Diagnostics && !geometryDebug;
         m_frameStats.directionalShadowMask = m_shadowMaskActive;
+        // Specialisation constants only exist on Vulkan; elsewhere every pipeline keeps the general shader's fallback.
+        m_shadowMaskOnlyActive = m_shadowMaskActive && m_shadowMaskOnlyEnabled && m_surfaceSpecialization &&
+            m_device->GetApi() == rhi::GraphicsApi::Vulkan && DirectionalShadowMaskExact(lighting);
+        m_frameStats.directionalShadowMaskOnly = m_shadowMaskOnlyActive;
         if (m_shadowMaskActive)
         {
             // The clip transform the coverage depth was drawn with: the view-projection, then the temporal jitter
@@ -2895,12 +2933,12 @@ namespace PlutoGE::render
             m_frameStats.realtimeShadowPixels = m_realtimeShadowRectangles
                 ? ScreenRegion{*m_realtimeShadowRectangles}.PixelCount() : std::uint64_t(m_width) * m_height;
         }
-        if (m_deferredLocalLightsActive)
+        if (m_deferredLocalLightsActive || m_deferredCapturesActive)
         {
             glm::mat4 jitter(1.0f);
             jitter[3][0] = frameParameters.temporalClipOffset.x;
             jitter[3][1] = frameParameters.temporalClipOffset.y;
-            m_deferredLocalLights->Prepare(m_width, m_height, jitter * frameParameters.viewProjection);
+            m_deferredSurfaceLighting->Prepare(m_width, m_height, jitter * frameParameters.viewProjection);
         }
         // Outlined geometry is rasterized once more into one depth mask per outline style, without temporal
         // jitter, and outlined over the final display output (OutlinePass).
@@ -4741,6 +4779,40 @@ namespace PlutoGE::render
         for (const auto job : shadowJobs)
             m_timingStats.shadowRecordingMs += recording.JobMilliseconds()[job];
         geometryScope.End();
+        // The lighting terms the geometry pass left to the G-buffer (local lights, reflection captures), in one pass and
+        // first: the probe resolve, decals and every later pass read the scene colour and the environment reflection
+        // they complete. Local lights reach any eligible pixel; captures only the tiles where draws meet their boxes.
+        m_frameStats.deferredCapturePixels = 0;
+        if (m_deferredLocalLightsActive || m_deferredCapturesActive)
+        {
+            const std::uint32_t terms = (m_deferredLocalLightsActive ? DeferredLocalLightTerm : 0u) |
+                                        (m_deferredCapturesActive ? DeferredCaptureTerm : 0u);
+            ScreenRegion captureRegion;
+            if (m_deferredCapturesActive)
+            {
+                captureRegion = DeferredCapturePixelRegion(draws, lighting.iblCaptures, viewProjection, m_width, m_height,
+                                                           m_device->GetApi() == rhi::GraphicsApi::Vulkan);
+                m_frameStats.deferredCapturePixels = captureRegion.PixelCount();
+            }
+            const ScreenRegion region = m_deferredLocalLightsActive ? ScreenRegion::Whole(m_width, m_height) : captureRegion;
+            if (!region.Empty())
+            {
+                commands.BeginGpuScope("RHI Deferred Surface Lighting");
+                m_deferredSurfaceLighting->Record(commands, terms, m_surfaceFeatures,
+                    {.color = m_colorTarget.Get(), .depth = m_depthTarget.Get(), .normal = m_normalTarget.Get(),
+                     .albedo = m_albedoTarget.Get(), .material = m_materialTarget.Get(),
+                     .environmentSpecular = geometryLayout >= GeometryOutputLayout::SurfaceReflections
+                         ? m_environmentSpecularTarget.Get() : rhi::TextureHandle{},
+                     .pointSampler = m_shadowSampler.Get()},
+                    region,
+                    [&](rhi::ICommandContext &passCommands)
+                    {
+                        bindFrameResources(passCommands);
+                        bindShadowResources(passCommands);
+                    });
+                commands.EndGpuScope();
+            }
+        }
         // Before decals, which relight from the composed surface colour.
         // With reflections, it returns the adjusted environment reflection later passes read.
         rhi::TextureHandle deferredEnvironmentSpecular;
@@ -4776,20 +4848,6 @@ namespace PlutoGE::render
         m_timingStats.geometryRecordingMs = recording.JobMilliseconds()[geometryJob] + elapsedMs(recordingEnd, geometryRecordingEnd) +
             (coverageDepthJob ? recording.JobMilliseconds()[*coverageDepthJob] : 0.0f);
 
-        // Local lights for the surfaces whose pipelines left them out, once per pixel from the G-buffer.
-        if (m_deferredLocalLightsActive)
-        {
-            commands.BeginGpuScope("RHI Deferred Local Lights");
-            m_deferredLocalLights->Record(commands, m_surfaceFeatures,
-                {.color = m_colorTarget.Get(), .depth = m_depthTarget.Get(), .normal = m_normalTarget.Get(),
-                 .albedo = m_albedoTarget.Get(), .material = m_materialTarget.Get(), .pointSampler = m_shadowSampler.Get()},
-                [&](rhi::ICommandContext &passCommands)
-                {
-                    bindFrameResources(passCommands);
-                    bindShadowResources(passCommands);
-                });
-            commands.EndGpuScope();
-        }
         m_outputColor = m_colorTarget.Get();
         core::CpuScope postScope("Post processing", core::CpuCategory::Rendering);
         if (!decals.empty() && m_decalPipeline && m_decalSnapshotPipeline)

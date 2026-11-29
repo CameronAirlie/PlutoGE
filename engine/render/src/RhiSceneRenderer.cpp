@@ -2724,6 +2724,9 @@ namespace PlutoGE::render
         m_timingStats.recordedShadowDrawsByCascade = frameStats.shadowDrawsByCascade;
         m_timingStats.deferredProbePixels = frameStats.deferredProbePixels;
         m_timingStats.realtimeShadowPixels = frameStats.realtimeShadowPixels;
+        m_timingStats.deferredCaptures = frameStats.deferredCaptures;
+        m_timingStats.deferredCapturePixels = frameStats.deferredCapturePixels;
+        m_timingStats.directionalShadowMaskOnly = frameStats.directionalShadowMaskOnly;
         m_drawCount = frameStats.geometryDraws;
         const auto renderEnd = std::chrono::steady_clock::now();
         m_timingStats.renderRecordingMs = frame.recordingSetupMs + millisecondsBetween(recordStart, renderEnd);

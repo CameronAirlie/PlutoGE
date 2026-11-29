@@ -14,8 +14,12 @@ the geometry pass, instead of inside every surface shader. Step 3 of the
   `kSurfaceDeferredLocalLights` (constant 7, `SurfaceFeatures.slang`): the loop is compiled out and the normal's alpha
   marks the pixel (0.25 or 0.75 instead of 0 or 1; values below one half still mean deferred probe irradiance,
   `encodeSurfaceNormalMarks`).
-- **The pass.** `DeferredLocalLights` (`src/DeferredLocalLights.*`, `shaders/DeferredLocalLights.slang`) draws a
-  full-screen triangle, additively blended into the HDR colour before decals. It is compiled from `BasicLit.slang` and
+- **The pass.** Local lights are one term of `DeferredSurfaceLighting` (`src/DeferredSurfaceLighting.*`,
+  `shaders/DeferredSurfaceLighting.slang`), which also adds lightmapped surfaces' reflection captures
+  (BAKED_ENVIRONMENT_LIGHTING.md). It draws a full-screen triangle straight after the geometry pass, additively blended
+  into the HDR colour before the probe resolve and decals. Each term is a specialisation constant
+  (`DeferredSurfaceTerm`, ids 20 and up), so a frame's pipeline holds only the terms it defers. When both are deferred,
+  the depth and G-buffer are read and the colour blended once for both. The pass is compiled from `BasicLit.slang` and
   calls the same `accumulateLocalLights` the forward shader calls, so lighting, point and spot shadows, contact shadows
   and micro-shadowing are one implementation.
 - **Receivers from depth.** Position comes from the coverage depth (`DepthReceiver.slang`, now shared with the
@@ -28,7 +32,7 @@ the geometry pass, instead of inside every surface shader. Step 3 of the
   already writes the G-buffer or `addSurfaceTargets` (on), which promotes compact layouts to `Surface` and
   `SurfaceIndirect` to `SurfaceAllIndirect`. `BasicRenderer::SetDeferredLocalLights` replaces it;
   `PLUTO_DEFERRED_LOCAL_LIGHTS=0` turns it off. `BasicFrameStats::deferredLocalLights` reports it; the GPU scope is
-  `RHI Deferred Local Lights`.
+  `RHI Deferred Surface Lighting` (the measurements below predate the merge and show its old name).
 
 Also fixed on the way: `DepthReceiver.slang` no longer steps to a sky neighbour (depth 0). Under an orthographic
 projection such a neighbour reconstructs close to the surface and the "nearer neighbour" rule could take it.

@@ -76,7 +76,8 @@ cbuffer CameraParameters : register(b0, space0)
     // shadow is baked: the realtime one holds moving casters only, see Shadowmask.h).
     float4 bakedLighting;
     // Lightmap layers (LightmapSampling.slang): x the atlas texture's stacked layer count, y the sky visibility layer
-    // (-1 none), z its reflection occlusion strength, w reserved.
+    // (-1 none), z its reflection occlusion strength, w the luminance deferred capture relighting is encoded against
+    // (BakedEnvironment.slang encodeCaptureRelight).
     float4 lightmapLayers;
 };
 

@@ -150,6 +150,11 @@ namespace PlutoGE::render
         bool shadowmask = false;
         const char *shadowmaskStaticCastersKept = nullptr;
         std::uint64_t realtimeShadowPixels = 0;
+        // Deferred capture reflections (BasicFrameStats::deferredCaptures): whether lightmapped surfaces left captures
+        // to the pass, and the pixels it covered; and whether static surfaces read the exact shadow mask alone.
+        bool deferredCaptures = false;
+        std::uint64_t deferredCapturePixels = 0;
+        bool directionalShadowMaskOnly = false;
         std::array<std::size_t, 4> recordedShadowDrawsByCascade{};
     };
 

@@ -50,6 +50,22 @@ namespace PlutoGE::render
         return draw.castsShadow && !(draw.staticGeometry && lighting.bakedLighting.excludeStaticCasters);
     }
 
+    // Whether the frame's directional shadow mask (DirectionalShadowMask) is the exact realtime sun shadow of static
+    // receivers, so their prepassed pipelines need no in-shader filter (kSurfaceShadowMaskOnly). Surfaces fall back to
+    // that filter where the mask cannot serve them: at shadow terminators, where they lift the lookup off the surface so
+    // a curved receiver does not shadow itself, and on the far side of thin transmitting surfaces. Once static casters
+    // have left the realtime maps (excludeStaticCasters), a static receiver is not in them and cannot shadow itself.
+    inline bool DirectionalShadowMaskExact(const BasicLighting &lighting) noexcept
+    {
+        return lighting.bakedLighting.shadowmask && lighting.bakedLighting.excludeStaticCasters;
+    }
+
+    // The receivers DirectionalShadowMaskExact speaks for: static ones that do not transmit.
+    inline bool DirectionalShadowMaskExactFor(const BasicDraw &draw) noexcept
+    {
+        return draw.staticGeometry && draw.diffuseTransmission <= 0.0f;
+    }
+
     // How far a ray from `origin` along unit `direction` runs inside the box [low, high]; zero when it misses.
     inline float DistanceInsideBox(const glm::vec3 &origin, const glm::vec3 &direction, const glm::vec3 &low,
                                    const glm::vec3 &high) noexcept

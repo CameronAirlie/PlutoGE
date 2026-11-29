@@ -35,13 +35,20 @@ availability/countdown, powerslide, supersonic and demolition state.
 
 ### Handling
 
-- **Turning** follows a curvature that is tight at low speed (2 m radius when
-  nearly stopped, about 3 m at 8 m/s, 7.5 m at top drive speed, 13 m at full boost). The car carves a line instead of
+- **Turning** follows a curvature sized for the 2 m car: about 2.6 m radius when
+  nearly stopped, 3.7 m at 8 m/s, 10 m at top drive speed and 18 m at full boost. The car carves a line instead of
   spinning out, and powerslide tightens the turn while the rear slides.
+- **Fine steering**: the stick has a response curve (`steeringExpo`), so a third
+  of a stick deflection turns at about a fifth of full lock, and full lock is
+  unchanged. Ground steering also builds at `steerRiseRate` (full lock in about
+  0.17 s) and unwinds faster, so a key tap or a flick nudges the car's line
+  instead of snapping it. Air pitch, yaw and roll from the stick use the same kind of
+  curve (`airInputExpo`).
 - **Throttle** pulls hard until close to top speed (23 m/s), then fades. Throttle
   against the motion brakes strongly; letting go coasts down. Boost reaches
   36 m/s; supersonic starts at 33 m/s.
-- **Air control** accelerates pitch, yaw and roll directly. Holding an input
+- **Air control** accelerates pitch, yaw and roll directly, a little more gently
+  than a small car would (pitch 10, yaw 7.5, roll 25 rad/s²). Holding an input
   keeps rotating up to 5.5 rad/s; releasing pitch or yaw stops the car where it
   points. Roll always settles.
 - **Dodges** push 9 m/s along the car's heading flattened to the ground, so a
@@ -91,10 +98,18 @@ of view widens while the followed car boosts or is supersonic.
   steering wheels, a team-coloured boost flame and a supersonic trail
 - An enclosed stadium with a 120 x 82 m floor, 134 x 96 m between the walls and
   30 m high, with 24 x 9 m recessed goals in tinted glass and team-coloured goal
-  lights. `Scripts/Core/ArenaLayout.cs` holds the dimensions.
+  lights. `Scripts/Core/ArenaLayout.cs` holds the dimensions. The banks are cut
+  away in front of each goal; curved cheek plates close the cut's sides flush
+  with the bank, and a glowing team frame outlines the mouth in the end wall.
 - Seven-metre concave floor/ceiling banks and 10 m rounded plan-view corners
 - Team-tinted field halves, field markings, and emissive trim strips along each
   team's half of the walls
+- Stadium scenery outside the glass (the `Set Dressing` group): a two-tier
+  seating bowl with team-coloured seats and a crowd leaning to each half's
+  colours, LED ribbons, a roof ring with floodlights, big screens over the ends,
+  a lit facade, a paved concourse and a city skyline. It is visual only: no
+  colliders, not lightmapped (the arena keeps its lightmap resolution) and
+  shadowless (the pitch lighting is unchanged).
 - Third-person chase/ball camera and directional/point lighting
 - Native-UI HUD (see below)
 
@@ -153,6 +168,13 @@ stadium pieces, pads, effects, and the car and ball visual rigs. Generated
 entities carry the `generated` tag and are replaced on each run. Everything else
 (cars, ball, match, camera, HUD, your own additions) is kept with its tuning.
 Missing materials are created, but existing ones are never overwritten.
+
+A full run lays the generated entities out flat and gives them new IDs, which
+loses hand organisation of them (such as the `Arena`, goal and `Boost Pads`
+groups) and invalidates the baked lighting. To change only meshes, run it with
+`--meshes-only`. To also refresh the stadium scenery, use `--set-dressing`, which
+replaces just the entities tagged `set-dressing`. Re-bake lighting after changing
+any static arena geometry.
 
 ## HUD
 

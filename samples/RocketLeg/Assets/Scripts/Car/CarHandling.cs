@@ -35,6 +35,34 @@ public static class CarHandling
     }
 
     /// <summary>
+    /// Stick response curve: blends a linear and a cubic response so small
+    /// deflections give finer control while full deflection is unchanged.
+    /// <paramref name="expo"/> 0 is linear; 1 is fully cubic.
+    /// </summary>
+    public static float ShapeInput(float value, float expo)
+    {
+        value = Math.Clamp(value, -1.0f, 1.0f);
+        expo = Math.Clamp(expo, 0.0f, 1.0f);
+        return value * (1.0f - expo + expo * value * value);
+    }
+
+    /// <summary>
+    /// Moves the applied steering towards the requested value at a limited
+    /// rate, like a steering rack: <paramref name="riseRate"/> (per second)
+    /// while turning further in, <paramref name="returnRate"/> while easing
+    /// back towards or through centre. Digital inputs then build into a turn
+    /// instead of snapping to full lock. A rate of zero or less is instant.
+    /// </summary>
+    public static float SlewSteering(float current, float target, float riseRate, float returnRate, float deltaTime)
+    {
+        var turningIn = MathF.Abs(target) > MathF.Abs(current) && target * current >= 0.0f;
+        var rate = turningIn ? riseRate : returnRate;
+        if (rate <= 0.0f) return target;
+        var step = rate * deltaTime;
+        return current + Math.Clamp(target - current, -step, step);
+    }
+
+    /// <summary>
     /// Yaw rate about the surface normal in rad/s. Steering right (positive)
     /// turns clockwise seen from above the surface, a negative rotation; in
     /// reverse the turn flips, as with real steered wheels.

@@ -1,0 +1,9 @@
+Color=0.03,0.034,0.04,1
+SurfaceType=Standard
+AlphaMode=Opaque
+CastsShadow=false
+TwoSided=false
+Metallic=0
+Roughness=0.95
+Emission=0,0,0
+ShaderGraph=engine://builtin/shadergraph/default-lit

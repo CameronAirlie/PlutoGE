@@ -48,11 +48,20 @@ public sealed class ArcadeCarController : ScriptBehaviour
     [SerializedField] private float maximumGripAcceleration = 120.0f;
     // Turning curvature (1/turning radius) when stopped and at top boost speed.
     // Curvature falls off with the square of speed, so mid-speed turns stay tight.
-    [SerializedField] private float lowSpeedCurvature = 0.5f;
-    [SerializedField] private float highSpeedCurvature = 0.075f;
+    // Sized for this 2 m car: a turn of roughly 4 m at 8 m/s and 10 m at top drive speed.
+    [SerializedField] private float lowSpeedCurvature = 0.38f;
+    [SerializedField] private float highSpeedCurvature = 0.055f;
     [SerializedField] private float powerslideTurnBoost = 1.35f;
     // How quickly yaw follows the steering target, in 1/s.
     [SerializedField] private float steeringResponse = 14.0f;
+    // Stick response curve for steering and air control (0 linear, 1 cubic):
+    // small deflections make small corrections, full deflection is unchanged.
+    [SerializedField] private float steeringExpo = 0.45f;
+    [SerializedField] private float airInputExpo = 0.35f;
+    // Ground steering builds at steerRiseRate and unwinds at steerReturnRate
+    // (full lock per second), so a key tap or stick flick nudges the line.
+    [SerializedField] private float steerRiseRate = 6.0f;
+    [SerializedField] private float steerReturnRate = 10.0f;
     // Visual front-wheel angle only; turning comes from the curvature above.
     [SerializedField] private float maximumSteerAngle = 32.0f;
     [SerializedField] private float powerslideFrontGrip = 0.45f;
@@ -79,9 +88,9 @@ public sealed class ArcadeCarController : ScriptBehaviour
     // Lying still off the wheels this long rights the car without any input.
     [SerializedField] private float autoRightDelay = 1.0f;
     [SerializedField] private float flipDeadZone = 0.5f;
-    [SerializedField] private float airPitchAcceleration = 12.0f;
-    [SerializedField] private float airYawAcceleration = 9.0f;
-    [SerializedField] private float airRollAcceleration = 30.0f;
+    [SerializedField] private float airPitchAcceleration = 10.0f;
+    [SerializedField] private float airYawAcceleration = 7.5f;
+    [SerializedField] private float airRollAcceleration = 25.0f;
     [SerializedField] private float airPitchDamping = 6.0f;
     [SerializedField] private float airYawDamping = 5.0f;
     [SerializedField] private float airRollDamping = 4.5f;
@@ -144,6 +153,8 @@ public sealed class ArcadeCarController : ScriptBehaviour
     private Vector3 _spawnRotation;
     private float _throttle;
     private float _steering;
+    // Shaped and rate-limited steering actually applied to the tyres.
+    private float _groundSteer;
     private float _pitch;
     private float _roll;
     private bool _freeAirRoll;
@@ -389,9 +400,11 @@ public sealed class ArcadeCarController : ScriptBehaviour
         }
 
         if (IsFlipping) grounded = Grounded = false;
+        _groundSteer = CarHandling.SlewSteering(_groundSteer, CarHandling.ShapeInput(_steering, steeringExpo),
+                                                steerRiseRate, steerReturnRate, fixedDeltaTime);
         var steerLimit = maximumSteerAngle * MathF.PI / 180.0f *
             (1.0f - 0.55f * Math.Clamp(velocity.Length() / MathF.Max(maximumBoostSpeed, 1.0f), 0.0f, 1.0f));
-        _steerAngle += (_steering * steerLimit - _steerAngle) * (1.0f - MathF.Exp(-steeringResponse * fixedDeltaTime));
+        _steerAngle += (_groundSteer * steerLimit - _steerAngle) * (1.0f - MathF.Exp(-steeringResponse * fixedDeltaTime));
 
         if (grounded)
         {
@@ -419,14 +432,17 @@ public sealed class ArcadeCarController : ScriptBehaviour
             // Stick Y pitches the nose. Stick X yaws normally, but while the
             // left bumper is held it produces roll instead (free air roll).
             // The air-roll buttons add roll in either mode.
-            var aerialYaw = _freeAirRoll ? 0.0f : _steering;
-            var aerialRoll = Math.Clamp(_roll + (_freeAirRoll ? _steering : 0.0f), -1.0f, 1.0f);
+            // The stick curve gives fine aim adjustments; the roll buttons stay full strength.
+            var stickX = CarHandling.ShapeInput(_steering, airInputExpo);
+            var aerialPitch = CarHandling.ShapeInput(_pitch, airInputExpo);
+            var aerialYaw = _freeAirRoll ? 0.0f : stickX;
+            var aerialRoll = Math.Clamp(_roll + (_freeAirRoll ? stickX : 0.0f), -1.0f, 1.0f);
             var tuning = new AirControlTuning(new Vector3(airPitchAcceleration, airYawAcceleration, airRollAcceleration),
                                               new Vector3(airPitchDamping, airYawDamping, airRollDamping));
             // Local axes: +pitch about right (nose up), +yaw about -up (nose right), +roll about forward (roll right).
             var angular = _body.AngularVelocity;
             var local = new Vector3(Vector3.Dot(angular, right), Vector3.Dot(angular, -up), Vector3.Dot(angular, forward));
-            local = CarHandling.AirControl(local, new Vector3(_pitch, aerialYaw, aerialRoll), tuning, fixedDeltaTime);
+            local = CarHandling.AirControl(local, new Vector3(aerialPitch, aerialYaw, aerialRoll), tuning, fixedDeltaTime);
             _body.AngularVelocity = right * local.X - up * local.Y + forward * local.Z;
             if (MathF.Abs(_throttle) > 0.01f && Vector3.Dot(velocity, forward) * _throttle < maximumSpeed)
                 _body.AddForce(forward * (_throttle * airThrottleAcceleration * _body.Mass));
@@ -536,6 +552,7 @@ public sealed class ArcadeCarController : ScriptBehaviour
         _flipTimeRemaining = MathF.Max(flipWindow, 0.0f);
         _flipElapsed = -1.0f;
         _steerAngle = 0.0f;
+        _groundSteer = 0.0f;
         ResetWheelContacts = 0;
         _jumpBufferTimer = 0.0f;
         _groundedGraceTimer = 0.0f;
@@ -681,7 +698,7 @@ public sealed class ArcadeCarController : ScriptBehaviour
         var curvature = CarHandling.Curvature(MathF.Abs(forwardSpeed) / MathF.Max(maximumBoostSpeed, 1.0f),
                                               lowSpeedCurvature, highSpeedCurvature);
         if (_powerslide) curvature *= powerslideTurnBoost;
-        var target = CarHandling.TargetYawRate(_steering, forwardSpeed, curvature);
+        var target = CarHandling.TargetYawRate(_groundSteer, forwardSpeed, curvature);
         var angular = _body.AngularVelocity;
         var yaw = Vector3.Dot(angular, normal);
         var response = (1.0f - MathF.Exp(-MathF.Max(steeringResponse, 0.0f) * deltaTime)) * frontContacts * 0.5f;

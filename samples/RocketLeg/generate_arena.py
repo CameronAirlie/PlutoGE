@@ -1,6 +1,8 @@
 """Regenerate RocketLeg's procedural meshes and generated scene entities (Python 3).
 
-Run from anywhere: ``python samples/RocketLeg/generate_arena.py``.
+Run from anywhere: ``python samples/RocketLeg/generate_arena.py``. Pass ``--meshes-only``
+to rewrite the models and materials without touching the scene, or ``--set-dressing`` to
+also replace just the stadium scenery entities (tagged "set-dressing").
 
 Meshes (Assets/Models):
   ArenaBanks / ArenaShell   stadium surfaces; static Mesh colliders use these exact
@@ -21,6 +23,7 @@ import math
 import json
 import struct
 import re
+import sys
 
 ROOT = Path(__file__).resolve().parent
 ASSETS = ROOT / "Assets"
@@ -224,6 +227,56 @@ def write_trims():
         mesh.write("ArenaTrim" + team)
 
 
+def bank_point(sign, theta, z, lift=0.0):
+    """A point on the end-wall bank at angle theta (0 = floor, pi/2 = wall), lifted along its inward normal."""
+    x = FLOOR_HALF_LENGTH + BANK_RADIUS*math.sin(theta) - lift*math.sin(theta)
+    y = BANK_RADIUS*(1 - math.cos(theta)) + lift*math.cos(theta)
+    return [sign*x, y, z]
+
+
+def write_goal_cheeks(segments=32):
+    """Fills the sides of the bank cut-out in front of each goal mouth.
+
+    The banks are cut away in front of each goal so the ball can roll in on the
+    floor. These plates close the cut's sides under the bank curve, flush with
+    the bank surface, so the goal reads as a mouth in the wall rather than a box
+    standing in front of it. They face into the cut and are also the colliders.
+    """
+    mesh = FlatMesh()
+    for sign in (-1, 1):
+        for side in (-1, 1):
+            z = side*GOAL_HALF_WIDTH
+            corner = [sign*GOAL_LINE, 0.0, z]
+            # Both ends of the arc are tangent points seen from the corner, so a fan stays inside the region.
+            arc = [bank_point(sign, (math.pi/2)*i/segments, z) for i in range(segments+1)]
+            for a, b in zip(arc, arc[1:]):
+                mesh.polygon([corner, a, b], [0, 0, -side])
+    mesh.write("GoalCheeks")
+
+
+def write_goal_frames(segments=32, width=0.45, lift=0.03):
+    """Emissive team trim outlining each goal mouth: up the cut bank edges, the wall jambs and the crossbar."""
+    for sign, team in ((-1, "Blue"), (1, "Orange")):
+        mesh = FlatMesh()
+        inward = [-sign, 0, 0]
+        for side in (-1, 1):
+            z0, z1 = side*GOAL_HALF_WIDTH, side*(GOAL_HALF_WIDTH + width)
+            for i in range(segments):
+                t0, t1 = (math.pi/2)*i/segments, (math.pi/2)*(i+1)/segments
+                mid = (t0 + t1)/2
+                normal = [-sign*math.sin(mid), math.cos(mid), 0]
+                mesh.polygon([bank_point(sign, t0, z0, lift), bank_point(sign, t1, z0, lift),
+                              bank_point(sign, t1, z1, lift), bank_point(sign, t0, z1, lift)], normal)
+            x = sign*(GOAL_LINE - lift)
+            top = GOAL_HEIGHT + width
+            mesh.polygon([[x, BANK_RADIUS, z0], [x, top, z0], [x, top, z1], [x, BANK_RADIUS, z1]], inward)
+        x = sign*(GOAL_LINE - lift)
+        half = GOAL_HALF_WIDTH
+        mesh.polygon([[x, GOAL_HEIGHT, -half], [x, GOAL_HEIGHT + width, -half],
+                      [x, GOAL_HEIGHT + width, half], [x, GOAL_HEIGHT, half]], inward)
+        mesh.write("GoalFrame" + team)
+
+
 def write_field_lines():
     mesh = FlatMesh()
     y, up = 0.012, [0, 1, 0]
@@ -252,6 +305,255 @@ def write_field_lines():
         if math.dist(inner[i], inner[k]) > 1e-5:
             mesh.polygon([inner[i], outer[i], outer[k], inner[k]], up)
     mesh.write("FieldLines")
+
+
+# ---- Set dressing: the stadium around the arena ---------------------------------------
+# Everything here is scenery outside the glass: no colliders, not lightmapped (so the
+# arena keeps its lightmap resolution) and shadowless (so the field's light is unchanged).
+# Offsets are from the floor edge, like ring(); the glass wall stands at BANK_RADIUS.
+
+STAND_FRONT = 10.0          # stand fascia, 3 m behind the glass wall
+STAND_BASE = 10.0           # first row height, clear of the goal roofs
+LOWER_ROWS, LOWER_DEPTH, LOWER_RISE = 14, 1.0, 0.5
+WALKWAY_DEPTH, WALKWAY_RISE = 3.0, 2.5
+UPPER_ROWS, UPPER_DEPTH, UPPER_RISE = 18, 0.95, 0.62
+ROOF_HEIGHT, ROOF_INNER, ROOF_THICKNESS = 38.0, 20.0, 1.4
+AISLE_SPACING = 16.0
+
+
+def stand_rows():
+    """(offset, height, depth) for every seating row, lower tier then upper, and the walkway between them."""
+    rows, offset, height = [], STAND_FRONT, STAND_BASE
+    for _ in range(LOWER_ROWS):
+        rows.append((offset, height, LOWER_DEPTH))
+        offset, height = offset + LOWER_DEPTH, height + LOWER_RISE
+    walkway = (offset, height)
+    offset, height = offset + WALKWAY_DEPTH, height + WALKWAY_RISE
+    for _ in range(UPPER_ROWS):
+        rows.append((offset, height, UPPER_DEPTH))
+        offset, height = offset + UPPER_DEPTH, height + UPPER_RISE
+    return rows, walkway, (offset, height)
+
+
+def ring_samples(offset, y, spacing, phase=0.0):
+    """Evenly spaced points round ring(offset), each with its tangent and outward normal (y = 0)."""
+    points = ring(offset, y, split_goals=False)
+    lengths = [math.dist(points[i], points[(i+1) % len(points)]) for i in range(len(points))]
+    total, samples, s, i, start = sum(lengths), [], phase, 0, 0.0
+    while s < total:
+        while start + lengths[i] < s:
+            start += lengths[i]
+            i += 1
+        a, b = points[i], points[(i+1) % len(points)]
+        t = (s - start) / max(lengths[i], 1e-9)
+        p = [a[k] + (b[k]-a[k])*t for k in range(3)]
+        tangent = normalize(sub(b, a))
+        normal = [tangent[2], 0.0, -tangent[0]]
+        if dot(normal, [p[0], 0.0, p[2]]) < 0:
+            normal = scale(normal, -1)
+        samples.append((p, tangent, normal, s))
+        s += spacing
+    return samples
+
+
+def oriented_box(mesh, centre, tangent, normal, size, faces=("front", "back", "top", "bottom", "left", "right")):
+    """A box sized (along tangent, up, along normal) around centre; 'front' faces against the normal (towards the arena)."""
+    up = [0.0, 1.0, 0.0]
+    hx, hy, hz = size[0]/2, size[1]/2, size[2]/2
+    corner = lambda sx, sy, sz: add(add(add(centre, scale(tangent, sx*hx)), scale(up, sy*hy)), scale(normal, sz*hz))
+    quads = {
+        "front": ([corner(-1, -1, -1), corner(1, -1, -1), corner(1, 1, -1), corner(-1, 1, -1)], scale(normal, -1)),
+        "back": ([corner(-1, -1, 1), corner(1, -1, 1), corner(1, 1, 1), corner(-1, 1, 1)], normal),
+        "top": ([corner(-1, 1, -1), corner(1, 1, -1), corner(1, 1, 1), corner(-1, 1, 1)], up),
+        "bottom": ([corner(-1, -1, -1), corner(1, -1, -1), corner(1, -1, 1), corner(-1, -1, 1)], [0, -1, 0]),
+        "left": ([corner(-1, -1, -1), corner(-1, 1, -1), corner(-1, 1, 1), corner(-1, -1, 1)], scale(tangent, -1)),
+        "right": ([corner(1, -1, -1), corner(1, 1, -1), corner(1, 1, 1), corner(1, -1, 1)], tangent),
+    }
+    for face in faces:
+        points, hint = quads[face]
+        mesh.polygon(points, hint)
+
+
+def ring_strip(meshes, a_offset, a_y, b_offset, b_y, facing):
+    """A band joining two rings. meshes is one FlatMesh or a {"Blue", "Orange"} pair split at halfway.
+    facing: "up", "down", "in" (towards the arena) or "out"."""
+    lower = split_at_halfway(ring(a_offset, a_y, split_goals=False))
+    upper = split_at_halfway(ring(b_offset, b_y, split_goals=False))
+    for i in range(len(lower)):
+        k = (i+1) % len(lower)
+        a, b = lower[i], lower[k]
+        if math.dist(a, b) < 1e-5:
+            continue
+        mid = normalize([(a[0]+b[0])/2, 0, (a[2]+b[2])/2])
+        hint = {"up": [0, 1, 0], "down": [0, -1, 0], "in": scale(mid, -1), "out": mid}[facing]
+        mesh = meshes if isinstance(meshes, FlatMesh) else meshes["Blue" if (a[0]+b[0]) < 0 else "Orange"]
+        mesh.polygon([a, b, upper[k], upper[i]], hint)
+
+
+def write_set_dressing(seed=7):
+    import random
+    rng = random.Random(seed)
+    rows, walkway, (back_offset, back_height) = stand_rows()
+
+    # Stands: concrete treads and walls, team-coloured seat risers.
+    concrete = FlatMesh()
+    seats = {"Blue": FlatMesh(), "Orange": FlatMesh()}
+    ribbons = {"Blue": FlatMesh(), "Orange": FlatMesh()}
+    ring_strip(concrete, STAND_FRONT, -0.05, STAND_FRONT, STAND_BASE, "in")            # front fascia
+    ring_strip(ribbons, STAND_FRONT - 0.03, STAND_BASE - 1.3, STAND_FRONT - 0.03, STAND_BASE - 0.4, "in")
+    for offset, height, depth in rows:
+        ring_strip(concrete, offset, height, offset + depth, height, "up")
+    for (offset, height, depth), (next_offset, next_height, _) in zip(rows, rows[1:]):
+        if abs(next_offset - (offset + depth)) < 1e-6:
+            ring_strip(seats, offset + depth, height, offset + depth, next_height, "in")
+    w_offset, w_height = walkway
+    ring_strip(seats, w_offset, w_height - LOWER_RISE, w_offset, w_height, "in")
+    ring_strip(concrete, w_offset, w_height, w_offset + WALKWAY_DEPTH, w_height, "up")
+    ring_strip(concrete, w_offset + WALKWAY_DEPTH, w_height, w_offset + WALKWAY_DEPTH, w_height + WALKWAY_RISE, "in")
+    ring_strip(ribbons, w_offset + WALKWAY_DEPTH - 0.03, w_height + 0.8, w_offset + WALKWAY_DEPTH - 0.03,
+               w_height + 1.7, "in")
+    parapet = back_height + 1.2
+    ring_strip(concrete, back_offset, back_height - UPPER_RISE, back_offset, parapet, "in")
+    ring_strip(concrete, back_offset, parapet, back_offset + 0.6, parapet, "up")
+    ring_strip(concrete, back_offset + 0.6, -0.05, back_offset + 0.6, parapet, "out")   # outer facade
+    ring_strip(ribbons, back_offset + 0.63, parapet - 1.6, back_offset + 0.63, parapet - 0.9, "out")
+
+    # Facade fins and roof columns around the outside of the bowl.
+    roof = FlatMesh()
+    for p, tangent, normal, _ in ring_samples(back_offset + 0.6, 0, 9.0):
+        oriented_box(roof, add(p, [normal[0]*0.6, ROOF_HEIGHT/2, normal[2]*0.6]), tangent, normal,
+                     (0.9, ROOF_HEIGHT + ROOF_THICKNESS, 1.2), faces=("back", "left", "right", "front"))
+    # Cantilevered roof ring over the stands, open above the arena.
+    top, bottom = ROOF_HEIGHT + ROOF_THICKNESS/2, ROOF_HEIGHT - ROOF_THICKNESS/2
+    outer = back_offset + 1.8
+    ring_strip(roof, ROOF_INNER, top, outer, top, "up")
+    ring_strip(roof, ROOF_INNER, bottom, outer, bottom, "down")
+    ring_strip(roof, ROOF_INNER, bottom, ROOF_INNER, top, "in")
+    ring_strip(roof, outer, bottom, outer, top, "out")
+    ring_strip(ribbons, ROOF_INNER - 0.03, bottom + 0.25, ROOF_INNER - 0.03, top - 0.25, "in")
+
+    # Floodlight banks under the roof's inner edge, tipped towards the pitch.
+    lamps = FlatMesh()
+    for p, tangent, normal, _ in ring_samples(ROOF_INNER + 1.2, bottom - 0.45, 7.0, phase=3.5):
+        for along in (-0.9, 0.0, 0.9):
+            centre = add(p, scale(tangent, along))
+            oriented_box(lamps, centre, tangent, normal, (0.75, 0.6, 0.45), faces=("front", "bottom"))
+
+    # Big screens hung from the roof above each end, facing down the pitch.
+    screens = FlatMesh()
+    for sign in (-1, 1):
+        centre = [sign*(FLOOR_HALF_LENGTH + ROOF_INNER - 2.0), ROOF_HEIGHT - 6.5, 0.0]
+        tangent, normal = [0.0, 0.0, -sign*1.0], [sign*1.0, 0.0, 0.0]
+        oriented_box(screens, centre, tangent, normal, (22.0, 9.0, 0.6))
+        border = ribbons["Blue" if sign < 0 else "Orange"]
+        for dy, height in ((4.75, 0.5), (-4.75, 0.5)):
+            oriented_box(border, add(centre, [-sign*0.05, dy, 0]), tangent, normal, (23.0, height, 0.6), faces=("front", "bottom", "top"))
+        for dz in (-11.25, 11.25):
+            oriented_box(border, [centre[0] - sign*0.05, centre[1], dz], tangent, normal, (0.5, 10.0, 0.6), faces=("front", "left", "right"))
+        oriented_box(roof, add(centre, [sign*0.5, 0, 0]), tangent, normal, (23.0, 10.0, 0.5), faces=("back", "top", "left", "right"))
+        for z in (-8.0, 8.0):
+            oriented_box(roof, [centre[0] + sign*0.3, ROOF_HEIGHT - 1.5, z], tangent, normal, (0.25, 3.0, 0.25))
+
+    # Crowd: a block per spectator, leaning to the home team's colour in each half.
+    crowd = {name: FlatMesh() for name in ("Light", "Dark", "Blue", "Orange")}
+    for index, (offset, height, depth) in enumerate(rows):
+        occupancy = 0.82 if index < LOWER_ROWS else 0.66
+        for p, tangent, normal, s in ring_samples(offset + depth*0.55, height, 0.82, phase=rng.random()*0.8):
+            if s % AISLE_SPACING < 1.4 or rng.random() > occupancy:
+                continue
+            team = "Blue" if p[0] < 0 else "Orange"
+            pick = rng.random()
+            colour = team if pick < 0.45 else "Light" if pick < 0.7 else "Dark" if pick < 0.93 else \
+                ("Orange" if team == "Blue" else "Blue")
+            standing = rng.random() < 0.18
+            tall = (1.15 if standing else 0.72) + rng.uniform(-0.06, 0.08)
+            centre = add(p, [0.0, tall/2, 0.0])
+            oriented_box(crowd[colour], centre, tangent, normal, (rng.uniform(0.42, 0.54), tall, 0.34), faces=("front", "top"))
+
+    # The plaza round the stadium and a distant skyline.
+    ground = FlatMesh()
+    extent = 320.0
+    ground.polygon([[-extent, -0.05, -extent], [extent, -0.05, -extent], [extent, -0.05, extent], [-extent, -0.05, extent]], [0, 1, 0])
+    paving = FlatMesh()
+    concourse = back_offset + 22.0
+    ring_strip(paving, back_offset + 0.6, 0.0, concourse, 0.0, "up")
+    ring_strip(paving, concourse, -0.05, concourse, 0.0, "out")
+    for p, tangent, normal, _ in ring_samples(concourse - 3.0, 0.0, 14.0):
+        oriented_box(roof, add(p, [0, 3.0, 0]), tangent, normal, (0.25, 6.0, 0.25), faces=("front", "back", "left", "right"))
+        oriented_box(lamps, add(p, [0, 6.15, 0]), tangent, normal, (0.9, 0.3, 0.9), faces=("bottom", "front", "back", "left", "right"))
+    towers, windows = FlatMesh(), FlatMesh()
+    for i in range(46):
+        angle = 2*math.pi*(i + rng.uniform(-0.3, 0.3))/46
+        radius = rng.uniform(175.0, 245.0)
+        centre_xz = [math.cos(angle)*radius, 0.0, math.sin(angle)*radius]
+        normal = normalize(centre_xz)                 # away from the arena
+        tangent = [-normal[2], 0.0, normal[0]]
+        width, depth, height = rng.uniform(14, 30), rng.uniform(12, 24), rng.uniform(18, 80)
+        oriented_box(towers, add(centre_xz, [0, height/2, 0]), tangent, normal, (width, height, depth),
+                     faces=("front", "top", "left", "right"))
+        # Lit window bands on the face towards the arena.
+        y = 6.0
+        while y < height - 3:
+            if rng.random() < 0.55:
+                span = width*rng.uniform(0.3, 0.85)
+                along = rng.uniform(-(width-span)/2, (width-span)/2)
+                band = add(add(centre_xz, scale(tangent, along)), [0, y, 0])
+                band = add(band, scale(normal, -depth/2 - 0.05))
+                oriented_box(windows, band, tangent, normal, (span, 1.1, 0.02), faces=("front",))
+            y += 4.0
+
+    concrete.write("SetStandsConcrete")
+    for team in ("Blue", "Orange"):
+        seats[team].write("SetSeats" + team)
+        ribbons[team].write("SetRibbon" + team)
+    for name, mesh in crowd.items():
+        mesh.write("SetCrowd" + name)
+    roof.write("SetRoof")
+    lamps.write("SetLamps")
+    screens.write("SetScreens")
+    ground.write("SetGround")
+    paving.write("SetPaving")
+    towers.write("SetSkyline")
+    windows.write("SetSkylineWindows")
+
+
+SET_DRESSING = [
+    ("Stands", "SetStandsConcrete", "StandConcrete"),
+    ("Blue Seats", "SetSeatsBlue", "StandSeatsBlue"),
+    ("Orange Seats", "SetSeatsOrange", "StandSeatsOrange"),
+    ("Blue Ribbons", "SetRibbonBlue", "TrimBlue"),
+    ("Orange Ribbons", "SetRibbonOrange", "TrimOrange"),
+    ("Crowd Light", "SetCrowdLight", "CrowdLight"),
+    ("Crowd Dark", "SetCrowdDark", "CrowdDark"),
+    ("Crowd Blue", "SetCrowdBlue", "CrowdBlue"),
+    ("Crowd Orange", "SetCrowdOrange", "CrowdOrange"),
+    ("Roof", "SetRoof", "RoofSteel"),
+    ("Floodlights", "SetLamps", "FloodLamp"),
+    ("Big Screens", "SetScreens", "BigScreen"),
+    ("Plaza", "SetGround", "Plaza"),
+    ("Concourse", "SetPaving", "Paving"),
+    ("Skyline", "SetSkyline", "Skyline"),
+    ("Skyline Windows", "SetSkylineWindows", "SkylineWindows"),
+]
+SET_DRESSING_TAG = "set-dressing"
+
+
+def set_dressing_entities(e, parent=0):
+    group = e.add("Set Dressing", (0, 0, 0), parent=parent, tags=(SET_DRESSING_TAG,))
+    for name, model, material in SET_DRESSING:
+        e.add(name, (0, 0, 0), parent=group, tags=(SET_DRESSING_TAG,),
+              components=(mesh(f"project://Models/{model}.glb", material, static=False),))
+
+
+def replace_set_dressing():
+    """Swaps only the set-dressing entities in Main.plutoscene, leaving everything else as it is."""
+    scene_path = ASSETS / "Scenes/Main.plutoscene"
+    text = scene_path.read_text()
+    blocks = re.split(r"(?=^ENTITY\t)", text, flags=re.M)
+    kept = [b for b in blocks[1:] if not re.search(rf"^TAGS\t\d+\t\d+\t.*\b{SET_DRESSING_TAG}\b", b, flags=re.M)]
+    e = Entities(max(int(b.split("\t", 2)[1]) for b in kept) + 1)
+    set_dressing_entities(e)
+    scene_path.write_text(blocks[0] + "".join(kept) + e.text, newline="\n")
 
 
 # ---- Car: "Breaker", an original low wedge with a set-back cabin --------------------
@@ -366,6 +668,21 @@ MATERIALS = {
     "BallPanels": dict(color="0.86,0.88,0.92,1", metallic=0.1, roughness=0.35),
     "BallAccents": dict(color="0.2,0.85,1,1", metallic=0.1, roughness=0.3, emission="0.25,1.1,1.6"),
     "BallMarker": dict(color="1,1,1,0.55", roughness=1.0, emission="0.9,0.9,1", blend=True, shadow=False),
+    # Set dressing: shadowless so the scenery never darkens the pitch.
+    "StandConcrete": dict(color="0.2,0.21,0.24,1", roughness=0.85, shadow=False),
+    "StandSeatsBlue": dict(color="0.04,0.16,0.5,1", roughness=0.55, shadow=False),
+    "StandSeatsOrange": dict(color="0.62,0.2,0.03,1", roughness=0.55, shadow=False),
+    "CrowdLight": dict(color="0.72,0.72,0.74,1", roughness=0.9, shadow=False),
+    "CrowdDark": dict(color="0.06,0.07,0.09,1", roughness=0.9, shadow=False),
+    "CrowdBlue": dict(color="0.1,0.32,0.95,1", roughness=0.8, emission="0.02,0.06,0.2", shadow=False),
+    "CrowdOrange": dict(color="1,0.4,0.06,1", roughness=0.8, emission="0.2,0.07,0.01", shadow=False),
+    "RoofSteel": dict(color="0.14,0.15,0.17,1", metallic=0.6, roughness=0.55, shadow=False),
+    "FloodLamp": dict(color="1,1,1,1", roughness=0.3, emission="9,8.8,8", shadow=False),
+    "BigScreen": dict(color="0.02,0.025,0.035,1", metallic=0.2, roughness=0.15, emission="0.05,0.12,0.22", shadow=False),
+    "Plaza": dict(color="0.03,0.034,0.04,1", roughness=0.95, shadow=False),
+    "Paving": dict(color="0.13,0.13,0.14,1", roughness=0.8, shadow=False),
+    "Skyline": dict(color="0.06,0.07,0.09,1", metallic=0.3, roughness=0.6, shadow=False),
+    "SkylineWindows": dict(color="1,0.85,0.6,1", roughness=0.5, emission="1.6,1.2,0.7", shadow=False),
 }
 
 
@@ -412,13 +729,15 @@ class Entities:
         return index
 
 
-def mesh(model, material, static=True, visible=True):
+def mesh(model, material, static=True, visible=True, lightmap_uvs=False):
+    """lightmap_uvs generates lightmap UVs for a static glb so the lighting bake can include it."""
     def write(index):
         return "\n".join([
             f"COMPONENT\t{index}\tMeshComponent\t1", f"PROPERTY\tStatic\t4\t{'true' if static else 'false'}\t0",
             f"PROPERTY\tVisible\t4\t{'true' if visible else 'false'}\t0", "PROPERTY\tSubmeshIndex\t1\t-1\t0",
             f"PROPERTY\tModelAssetId\t2\t{model}\t0", "PROPERTY\tModelObjectId\t2\t0\t0",
             f"PROPERTY\tMeshAssetReference\t2\t{model}\t0",
+            *(["PROPERTY\tGenerateLightmapUvs\t4\ttrue\t0"] if lightmap_uvs else []),
             f"PROPERTY\tMaterialSlots.0.MaterialAsset\t2\tproject://Materials/{material}.plutomaterial\t0", "END_COMPONENT"]) + "\n"
     return write
 
@@ -493,23 +812,25 @@ def stadium_entities(e):
     e.add("Blue Wall Trim", (0, 0, 0), components=(mesh("project://Models/ArenaTrimBlue.glb", "TrimBlue"),))
     e.add("Orange Wall Trim", (0, 0, 0), components=(mesh("project://Models/ArenaTrimOrange.glb", "TrimOrange"),))
 
+    # Plates closing the sides of the bank cut-outs in front of both goals.
+    e.add("Goal Cheeks", (0, 0, 0), tags=("ground",), components=(collider("Mesh"), mesh("project://Models/GoalCheeks.glb", "Wall", lightmap_uvs=True)))
     for sign, team in [(-1, "Blue"), (1, "Orange")]:
         glass = "GoalGlass" + team
-        # The goal floor starts under the bank cut-out in front of the mouth; the
-        # side walls start there too so nothing slips beneath the cut bank edges.
+        # The goal floor starts under the bank cut-out in front of the mouth. The
+        # net (sides, roof, back) starts at the wall plane, so the mouth sits flush
+        # in the end wall; GoalFrame outlines it without standing proud.
         start, mouth, back = FLOOR_HALF_LENGTH - 1, GOAL_LINE, GOAL_LINE + GOAL_DEPTH
         half_w, h = GOAL_HALF_WIDTH, GOAL_HEIGHT
+        net = back + 0.5 - mouth
         for name, pos, size, material in [
             ("Goal Floor", (sign*(start+back)/2, -0.25, 0), (back-start, 0.5, 2*half_w), "Field" + team),
             ("Goal Back", (sign*(back+0.25), h/2, 0), (0.5, h, 2*half_w+0.5), glass),
-            ("Goal North", (sign*(start+back)/2, h/2, -half_w-0.25), (back-start+0.5, h, 0.5), glass),
-            ("Goal South", (sign*(start+back)/2, h/2, half_w+0.25), (back-start+0.5, h, 0.5), glass),
-            ("Goal Roof", (sign*(mouth+back)/2, h+0.25, 0), (GOAL_DEPTH+0.5, 0.5, 2*half_w+0.5), glass),
-            ("Goal Crossbar", (sign*mouth, h+0.15, 0), (0.35, 0.3, 2*half_w+0.5), "Goal" + team),
-            ("Goal Post North", (sign*mouth, h/2, -half_w-0.15), (0.35, h, 0.3), "Goal" + team),
-            ("Goal Post South", (sign*mouth, h/2, half_w+0.15), (0.35, h, 0.3), "Goal" + team),
+            ("Goal North", (sign*(mouth+net/2), h/2, -half_w-0.25), (net, h, 0.5), glass),
+            ("Goal South", (sign*(mouth+net/2), h/2, half_w+0.25), (net, h, 0.5), glass),
+            ("Goal Roof", (sign*(mouth+net/2), h+0.25, 0), (net, 0.5, 2*half_w+0.5), glass),
         ]:
             e.add(f"{team} {name}", pos, size, tags=("ground", team.lower()), components=(collider("Box"), mesh(CUBE, material)))
+        e.add(f"{team} Goal Frame", (0, 0, 0), components=(mesh(f"project://Models/GoalFrame{team}.glb", "Trim" + team, lightmap_uvs=True),))
         colour = (0.25, 0.55, 1.0) if team == "Blue" else (1.0, 0.5, 0.15)
         e.add(f"{team} Goal Light", (sign*(GOAL_LINE+GOAL_DEPTH/2), h/2, 0), components=(point_light(colour, 90.0),))
 
@@ -570,11 +891,23 @@ def main():
     write_stadium_mesh("ArenaBanks", lower)
     write_stadium_mesh("ArenaShell", upper, ceiling=True)
     write_trims()
+    write_goal_cheeks()
+    write_goal_frames()
+    write_set_dressing()
     write_field_lines()
     write_car()
     write_ball()
     ensure_materials()
+    # --meshes-only leaves the scene (and any hand organisation of it) alone;
+    # --set-dressing replaces only the set-dressing entities.
+    if "--set-dressing" in sys.argv:
+        replace_set_dressing()
+    elif "--meshes-only" not in sys.argv:
+        write_scene()
+    register_assets()
 
+
+def write_scene():
     scene_path = ASSETS / "Scenes/Main.plutoscene"
     blocks = re.split(r"(?=^ENTITY\t)", scene_path.read_text(), flags=re.M)
     retained, names = [], {}
@@ -588,6 +921,7 @@ def main():
 
     e = Entities(1000)
     stadium_entities(e)
+    set_dressing_entities(e)
     effect_entities(e)
     for car, team in [("Blue Car", "Blue"), ("Orange Car", "Orange")]:
         if car in names:
@@ -597,6 +931,8 @@ def main():
     # Generated entities come first so retained children can reference retained parents.
     scene_path.write_text("SCENE\t1\n" + e.text + "".join(retained), newline="\n")
 
+
+def register_assets():
     project = ROOT / "RocketLeg.plutoproject"
     lines = project.read_text().splitlines()
     known = set()

@@ -98,11 +98,24 @@ public sealed class CarVisuals : ScriptBehaviour
         // colliders. The chassis remains the sole body for ball/car impacts.
         var chassisHeight = MathF.Max(MathF.Abs(GameObject.Scale.Y), 0.2f);
         var forwardSpeed = _body is null ? 0.0f : Vector3.Dot(_body.Velocity, GameObject.Forward);
+        var centre = GameObject.WorldPosition;
+        var up = Vector3.Cross(GameObject.Right, GameObject.Forward);
+        up = up.LengthSquared() > 0.0001f ? Vector3.Normalize(up) : Vector3.UnitY;
         for (var wheel = 0; wheel < _wheels.Length; wheel++)
         {
             var visual = _wheels[wheel];
             if (visual is null) continue;
-            var extension = MathF.Max(_car!.GetWheelExtension(wheel), minimumWheelExtension);
+            var extension = _car!.GetWheelExtension(wheel);
+            // The suspension measured the ground before the physics step moved
+            // the chassis; on a landing the car has since dropped by up to one
+            // step of fall. Re-measure from where the chassis is drawn now so a
+            // hanging wheel never sinks into the surface it is about to touch.
+            var offset = visual.WorldPosition - centre;
+            var mount = centre + offset - up * Vector3.Dot(offset, up);
+            if (Physics.Raycast(mount, -up, extension * chassisHeight, GameObject, out var hit) &&
+                Vector3.Dot(hit.Normal, up) > 0.25f)
+                extension = MathF.Min(extension, hit.Distance / chassisHeight);
+            extension = MathF.Max(extension, minimumWheelExtension);
             var position = visual.Position;
             position.Y = wheelRadius - extension * chassisHeight;
             visual.Position = position;

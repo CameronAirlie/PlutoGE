@@ -8,7 +8,7 @@ try
 static void Check(bool ok,string message) {if(!ok)throw new Exception(message);}
 // Read actual GLB stadium triangles, bypassing only the renderer/import cache.
 var vertices = new List<float>();
-foreach(var name in new[]{"ArenaBanks","ArenaShell"}) {
+foreach(var name in new[]{"ArenaBanks","ArenaShell","GoalCheeks"}) {
  var bytes=File.ReadAllBytes(Path.Combine(args[0],name+".glb"));
  int jsonLength=BitConverter.ToInt32(bytes,12), binaryOffset=28+jsonLength;
  using var doc=JsonDocument.Parse(bytes.AsMemory(20,jsonLength)); var root=doc.RootElement;
@@ -271,7 +271,25 @@ float TurnRadius(float speed) {
 }
 float slowRadius=TurnRadius(8),fastRadius=TurnRadius(23);
 Console.WriteLine($"Turning radius: {slowRadius} m at 8 m/s, {fastRadius} m at 23 m/s");
-Check(slowRadius<4.5f && fastRadius<9.5f,"tight turning circle at low and top drive speed");
+// Sized for a 2 m car: tight when slow, but a wide line at top drive speed.
+Check(slowRadius>3 && slowRadius<4.5f && fastRadius>8.5f && fastRadius<11.5f,"turning circle at low and top drive speed");
+
+// Fine steering: the stick curve leaves full lock alone but softens small
+// deflections, and the steering ramp turns a one-frame tap into a nudge.
+Check(MathF.Abs(CarHandling.ShapeInput(1,.45f)-1)<1e-5f && MathF.Abs(CarHandling.ShapeInput(-1,.45f)+1)<1e-5f &&
+      CarHandling.ShapeInput(.3f,.45f)<.2f && CarHandling.ShapeInput(.3f,0)==.3f,"steering stick curve");
+Check(CarHandling.SlewSteering(0,1,6,10,1/60f)<.11f && CarHandling.SlewSteering(.5f,-1,6,10,1/60f)<.5f &&
+      CarHandling.SlewSteering(.2f,1,0,10,1/60f)==1,"steering ramp");
+float SettledYaw(float steer) {
+ var c=Car(new(-40,.34f,-20));Native.SetRotation(east.X,east.Y,east.Z,east.W);for(int i=0;i<30;i++)Tick(c,1/60f);
+ InputActionMap.Throttle=1;Native.SetVelocity(Native.Forward()*15);InputActionMap.Steer=steer;
+ for(int i=0;i<30;i++)Tick(c,1/60f);
+ var yaw=MathF.Abs(Native.AngularVelocity().Y);InputActionMap.Steer=0;InputActionMap.Throttle=0;
+ return yaw;
+}
+float fullYaw=SettledYaw(1),thirdYaw=SettledYaw(.33f);
+Console.WriteLine($"Steering at 15 m/s: full lock yaw={fullYaw}, one-third stick yaw={thirdYaw}");
+Check(fullYaw>1 && thirdYaw<fullYaw*.25f,"small stick deflection makes a small correction");
 
 // Air control: a held input spins up, and releasing it stops the car where it points.
 var air=Car(new(0,25,0));InputActionMap.Pitch=1;for(int i=0;i<30;i++)Tick(air,1/60f);
@@ -279,7 +297,7 @@ var spinning=Native.AngularVelocity().Length();InputActionMap.Pitch=0;
 for(int i=0;i<40;i++)Tick(air,1/60f);
 Console.WriteLine($"Air control: held={spinning}, released={Native.AngularVelocity().Length()}");
 Check(spinning>3 && Native.AngularVelocity().Length()<.6f,"air rotation responds and settles on release");
-Console.WriteLine("PASS: Bullet ride height, 60/120 Hz boosted and unboosted floor-bank-wall traversal and ceiling release, rounded corner, wall jump, airborne gravity, front tyre steering, powerslide, 1.5s flips, 3-wheel floor/ball resets, finite boost, variable jump height, supersonic, demolition respawn, carving without spin-out, dodge stall and pushing flip cancel, air control, stadium gravity, turtle righting, auto-righting, turning radius");
+Console.WriteLine("PASS: Bullet ride height, 60/120 Hz boosted and unboosted floor-bank-wall traversal and ceiling release, rounded corner, wall jump, airborne gravity, front tyre steering, powerslide, 1.5s flips, 3-wheel floor/ball resets, finite boost, variable jump height, supersonic, demolition respawn, carving without spin-out, dodge stall and pushing flip cancel, air control, stadium gravity, turtle righting, auto-righting, turning radius, fine steering");
 
 
 return 0;

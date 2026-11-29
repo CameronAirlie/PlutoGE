@@ -44,32 +44,38 @@ ASSET	project://Effects/DemolitionBurst.plutoparticles	740	Particle System
 ASSET	project://Effects/GoalExplosion.plutoparticles	729	Particle System
 ASSET	project://Effects/SupersonicTrail.plutoparticles	739	Particle System
 ASSET	project://Input/RocketLeg.plutoinput	8385	Input Mapping
-ASSET	project://Lightmaps/Main.plutolightmap	27875744	Unknown
+ASSET	project://Lightmaps/Main.plutolightmap	27240352	Unknown
 ASSET	project://Managed/PlutoGE.ScriptCore.deps.json	446	Unknown
 ASSET	project://Managed/PlutoGE.ScriptCore.dll	542720	Assembly
 ASSET	project://Managed/PlutoGE.ScriptCore.pdb	173192	Unknown
 ASSET	project://Managed/PlutoGE.ScriptCore.runtimeconfig.json	369	Unknown
 ASSET	project://Managed/PlutoGE.ScriptCore.xml	162622	Unknown
 ASSET	project://Managed/RocketLeg.Scripts.deps.json	862	Unknown
-ASSET	project://Managed/RocketLeg.Scripts.dll	77824	Assembly
-ASSET	project://Managed/RocketLeg.Scripts.pdb	36000	Unknown
+ASSET	project://Managed/RocketLeg.Scripts.dll	78848	Assembly
+ASSET	project://Managed/RocketLeg.Scripts.pdb	36352	Unknown
 ASSET	project://Materials/Arena.plutomaterial	649	Material
 ASSET	project://Materials/Ball.plutomaterial	645	Material
 ASSET	project://Materials/BallAccents.plutomaterial	200	Material
 ASSET	project://Materials/BallCore.plutomaterial	197	Material
 ASSET	project://Materials/BallMarker.plutomaterial	193	Material
 ASSET	project://Materials/BallPanels.plutomaterial	198	Material
+ASSET	project://Materials/BigScreen.plutomaterial	201	Material
 ASSET	project://Materials/Blue.plutomaterial	650	Material
 ASSET	project://Materials/BoostPad.plutomaterial	648	Material
 ASSET	project://Materials/CarGlass.plutomaterial	198	Material
 ASSET	project://Materials/CarPaintBlue.plutomaterial	199	Material
 ASSET	project://Materials/CarPaintOrange.plutomaterial	198	Material
 ASSET	project://Materials/CarTrim.plutomaterial	198	Material
+ASSET	project://Materials/CrowdBlue.plutomaterial	194	Material
+ASSET	project://Materials/CrowdDark.plutomaterial	187	Material
+ASSET	project://Materials/CrowdLight.plutomaterial	187	Material
+ASSET	project://Materials/CrowdOrange.plutomaterial	191	Material
 ASSET	project://Materials/DynamicWaves.plutomaterial	109	Material
 ASSET	project://Materials/Exhaust.plutomaterial	206	Material
 ASSET	project://Materials/FieldBlue.plutomaterial	195	Material
 ASSET	project://Materials/FieldLines.plutomaterial	200	Material
 ASSET	project://Materials/FieldOrange.plutomaterial	196	Material
+ASSET	project://Materials/FloodLamp.plutomaterial	180	Material
 ASSET	project://Materials/GoalBlue.plutomaterial	652	Material
 ASSET	project://Materials/GoalGlassBlue.plutomaterial	656	Material
 ASSET	project://Materials/GoalGlassOrange.plutomaterial	655	Material
@@ -77,11 +83,19 @@ ASSET	project://Materials/GoalOrange.plutomaterial	653	Material
 ASSET	project://Materials/LayeredRim.plutomaterial	107	Material
 ASSET	project://Materials/Orange.plutomaterial	648	Material
 ASSET	project://Materials/Outline.plutomaterial	124	Material
+ASSET	project://Materials/Paving.plutomaterial	187	Material
+ASSET	project://Materials/Plaza.plutomaterial	189	Material
 ASSET	project://Materials/PulsingRim.plutomaterial	107	Material
 ASSET	project://Materials/Rim.plutomaterial	198	Material
+ASSET	project://Materials/RoofSteel.plutomaterial	190	Material
 ASSET	project://Materials/SceneTint.plutomaterial	105	Material
 ASSET	project://Materials/ScrollingTexture.plutomaterial	113	Material
+ASSET	project://Materials/Skyline.plutomaterial	189	Material
+ASSET	project://Materials/SkylineWindows.plutomaterial	189	Material
 ASSET	project://Materials/StadiumGlass.plutomaterial	1073	Material
+ASSET	project://Materials/StandConcrete.plutomaterial	187	Material
+ASSET	project://Materials/StandSeatsBlue.plutomaterial	187	Material
+ASSET	project://Materials/StandSeatsOrange.plutomaterial	187	Material
 ASSET	project://Materials/TV.plutomaterial	690	Material
 ASSET	project://Materials/Toon.plutomaterial	118	Material
 ASSET	project://Materials/TrimBlue.plutomaterial	196	Material
@@ -90,18 +104,40 @@ ASSET	project://Materials/Tyre.plutomaterial	183	Material
 ASSET	project://Materials/Wall.plutomaterial	652	Material
 ASSET	project://Materials/glass Copy.plutosurface	138	Surface Response
 ASSET	project://Models/.plutoge-cache/meshes/10395308676437891733-0.pmesh	24156	Unknown
+ASSET	project://Models/.plutoge-cache/meshes/11375218480471962540-0.pmesh	272751	Unknown
+ASSET	project://Models/.plutoge-cache/meshes/11524837443541329413-0.pmesh	362988	Unknown
+ASSET	project://Models/.plutoge-cache/meshes/11845505966642544819-0.pmesh	35861	Unknown
+ASSET	project://Models/.plutoge-cache/meshes/11845505966642544819-64.pmesh	35861	Unknown
+ASSET	project://Models/.plutoge-cache/meshes/12483656269789534424-0.pmesh	69717	Unknown
 ASSET	project://Models/.plutoge-cache/meshes/13937070634038667684-0.pmesh	76781	Unknown
 ASSET	project://Models/.plutoge-cache/meshes/13939623376548672384-0.pmesh	406917	Unknown
 ASSET	project://Models/.plutoge-cache/meshes/13939623376548672384-1.pmesh	490421	Unknown
 ASSET	project://Models/.plutoge-cache/meshes/13939623376548672384.pmesh	406917	Unknown
+ASSET	project://Models/.plutoge-cache/meshes/14134975775440898847-0.pmesh	88914	Unknown
 ASSET	project://Models/.plutoge-cache/meshes/14309152129990098965-0.pmesh	8367	Unknown
 ASSET	project://Models/.plutoge-cache/meshes/16720986234934671008-0.pmesh	39942	Unknown
+ASSET	project://Models/.plutoge-cache/meshes/16855979259254496308-0.pmesh	2805505	Unknown
+ASSET	project://Models/.plutoge-cache/meshes/1695176006911391922-0.pmesh	5045	Unknown
 ASSET	project://Models/.plutoge-cache/meshes/17896232467591007287-0.pmesh	66696	Unknown
 ASSET	project://Models/.plutoge-cache/meshes/2536444352417480490-0.pmesh	39948	Unknown
 ASSET	project://Models/.plutoge-cache/meshes/3026617556041971237-0.pmesh	132933	Unknown
+ASSET	project://Models/.plutoge-cache/meshes/3649858510517774053-0.pmesh	25740	Unknown
+ASSET	project://Models/.plutoge-cache/meshes/3649858510517774053-64.pmesh	25740	Unknown
+ASSET	project://Models/.plutoge-cache/meshes/4248356138035556057-0.pmesh	1457930	Unknown
 ASSET	project://Models/.plutoge-cache/meshes/4325362142289142181-0.pmesh	20748	Unknown
+ASSET	project://Models/.plutoge-cache/meshes/5023881620078943007-0.pmesh	595001	Unknown
+ASSET	project://Models/.plutoge-cache/meshes/5312111417091802847-0.pmesh	25734	Unknown
+ASSET	project://Models/.plutoge-cache/meshes/5312111417091802847-64.pmesh	25734	Unknown
 ASSET	project://Models/.plutoge-cache/meshes/5322404488168526833-0.pmesh	380805	Unknown
 ASSET	project://Models/.plutoge-cache/meshes/5322404488168526833.pmesh	380797	Unknown
+ASSET	project://Models/.plutoge-cache/meshes/5975181066606463671-0.pmesh	81758	Unknown
+ASSET	project://Models/.plutoge-cache/meshes/6006044142163449498-0.pmesh	77234	Unknown
+ASSET	project://Models/.plutoge-cache/meshes/6585918635832401933-0.pmesh	594995	Unknown
+ASSET	project://Models/.plutoge-cache/meshes/7141218152345026270-0.pmesh	2831067	Unknown
+ASSET	project://Models/.plutoge-cache/meshes/7300474050215465762-0.pmesh	2516731	Unknown
+ASSET	project://Models/.plutoge-cache/meshes/8022292761715353357-0.pmesh	81764	Unknown
+ASSET	project://Models/.plutoge-cache/meshes/9145388837292142240-0.pmesh	2703230	Unknown
+ASSET	project://Models/.plutoge-cache/meshes/9305899283452935356-0.pmesh	906	Unknown
 ASSET	project://Models/ArenaBanks.glb	161496	Model
 ASSET	project://Models/ArenaBanks.plutomesh	472569	Mesh
 ASSET	project://Models/ArenaShell.glb	174228	Model
@@ -124,6 +160,9 @@ ASSET	project://Models/CarTrim.glb	7244	Model
 ASSET	project://Models/CarTrim.plutomesh	20661	Mesh
 ASSET	project://Models/FieldLines.glb	25132	Model
 ASSET	project://Models/FieldLines.plutomesh	44665	Mesh
+ASSET	project://Models/GoalCheeks.glb	11532	Model
+ASSET	project://Models/GoalFrameBlue.glb	8820	Model
+ASSET	project://Models/GoalFrameOrange.glb	8820	Model
 ASSET	project://Models/M_ArenaBanks_0.plutomaterial	1027	Material
 ASSET	project://Models/M_ArenaShell_0.plutomaterial	1027	Material
 ASSET	project://Models/M_ArenaTrimBlue_0.plutomaterial	1027	Material
@@ -134,16 +173,32 @@ ASSET	project://Models/M_CarBody_0.plutomaterial	1027	Material
 ASSET	project://Models/M_CarGlass_0.plutomaterial	1027	Material
 ASSET	project://Models/M_CarTrim_0.plutomaterial	1027	Material
 ASSET	project://Models/M_FieldLines_0.plutomaterial	1027	Material
+ASSET	project://Models/SetCrowdBlue.glb	904220	Model
+ASSET	project://Models/SetCrowdDark.glb	803896	Model
+ASSET	project://Models/SetCrowdLight.glb	863416	Model
+ASSET	project://Models/SetCrowdOrange.glb	896060	Model
+ASSET	project://Models/SetGround.glb	876	Model
+ASSET	project://Models/SetLamps.glb	87720	Model
+ASSET	project://Models/SetPaving.glb	25304	Model
+ASSET	project://Models/SetRibbonBlue.glb	26740	Model
+ASSET	project://Models/SetRibbonOrange.glb	26744	Model
+ASSET	project://Models/SetRoof.glb	116524	Model
+ASSET	project://Models/SetScreens.glb	2200	Model
+ASSET	project://Models/SetSeatsBlue.glb	190556	Model
+ASSET	project://Models/SetSeatsOrange.glb	190560	Model
+ASSET	project://Models/SetSkyline.glb	22920	Model
+ASSET	project://Models/SetSkylineWindows.glb	29044	Model
+ASSET	project://Models/SetStandsConcrete.glb	465988	Model
 ASSET	project://PostProcessing/main.plutopostprocess	6818	Post Process Preset
-ASSET	project://Scenes/Main.plutoscene	14786706	Scene
+ASSET	project://Scenes/Main.plutoscene	14815438	Scene
 ASSET	project://Scripts/Arena/BoostPad.cs	4449	Script
 ASSET	project://Scripts/Ball/BallMarker.cs	2172	Script
 ASSET	project://Scripts/Ball/GoalExplosion.cs	1776	Script
 ASSET	project://Scripts/Ball/RocketBall.cs	6031	Script
 ASSET	project://Scripts/Camera/RocketChaseCamera.cs	9349	Script
-ASSET	project://Scripts/Car/ArcadeCarController.cs	41782	Script
-ASSET	project://Scripts/Car/CarHandling.cs	4531	Script
-ASSET	project://Scripts/Car/CarVisuals.cs	6374	Script
+ASSET	project://Scripts/Car/ArcadeCarController.cs	43028	Script
+ASSET	project://Scripts/Car/CarHandling.cs	5881	Script
+ASSET	project://Scripts/Car/CarVisuals.cs	7303	Script
 ASSET	project://Scripts/Core/ArenaLayout.cs	3808	Script
 ASSET	project://Scripts/Core/Gravity.cs	539	Script
 ASSET	project://Scripts/Core/Team.cs	753	Script
@@ -169,6 +224,16 @@ ASSET	project://Shaders/SceneTint.plutoshadergraph	469	Shader Graph
 ASSET	project://Shaders/ScrollingTexture.plutoshadergraph	467	Shader Graph
 ASSET	project://Shaders/Toon.plutoshadergraph	2365	Shader Graph
 ASSET	project://Shaders/ToonRamp.plutoshadergraph	1573	Shader Graph
+ASSET	project://SourceModels/soccer_player_3d_model/M_Material_tripo_0fb63008_b897_4606_8d73_bc5ffbd4b8ef.plutomaterial	1121	Material
+ASSET	project://SourceModels/soccer_player_3d_model/M_Material_tripo_0fb63008_b897_4606_8d73_bc5ffbd4b8ef_1.plutomaterial	1110	Material
+ASSET	project://SourceModels/soccer_player_3d_model/M_soccer player 3d model_1.plutomaterial	1027	Material
+ASSET	project://SourceModels/soccer_player_3d_model/M_soccer player 3d model_1_1.plutomaterial	1027	Material
+ASSET	project://SourceModels/soccer_player_3d_model/Textures/T_soccer_player_3d_model_basecolor.jpg.tga	67108882	Texture
+ASSET	project://SourceModels/soccer_player_3d_model/soccer player 3d model.glb	3129112	Model
+ASSET	project://SourceModels/soccer_player_3d_model/soccer player 3d model.plutomesh	2304700	Mesh
+ASSET	project://SourceModels/soccer_player_3d_model/soccer player 3d model.plutomesh.materials	205	Unknown
+ASSET	project://SourceModels/soccer_player_3d_model/soccer player 3d model_1.plutomesh	2304600	Mesh
+ASSET	project://SourceModels/soccer_player_3d_model/soccer_player_3d_model_basecolor.jpg.tga	67108882	Texture
 ASSET	project://Textures/MatchRender.plutorendertexture	45	Texture
 ASSET	project://UI/Fonts/MartianMono-OFL.txt	4483	Unknown
 ASSET	project://UI/Fonts/MartianMono-StdRg.ttf	118624	Unknown

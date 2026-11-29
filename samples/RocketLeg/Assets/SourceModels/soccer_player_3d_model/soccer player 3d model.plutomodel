@@ -1,0 +1,9 @@
+PLUTOMODEL	1
+SOURCE	project://SourceModels/soccer_player_3d_model/soccer player 3d model.glb
+SOURCE_ID	d4533b053f6365139bd3ab3b8e2c38a0
+SOURCE_HASH	9895209245664158765
+IMPORTER_VERSION	10
+OBJECT	7031699207323205718	Texture	soccer_player_3d_model_basecolor.jpg	project://SourceModels/soccer_player_3d_model/Textures/T_soccer_player_3d_model_basecolor.jpg.tga
+OBJECT	815577098224918356	Material	M_Material_tripo_0fb63008_b897_4606_8d73_bc5ffbd4b8ef	project://SourceModels/soccer_player_3d_model/M_Material_tripo_0fb63008_b897_4606_8d73_bc5ffbd4b8ef.plutomaterial
+OBJECT	9331420802645688307	Material	M_soccer player 3d model_1	project://SourceModels/soccer_player_3d_model/M_soccer player 3d model_1.plutomaterial
+OBJECT	1859800610721420755	Mesh	soccer player 3d model	project://SourceModels/soccer_player_3d_model/soccer player 3d model.plutomesh

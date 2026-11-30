@@ -1028,6 +1028,21 @@ bool accepted = SceneManager.LoadScene("project://Scenes/Game.plutoscene");
 
 The transition is requested for the end of the current frame.
 
+The engine has no built-in loading screen. A transition shows the screen passed with it, else the play session
+default, else the project's (Project Settings), else black frames:
+
+```csharp
+SceneManager.LoadScene("Forest", LoadingScreenOptions.For<TipsLoadingScreen>()
+    .WithParameter("title", "Whispering Woods")
+    .WithMinimumDisplayTime(2f));
+SceneManager.LoadScene("Dungeon", LoadingScreenOptions.FromAsset(dungeonScreen)); // [SerializedField] LoadingScreen
+SceneManager.LoadScene("Credits", LoadingScreenOptions.None);
+LoadingScreenOptions.SetDefault(LoadingScreenOptions.FromDocument("UI/Loading/Night.rml"));
+```
+
+Screens are scripted with `LoadingScreenController` (`Document`, `Parameters`, `ElapsedSeconds`, `TargetScene`,
+`KeepOpen`). See [Scene loading](scene-loading.md#choosing-the-screen).
+
 For additive loading, `SceneManager.LoadAdditive(string sceneAssetReference,
 bool activateWhenReady = true)` returns a nullable `SceneSection`. Its `Status`
 contains `State`, `Progress` and `Error`; `Activate`, `Cancel`, `Unload` and

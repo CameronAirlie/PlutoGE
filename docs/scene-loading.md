@@ -26,16 +26,20 @@ calls require no game changes. Benchmark/gameplay scene assets are not modified.
 - Scene records, hierarchy construction, navigation bake rows, script startup/teardown and audio
   preloading provide checkpoints. These are deliberately outside GPU command
   recording. Worker completion is joined before its captured resources die.
-- `LoadingScreenRenderer` owns the scene-independent loading texture, embedded
-  glyph geometry and animation. A small unlit shader and one reusable vertex
-  buffer avoid initializing 3D materials, shadows or post-processing for loading.
-  It accepts dimensions and style, uses Vulkan or
-  OpenGL, and has no window, swapchain, editor or gameplay dependency.
-- `LoadingScreenSession` owns one transition's output, optional RML document, and
+- The engine draws **no loading screen of its own**. `LoadingScreenTarget` owns
+  the scene-independent output texture and only clears it (black); the selected
+  screen draws over it. It has no window, swapchain, editor or gameplay dependency.
+- `LoadingScreenRequest` describes one transition's screen: its source (`Inherit`,
+  `None`, a `.plutoloading` `Asset`, or a document/controller `Definition` supplied
+  by code), controller parameters and a minimum display time. `LoadingScreenSelector`
+  (`Engine::GetLoadingScreens`) resolves it against the play session's runtime
+  default and the project setting; see [Choosing the screen](#choosing-the-screen).
+- `LoadingScreenSession` owns one transition's target, optional RML document, and
   optional controller. Its `Render` is host independent; `Present` is the standalone
-  adapter. Preview uses the same renderer with controller execution disabled.
-  `RhiRenderService::RenderLoading` / `PresentLoading` remain lightweight built-in
-  fallback helpers. Loading never replaces or resizes the editor host target.
+  adapter and rejects editor hosts. `IsReadyToFinish` is the transition's finish
+  gate (minimum display time, controller `KeepOpen`). Preview uses the same session
+  with controller execution disabled. Loading never replaces or resizes the editor
+  host target.
 - `RmlLoadingDocument` has an isolated noninteractive RmlUi context and RHI renderer.
   `RmlUiRuntime` owns global RmlUi initialization and shared fonts. Scene resets
   leave loading contexts alive. Context removal releases the RmlUi render-manager
@@ -48,9 +52,12 @@ calls require no game changes. Benchmark/gameplay scene assets are not modified.
 
 The screen is indeterminate: the amount of serialized data does not predict mesh
 decoding, resource upload or script startup cost. No fabricated percentage is
-reported. `SceneLoading::Presenter` is the extension point for a branded screen;
-keep its resources resident and avoid invoking gameplay from it. Hosts can supply
-another presenter without changing transition policy or the default renderer.
+reported. `SceneLoading::Presenter` is the extension point for a different kind of
+screen (a movie player, a native-UI canvas); keep its resources resident and avoid
+invoking gameplay from it. `SceneLoading::FinishGate` lets a presenter keep the
+transition presenting after the work has completed or failed, capped at
+`SceneLoading::kMaximumFinishHold` (30 s). Hosts can supply another presenter or
+gate without changing transition policy.
 
 ## Editor frame boundary and lifetime
 
@@ -72,7 +79,7 @@ RHI work; Vulkan prepares registered textures through its normal compositor path
 
 Script input is suspended while loading. Queued editor input is discarded on
 resume so clicks during loading cannot edit the new scene. Delta time is reset
-after transitions. `Engine::PresentLoadingScreen` rejects editor hosts to prevent
+after transitions. `LoadingScreenSession::Present` rejects editor hosts to prevent
 accidental reintroduction of whole-window game loading screens.
 
 ## Authoring project loading screens
@@ -88,8 +95,9 @@ can be authored externally and applied with **Reload from disk**. Preview runs
 before editor GPU recording and does not execute project controllers.
 
 Choose **Use as project loading screen**, or select the asset in **Project
-Settings > Loading Screen**, then save the project. Empty selection uses the
-built-in screen. Assets use this versioned format:
+Settings > Loading Screen**, then save the project. **None** shows no loading
+screen (black frames). Scripts can choose a different screen per transition; see
+[Choosing the screen](#choosing-the-screen). Assets use this versioned format:
 
 ```ini
 LoadingScreenVersion=1
@@ -98,7 +106,7 @@ Controller=Game.LoadingController
 ```
 
 `Controller` may be empty. The project manifest persists the selected asset as
-`LOADING_SCREEN`. `LOADING_TITLE` and `LOADING_ACCENT` remain fallback styling.
+`LOADING_SCREEN`.
 The asset document uses a project reference; relative RML/RCSS image and font
 paths remain portable in standalone content packs. Include `@font-face` rules
 in linked RCSS for custom fonts. Standard RCSS keyframes support spinning icons,
@@ -121,17 +129,19 @@ its normal scene-texture flip.
 
 For scripted tips or animation, derive a concrete class from
 `PlutoGE.ScriptCore.LoadingScreenController`, build scripts, and select its full
-class name in the loading asset editor:
+class name in the loading asset editor, or use it directly from code (next section):
 
 ```csharp
 public sealed class LoadingController : LoadingScreenController
 {
-    private float elapsed;
-    protected override void OnLoadingStarted() { elapsed = 0; }
+    protected override void OnLoadingStarted()
+    {
+        Document.Element("region").Markup = GetParameter("region", "Unknown lands");
+    }
     protected override void OnLoadingUpdate(SceneLoadStatus status, float deltaTime)
     {
-        elapsed += deltaTime; // Unscaled wall time between loading frames.
-        Document.Element("tip").Markup = elapsed < 5 ? "Preparing..." : "Almost there...";
+        // ElapsedSeconds is unscaled wall time since the screen's first frame.
+        Document.Element("tip").Markup = ElapsedSeconds < 5 ? "Preparing..." : "Almost there...";
     }
     protected override void OnLoadingFinished() { }
 }
@@ -139,16 +149,86 @@ public sealed class LoadingController : LoadingScreenController
 
 The controller is ownerless, created once per transition and destroyed after
 completion or failure. It is excluded from entity script pickers. Use its
-`Document` to change text, classes, attributes and styles. The reserved
-`loading://active` reference resolves only during loading callbacks. Do not
-access scene entities, dispatch gameplay input, reload assemblies, or start a
-nested transition from a loading callback. `OnLoadingFinished` denotes teardown,
-including failure; consult `SceneManager.LoadingStatus` for the result. Controller
-exceptions are reported and disable the controller/custom rendering for that
-transition; invalid assets/documents fall back to the built-in renderer. A
-controller initialization failure leaves an otherwise usable RML screen running.
-Loading remains cooperative: a long indivisible task can delay both callbacks
-and RCSS animation until the next checkpoint.
+`Document` to change text, classes, attributes and styles. `Parameters` /
+`GetParameter` return the values the transition passed, and `TargetScene` the
+scene path being loaded (empty for editor Play, which starts the open scene in
+place). The reserved `loading://active` reference and these members resolve only
+during loading callbacks. Do not access scene entities, dispatch gameplay input,
+reload assemblies, or start a nested transition from a loading callback.
+`OnLoadingFinished` denotes teardown, including failure; consult
+`SceneManager.LoadingStatus` for the result. Controller exceptions are reported
+and disable the controller/custom rendering for that transition (the rest of the
+transition shows black frames); an invalid asset or document shows black frames
+from the start. A controller initialization failure leaves an otherwise usable
+RML screen running. Loading remains cooperative: a long indivisible task can delay
+both callbacks and RCSS animation until the next checkpoint.
+
+Setting `KeepOpen = true` keeps the screen up after loading completes or fails,
+and `OnLoadingUpdate` keeps running with that stage, so a screen can play an outro
+or fade. Set it back to `false` to finish. Closing the window always finishes,
+and the engine ends any hold after 30 seconds. Gameplay stays suspended while the
+screen is held.
+
+## Choosing the screen
+
+There is no engine default. Each transition resolves its screen once, when it
+starts, from the first of these that names one:
+
+1. the `LoadingScreenOptions` passed to `SceneManager.LoadScene`;
+2. the play session default set by `LoadingScreenOptions.SetDefault`;
+3. the project's loading screen (**Project Settings > Loading Screen**);
+4. none: black frames.
+
+`LoadingScreenOptions` is immutable; `With...` returns a modified copy, so a
+configured screen can be kept in a field and reused. Its factories cover every
+way to define a screen:
+
+```csharp
+// A .plutoloading asset; LoadingScreen is the inspector-assignable asset type.
+[SerializedField] private LoadingScreen dungeonScreen = null!;
+SceneManager.LoadScene("Dungeon", LoadingScreenOptions.FromAsset(dungeonScreen));
+
+// An RML document with an optional controller, without a .plutoloading asset.
+SceneManager.LoadScene("Forest", LoadingScreenOptions.FromDocument<ForestLoading>("UI/Loading/Forest.rml"));
+
+// A screen defined entirely by its controller class.
+[LoadingScreenDocument("UI/Loading/Tips.rml")]
+public sealed class TipsLoadingScreen : LoadingScreenController { /* ... */ }
+SceneManager.LoadScene("Forest", LoadingScreenOptions.For<TipsLoadingScreen>()
+    .WithParameter("title", "Whispering Woods")
+    .WithMinimumDisplayTime(2f));
+
+// No screen for this transition, even if the project has one.
+SceneManager.LoadScene("Credits", LoadingScreenOptions.None);
+
+// Keep the project/session screen, but pass it parameters.
+SceneManager.LoadScene("Boss", LoadingScreenOptions.Inherit.WithParameter("tip", "Dodge left"));
+
+// Every later transition in this play session (until ClearDefault or Stop).
+LoadingScreenOptions.SetDefault(LoadingScreenOptions.For<TipsLoadingScreen>());
+```
+
+A level that inherits the screen (`Inherit`) still contributes its parameters
+(overriding the inherited level's values for the same keys) and its minimum display
+time. A level that chooses a different screen replaces the levels below it
+entirely, so parameters never leak into a screen they were not written for.
+Invalid arguments throw `ArgumentException`; requests rejected by the engine (no
+running game, a transition already queued, an unknown document type) return
+false and log the reason. `MinimumDisplaySeconds` is clamped to 30 seconds; at
+most 64 parameters of up to 4096 characters are accepted.
+
+The session default is engine state, so it also applies to transitions that
+scripts did not start with options, and it is cleared when the game stops
+(including leaving editor Play). The standalone startup scene loads before scripts
+run, so it always uses the project screen.
+
+Builds that package only used assets discover a `.plutoloading` asset referenced
+by the project setting or by a serialized `LoadingScreen` field. Documents named
+only in code (`FromDocument`, `[LoadingScreenDocument]`) cannot be discovered;
+add their folder to the project's always-included assets.
+
+`ScriptCore/Examples/TipsLoadingScreen.cs` is a complete code-defined screen
+with parameters, rotating tips and a `KeepOpen` fade-out.
 
 Embervault's example is `Assets/UI/loading.plutoloading`, with `loading.rml`,
 `loading.rcss` and `EmbervaultLoadingScreen.cs`. The sigil animates in RCSS and its
@@ -212,9 +292,12 @@ An optional second graphics argument writes a PPM capture for visual QA. An
 optional third argument selects a project manifest to exercise its actual RML
 and managed controller and writes a `.custom.ppm` capture. Graphics checks cover
 asymmetric glyph orientation, RML orientation, RCSS animation, status binding,
-controller lifecycle, scene-reset survival, preview isolation and invalid-asset
-fallback. Asset tests cover versioning, round trips, duplicate keys and invalid
-references.
+controller lifecycle, scene-reset survival, preview isolation, invalid-asset
+fallback to black frames, and a code-defined screen whose controller reads its
+parameters and holds the transition with `KeepOpen` and a minimum display time.
+CPU checks cover selection priority, parameter merging, normalization and the
+finish gate (including failures and throwing gates). Asset tests cover
+versioning, round trips, duplicate keys and invalid references.
 
 ### Development-machine results (24 September 2026)
 
@@ -234,29 +317,21 @@ references.
   These are longest intervals between loading presentations, not total load time
   or a claim of a fixed frame rate. First-use initialization still has a brief stall.
 
-## Project loading appearance
+## Migrating from the built-in screen
 
-Projects without loading settings use a neutral grey LOADING label and animated
-activity bar. Optional manifest fields customize startup, runtime transitions and
-editor Play without loading scene resources:
-
-```text
-LOADING_TITLE	EMBERVAULT
-LOADING_ACCENT	0.95	0.48	0.12
-```
-
-The title supports A-Z and spaces (lowercase is converted), up to 32 characters.
-RGB accent channels are clamped to 0-1. Omit LOADING_TITLE for the default layout.
-The settings survive project saves and standalone export. DungeonCrawler opts
-into the Embervault title, amber accent and title divider in its own manifest.
+Earlier versions drew a neutral LOADING label with an activity bar when no screen
+was selected, styled by the manifest fields `LOADING_TITLE` and `LOADING_ACCENT`.
+That screen has been removed. Those fields are still accepted when a project loads
+and are dropped the next time it is saved. To keep a branded screen, create one in
+**Content Browser > Create > Loading Screen** and select it in Project Settings.
 
 ### Viewport presentation regression tests
 
 `PlutoGEEditorLoadingScreenTests` checks viewport clipping, texture orientation,
 hidden views, host resize clipping and cleanup after presentation exceptions.
 Optional graphics modes exercise the actual compositor without advancing ImGui
-frames. The OpenGL main-window run reads back pixels and requires visible custom
-branding, visible surrounding editor UI, no changed pixels outside the Game
+frames. The OpenGL main-window run reads back pixels and requires a visible
+(amber-cleared) loading target, visible surrounding editor UI, no changed pixels outside the Game
 viewport, and exact restoration after the overlay is removed. Vulkan and detached
 window runs exercise texture registration, submission and draw-data lifetimes.
 

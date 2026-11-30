@@ -1,4 +1,6 @@
 #include "PlutoGE/core/Engine.h"
+#include "PlutoGE/core/LoadingScreenSession.h"
+#include "PlutoGE/render/LoadingScreenTarget.h"
 #include "PlutoGE/render/RhiRenderService.h"
 #include "PlutoGE/render/rhi/RenderDevice.h"
 #include "PlutoGE/platform/LoadingWork.h"
@@ -135,20 +137,23 @@ static void TestGraphics(bool vulkan, bool detached, const char *capture)
     const auto hostTexture = service.GetHostColorTexture();
     const auto width = static_cast<unsigned>(region.size.x);
     const auto height = static_cast<unsigned>(region.size.y);
-    const render::LoadingScreenStyle style{"EMBERVAULT", {.95f, .48f, .12f}};
-    Check(service.RenderLoading(width, height, 0, 1, style), "Offscreen loading render failed");
+    // Stands in for an authored screen: the engine itself draws no loading content.
+    const render::LoadingScreenTarget::ClearColor amber{.95f, .48f, .12f, 1};
+    render::LoadingScreenTarget loadingTarget;
+    Check(loadingTarget.Initialize(*engine.GetRenderDevice()), "Loading target initialization failed");
+    Check(loadingTarget.Clear(width, height, amber), "Offscreen loading render failed");
     Check(engine.GetSwapchain()->GetWidth() == 900 && engine.GetSwapchain()->GetHeight() == 600,
           "Offscreen loading resized the host window");
     Check(service.GetHostColorTexture() == hostTexture, "Loading replaced the editor host target");
     const auto registration = compositor->RegisterTexture({.device = engine.GetRenderDevice(),
-        .texture = service.GetLoadingRenderer().GetColorTexture(), .width = width, .height = height});
+        .texture = loadingTarget.GetColorTexture(), .width = width, .height = height});
     Check(registration.IsValid(), "Loading texture registration failed");
     const auto texture = static_cast<ImTextureID>(compositor->GetImGuiTextureId(registration));
     std::vector<unsigned char> baseline, loaded;
     const auto replay = [&](bool overlay, std::vector<unsigned char> *pixels)
     {
         ui::PresentEditorViewportOverlay(*compositor, overlay ? region : ui::EditorViewportRegion{},
-            overlay ? texture : 0, service.GetLoadingRenderer().IsTextureBottomUp(), 900, 600, [&]
+            overlay ? texture : 0, loadingTarget.IsTextureBottomUp(), 900, 600, [&]
         {
             // The OpenGL compositor draws into the default framebuffer; read it before the swap.
             if (!vulkan && pixels)
@@ -164,7 +169,7 @@ static void TestGraphics(bool vulkan, bool detached, const char *capture)
         platform::LoadingWork pump([] {});
         for (int frame = 0; frame < 12; ++frame)
         {
-            Check(service.RenderLoading(width, height, frame * .1f, 2, style), "Loading animation failed");
+            Check(loadingTarget.Clear(width, height, amber), "Loading animation failed");
             replay(true, &loaded);
             Check(target->DrawData == originalData && originalData->CmdLists.Size == sourceLists, "Replay mutated editor layout");
             Check(ImGui::GetFrameCount() == frameNumber, "Loading re-entered the UI frame loop");
@@ -210,10 +215,11 @@ static void TestGraphics(bool vulkan, bool detached, const char *capture)
         Check(loaded == baseline, "Loading overlay leaked into resumed editor frame");
     }
     bool rejected = false;
-    try { engine.PresentLoadingScreen({}); }
+    try { core::LoadingScreenSession(engine, core::LoadingScreenRequest::None()).Present({}); }
     catch (const std::logic_error &) { rejected = true; }
     Check(rejected, "Editor accepted standalone whole-window loading presenter");
     compositor->UnregisterTexture(registration);
+    loadingTarget.Shutdown();
     compositor->Shutdown();
     ImGui::DestroyContext();
     engine.Shutdown();

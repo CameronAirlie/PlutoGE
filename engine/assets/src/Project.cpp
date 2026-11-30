@@ -751,22 +751,13 @@ namespace PlutoGE::assets
 
             if (tokens[0] == "LOADING_SCREEN" && tokens.size() >= 2)
             {
-                manifest.loadingScreen.assetReference = tokens[1];
+                manifest.loadingScreen = tokens[1];
                 continue;
             }
-            if (tokens[0] == "LOADING_TITLE" && tokens.size() >= 2)
+            // Styled the removed built-in loading screen. Accepted so older
+            // manifests load; dropped on the next save.
+            if (tokens[0] == "LOADING_TITLE" || tokens[0] == "LOADING_ACCENT")
             {
-                manifest.loadingScreen.title = tokens[1];
-                continue;
-            }
-            if (tokens[0] == "LOADING_ACCENT" && tokens.size() >= 4)
-            {
-                for (int i = 0; i < 3; ++i)
-                {
-                    float value = 0.65f;
-                    ParseFloat(tokens[i + 1], value);
-                    manifest.loadingScreen.accent[i] = std::isfinite(value) ? std::clamp(value, 0.0f, 1.0f) : 0.65f;
-                }
                 continue;
             }
             if (tokens[0] == "QUALITY_PRESET")
@@ -1241,12 +1232,8 @@ namespace PlutoGE::assets
         for (const auto &variable : m_manifest.server.environment)
             output << "SERVER_ENV\t" << EscapeText(variable.name) << '\t' << EscapeText(variable.value) << '\n';
         output << "SCRIPT_ASSEMBLY\t" << EscapeText(m_manifest.scriptAssembly) << '\n';
-        if (!m_manifest.loadingScreen.assetReference.empty())
-            output << "LOADING_SCREEN\t" << EscapeText(m_manifest.loadingScreen.assetReference) << '\n';
-        if (!m_manifest.loadingScreen.title.empty())
-            output << "LOADING_TITLE\t" << EscapeText(m_manifest.loadingScreen.title) << '\n';
-        output << "LOADING_ACCENT\t" << m_manifest.loadingScreen.accent.r << '\t'
-               << m_manifest.loadingScreen.accent.g << '\t' << m_manifest.loadingScreen.accent.b << '\n';
+        if (!m_manifest.loadingScreen.empty())
+            output << "LOADING_SCREEN\t" << EscapeText(m_manifest.loadingScreen) << '\n';
         const auto previousPrecision = output.precision();
         output << std::setprecision(std::numeric_limits<float>::max_digits10);
         for (std::size_t index = 0; index < m_manifest.graphicsQualityPresets.tiers.size(); ++index)

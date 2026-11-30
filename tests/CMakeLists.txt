@@ -494,6 +494,8 @@ if (PLUTOGE_TEST_DOTNET)
         --project ${CMAKE_CURRENT_SOURCE_DIR}/managed/PlutoGE.GraphicsQualitySmokeTests/PlutoGE.GraphicsQualitySmokeTests.csproj --configuration Release)
     add_test(NAME PlutoGEUpscalerSmokeTests COMMAND ${PLUTOGE_TEST_DOTNET} run
         --project ${CMAKE_CURRENT_SOURCE_DIR}/managed/PlutoGE.UpscalerSmokeTests/PlutoGE.UpscalerSmokeTests.csproj --configuration Release)
+    add_test(NAME PlutoGELoadingScreenManagedTests COMMAND ${PLUTOGE_TEST_DOTNET} run
+        --project ${CMAKE_CURRENT_SOURCE_DIR}/managed/PlutoGE.LoadingScreenSmokeTests/PlutoGE.LoadingScreenSmokeTests.csproj --configuration Release)
     add_test(NAME PlutoGEInputActionMapSmokeTests COMMAND ${PLUTOGE_TEST_DOTNET} run
         --project ${CMAKE_CURRENT_SOURCE_DIR}/managed/PlutoGE.InputActionMapSmokeTests/PlutoGE.InputActionMapSmokeTests.csproj --configuration Release)
     add_test(NAME PlutoGEGameplayMapTests COMMAND ${PLUTOGE_TEST_DOTNET} run
@@ -788,6 +790,7 @@ add_executable(PlutoGESequencerTests SequencerTests.cpp)
 add_executable(PlutoGESceneStreamingTests SceneStreamingTests.cpp)
 add_executable(PlutoGESceneLoadingTests SceneLoadingTests.cpp)
 target_link_libraries(PlutoGESceneLoadingTests PRIVATE PlutoGE::Scene)
+target_include_directories(PlutoGESceneLoadingTests PRIVATE ${CMAKE_SOURCE_DIR}/engine/scripting/src)
 pluto_link_engine(PlutoGESceneLoadingTests)
 add_test(NAME PlutoGESceneLoadingTests COMMAND PlutoGESceneLoadingTests)
 add_executable(PlutoGESplineRoadTests SplineRoadTests.cpp)

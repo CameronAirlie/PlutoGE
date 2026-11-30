@@ -11,7 +11,6 @@
 #include <memory>
 #include <optional>
 #include "PlutoGE/core/FrameWorker.h"
-#include "PlutoGE/render/LoadingScreenRenderer.h"
 #include "PlutoGE/render/NativeUIRenderer.h"
 #include "PlutoGE/render/rhi/DeferredCommandList.h"
 
@@ -79,12 +78,6 @@ namespace PlutoGE::render
         // Presents the persistent host target without recording another scene.
         // The target is initialized lazily and refreshed only after a resize.
         [[nodiscard]] bool Present();
-        // Render-only path for embedded hosts. Does not touch the swapchain or host target.
-        [[nodiscard]] bool RenderLoading(std::uint32_t width, std::uint32_t height,
-                                         float elapsedSeconds, unsigned stage, const LoadingScreenStyle &style = {});
-        [[nodiscard]] const LoadingScreenRenderer &GetLoadingRenderer() const noexcept { return m_loadingRenderer; }
-        // Standalone convenience: render at window size and present the result.
-        [[nodiscard]] bool PresentLoading(float elapsedSeconds, unsigned stage, const LoadingScreenStyle &style = {});
         [[nodiscard]] rhi::TextureHandle GetHostColorTexture() const noexcept
         { return m_renderer ? m_renderer->GetColorTexture() : rhi::TextureHandle{}; }
         // The scene colour RenderSceneAndPresent last presented (bottom-up rows,
@@ -135,7 +128,6 @@ namespace PlutoGE::render
         std::uint64_t m_frameSequence = 0;
         rhi::TemporalUpscalerOptions m_upscalerOptions;
         bool m_hostFrameReady = false;
-        LoadingScreenRenderer m_loadingRenderer;
         // Render thread state: the worker, the frame's runtime UI captured for it, and stats published on completion.
         std::unique_ptr<core::FrameWorker> m_renderThread;
         bool m_gpuInstanceCulling = true;

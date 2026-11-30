@@ -3,6 +3,7 @@ add_library(PlutoGECore
     src/SceneLoading.cpp
     src/LoadProfile.cpp
     src/LoadingScreenSession.cpp
+    src/LoadingScreenRequest.cpp
     src/TaskPool.cpp
     src/FrameWorker.cpp
     src/FramePacer.cpp

@@ -1814,9 +1814,10 @@ namespace PlutoGE::ui
         m_runtimeSceneSnapshotPath = m_scene ? m_scene->GetFilePath() : std::string{};
         m_engine.GetWindow().SetCursorLockOverride(false);
         EditorLoadingPresenter presenter(m_engine, m_panelManager, gameViewport.GetPresentationRegion(),
-            m_project ? m_project->GetManifest().loadingScreen : render::LoadingScreenStyle{});
+            m_engine.GetLoadingScreens().Resolve({}, m_project ? m_project->GetManifest().loadingScreen : std::string{}));
         if (!m_engine.GetSceneLoading().Activate([this] { m_engine.StartRuntime(); },
-            [&presenter](const core::SceneLoadStatus &status) { presenter.Present(status); }))
+            [&presenter](const core::SceneLoadStatus &status) { presenter.Present(status); },
+            [&presenter](const core::SceneLoadStatus &status) { return presenter.IsReadyToFinish(status); }))
         {
             StopEditorRuntime(false);
             m_statusMessage = "Runtime start failed: " + m_engine.GetSceneLoading().Status().error;
@@ -1942,13 +1943,14 @@ namespace PlutoGE::ui
             return;
         }
 
-        const std::string reference = m_project->FindSceneAssetReference(*request);
+        const std::string reference = m_project->FindSceneAssetReference(request->scene);
         const std::string path = reference.empty() ? std::string{} : m_engine.GetAssetManager().ResolveAssetPath(reference);
         EditorLoadingPresenter presenter(m_engine, m_panelManager, gameViewport.GetPresentationRegion(),
-            m_project->GetManifest().loadingScreen);
+            m_engine.GetLoadingScreens().Resolve(request->loadingScreen, m_project->GetManifest().loadingScreen));
         if (!m_engine.GetSceneLoading().Load(path,
             [this](auto loadedScene) { SetScene(std::move(loadedScene)); },
-            [&presenter](const core::SceneLoadStatus &status) { presenter.Present(status); }))
+            [&presenter](const core::SceneLoadStatus &status) { presenter.Present(status); },
+            [&presenter](const core::SceneLoadStatus &status) { return presenter.IsReadyToFinish(status); }))
         {
             Log(ConsoleSeverity::Error, "Scene transition failed: " + m_engine.GetSceneLoading().Status().error);
             return;
@@ -3929,7 +3931,7 @@ namespace PlutoGE::ui
             projectBuildShipping = manifest.buildShipping;
             projectBuildAlwaysInclude = manifest.buildAlwaysInclude;
             projectServer = manifest.server;
-            projectLoadingScreen = manifest.loadingScreen.assetReference;
+            projectLoadingScreen = manifest.loadingScreen;
             std::memset(projectNameBuffer.data(), 0, projectNameBuffer.size());
             std::memset(projectWindowTitleBuffer.data(), 0, projectWindowTitleBuffer.size());
             std::memset(projectScriptAssemblyBuffer.data(), 0, projectScriptAssemblyBuffer.size());
@@ -5293,9 +5295,10 @@ namespace PlutoGE::ui
                         widgets::BeginCard("##LoadingCard");
                         if (widgets::BeginSettingsTable("##LoadingTable"))
                         {
-                            widgets::SettingsRow("Loading screen", "Shown while scenes load.");
+                            widgets::SettingsRow("Loading screen",
+                                "Shown while scenes load unless a script chooses another. None presents a black frame.");
                             (void)RenderProjectAssetPicker("##LoadingScreen", m_project.get(), assets::ProjectAssetType::LoadingScreen,
-                                                           projectLoadingScreen, {.noneLabel = "Engine default", .includeEngineAssets = true});
+                                                           projectLoadingScreen, {.noneLabel = "None", .includeEngineAssets = true});
                             widgets::EndSettingsTable();
                         }
                         widgets::EndCard();
@@ -5632,7 +5635,7 @@ namespace PlutoGE::ui
                         manifest.server = projectServer;
                         std::erase(manifest.buildAlwaysInclude, std::string{});
                         manifest.windowTitle = projectWindowTitleBuffer.data();
-                        manifest.loadingScreen.assetReference = projectLoadingScreen;
+                        manifest.loadingScreen = projectLoadingScreen;
                         manifest.windowWidth = (std::max)(projectWindowWidth, 64);
                         manifest.windowHeight = (std::max)(projectWindowHeight, 64);
                         manifest.vSyncEnabled = projectVSyncEnabled;

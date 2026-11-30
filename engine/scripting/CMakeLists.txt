@@ -3,6 +3,7 @@ add_library(PlutoGEScripting
     src/TerrainScriptApi.cpp
     src/FoliageScriptApi.cpp
     src/UpscalerScriptApi.cpp
+    src/LoadingScreenScriptApi.cpp
     src/FractureScriptApi.cpp
     src/TerrainVolumeScriptApi.cpp
     src/ComponentScriptApi.cpp

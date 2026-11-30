@@ -196,7 +196,7 @@ int main(int argc, char **argv)
             ++ticks;
             if (const auto requested = engine.ConsumeSceneLoadRequest())
             {
-                const auto reference = project->FindSceneAssetReference(*requested);
+                const auto reference = project->FindSceneAssetReference(requested->scene);
                 const auto path = reference.empty() ? std::string{} : assets.ResolveAssetPath(reference);
                 if (!engine.GetSceneLoading().Load(path, [&](auto nextScene)
                     {

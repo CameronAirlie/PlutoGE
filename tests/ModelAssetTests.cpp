@@ -123,15 +123,13 @@ int main()
     project.GetManifest().rendering.shadowCasterMinimumTexels = 2.5f;
     project.GetManifest().rendering.rayTracedMinimumInstanceRadius = 0.75f;
     project.GetManifest().rendering.rayTracedGeometryDetail = PlutoGE::render::RayTracedGeometryDetail::AsDrawn;
-    project.GetManifest().loadingScreen = {"EMBERVAULT", {.95f, .48f, .12f}, "project://UI/loading.plutoloading"};
+    project.GetManifest().loadingScreen = "project://UI/loading.plutoloading";
     assert(project.Save(&error));
     auto reloadedProject = Project::Load(projectPath, &error);
     assert(reloadedProject);
-    assert(reloadedProject->GetManifest().loadingScreen.title == "EMBERVAULT");
-    assert(reloadedProject->GetManifest().loadingScreen.assetReference == "project://UI/loading.plutoloading");
+    assert(reloadedProject->GetManifest().loadingScreen == "project://UI/loading.plutoloading");
     assert(Project::GetAssetTypeForReference("project://UI/loading.plutoloading") == ProjectAssetType::LoadingScreen);
     assert(Project::GetAssetTypeForReference("project://UI/Themes/Main.plutotheme") == ProjectAssetType::UITheme);
-    assert(reloadedProject->GetManifest().loadingScreen.accent == project.GetManifest().loadingScreen.accent);
     assert(reloadedProject->GetManifest().runtimeUpscaler == RuntimeUpscalerMode::Fsr2);
     assert(reloadedProject->GetManifest().runtimeUpscalerQuality == PlutoGE::render::rhi::UpscalerQuality::Balanced);
     assert(reloadedProject->GetManifest().graphicsApi == PlutoGE::render::rhi::GraphicsApi::Vulkan);
@@ -146,12 +144,12 @@ int main()
 
     const auto legacyProjectPath = projectRoot / "LegacyProject.plutoproject";
     std::ofstream legacyProject(legacyProjectPath);
-    legacyProject << "PLUTOPROJECT\t1\nNAME\tLegacy\n";
+    // LOADING_TITLE/LOADING_ACCENT styled the removed built-in screen; they must still load.
+    legacyProject << "PLUTOPROJECT\t1\nNAME\tLegacy\nLOADING_TITLE\tEMBERVAULT\nLOADING_ACCENT\t0.95\t0.48\t0.12\n";
     legacyProject.close();
     auto reloadedLegacyProject = Project::Load(legacyProjectPath, &error);
     assert(reloadedLegacyProject);
-    assert(reloadedLegacyProject->GetManifest().loadingScreen.title.empty());
-    assert(reloadedLegacyProject->GetManifest().loadingScreen.assetReference.empty());
+    assert(reloadedLegacyProject->GetManifest().loadingScreen.empty());
     assert(reloadedLegacyProject->GetManifest().graphicsApi == PlutoGE::render::rhi::GraphicsApi::OpenGL);
     const std::string sourceReference = "project://SourceModels/Robot/Robot.fbx";
     assert(GetModelArtifactDirectory(project, sourceReference) == packageRoot);

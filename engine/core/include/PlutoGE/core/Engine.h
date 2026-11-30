@@ -1,10 +1,10 @@
 #pragma once
 
 #include "PlutoGE/core/FramePacer.h"
+#include "PlutoGE/core/LoadingScreenRequest.h"
 #include "PlutoGE/core/SceneLoading.h"
 #include "PlutoGE/import/MeshImportOptions.h"
 #include "PlutoGE/platform/Window.h"
-#include "PlutoGE/render/LoadingScreenStyle.h"
 #include "PlutoGE/render/rhi/Types.h"
 #include "PlutoGE/render/DynamicResolution.h"
 
@@ -64,6 +64,13 @@ namespace PlutoGE::scene
 
 namespace PlutoGE::core
 {
+    // A full scene transition requested by gameplay code.
+    struct SceneLoadRequest
+    {
+        std::string scene;
+        LoadingScreenRequest loadingScreen;
+    };
+
     struct ImportedRenderMeshAsset
     {
         render::Mesh *mesh = nullptr;
@@ -145,11 +152,14 @@ namespace PlutoGE::core
         ImportedRenderMeshAsset ImportMeshAsset(const std::string &filePath, const assetimport::MeshImportOptions &options = {});
         ImportedRenderMeshAsset GenerateMeshAssetLods(const std::string &filePath, const assetimport::MeshImportOptions &options = {});
         void SetScene(scene::Scene *scene);
-        bool RequestSceneLoad(std::string sceneAssetReference);
+        // Queues a full transition for the host to run at the end of the frame.
+        // The loading screen request is resolved by the host through
+        // GetLoadingScreens() when the transition starts.
+        bool RequestSceneLoad(std::string sceneAssetReference, LoadingScreenRequest loadingScreen = {});
         SceneLoading &GetSceneLoading() noexcept { return m_sceneLoading; }
-        // Built-in standalone fallback. Use LoadingScreenSession for project assets/controllers.
-        void PresentLoadingScreen(const SceneLoadStatus &status, const render::LoadingScreenStyle &style = {});
-        std::optional<std::string> ConsumeSceneLoadRequest();
+        // Chooses loading screens; its runtime default is cleared by StopRuntime.
+        LoadingScreenSelector &GetLoadingScreens() noexcept { return m_loadingScreens; }
+        std::optional<SceneLoadRequest> ConsumeSceneLoadRequest();
         void RequestApplicationQuit();
         [[nodiscard]] bool ConsumeApplicationQuitRequest();
 
@@ -186,7 +196,8 @@ namespace PlutoGE::core
         FramePacer m_framePacer;
         std::uint32_t m_framesSinceCadenceUpdate = 0;
         SceneLoading m_sceneLoading;
-        std::optional<std::string> m_pendingSceneLoadRequest;
+        LoadingScreenSelector m_loadingScreens;
+        std::optional<SceneLoadRequest> m_pendingSceneLoadRequest;
         bool m_pendingApplicationQuitRequest = false;
     };
 }

@@ -557,18 +557,21 @@ int RunRuntime(int argc, char **argv)
     loadProfile.Mark("Scripts loaded");
 
     std::unique_ptr<PlutoGE::scene::Scene> scene;
-    const auto loadWithScreen = [&](const std::string &path, const PlutoGE::core::SceneLoading::Activation &activate)
+    const auto loadWithScreen = [&](const std::string &path, const PlutoGE::core::SceneLoading::Activation &activate,
+                                    const PlutoGE::core::LoadingScreenRequest &screen)
     {
-        PlutoGE::core::LoadingScreenSession loading(engine, project->GetManifest().loadingScreen);
+        PlutoGE::core::LoadingScreenSession loading(engine,
+            engine.GetLoadingScreens().Resolve(screen, project->GetManifest().loadingScreen));
         return engine.GetSceneLoading().Load(path, activate,
-            [&](const PlutoGE::core::SceneLoadStatus &status) { loading.Present(status); });
+            [&](const PlutoGE::core::SceneLoadStatus &status) { loading.Present(status); },
+            [&](const PlutoGE::core::SceneLoadStatus &status) { return loading.IsReadyToFinish(status); });
     };
     if (!loadWithScreen(startupScenePath, [&](auto loaded)
         {
             scene = std::move(loaded);
             engine.SetScene(scene.get());
             if (!(projectBenchmark && projectBenchmark->frozenRender)) engine.StartRuntime();
-        }))
+        }, {}))
     {
         std::cerr << engine.GetSceneLoading().Status().error << std::endl;
         engine.StopRuntime();
@@ -700,7 +703,7 @@ int RunRuntime(int argc, char **argv)
 
         if (const auto requestedScene = engine.ConsumeSceneLoadRequest())
         {
-            const std::string reference = project->FindSceneAssetReference(*requestedScene);
+            const std::string reference = project->FindSceneAssetReference(requestedScene->scene);
             const std::string requestedPath = reference.empty() ? std::string{} : engine.GetAssetManager().ResolveAssetPath(reference);
             // The loading screen records on this thread.
             (void)engine.GetRhiRenderService().WaitForFrame();
@@ -709,7 +712,7 @@ int RunRuntime(int argc, char **argv)
                     auto previousScene = std::move(scene);
                     scene = std::move(nextScene);
                     engine.SetScene(scene.get());
-                }))
+                }, requestedScene->loadingScreen))
                 std::cerr << "Scene transition failed: " << engine.GetSceneLoading().Status().error << std::endl;
             // Loading uses wall time; do not feed that time into the next physics step.
             engine.GetFramePacer().Rebase();

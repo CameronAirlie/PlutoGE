@@ -167,9 +167,8 @@ h1 { font-size: 36px; margin: 18px 0; }
         {
             if (!m_preview)
             {
-                render::LoadingScreenStyle style;
-                style.assetReference = m_reference;
-                m_preview = std::make_unique<core::LoadingScreenSession>(engine, style, false);
+                m_preview = std::make_unique<core::LoadingScreenSession>(engine,
+                    core::LoadingScreenRequest::FromAsset(m_reference), false);
             }
             core::SceneLoadStatus status;
             status.stage = static_cast<core::SceneLoadStage>(m_stage);
@@ -228,13 +227,17 @@ h1 { font-size: 36px; margin: 18px 0; }
             ImGui::SameLine(); if (ImGui::Button("Reload from disk")) DiscardChanges();
             ImGui::SameLine();
             if (ImGui::Button("Use as project loading screen"))
-            { project->GetManifest().loadingScreen.assetReference = m_reference; shell.MarkProjectDirty(); }
-            ImGui::SameLine();
-            if (ImGui::Button("Use engine default"))
-            { project->GetManifest().loadingScreen = {}; shell.MarkProjectDirty(); }
+            { project->GetManifest().loadingScreen = m_reference; shell.MarkProjectDirty(); }
+            if (project->GetManifest().loadingScreen == m_reference)
+            {
+                ImGui::SameLine();
+                if (ImGui::Button("Clear project loading screen"))
+                { project->GetManifest().loadingScreen.clear(); shell.MarkProjectDirty(); }
+            }
             ImGui::Checkbox("Animated preview", &m_previewEnabled);
             ImGui::SameLine(); ImGui::Combo("Stage", &m_stage, "Preparing\0Reading\0Building\0Starting\0Ready\0Failed\0");
             ImGui::TextDisabled("Preview uses saved files. Controllers run during loading; preview runs RCSS animations only.");
+            ImGui::TextDisabled("Scripts can show this screen for one transition: SceneManager.LoadScene(scene, LoadingScreenOptions.FromAsset(...)).");
             if (m_texture.IsValid())
             {
                 const float width = std::min(960.0f, ImGui::GetContentRegionAvail().x);

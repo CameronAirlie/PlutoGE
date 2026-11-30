@@ -42,6 +42,7 @@
 #include "TerrainScriptApi.h"
 #include "FoliageScriptApi.h"
 #include "UpscalerScriptApi.h"
+#include "LoadingScreenScriptApi.h"
 #include "FractureScriptApi.h"
 #include "TerrainVolumeScriptApi.h"
 #include "ComponentScriptApi.h"
@@ -4044,6 +4045,7 @@ namespace PlutoGE::scripting
         register_terrain_api_fn registerTerrainApi = nullptr;
         register_foliage_api_fn registerFoliageApi = nullptr;
         int(PLUTO_HOST_CALL *registerUpscalerApi)(void *) = nullptr;
+        int(PLUTO_HOST_CALL *registerLoadingScreenApi)(void *) = nullptr;
         register_component_property_api_fn registerComponentPropertyApi = nullptr;
         register_camera_rig_api_fn registerCameraRigApi = nullptr;
         register_debug_draw_api_fn registerDebugDrawApi = nullptr;
@@ -4187,6 +4189,7 @@ namespace PlutoGE::scripting
             impl.registerTerrainApi = nullptr;
             impl.registerFoliageApi = nullptr;
             impl.registerUpscalerApi = nullptr;
+            impl.registerLoadingScreenApi = nullptr;
             impl.registerComponentPropertyApi = nullptr;
             impl.registerCameraRigApi = nullptr;
             impl.registerDebugDrawApi = nullptr;
@@ -4559,6 +4562,7 @@ namespace PlutoGE::scripting
                 LoadManagedExport(impl, HOST_TEXT("RegisterTerrainApi"), impl.registerTerrainApi) &&
                 LoadManagedExport(impl, HOST_TEXT("RegisterFoliageApi"), impl.registerFoliageApi) &&
                 LoadManagedExport(impl, HOST_TEXT("RegisterUpscalerApi"), impl.registerUpscalerApi) &&
+                LoadManagedExport(impl, HOST_TEXT("RegisterLoadingScreenApi"), impl.registerLoadingScreenApi) &&
                 LoadManagedExport(impl, HOST_TEXT("RegisterComponentPropertyApi"), impl.registerComponentPropertyApi) &&
                 LoadManagedExport(impl, HOST_TEXT("RegisterCameraRigApi"), impl.registerCameraRigApi) &&
                 LoadManagedExport(impl, HOST_TEXT("RegisterSceneStreamingApi"), impl.registerSceneStreamingApi) &&
@@ -5647,6 +5651,12 @@ namespace PlutoGE::scripting
         if (!m_impl->registerSceneStreamingApi || m_impl->registerSceneStreamingApi(reinterpret_cast<void *>(&ControlSceneStreaming)) == 0)
         {
             setManagedBridgeFailure("RegisterSceneStreamingApi");
+            return false;
+        }
+        if (!m_impl->registerLoadingScreenApi ||
+            m_impl->registerLoadingScreenApi(reinterpret_cast<void *>(&ControlLoadingScreens)) == 0)
+        {
+            setManagedBridgeFailure("RegisterLoadingScreenApi");
             return false;
         }
         if (!m_impl->registerCameraRigApi || m_impl->registerCameraRigApi(reinterpret_cast<void *>(&ControlCameraRig)) == 0)

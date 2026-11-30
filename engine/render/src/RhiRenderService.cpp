@@ -60,7 +60,6 @@ namespace PlutoGE::render
         (void)WaitForFrame();
         m_renderThread.reset();
         m_runtimeUiCommands.Clear();
-        m_loadingRenderer.Shutdown();
         RmlUiRuntime::Get().Shutdown();
         m_nativeUi.Shutdown();
         m_cameraStack.Shutdown();
@@ -323,21 +322,6 @@ namespace PlutoGE::render
             m_hostFrameReady = true;
         }
         return m_swapchain->Present(m_renderer->GetColorTexture());
-    }
-
-    bool RhiRenderService::RenderLoading(std::uint32_t width, std::uint32_t height,
-                                         float elapsedSeconds, unsigned stage, const LoadingScreenStyle &style)
-    {
-        (void)WaitForFrame();
-        if (!m_device) return false;
-        if (!m_loadingRenderer.IsInitialized() && !m_loadingRenderer.Initialize(*m_device)) return false;
-        return m_loadingRenderer.Render(width, height, elapsedSeconds, stage, style);
-    }
-
-    bool RhiRenderService::PresentLoading(float elapsedSeconds, unsigned stage, const LoadingScreenStyle &style)
-    {
-        return m_swapchain && RenderLoading(m_swapchain->GetWidth(), m_swapchain->GetHeight(), elapsedSeconds, stage, style) &&
-               m_swapchain->Present(m_loadingRenderer.GetColorTexture(), m_device->GetApi() == rhi::GraphicsApi::Vulkan);
     }
 
     BasicMesh RhiRenderService::CreateMesh(const BasicMeshData &data)

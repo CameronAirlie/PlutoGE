@@ -1,6 +1,6 @@
 #pragma once
 #include "PlutoGE/core/SceneLoading.h"
-#include "PlutoGE/render/LoadingScreenStyle.h"
+#include "PlutoGE/core/LoadingScreenRequest.h"
 #include "PlutoGE/ui/EditorCompositor.h"
 #include "PlutoGE/ui/EditorViewportOverlay.h"
 #include <memory>
@@ -16,11 +16,12 @@ namespace PlutoGE::ui
     {
     public:
         EditorLoadingPresenter(core::Engine &engine, PanelManager &panels,
-                               EditorViewportRegion region, render::LoadingScreenStyle style);
+                               EditorViewportRegion region, core::LoadingScreenRequest screen);
         ~EditorLoadingPresenter();
         EditorLoadingPresenter(const EditorLoadingPresenter &) = delete;
         EditorLoadingPresenter &operator=(const EditorLoadingPresenter &) = delete;
         void Present(const core::SceneLoadStatus &status);
+        [[nodiscard]] bool IsReadyToFinish(const core::SceneLoadStatus &status) const;
     private:
         core::Engine &m_engine;
         PanelManager &m_panels;

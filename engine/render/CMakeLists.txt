@@ -21,7 +21,7 @@ add_library(PlutoGERender
     src/PhysicalSkyModel.cpp
     src/SkyIrradiance.cpp
     src/RhiRenderService.cpp
-    src/LoadingScreenRenderer.cpp
+    src/LoadingScreenTarget.cpp
     src/RmlLoadingDocument.cpp
     src/RhiSkinning.cpp
     src/RhiGpuSkinning.cpp
@@ -399,7 +399,6 @@ if (PLUTO_SLANGC_EXECUTABLE)
     pluto_add_slang_graphics_shader(DirectionalShadowMasked "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DirectionalShadow.slang" vertexMain maskedFragmentMain)
     pluto_add_slang_graphics_shader(DisplayOutput "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DisplayOutput.slang" vertexMain fragmentMain)
     pluto_add_slang_graphics_shader(SelectionOutline "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SelectionOutline.slang" vertexMain fragmentMain)
-    pluto_add_slang_graphics_shader(LoadingScreen "${CMAKE_CURRENT_SOURCE_DIR}/shaders/LoadingScreen.slang" vertexMain fragmentMain)
     pluto_add_slang_graphics_shader(RmlUi "${CMAKE_CURRENT_SOURCE_DIR}/shaders/RmlUi.slang" vertexMain fragmentMain)
     pluto_add_slang_graphics_shader(NativeUI "${CMAKE_CURRENT_SOURCE_DIR}/shaders/NativeUI.slang" vertexMain fragmentMain)
     pluto_add_slang_graphics_shader(ToneMapping "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ToneMapping.slang" vertexMain fragmentMain "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ColorOperations.slang")

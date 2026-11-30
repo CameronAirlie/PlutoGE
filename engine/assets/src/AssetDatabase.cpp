@@ -711,7 +711,7 @@ namespace PlutoGE::assets
         std::set<std::string> reachable;
         if (!options.includeUnreferencedAssets)
         {
-            std::vector<std::string> pending{project.GetManifest().startupScene, project.GetManifest().scriptAssembly, project.GetManifest().loadingScreen.assetReference};
+            std::vector<std::string> pending{project.GetManifest().startupScene, project.GetManifest().scriptAssembly, project.GetManifest().loadingScreen};
             pending.insert(pending.end(), explicitRoots.begin(), explicitRoots.end());
             std::map<std::string, std::string> owners;
             for (const auto &root : pending) owners.try_emplace(root, "Project");

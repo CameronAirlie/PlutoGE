@@ -42,7 +42,8 @@ public static class SceneManager
     }
 
     /// <summary>
-    /// Requests a scene transition with the engine loading screen at the end of the current frame.
+    /// Requests a scene transition at the end of the current frame, showing the session default loading screen
+    /// (<see cref="LoadingScreenOptions.SetDefault"/>), else the project's, else a black frame.
     /// Gameplay is suspended while the engine prepares and activates the scene.
     /// Accepts a scene name ("Game"), project-relative path ("Scenes/Game.plutoscene"),
     /// or full project asset reference ("project://Scenes/Game.plutoscene").
@@ -50,6 +51,25 @@ public static class SceneManager
     public static bool LoadScene(string sceneAssetReference)
     {
         return ScriptBridge.LoadScene(sceneAssetReference);
+    }
+
+    /// <summary>
+    /// Requests a scene transition that shows the given loading screen instead of the session or project default.
+    /// Returns false, and logs why, when the request or its loading screen options are rejected.
+    /// <code>
+    /// SceneManager.LoadScene("Forest", LoadingScreenOptions.For&lt;ForestLoadingScreen&gt;().WithParameter("tip", "..."));
+    /// SceneManager.LoadScene("Credits", LoadingScreenOptions.None);
+    /// </code>
+    /// </summary>
+    public static bool LoadScene(string sceneAssetReference, LoadingScreenOptions loadingScreen)
+    {
+        ArgumentNullException.ThrowIfNull(loadingScreen);
+        if (string.IsNullOrWhiteSpace(sceneAssetReference)) return false;
+        if (ScriptBridge.ControlLoadingScreens(ScriptBridge.LoadingScreenOperation.LoadScene, loadingScreen,
+                sceneAssetReference.Trim(), false, out var error))
+            return true;
+        Debug.LogWarning($"Scene load '{sceneAssetReference}' rejected: {error}");
+        return false;
     }
 }
 

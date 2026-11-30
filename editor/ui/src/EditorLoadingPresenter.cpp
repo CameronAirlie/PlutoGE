@@ -12,8 +12,9 @@
 namespace PlutoGE::ui
 {
     EditorLoadingPresenter::EditorLoadingPresenter(core::Engine &engine, PanelManager &panels,
-                                                   EditorViewportRegion region, render::LoadingScreenStyle style)
-        : m_engine(engine), m_panels(panels), m_region(region), m_session(std::make_unique<core::LoadingScreenSession>(engine, std::move(style))),
+                                                   EditorViewportRegion region, core::LoadingScreenRequest screen)
+        : m_engine(engine), m_panels(panels), m_region(region),
+          m_session(std::make_unique<core::LoadingScreenSession>(engine, std::move(screen))),
           m_scriptInputEnabled(engine.GetWindow().IsScriptInputEnabled())
     {
         m_engine.GetWindow().SetScriptInputEnabled(false);
@@ -29,6 +30,11 @@ namespace PlutoGE::ui
         io.ClearInputKeys();
         io.ClearInputMouse();
         m_engine.GetWindow().SetScriptInputEnabled(m_scriptInputEnabled);
+    }
+
+    bool EditorLoadingPresenter::IsReadyToFinish(const core::SceneLoadStatus &status) const
+    {
+        return m_session->IsReadyToFinish(status);
     }
 
     void EditorLoadingPresenter::Present(const core::SceneLoadStatus &status)

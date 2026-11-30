@@ -3,7 +3,6 @@
 
 #include "PlutoGE/assets/AssetType.h"
 #include "PlutoGE/assets/ParticleSystemAsset.h"
-#include "PlutoGE/render/LoadingScreenStyle.h"
 #include "PlutoGE/render/GraphicsQualityPresets.h"
 #include "PlutoGE/render/RenderingSettings.h"
 #include "PlutoGE/render/DynamicResolution.h"
@@ -95,7 +94,9 @@ namespace PlutoGE::assets
         std::string buildOutput;
         std::vector<std::string> buildAlwaysInclude;
         ProjectServerSettings server;
-        render::LoadingScreenStyle loadingScreen;
+        // Project-wide .plutoloading asset for transitions that do not choose one.
+        // Empty shows no loading screen.
+        std::string loadingScreen;
         render::GraphicsQualityPresets graphicsQualityPresets;
         // Applied to the editor viewports and the runtime alike.
         render::RenderingSettings rendering;

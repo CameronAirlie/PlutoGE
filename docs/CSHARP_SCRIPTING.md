@@ -922,6 +922,30 @@ public override void OnTriggerExit(GameObject other) { }
   the call. Static level geometry inside a trigger never produces events.
 - A polling volume script is no longer needed for this.
 
+### Resimulation (rollback netcode)
+
+```csharp
+const float Physics.FixedTimeStep            // 1/60 s, one OnFixedUpdate
+bool Physics.Resimulate(Action fixedStep)    // one extra physics step, now
+void Physics.ForgetContacts(GameObject entity)
+```
+
+For client-side prediction with rollback: rewind your predicted bodies (set their transforms and rigidbody
+velocities, and restore your scripts' own state), then call `Resimulate` once per step to replay. `fixedStep` runs as if
+in `OnFixedUpdate`: forces and impulses apply at once, to the rewound bodies, and raycasts see them where they were
+rewound to. Call your replayed scripts' fixed-step logic from it. The whole world then advances by `FixedTimeStep` and
+collision callbacks fire, so contacts (and anything your scripts do in `OnCollisionEnter`) replay too.
+
+- Call it from `OnUpdate` or `OnLateUpdate`, never from `OnFixedUpdate`; it returns false (without calling
+  `fixedStep`) outside play or when nested.
+- Every dynamic body advances, so rewind all of them; place kinematic bodies where they were at each step.
+- `ForgetContacts` drops an entity's touching contacts so a contact that existed at the rewound moment reports
+  `OnCollisionEnter` again; call it after rewinding.
+- Bullet keeps contact caches across a rewind, so long replays through contacts drift slightly (about 6 mm over 30
+  steps in RocketLeg's driving tests); prediction should keep correcting from later server states.
+
+RocketLeg's `Net/RollbackPrediction.cs` is a worked example.
+
 ## Navigation
 
 Navigation queries use an entity containing a `NavigationMeshComponent`. Passing the navigation mesh explicitly supports scenes containing more than one navigation mesh.

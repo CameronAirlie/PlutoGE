@@ -82,6 +82,7 @@ WorldSnapshot Snapshot(double time, float x, MatchPhase phase = MatchPhase.Playi
     Ball = new BodyFrame(new Vector3(0, 1.5f, 4), Quaternion.Identity, new Vector3(0, 5, 0), new Vector3(3, 0, 0)),
     PadCount = 34,
     PadsReady = (1UL << 34) - 1 - (1UL << 3),
+    BallFrozen = true,
 };
 
 var original = Snapshot(3.0, 10.0f);
@@ -99,6 +100,8 @@ Check(status.Flags == original.Cars[0].Status.Flags && MathF.Abs(status.Boost - 
 Check(copy.Cars[1].Status.Has(CarStatusFlags.Demolished) && MathF.Abs(copy.Cars[1].Status.RespawnTimeRemaining - 2.5f) < 0.01f,
       "demolition state round trip");
 Check(copy.PadCount == 34 && copy.IsPadReady(0) && !copy.IsPadReady(3) && copy.IsPadReady(33), "pad mask round trip");
+var liveBall = new WorldSnapshot { Tick = 2, Time = 3.5, Stats = original.Stats, Cars = original.Cars, Ball = original.Ball, BallFrozen = false };
+Check(copy.BallFrozen && !WorldSnapshot.Read(Bytes(liveBall.Write)).BallFrozen, "ball frozen flag round trip");
 Check(payload.Length < 300, $"snapshot stays small ({payload.Length} bytes)");
 var truncatedEverywhere = true;
 for (var length = 0; length < payload.Length; length++)
@@ -136,80 +139,54 @@ Check(remote.Read().Has(CarButtons.Boost), "remote input holds between packets")
 remote.Update(0.3f);
 Check(remote.Read() == input.Released(), "stale remote input lets go but keeps the press count");
 
-// ---- Prediction ---------------------------------------------------------------------------------------------------
+// ---- Rollback prediction ----------------------------------------------------------------------------------------
 
-// A car driving along +X at 10 m/s, simulated "locally" at 120 fps with a prediction error; the "server" knows the
-// true path and every 1/60 s reports the state as it was `latency` seconds earlier, as snapshots do.
-(float FinalError, float WorstOvershoot, float FirstReconcile) RunPrediction(Vector3 initialError, float yawError, double latency,
-                                                                              double seconds = 1.5)
-{
-    var corrector = new PredictionCorrector();
-    var velocity = new Vector3(10, 0, 0);
-    Vector3 Truth(double t) => velocity * (float)t;
-    var position = Truth(0) + initialError;
-    var rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, yawError);
-    var localVelocity = velocity;
-    const float dt = 1.0f / 120.0f;
-    var worstOvershoot = 0.0f;
-    var firstReconcile = float.NaN;
-    var nextSnapshot = 1.0 / 60.0;
-    var direction = initialError.LengthSquared() > 0 ? Vector3.Normalize(initialError) : Vector3.UnitX;
-    for (var now = 0.0; now < seconds; now += dt)
-    {
-        var step = corrector.Step(dt);
-        position += step.Position;
-        rotation = Quaternion.Normalize(step.Rotation * rotation);
-        localVelocity += step.Velocity;
-        corrector.Shift(step);
-        position += localVelocity * dt;
-        corrector.Record(now + dt, new PredictedState(position, rotation, localVelocity, Vector3.Zero, 50));
-        if (now + dt >= nextSnapshot)
-        {
-            nextSnapshot += 1.0 / 60.0;
-            var described = now + dt - latency;
-            if (described > 0 && corrector.Reconcile(described, new PredictedState(Truth(described), Quaternion.Identity, velocity,
-                                                                                   Vector3.Zero, 50), out var immediate, out var error))
-            {
-                if (float.IsNaN(firstReconcile)) firstReconcile = error;
-                position += immediate.Position;
-                rotation = Quaternion.Normalize(immediate.Rotation * rotation);
-                localVelocity += immediate.Velocity;
-                corrector.Shift(immediate);
-            }
-        }
-        // Past the true path in the direction the error pointed means the correction was counted more than once.
-        worstOvershoot = MathF.Max(worstOvershoot, -Vector3.Dot(position - Truth(now + dt), direction));
-    }
-    var finalError = (position - Truth(seconds)).Length() + 2.0f * MathF.Acos(Math.Clamp(MathF.Abs(rotation.W), 0, 1));
-    return (finalError, worstOvershoot, firstReconcile);
-}
+RollbackStep StepAt(double time) => new(time, default, default, default, default, default);
+var history = new RollbackHistory(keepSeconds: 1.0);
+var stamp = history.NextStepTime(10.0);
+history.Add(StepAt(stamp));
+history.Add(StepAt(history.NextStepTime(10.0))); // two steps in one frame share a clock reading
+Check(MathF.Abs((float)(history[1].Time - history[0].Time) - RollbackHistory.FixedStep) < 1e-6f,
+      "steps run in one frame are still stamped 1/60 s apart");
+history.Add(StepAt(history.NextStepTime(10.5)));
+Check(Math.Abs(history[2].Time - 10.5) < 1e-9, "step stamps re-anchor to the clock after a hitch");
+for (var step = 1; step <= 90; step++) history.Add(StepAt(10.5 + step * RollbackHistory.FixedStep));
+Check(history.Count is 60 or 61 && history[0].Time >= 10.5 + 29 * RollbackHistory.FixedStep - 1e-9,
+      $"history keeps about its window ({history.Count} steps)");
+var nearest = history.IndexNearest(history[20].Time + 0.004);
+Check(nearest == 20 && history.IndexNearest(history[20].Time + 0.012) == 21, "the nearest step to a moment is found");
+Check(history.IndexNearest(0.0) == -1 && history.IndexNearest(history[^1].Time + 0.5) == -1,
+      "moments outside the history find nothing");
+history.Replace(5, history[5] with { CarInput = new CarStepInput(1, 0, 0, 0, false, false, true, false, false, default) });
+var countBefore = history.Count;
+Check(history[5].CarInput.Boosting && history.Count == countBefore, "replayed steps are rewritten in place");
 
-var drift = RunPrediction(new Vector3(0.5f, 0, 0.3f), 0.0f, latency: 0.08);
-Check(MathF.Abs(drift.FirstReconcile - new Vector3(0.5f, 0, 0.3f).Length()) < 0.01f,
-      $"latency is cancelled: the first measured error is the real one ({drift.FirstReconcile:0.000} m)");
-Check(drift.FinalError < 0.005f, $"a small error blends out ({drift.FinalError:0.0000} m left)");
-Check(drift.WorstOvershoot < 0.01f, $"corrections are not counted twice (overshoot {drift.WorstOvershoot:0.0000} m)");
-var laggy = RunPrediction(new Vector3(0, 0, 1.5f), 0.0f, latency: 0.25);
-Check(laggy.FinalError < 0.005f && laggy.WorstOvershoot < 0.01f,
-      $"a 250 ms connection converges without overshoot ({laggy.FinalError:0.0000} m, {laggy.WorstOvershoot:0.0000} m)");
-var turned = RunPrediction(Vector3.Zero, 0.4f, latency: 0.08);
-Check(turned.FinalError < 0.005f, $"a heading error blends out ({turned.FinalError:0.0000} rad left)");
+var serverClock = new ServerClock();
+Check(!serverClock.HasEstimate, "no clock mapping before an echo");
+serverClock.AddSample(clientTime: 105.0, serverTime: 5.0);
+Check(serverClock.HasEstimate && Math.Abs(serverClock.ToClient(6.0) - 106.0) < 1e-9, "the first echo sets the mapping");
+for (var sample = 0; sample < 60; sample++) serverClock.AddSample(100.0 + 5.0 + 0.02 * ((sample % 3) - 1), 5.0);
+Check(Math.Abs(serverClock.Offset - 100.0) < 0.01, $"jitter averages out ({serverClock.Offset - 100.0:0.0000} s)");
+serverClock.AddSample(100.0 + 5.0 + 0.5, 5.0);
+Check(Math.Abs(serverClock.Offset - 100.0) < 0.01, "one stalled echo barely moves the mapping");
 
-var snapper = new PredictionCorrector();
-snapper.Record(1.0, new PredictedState(new Vector3(0, 0, 0), Quaternion.Identity, Vector3.Zero, Vector3.Zero, 20));
-snapper.Record(1.1, new PredictedState(new Vector3(1, 0, 0), Quaternion.Identity, Vector3.Zero, Vector3.Zero, 20));
-Check(snapper.Reconcile(1.05, new PredictedState(new Vector3(10.5f, 0, 0), Quaternion.Identity, Vector3.Zero, Vector3.Zero, 20),
-                        out var snap, out var snapError) &&
-      MathF.Abs(snap.Position.X - 10.0f) < 1e-4f && MathF.Abs(snapError - 10.0f) < 1e-4f && snapper.Pending.IsNegligible,
-      "a large error (a contact resolved differently) snaps at once, measured against interpolated history");
-Check(snapper.Reconcile(1.05, new PredictedState(new Vector3(0.5f, 0, 0), Quaternion.Identity, Vector3.Zero, Vector3.Zero, 100),
-                        out var boosted, out _) && MathF.Abs(boosted.Boost - 80.0f) < 1e-4f && boosted.Position == Vector3.Zero &&
-      snapper.Pending.Boost == 0.0f, "boost pickups correct at once while motion blends");
-Check(!snapper.Reconcile(0.5, default, out _, out _), "a moment before the recorded history is skipped");
-var flipped = new PredictionCorrector();
-flipped.Record(1.0, new PredictedState(Vector3.Zero, Quaternion.Identity, Vector3.Zero, Vector3.Zero, 0));
-flipped.Reconcile(1.0, new PredictedState(Vector3.Zero, new Quaternion(0, 0, 0, -1), Vector3.Zero, Vector3.Zero, 0), out var same, out _);
-Check(same.IsNegligible && flipped.Pending.IsNegligible, "the same rotation with the opposite quaternion sign is no error");
+var moving = new BodyFrame(new Vector3(0, 1, 0), Quaternion.Identity, new Vector3(10, 0, 0), new Vector3(0, MathF.PI, 0));
+var advanced = BodyExtrapolation.Advance(moving, 0.5f);
+Check(Vector3.Distance(advanced.Position, new Vector3(5, 1, 0)) < 1e-5f &&
+      MathF.Abs(MathF.Abs(Quaternion.Dot(advanced.Rotation, Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI / 2))) - 1) < 1e-5f,
+      "extrapolation moves and turns a body at its velocities");
+Check(Vector3.Distance(BodyExtrapolation.Advance(moving, -0.1f).Position, new Vector3(-1, 1, 0)) < 1e-5f,
+      "extrapolation steps back by small negative times (aligning a snapshot with a step)");
+Check(!BodyExtrapolation.Diverged(moving, moving with { Position = moving.Position + new Vector3(0.05f, 0, 0) }, 0.08f, 0.8f, 0.05f) &&
+      BodyExtrapolation.Diverged(moving, moving with { Position = moving.Position + new Vector3(0.1f, 0, 0) }, 0.08f, 0.8f, 0.05f) &&
+      BodyExtrapolation.Diverged(moving, moving with { Velocity = new Vector3(11, 0, 0) }, 0.08f, 0.8f, 0.05f) &&
+      BodyExtrapolation.Diverged(moving, moving with { Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitX, 0.1f) }, 0.08f, 0.8f, 0.05f) &&
+      !BodyExtrapolation.Diverged(moving, moving with { Rotation = new Quaternion(0, 0, 0, -1) }, 0.08f, 0.8f, 0.05f),
+      "divergence respects each tolerance and ignores the quaternion sign");
+
+var ping = PingMessage.Read(Bytes(new PingMessage(12.5, 42.0f).Write));
+Check(ping == new PingMessage(12.5, 42.0f) && PingMessage.Read(Bytes(new PingMessage(1.0).Write)).ReportedRoundTripMs < 0,
+      "pings carry the sender's measured round trip (negative before the first)");
 
 // ---- Menu parsing -----------------------------------------------------------------------------------------------
 

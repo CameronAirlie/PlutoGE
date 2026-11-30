@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using PlutoGE.ScriptCore;
 using RocketLeg.Scripts.Net;
 
@@ -26,9 +27,17 @@ public sealed class HostArenaMode : IArenaMode
     public PlayerRoster Roster => _context.Roster;
     public bool CanRestartMatch => true;
 
-    public SessionStatus Status => _server is { IsRunning: true } server
-        ? new SessionStatus($"HOSTING  ·  PORT {server.Port}", Roster.HasOpenSlot ? "WAITING FOR AN OPPONENT" : null)
-        : new SessionStatus("NOT HOSTING");
+    public SessionStatus Status
+    {
+        get
+        {
+            if (_server is not { IsRunning: true } server) return new SessionStatus("NOT HOSTING");
+            // The host's own ping is zero; show the slowest joined player's, which is what limits the match.
+            var worst = server.PlayerPings().OrderByDescending(ping => ping.RoundTripMs).FirstOrDefault();
+            return new SessionStatus($"HOSTING  ·  PORT {server.Port}", Roster.HasOpenSlot ? "WAITING FOR AN OPPONENT" : null,
+                                     worst.Slot is null ? null : worst.RoundTripMs, worst.Slot?.Name);
+        }
+    }
 
     public event Action<string>? Ended;
     public event Action<string, Team>? Notice;

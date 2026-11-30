@@ -5,14 +5,18 @@ using RocketLeg.Scripts.Net;
 namespace RocketLeg.Scripts.Session;
 
 /// <summary>
-/// This machine mirrors a host's match. The ball, the pads and the other cars become replicas posed from
-/// interpolated snapshots. This player's own car is predicted (<see cref="LocalCarPredictor"/>): it simulates
-/// locally at once and the server's state corrects it. The player's input also goes to the host, which drives the
-/// authoritative car. Match events are held until playback reaches the moment they happened, so a goal banner
-/// appears as the ball crosses on screen.
+/// This machine mirrors a host's match; the host runs the rules and its snapshots are authoritative. The player's
+/// input goes to the host, which drives the authoritative car.
 /// <para>
-/// With <see cref="ArenaContext.ClientPrediction"/> off, the own car is a replica too and answers one round trip
-/// plus the playback delay after the input.
+/// With <see cref="ArenaContext.ClientPrediction"/> (the default), the world is shown in the present:
+/// <see cref="RollbackPrediction"/> simulates this player's car and the ball locally and rolls them back to the
+/// host's state when they diverge, and the other cars are extrapolated. Match state and events apply as soon as
+/// the snapshot that reflects them is reconciled.
+/// </para>
+/// <para>
+/// Without it, every car, the ball and the pads are replicas played back from interpolated snapshots a little in the
+/// past, and events are held until playback reaches the moment they happened. The own car then answers one round
+/// trip plus the playback delay after the input.
 /// </para>
 /// </summary>
 public sealed class ClientArenaMode : IArenaMode
@@ -26,7 +30,8 @@ public sealed class ClientArenaMode : IArenaMode
     private readonly SnapshotTimeline _timeline;
     private readonly List<NetMatchEvent> _pendingEvents = new();
     private ICarInputSource _localInput = NeutralCarInput.Instance;
-    private LocalCarPredictor? _predictor;
+    private RollbackPrediction? _prediction;
+    private WorldSnapshot? _latest;
     private bool _ended;
 
     /// <param name="seatedClient">A client the menu already connected and seated, or null to connect from here.</param>
@@ -48,7 +53,7 @@ public sealed class ClientArenaMode : IArenaMode
     {
         ClientState.Connecting => new SessionStatus($"CONNECTING TO {_client.Address}"),
         ClientState.Joining => new SessionStatus($"JOINING {_client.Address}"),
-        ClientState.Joined when !_timeline.HasSnapshots => new SessionStatus($"ONLINE  ·  {_client.Address}", "WAITING FOR THE HOST"),
+        ClientState.Joined when _latest is null => new SessionStatus($"ONLINE  ·  {_client.Address}", "WAITING FOR THE HOST"),
         ClientState.Joined => new SessionStatus($"ONLINE  ·  {_client.Address}",
                                                 Roster.HasOpenSlot ? "WAITING FOR AN OPPONENT" : null,
                                                 _client.RoundTripMilliseconds),
@@ -94,28 +99,32 @@ public sealed class ClientArenaMode : IArenaMode
     {
         _client.Update(deltaTime);
         if (_ended) return;
-        if (_predictor is not null)
+        if (_prediction is not null)
         {
-            _predictor.Update(deltaTime);
-        }
-        else
-        {
-            // Read every frame (even before joining) so the input source keeps its press edges.
-            var input = _localInput.Read();
-            if (_client.State == ClientState.Joined) _client.SendInput(input);
+            _prediction.Update(deltaTime);
+            if (_latest is not { } latest) return;
+            _context.World.ApplyPads(latest);
+            _match.Apply(latest.Match, latest.Stats);
+            ReleaseDueEvents(latest.Time);
+            return;
         }
 
+        // Read every frame (even before joining) so the input source keeps its press edges.
+        var input = _localInput.Read();
+        if (_client.State == ClientState.Joined) _client.SendInput(input);
         if (!_timeline.Advance(deltaTime, out var from, out var to, out var amount)) return;
-        _context.World.ApplyInterpolated(from, to, amount, _predictor?.Slot ?? -1);
+        _context.World.ApplyInterpolated(from, to, amount);
         var discrete = amount < 0.5f ? from : to;
         _match.Apply(discrete.Match, discrete.Stats);
-        ReleaseDueEvents();
+        ReleaseDueEvents(_timeline.PlaybackTime);
     }
 
-    public void LateUpdate(float deltaTime) => _predictor?.LateUpdate();
+    public void LateUpdate(float deltaTime)
+    {
+    }
 
-    /// <summary>The own car's prediction, while one runs (diagnostics, HUD).</summary>
-    public LocalCarPredictor? Prediction => _predictor;
+    /// <summary>The rollback prediction, while one runs (diagnostics).</summary>
+    public RollbackPrediction? Prediction => _prediction;
 
     public void Dispose()
     {
@@ -124,23 +133,22 @@ public sealed class ClientArenaMode : IArenaMode
         _client.RosterChanged -= OnRosterChanged;
         _client.SnapshotReceived -= OnSnapshot;
         _client.MatchEventReceived -= OnMatchEvent;
+        _prediction?.Dispose();
         _client.Dispose();
     }
 
     private void OnJoined()
     {
-        if (_context.ClientPrediction && _predictor is null && _context.World.CarAt(_client.Slot) is { } car)
-        {
-            _predictor = new LocalCarPredictor(car, _client.Slot, _client, _localInput);
-            _context.World.DisableReplicaCollisions(_client.Slot);
-        }
+        if (_context.ClientPrediction && _prediction is null && _context.World.CarAt(_client.Slot) is not null)
+            _prediction = new RollbackPrediction(_context.World, _client.Slot, _client, _localInput);
         _client.SendReady();
     }
 
     private void OnSnapshot(WorldSnapshot snapshot)
     {
-        _timeline.Add(snapshot);
-        _predictor?.OnSnapshot(snapshot);
+        _latest = snapshot;
+        if (_prediction is not null) _prediction.OnSnapshot(snapshot);
+        else _timeline.Add(snapshot);
     }
 
     private void OnFailed(string reason)
@@ -178,9 +186,10 @@ public sealed class ClientArenaMode : IArenaMode
         _pendingEvents.Add(matchEvent);
     }
 
-    private void ReleaseDueEvents()
+    /// <summary>Plays the events stamped at or before <paramref name="serverTime"/>, whose snapshot is now shown.</summary>
+    private void ReleaseDueEvents(double serverTime)
     {
-        while (_pendingEvents.Count > 0 && _pendingEvents[0].Time <= _timeline.PlaybackTime)
+        while (_pendingEvents.Count > 0 && _pendingEvents[0].Time <= serverTime)
         {
             var matchEvent = _pendingEvents[0];
             _pendingEvents.RemoveAt(0);

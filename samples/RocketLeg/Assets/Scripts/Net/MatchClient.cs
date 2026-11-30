@@ -31,7 +31,7 @@ public sealed class MatchClient : IDisposable
 {
     private const float ConnectTimeoutSeconds = 6.0f;
     private const float JoinTimeoutSeconds = 15.0f;
-    private const float PingInterval = 1.0f;
+    private const float PingInterval = 0.5f;
     // Input goes out when it changes, and at least this often so the server's stale-input timeout never fires.
     private const float InputHeartbeat = 0.1f;
     private const float MinimumInputInterval = 1.0f / 120.0f;
@@ -110,7 +110,7 @@ public sealed class MatchClient : IDisposable
             if (_sincePing >= PingInterval)
             {
                 _sincePing = 0.0f;
-                new PingMessage(_clock.Elapsed.TotalSeconds).Write(_writer.Reset());
+                new PingMessage(_clock.Elapsed.TotalSeconds, RoundTripMilliseconds ?? -1.0f).Write(_writer.Reset());
                 _transport.Send(NetChannel.Ping, _writer.Written);
             }
         }

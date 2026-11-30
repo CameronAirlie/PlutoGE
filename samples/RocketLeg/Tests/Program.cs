@@ -297,7 +297,52 @@ var spinning=Native.AngularVelocity().Length();InputActionMap.Pitch=0;
 for(int i=0;i<40;i++)Tick(air,1/60f);
 Console.WriteLine($"Air control: held={spinning}, released={Native.AngularVelocity().Length()}");
 Check(spinning>3 && Native.AngularVelocity().Length()<.6f,"air rotation responds and settles on release");
-Console.WriteLine("PASS: Bullet ride height, 60/120 Hz boosted and unboosted floor-bank-wall traversal and ceiling release, rounded corner, wall jump, airborne gravity, front tyre steering, powerslide, 1.5s flips, 3-wheel floor/ball resets, finite boost, variable jump height, supersonic, demolition respawn, carving without spin-out, dodge stall and pushing flip cancel, air control, stadium gravity, turtle righting, auto-righting, turning radius, fine steering");
+// Rollback: rewinding to a recorded step and replaying the recorded inputs must land where the original run did,
+// so capture/restore/replay miss no simulation state (jump, flip and steering timers, surface memory, boost).
+Quaternion BodyRotation() {
+ var right=Native.Right(); var forward=Native.Forward(); var up=Vector3.Cross(right,forward);
+ return Quaternion.Normalize(Quaternion.CreateFromRotationMatrix(new Matrix4x4(right.X,right.Y,right.Z,0, up.X,up.Y,up.Z,0, -forward.X,-forward.Y,-forward.Z,0, 0,0,0,1)));
+}
+{
+ var probe=Quaternion.CreateFromYawPitchRoll(.7f,.2f,-.3f); Native.SetRotation(probe.X,probe.Y,probe.Z,probe.W);
+ Check(MathF.Abs(MathF.Abs(Quaternion.Dot(BodyRotation(),probe))-1)<1e-4f,"rotation read back from the body basis");
+}
+var rollback=Car(new(0,.75f,12)); var rollbackBody=rollback.GameObject.GetComponent<RigidbodyComponent>()!;
+for(int i=0;i<90;i++)Tick(rollback,1/60f);
+var recorded=new List<(CarStepInput Input,CarSimulationState State,float Boost,Vector3 Position,Quaternion Rotation,Vector3 Velocity,Vector3 Angular)>();
+rollback.FixedStepStarting+=input=>recorded.Add((input,rollback.CaptureSimulation(),rollback.BoostAmount,Native.Position(),BodyRotation(),rollbackBody.Velocity,rollbackBody.AngularVelocity));
+for(int i=0;i<150;i++) {
+ InputActionMap.Throttle=i<100?1:-.4f; InputActionMap.Steer=MathF.Sin(i*.07f); InputActionMap.Boost=i>20&&i<70;
+ InputActionMap.Jump=i>=60&&i<66 || i>=80&&i<83; InputActionMap.Pitch=i>=80?-1:0; InputActionMap.Powerslide=i>110&&i<130;
+ Tick(rollback,1/60f);
+}
+InputActionMap.Throttle=0;InputActionMap.Steer=0;InputActionMap.Boost=false;InputActionMap.Jump=false;InputActionMap.Pitch=0;InputActionMap.Powerslide=false;
+var original=(Position:Native.Position(),Velocity:Native.Velocity(),Rotation:BodyRotation(),Boost:rollback.BoostAmount,Grounded:rollback.Grounded);
+Check(recorded.Count==150,$"every fixed step is recorded ({recorded.Count})");
+Check(recorded.Count(step=>step.Input.JumpPressed)==2,"jump presses are recorded once each");
+// Rewind a round trip's worth of steps (12 is 200 ms) and replay. Long replays through contacts drift a little
+// (Bullet's contact caches outlive the rewind); the next snapshot's rollback absorbs that.
+float ReplayFrom(int start, Vector3 nudge) {
+ var from=recorded[start];
+ rollback.RestoreSimulation(from.State,from.Boost,from.Position+nudge,from.Rotation,from.Velocity,from.Angular);
+ Native.SetVelocity(from.Velocity);Native.SetAngularVelocity(from.Angular);
+ for(int step=start;step<recorded.Count;step++) {
+  rollback.ReplayFixedStep(recorded[step].Input,1/60f); rollbackBody.SyncOut(); Native.Step(1/60f); rollbackBody.SyncIn();
+ }
+ return Vector3.Distance(Native.Position(),original.Position);
+}
+var replayError=ReplayFrom(recorded.Count-12,Vector3.Zero);
+var replayVelocityError=Vector3.Distance(Native.Velocity(),original.Velocity);
+var longReplayError=ReplayFrom(recorded.Count-30,Vector3.Zero);
+Console.WriteLine($"Rollback replay: 12 steps {replayError} m / {replayVelocityError} m/s, 30 steps {longReplayError} m");
+Check(replayError<.001f && replayVelocityError<.01f && MathF.Abs(MathF.Abs(Quaternion.Dot(BodyRotation(),original.Rotation))-1)<1e-3f &&
+      MathF.Abs(rollback.BoostAmount-original.Boost)<.01f && rollback.Grounded==original.Grounded,
+      "replaying recorded inputs from a rewound step reproduces the run");
+Check(longReplayError<.02f,"a 30-step (500 ms) replay through a powerslide stays within 2 cm");
+Check(recorded.Count==150,"replayed steps are not recorded again");
+var correctedError=ReplayFrom(recorded.Count-12,new Vector3(0,0,1));
+Check(correctedError>.5f,$"a corrected start state carries through the replay ({correctedError} m)");
+Console.WriteLine("PASS: Bullet ride height, 60/120 Hz boosted and unboosted floor-bank-wall traversal and ceiling release, rounded corner, wall jump, airborne gravity, front tyre steering, powerslide, 1.5s flips, 3-wheel floor/ball resets, finite boost, variable jump height, supersonic, demolition respawn, carving without spin-out, dodge stall and pushing flip cancel, air control, stadium gravity, turtle righting, auto-righting, turning radius, fine steering, rollback replay");
 
 
 return 0;

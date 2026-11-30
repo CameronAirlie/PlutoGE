@@ -33,7 +33,7 @@ public readonly struct RaycastHit
     public FoliageInstance FoliageInstance { get; }
 }
 
-public static class Physics
+public static partial class Physics
 {
     public static bool Raycast(Vector3 origin, Vector3 direction, float maxDistance, out RaycastHit hit)
     {

@@ -28,6 +28,8 @@ public sealed class WorldSnapshot
     public PlayerStatsData[] Stats { get; init; } = Array.Empty<PlayerStatsData>();
     public CarFrame[] Cars { get; init; } = Array.Empty<CarFrame>();
     public BodyFrame Ball { get; init; }
+    /// <summary>The server holds the ball still (kickoff countdown, parked after a goal); clients stop predicting it.</summary>
+    public bool BallFrozen { get; init; }
     public int PadCount { get; init; }
     public ulong PadsReady { get; init; }
 
@@ -51,6 +53,7 @@ public sealed class WorldSnapshot
             writer.F32(Cars[slot].InputAge);
         }
         WriteBody(writer, Ball);
+        writer.Bool(BallFrozen);
         writer.U8((byte)PadCount);
         writer.U64(PadsReady);
     }
@@ -71,13 +74,14 @@ public sealed class WorldSnapshot
             cars[slot] = new CarFrame(ReadBody(ref reader), ReadStatus(ref reader), reader.U32(), reader.F32());
         }
         var ball = ReadBody(ref reader);
+        var ballFrozen = reader.Bool();
         var padCount = reader.U8();
         var pads = reader.U64();
         reader.End();
         if (padCount > MaxPads) throw new InvalidDataException("Too many pads in snapshot.");
         return new WorldSnapshot
         {
-            Tick = tick, Time = time, Match = match, Stats = stats, Cars = cars, Ball = ball, PadCount = padCount, PadsReady = pads,
+            Tick = tick, Time = time, Match = match, Stats = stats, Cars = cars, Ball = ball, BallFrozen = ballFrozen, PadCount = padCount, PadsReady = pads,
         };
     }
 

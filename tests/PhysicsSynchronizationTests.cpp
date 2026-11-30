@@ -233,6 +233,52 @@ namespace
                 "A world rebuild reuses terrain and mesh shapes; only the box's primitive shape is built");
         world.scene.StopRuntime();
     }
+
+    // Rollback netcode re-steps the world from a rewound state (Scene::BeginPhysicsResimulationStep).
+    void ResimulationReplaysFromARewind()
+    {
+        PhysicsScene world;
+        auto *box = world.AddBox({0.0f, 6.0f, 0.0f}, true);
+        auto *body = box->GetComponent<RigidbodyComponent>();
+        Require(!world.scene.BeginPhysicsResimulationStep(), "Resimulation is refused outside play");
+        world.scene.StartRuntime();
+        world.Step();
+        for (int frame = 0; frame < 10; ++frame)
+            world.Step();
+        const glm::vec3 position = box->GetWorldPosition();
+        const glm::vec3 velocity = body->GetVelocity();
+
+        const auto replay = [&](int steps)
+        {
+            box->SetPosition(position);
+            body->SetVelocity(velocity);
+            body->SetAngularVelocity(glm::vec3(0.0f));
+            world.scene.ForgetCollisionContacts(box->GetID());
+            for (int step = 0; step < steps; ++step)
+            {
+                Require(world.scene.BeginPhysicsResimulationStep(), "Resimulation starts during play");
+                Require(!world.scene.BeginPhysicsResimulationStep(), "Resimulation cannot nest");
+                world.scene.EndPhysicsResimulationStep();
+            }
+            return box->GetWorldPosition();
+        };
+        const glm::vec3 first = replay(20);
+        const glm::vec3 second = replay(20);
+        Require(first.y < position.y - 1.0f, "Resimulated steps advance the body");
+        Require(glm::length(first - second) < 1e-4f, "Replaying from the same rewind gives the same result");
+        Require(Near(replay(120).y, 0.5f, 0.1f), "A long replay settles the box on the terrain");
+
+        // A force applied right after a teleport acts on the teleported body: an impulse through its new centre
+        // only moves it, where a stale centre of mass would also spin it hard.
+        box->SetPosition({5.0f, 3.0f, 5.0f});
+        body->SetVelocity(glm::vec3(0.0f));
+        Require(world.scene.BeginPhysicsResimulationStep(), "Resimulation starts after a teleport");
+        world.scene.AddRigidbodyForce(box->GetID(), {0.0f, 10.0f, 0.0f}, true, glm::vec3(5.0f, 3.0f, 5.0f));
+        world.scene.EndPhysicsResimulationStep();
+        Require(body->GetVelocity().y > 1.0f, "The impulse moves the teleported body");
+        Require(glm::length(body->GetAngularVelocity()) < 0.01f, "The impulse uses the teleported centre of mass");
+        world.scene.StopRuntime();
+    }
 }
 
 int main()
@@ -243,6 +289,7 @@ int main()
         MeshGeometryIsShared();
         HoleEditRebuildsOnlyTheTerrain();
         SimulationSpawnsAreIncremental();
+        ResimulationReplaysFromARewind();
     }
     catch (const std::exception &error)
     {

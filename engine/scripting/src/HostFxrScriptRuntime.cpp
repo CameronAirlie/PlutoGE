@@ -229,6 +229,9 @@ namespace PlutoGE::scripting
         using get_entity_world_matrix_fn = int32_t(PLUTO_HOST_CALL *)(uint32_t, float *);
         using get_sound_emitter_range_fn = float(PLUTO_HOST_CALL *)(uint32_t, int32_t);
         using set_sound_emitter_range_fn = void(PLUTO_HOST_CALL *)(uint32_t, int32_t, float);
+        using begin_physics_resimulation_fn = int32_t(PLUTO_HOST_CALL *)();
+        using end_physics_resimulation_fn = void(PLUTO_HOST_CALL *)();
+        using forget_physics_contacts_fn = void(PLUTO_HOST_CALL *)(uint32_t);
         using destroy_entity_fn = int(PLUTO_HOST_CALL *)(uint32_t);
         using get_entity_name_fn = const char *(PLUTO_HOST_CALL *)(uint32_t);
         using find_entity_by_name_fn = uint32_t(PLUTO_HOST_CALL *)(const char *);
@@ -2893,6 +2896,22 @@ namespace PlutoGE::scripting
             if (auto *component = FindSoundEmitter(entityId))
                 component->SetPlayOnAwake(value != 0);
         }
+        // Rollback resimulation: see Scene::BeginPhysicsResimulationStep.
+        int32_t BeginPhysicsResimulationStep()
+        {
+            auto *scene = core::Engine::GetInstance().GetScene();
+            return scene && scene->BeginPhysicsResimulationStep() ? 1 : 0;
+        }
+        void EndPhysicsResimulationStep()
+        {
+            if (auto *scene = core::Engine::GetInstance().GetScene())
+                scene->EndPhysicsResimulationStep();
+        }
+        void ForgetPhysicsContacts(uint32_t entityId)
+        {
+            if (auto *scene = core::Engine::GetInstance().GetScene())
+                scene->ForgetCollisionContacts(entityId);
+        }
         // Distance attenuation: 0 = minimum distance, 1 = maximum (silent beyond), 2 = rolloff.
         float GetSoundEmitterRange(uint32_t entityId, int32_t property)
         {
@@ -4010,6 +4029,7 @@ namespace PlutoGE::scripting
         register_entity_tag_api_fn registerEntityTagApi = nullptr;
         int(PLUTO_HOST_CALL *registerComponentQueryApi)(void *, void *) = nullptr;
         int(PLUTO_HOST_CALL *registerSoundEmitterRangeApi)(void *, void *) = nullptr;
+        int(PLUTO_HOST_CALL *registerPhysicsResimulationApi)(void *, void *, void *) = nullptr;
         register_light_component_api_fn registerLightComponentApi = nullptr;
         register_mesh_component_api_fn registerMeshComponentApi = nullptr;
         register_mesh_geometry_api_fn registerMeshGeometryApi = nullptr; // Optional: older ScriptCore builds lack it.
@@ -4155,6 +4175,7 @@ namespace PlutoGE::scripting
             impl.registerEntityTagApi = nullptr;
             impl.registerComponentQueryApi = nullptr;
             impl.registerSoundEmitterRangeApi = nullptr;
+            impl.registerPhysicsResimulationApi = nullptr;
             impl.registerLightComponentApi = nullptr;
             impl.registerMeshComponentApi = nullptr;
             impl.registerMeshGeometryApi = nullptr;
@@ -4537,6 +4558,7 @@ namespace PlutoGE::scripting
                 LoadManagedExport(impl, HOST_TEXT("RegisterEntityTagApi"), impl.registerEntityTagApi) &&
                 LoadManagedExport(impl, HOST_TEXT("RegisterComponentQueryApi"), impl.registerComponentQueryApi) &&
                 LoadManagedExport(impl, HOST_TEXT("RegisterSoundEmitterRangeApi"), impl.registerSoundEmitterRangeApi) &&
+                LoadManagedExport(impl, HOST_TEXT("RegisterPhysicsResimulationApi"), impl.registerPhysicsResimulationApi) &&
                 LoadManagedExport(impl, HOST_TEXT("RegisterLightComponentApi"), impl.registerLightComponentApi) &&
                 LoadManagedExport(impl, HOST_TEXT("RegisterMeshComponentApi"), impl.registerMeshComponentApi) &&
                 LoadManagedExport(impl, HOST_TEXT("RegisterAnimationComponentApi"), impl.registerAnimationComponentApi) &&
@@ -5168,6 +5190,16 @@ namespace PlutoGE::scripting
                 reinterpret_cast<void *>(static_cast<set_sound_emitter_range_fn>(&SetSoundEmitterRange))) == 0)
         {
             setManagedBridgeFailure("RegisterSoundEmitterRangeApi");
+            return false;
+        }
+
+        if (!m_impl->registerPhysicsResimulationApi ||
+            m_impl->registerPhysicsResimulationApi(
+                reinterpret_cast<void *>(static_cast<begin_physics_resimulation_fn>(&BeginPhysicsResimulationStep)),
+                reinterpret_cast<void *>(static_cast<end_physics_resimulation_fn>(&EndPhysicsResimulationStep)),
+                reinterpret_cast<void *>(static_cast<forget_physics_contacts_fn>(&ForgetPhysicsContacts))) == 0)
+        {
+            setManagedBridgeFailure("RegisterPhysicsResimulationApi");
             return false;
         }
 

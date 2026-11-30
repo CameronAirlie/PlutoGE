@@ -35,6 +35,7 @@ public sealed class MatchServer : IDisposable
         public bool Ready { get; set; }
         public uint AckedTick { get; set; }
         public uint InputSequence { get; set; }
+        public float? RoundTripMs { get; set; }
         public double InputReceivedAt { get; set; }
         public float Age { get; set; }
         public float? CloseIn { get; set; }
@@ -77,6 +78,11 @@ public sealed class MatchServer : IDisposable
     public bool IsRunning => _transport.IsRunning;
     /// <summary>Clients seated and playing.</summary>
     public int RemotePlayerCount => _peers.Values.Count(peer => peer.Slot is not null && peer.Ready);
+
+    /// <summary>The ping each playing client last reported, by roster slot.</summary>
+    public IEnumerable<(PlayerSlot Slot, float RoundTripMs)> PlayerPings() =>
+        _peers.Values.Where(peer => peer is { Ready: true, Slot: not null, RoundTripMs: not null })
+            .Select(peer => (peer.Slot!, peer.RoundTripMs!.Value));
 
     /// <summary>A client finished loading the arena and is driving its car.</summary>
     public event Action<PlayerSlot>? PlayerJoined;
@@ -193,7 +199,9 @@ public sealed class MatchServer : IDisposable
                     }
                     break;
                 case NetChannel.Ping:
-                    PingMessage.Read(message.Payload.Span).Write(_writer.Reset());
+                    var ping = PingMessage.Read(message.Payload.Span);
+                    if (ping.ReportedRoundTripMs >= 0.0f) peer.RoundTripMs = MathF.Min(ping.ReportedRoundTripMs, 60_000.0f);
+                    ping.Write(_writer.Reset());
                     _transport.Send(peer.Id, NetChannel.Pong, _writer.Written);
                     break;
                 default:

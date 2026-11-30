@@ -200,8 +200,8 @@ without touching code. It shows:
 - the end-of-match card
 
 Online, a session line in the top-left corner shows hosting or connection
-state, ping, and whether the match is waiting for an opponent, and the boost
-gauges carry the players' names.
+state, the live ping (see [Ping](#ping)), and whether the match is waiting for an
+opponent, and the boost gauges carry the players' names.
 
 `RocketLegHud` only presents state. It reads the session's `IMatchState`
 (`Snapshot`, `PhaseChanged`, `GoalScored`, `Demolition`), so it works unchanged
@@ -238,46 +238,63 @@ to `local`, `host`, `join` or `server`, plus `ROCKETLEG_ADDRESS`,
 
 The host is authoritative: it runs the physics and the rules, drives each
 remote car from the input its client sends, and streams snapshots (60 per
-second, about 280 bytes each) over the engine's TCP transport. Clients turn
-the ball, the pads and the other cars into kinematic replicas, play the snapshots
-back about 60 ms behind the newest one with interpolation, and hold goal and
-demolition events until playback reaches the moment they happened. Clients
+second, about 280 bytes each) over the engine's TCP transport. Clients
+predict their own car and the ball and roll back on divergence (below). Clients
 acknowledge snapshots in their input messages; a client more than two seconds
 behind (loading, a long hitch) gets no more until it catches up, so a stall
 cannot overflow its receive queue.
 
-### Client-side prediction
+### Rollback prediction
 
-A joining player's own car is predicted (`Net/LocalCarPredictor.cs`): it
-simulates locally with real physics and answers input at once, while the host
-stays authoritative. Each input message carries a sequence number; each snapshot
-echoes, per car, the last input the host received and how long it has applied
-it. The client's own state at that moment is the input's send time plus that
-age, so latency cancels out without synchronised clocks. The difference from the
-host's state is the prediction error (`Net/PredictionCorrector.cs`):
+A joining player plays in the present, not a round trip behind
+(`Net/RollbackPrediction.cs`):
 
-- small errors blend out over about 0.1 s; errors over 4 m or about 50 degrees
-  (a contact the host resolved differently) snap at once;
-- boost corrects at once, since pickups only happen on the host;
-- every applied correction also shifts the recorded history, so the next
-  measurement sees only what is left and nothing is corrected twice.
+- **Own car and ball** simulate locally with real physics, so driving answers at
+  once and touching the ball reacts immediately, hit assist included.
+- **Every fixed step is recorded**: the car's input and the state of the car and
+  ball (`Net/RollbackHistory.cs`).
+- **Each snapshot is placed on the client's timeline.** Inputs carry sequence
+  numbers, and snapshots echo each driver's last input and how long the host has
+  applied it. The input's send time plus that age is the client moment the
+  snapshot describes, so latency cancels without synchronised clocks
+  (`ServerClock`).
+- **On divergence it rolls back.** If the car or ball differs from the recorded
+  step at that moment by more than a few centimetres, a few degrees or about
+  1 m/s (a different contact, a boost pickup, the other player's hit), both rewind
+  to the host's state and the recorded steps replay to the present with the
+  engine's `Physics.Resimulate`, re-running contacts and hit assists. A typical
+  rollback replays one round trip's worth of steps (4–12 at LAN-to-200 ms pings).
+- **The other cars** are extrapolated from their newest snapshot to the present.
+  They are solid and moving (kinematic, with their real velocity), so the
+  predicted ball bounces off them where they are now. A bump between the two cars
+  is settled by the next rollback.
+- **Corrections are smoothed on screen**: each car's `Visual Root` carries the
+  jump and eases it out over about 0.1 s.
+- **While the host holds something** (car frozen at kickoff, demolished, match
+  over; ball frozen at kickoff or parked after a goal) it follows the host's
+  newest state, and prediction resumes from it when released.
 
-The engine cannot rewind and re-step one body, so the error is carried forward
-as an offset rather than replaying inputs; for the small differences prediction
-handles, the result is close to a replay. While the host holds the car (kickoff
-countdown, demolished, match over) it follows the host's newest state, and
-prediction resumes from it when the car is released.
+Match state, pads and goal and demolition events apply as soon as the snapshot
+that reflects them is reconciled.
 
-On a client, the ball and the other car have their colliders turned off, so the
-predicted car drives through them instead of bouncing off kinematic copies shown
-slightly in the past. Contacts with them are resolved by the host and arrive as a
-correction about one round trip later; ball touches therefore still show that
-delay. Predicting the ball too, or full rollback, would remove it. Demolitions
-are also the host's call.
+Limits: the ball's mesh is on its physics entity, so ball corrections are not
+smoothed (moving the mesh to a child, as the cars have, would allow it). The
+other player's inputs are not predicted, only their motion. Long replays through
+contacts drift slightly because Bullet keeps its contact caches across a rewind
+(about 6 mm over 30 steps in the driving tests), and the next snapshot corrects
+that.
 
 To compare, untick **Client Prediction** on the `Session` entity's
-`ArenaSession`: the own car then becomes a plain replica again and answers
-one round trip plus the playback delay late.
+`ArenaSession`: every car and the ball then become replicas played back about
+60 ms in the past, and the own car answers one round trip plus that delay late.
+
+### Ping
+
+The session line in the top-left corner shows the live round trip, measured
+twice a second and coloured green (under 60 ms), amber (under 130 ms) or red. A
+client sees its own ping; the host sees the slowest joined player's, labelled
+with their name, because clients report their measurements in their ping
+messages. The pause menu shows it too.
 
 ## Settings
 
@@ -308,7 +325,7 @@ Changes apply immediately and are saved when the settings screen closes.
 | `Match` | `RocketLegMatch` (rules and clock), `IMatchState` (what presenters read), `ReplicatedMatch` (a client's view of the host's match), `KickoffLayout` (mirrored spawns), shared match types |
 | `Camera` | `RocketChaseCamera` |
 | `Session` | `ArenaSession`, the arena's composition root; one `IArenaMode` per kind of session (`LocalArenaMode`, `HostArenaMode`, `ClientArenaMode`); `ArenaWorld` (replicated objects in a stable order), `PlayerRoster`, `GameSession` (menu-to-arena hand-over) and `LaunchOptions` |
-| `Net` | The wire protocol (`NetProtocol`, `PacketCodec`, `WorldSnapshot`), `MatchServer`, `MatchClient`, `SnapshotTimeline` (interpolated playback), `RemoteCarInput`, and client-side prediction (`LocalCarPredictor` glue, engine-free `PredictionCorrector`) |
+| `Net` | The wire protocol (`NetProtocol`, `PacketCodec`, `WorldSnapshot`), `MatchServer`, `MatchClient`, `SnapshotTimeline` (interpolated playback without prediction), `RemoteCarInput`, and rollback prediction (`RollbackPrediction`, engine-free `RollbackHistory`, `ServerClock`, `BodyExtrapolation`) |
 | `Settings` | `GameSettings` (saved data), `SettingsService` (load, change, save), `SettingsApplier` (pushes to the engine) and `SettingsCatalog` (every option; the settings screen is generated from it) |
 | `Core` | Stadium layout, gravity, teams and `PlayerInputGate` (holds gameplay input while a menu has the controls) |
 | `UI` | `RocketLegHud` presenter, one view class per widget, and the `Kit` node/screen helpers |
@@ -339,14 +356,20 @@ dodge stall and flip cancel, air-control settling, shell containment, stadium gr
 turtle righting. Engine CCD sizing has a separate
 `PlutoGEColliderCcdTests` CTest target.
 
+The driving checks also cover rollback: they drive with steering, boost, a jump, a
+dodge and a powerslide, rewind 12 and 30 steps, replay the recorded inputs, and
+require the replay to land where the run did (0.2 mm and 6 mm), proving that the
+car's captured simulation state is complete.
+
 ### Online play checks
 
 `dotnet run --project samples/RocketLeg/Tests/Net/RocketLeg.NetTests.csproj -c Release`
 compiles the game's scripts against the built ScriptCore and checks every
 message codec (round trips, truncation, malformed and non-finite data, name
 sanitising), snapshot playback (interpolation, late packets, resync), remote
-input expiry, prediction (latency cancelled when lining states up, convergence
-without overshoot at 80 and 250 ms, snapping, rotation sign, boost), menu address
+input expiry, rollback history (step stamps, window, nearest step), the server
+clock mapping (jitter, stalled echoes), extrapolation and divergence tolerances,
+ping reports, menu address
 parsing, and `MatchClient` against a scripted host
 over real TCP (handshake, roster, snapshot acknowledgement, rejection, bad data,
 dropped connections).

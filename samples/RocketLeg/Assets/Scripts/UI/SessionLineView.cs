@@ -28,10 +28,16 @@ public sealed class SessionLineView
     {
         _root.Visible = online;
         if (!online) return;
-        _headline.Text = status.PingMilliseconds is { } ping
-            ? $"{status.Headline}  ·  {ping.ToString("0", CultureInfo.InvariantCulture)} MS"
-            : status.Headline;
+        _headline.Text = status.PingMilliseconds is { } ping ? $"{status.Headline}  ·  {PingText(ping, status.PingLabel)}" : status.Headline;
         _detail.Text = status.Detail ?? string.Empty;
         _detail.Visible = status.Detail is not null;
+    }
+
+    /// <summary>"PING 42 MS" (or "ALEX PING 42 MS"), coloured green, amber or red by how playable it is.</summary>
+    public static string PingText(float milliseconds, string? whose = null)
+    {
+        var colour = milliseconds < 60.0f ? "#5BE37D" : milliseconds < 130.0f ? "#FFD34D" : "#FF6B4A";
+        var label = whose is null ? "PING" : $"{whose} PING";
+        return $"{label} <color={colour}>{milliseconds.ToString("0", CultureInfo.InvariantCulture)} MS</color>";
     }
 }

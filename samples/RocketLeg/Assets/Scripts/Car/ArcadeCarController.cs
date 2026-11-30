@@ -178,6 +178,12 @@ public sealed class ArcadeCarController : ScriptBehaviour
 
     public Vector3 AngularVelocity => _body?.AngularVelocity ?? Vector3.Zero;
 
+    /// <summary>
+    /// Raised at the start of every simulated fixed step (not replayed ones) with the input that step uses, before
+    /// any of its logic runs, so rollback prediction can record the car's state and input for replay.
+    /// </summary>
+    public event Action<CarStepInput>? FixedStepStarting;
+
     private RigidbodyComponent? _body;
     private Vector3 _spawnPosition;
     private Vector3 _spawnRotation;
@@ -224,6 +230,8 @@ public sealed class ArcadeCarController : ScriptBehaviour
     private bool _resyncJumpPresses = true;
     private byte _lastJumpPresses;
     private CarStatus _replicaStatus;
+    private bool _jumpPressedSinceStep;
+    private bool _replaying;
 
     public override void OnCreate()
     {
@@ -291,6 +299,7 @@ public sealed class ArcadeCarController : ScriptBehaviour
             _queuedJumpDirection = new Vector2(_steering, -_pitch);
             _jumpQueued = true;
             _jumpBufferTimer = MathF.Max(jumpBufferDuration, 0.0f);
+            _jumpPressedSinceStep = true;
         }
         _jumpHeld = input.Has(CarButtons.Jump);
 
@@ -303,6 +312,12 @@ public sealed class ArcadeCarController : ScriptBehaviour
     public override void OnFixedUpdate(float fixedDeltaTime)
     {
         if (IsReplica) return;
+        if (!_replaying)
+        {
+            FixedStepStarting?.Invoke(new CarStepInput(_throttle, _steering, _pitch, _roll, _freeAirRoll, _powerslide, _boosting,
+                                                       _jumpHeld, _jumpPressedSinceStep, _queuedJumpDirection));
+            _jumpPressedSinceStep = false;
+        }
         IsBoosting = false;
         if (fixedDeltaTime <= 0.0f) return;
         if (_body is null || _body.IsKinematic)
@@ -320,6 +335,11 @@ public sealed class ArcadeCarController : ScriptBehaviour
             if (_jumpBufferTimer <= 0.0f) _jumpQueued = false;
         }
 
+        // The engine ignores continuous forces on a body Bullet has put to sleep (a car parked for a couple of
+        // seconds), and only an impulse wakes it. Any driving input wakes the car before its forces are applied.
+        if (MathF.Abs(_throttle) > 0.01f || MathF.Abs(_steering) > 0.01f || MathF.Abs(_pitch) > 0.01f ||
+            MathF.Abs(_roll) > 0.01f || _boosting || _powerslide)
+            _body.AddImpulse(Vector3.Zero);
         KeepInsideArena();
         _body.AddForce(-Vector3.UnitY * (Gravity.Extra * _body.Mass));
         var velocity = _body.Velocity;
@@ -673,24 +693,90 @@ public sealed class ArcadeCarController : ScriptBehaviour
         _body.AngularVelocity = angularVelocity;
     }
 
-    /// <summary>
-    /// Shifts a simulating car by a correction: position and rotation (world space) and both velocities. Used by
-    /// client-side prediction to blend towards the server's state.
-    /// </summary>
-    public void Nudge(Vector3 positionDelta, Quaternion rotationDelta, Vector3 velocityDelta, Vector3 angularVelocityDelta)
+    /// <summary>The car's simulation state now (before or between fixed steps), for rewinding to later.</summary>
+    public CarSimulationState CaptureSimulation() => new()
     {
-        if (IsReplica || _body is null || _body.IsKinematic) return;
-        GameObject.WorldPosition += positionDelta;
-        if (!rotationDelta.IsIdentity)
-            GameObject.WorldRotationQuaternion = Quaternion.Normalize(rotationDelta * GameObject.WorldRotationQuaternion);
-        _body.Velocity += velocityDelta;
-        _body.AngularVelocity += angularVelocityDelta;
-        _lastVelocity += velocityDelta;
+        Boost = BoostAmount, Supersonic = IsSupersonic, SteerAngle = _steerAngle, GroundSteer = _groundSteer,
+        QueuedJumpDirection = _queuedJumpDirection, AirJumpAvailable = _airJumpAvailable,
+        FlipTimeRemaining = _flipTimeRemaining, FlipElapsed = _flipElapsed, FlipSpin = _flipSpin,
+        RightingTimer = _rightingTimer, RestingTimer = _restingTimer, DodgeDirection = _dodgeDirection,
+        JumpQueued = _jumpQueued, JumpAvailable = _jumpAvailable, JumpBufferTimer = _jumpBufferTimer,
+        GroundedGraceTimer = _groundedGraceTimer, JumpDetachTimer = _jumpDetachTimer, JumpHoldTimer = _jumpHoldTimer,
+        JumpHoldNormal = _jumpHoldNormal, LastVelocity = _lastVelocity, PreviousSurfaceNormal = _previousSurfaceNormal,
+        HadSurface = _hadSurface, SurfaceAngularVelocity = _surfaceAngularVelocity, Grounded = Grounded,
+        SurfaceNormal = SurfaceNormal,
+    };
+
+    /// <summary>
+    /// Rewinds a simulating car: its simulation state, tank (<paramref name="boost"/>) and rigid body. The body
+    /// moves at the next physics step (or <see cref="Physics.Resimulate"/>), which is when replay continues.
+    /// </summary>
+    public void RestoreSimulation(in CarSimulationState state, float boost, Vector3 position, Quaternion rotation,
+                                  Vector3 velocity, Vector3 angularVelocity)
+    {
+        if (IsReplica || _body is null) return;
+        BoostAmount = Math.Clamp(boost, 0.0f, MathF.Max(boostCapacity, 1.0f));
+        IsSupersonic = state.Supersonic;
+        _steerAngle = state.SteerAngle;
+        _groundSteer = state.GroundSteer;
+        _queuedJumpDirection = state.QueuedJumpDirection;
+        _airJumpAvailable = state.AirJumpAvailable;
+        _flipTimeRemaining = state.FlipTimeRemaining;
+        _flipElapsed = state.FlipElapsed;
+        _flipSpin = state.FlipSpin;
+        _rightingTimer = state.RightingTimer;
+        _restingTimer = state.RestingTimer;
+        _dodgeDirection = state.DodgeDirection;
+        _jumpQueued = state.JumpQueued;
+        _jumpAvailable = state.JumpAvailable;
+        _jumpBufferTimer = state.JumpBufferTimer;
+        _groundedGraceTimer = state.GroundedGraceTimer;
+        _jumpDetachTimer = state.JumpDetachTimer;
+        _jumpHoldTimer = state.JumpHoldTimer;
+        _jumpHoldNormal = state.JumpHoldNormal;
+        _lastVelocity = velocity;
+        _previousSurfaceNormal = state.PreviousSurfaceNormal;
+        _hadSurface = state.HadSurface;
+        _surfaceAngularVelocity = state.SurfaceAngularVelocity;
+        Grounded = state.Grounded;
+        SurfaceNormal = state.SurfaceNormal;
+        GameObject.WorldPosition = position;
+        GameObject.WorldRotationQuaternion = rotation;
+        _body.Velocity = velocity;
+        _body.AngularVelocity = angularVelocity;
     }
 
-    /// <summary>Adjusts the tank by a correction (pickups happen on the server); clamped to capacity.</summary>
-    public void CorrectBoost(float delta) =>
-        BoostAmount = Math.Clamp(BoostAmount + delta, 0.0f, MathF.Max(boostCapacity, 1.0f));
+    /// <summary>
+    /// Replays one fixed step with recorded input. Call inside <see cref="Physics.Resimulate"/> after
+    /// <see cref="RestoreSimulation"/>; it does not raise <see cref="FixedStepStarting"/>.
+    /// </summary>
+    public void ReplayFixedStep(in CarStepInput input, float fixedDeltaTime)
+    {
+        if (IsReplica) return;
+        _throttle = input.Throttle;
+        _steering = input.Steering;
+        _pitch = input.Pitch;
+        _roll = input.Roll;
+        _freeAirRoll = input.FreeAirRoll;
+        _powerslide = input.Powerslide;
+        _boosting = input.Boosting;
+        _jumpHeld = input.JumpHeld;
+        if (input.JumpPressed)
+        {
+            _queuedJumpDirection = input.JumpDirection;
+            _jumpQueued = true;
+            _jumpBufferTimer = MathF.Max(jumpBufferDuration, 0.0f);
+        }
+        _replaying = true;
+        try
+        {
+            OnFixedUpdate(fixedDeltaTime);
+        }
+        finally
+        {
+            _replaying = false;
+        }
+    }
 
     /// <summary>Mirrors the simulating car's state on a replica. Ignored on a simulating car.</summary>
     public void ApplyStatus(in CarStatus status)
@@ -709,6 +795,8 @@ public sealed class ArcadeCarController : ScriptBehaviour
         _flipTimeRemaining = _airJumpAvailable ? status.FlipTimeRemaining : 0.0f;
         _respawnTimer = status.RespawnTimeRemaining;
         _steerAngle = status.SteerAngle;
+        // A predicted ball reads this for its hit assist when the replica touches it.
+        _lastVelocity = status.Velocity;
         if (wasDemolished && !IsDemolished) Respawned?.Invoke();
     }
 

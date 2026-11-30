@@ -326,6 +326,18 @@ namespace PlutoGE::scene
         bool GetRigidbodyVelocityAtPoint(EntityID entityId,
                                          const glm::vec3 &worldPosition,
                                          glm::vec3 &velocity) const;
+        // Physics resimulation for rollback netcode: re-steps the runtime world outside the frame's own fixed
+        // steps. BeginPhysicsResimulationStep() moves bodies to transforms and velocities set since the last step
+        // (a rewind) and opens a fixed-update scope, so forces and raycasts behave as in FixedUpdate; the caller runs
+        // its fixed-step logic, then EndPhysicsResimulationStep() steps the whole world by one fixed step and
+        // dispatches collision events. Begin fails outside play or inside a fixed update. Every dynamic body in the
+        // world advances, so callers rewind all of them first.
+        bool BeginPhysicsResimulationStep();
+        void EndPhysicsResimulationStep();
+        // Forgets the touching contacts of an entity, so a contact that exists at a rewound moment reports Enter
+        // again when it is resimulated.
+        void ForgetCollisionContacts(EntityID entityId);
+        static constexpr float kFixedPhysicsStep = 1.0f / 60.0f;
         Entity *SpawnDecal(const PhysicsRaycastHit &hit,
                            const std::string &materialAssetReference,
                            const glm::vec2 &size,
@@ -548,6 +560,8 @@ namespace PlutoGE::scene
         // The foliage instance behind a hit on a Bullet collision object's compound child; 0 for anything else.
         [[nodiscard]] std::uint64_t FindFoliageInstance(const void *collisionObject, int childIndex, bool runtimeWorld) const;
         void StepPhysics(float deltaTime);
+        // Moves dynamic Bullet bodies to entity transforms and rigidbody velocities changed since the last step.
+        void SynchronizeDynamicBodiesFromEntities();
         // Keys are MakeCollisionPairKey pairs; contacts are seen from the pair's lower entity ID.
         void DispatchCollisionEvents(std::unordered_map<uint64_t, CollisionContact> currentCollisionPairs);
         // Trigger colliders against moving bodies, after each fixed step: OnTriggerEnter/Exit on both entities.

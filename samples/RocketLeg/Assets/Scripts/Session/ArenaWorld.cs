@@ -68,19 +68,6 @@ public sealed class ArenaWorld
         foreach (var pad in Pads) pad.EnterReplicaMode();
     }
 
-    /// <summary>
-    /// Takes the replicas out of this machine's physics, except the car in <paramref name="predictedSlot"/>. A
-    /// locally simulated car would otherwise hit them as immovable kinematic bodies, shown a little in the past;
-    /// instead it passes through and the server's outcome of the contact arrives as a correction.
-    /// </summary>
-    public void DisableReplicaCollisions(int predictedSlot)
-    {
-        for (var slot = 0; slot < Cars.Count; slot++)
-            if (slot != predictedSlot && Cars[slot].GameObject.GetComponent<ColliderComponent>() is { } collider)
-                collider.Enabled = false;
-        if (Ball?.GameObject.GetComponent<ColliderComponent>() is { } ballCollider) ballCollider.Enabled = false;
-    }
-
     public WorldSnapshot Capture(IMatchState match, uint tick, double time)
     {
         var cars = new CarFrame[Cars.Count];
@@ -104,6 +91,7 @@ public sealed class ArenaWorld
             Ball = Ball is null
                 ? new BodyFrame(Vector3.Zero, Quaternion.Identity, Vector3.Zero, Vector3.Zero)
                 : BodyOf(Ball.GameObject, Ball.Velocity),
+            BallFrozen = Ball?.IsFrozen ?? true,
             PadCount = Pads.Count,
             PadsReady = padsReady,
         };
@@ -111,16 +99,14 @@ public sealed class ArenaWorld
 
     /// <summary>
     /// Poses the replicas between two snapshots (<paramref name="amount"/> 0..1 from <paramref name="from"/> to
-    /// <paramref name="to"/>) and shows the discrete state of the nearer one. The car in
-    /// <paramref name="skipSlot"/> (this machine's predicted car) is left alone.
+    /// <paramref name="to"/>) and shows the discrete state of the nearer one.
     /// </summary>
-    public void ApplyInterpolated(WorldSnapshot from, WorldSnapshot to, float amount, int skipSlot = -1)
+    public void ApplyInterpolated(WorldSnapshot from, WorldSnapshot to, float amount)
     {
         var discrete = amount < 0.5f ? from : to;
         var carCount = Math.Min(Cars.Count, Math.Min(from.Cars.Length, to.Cars.Length));
         for (var slot = 0; slot < carCount; slot++)
         {
-            if (slot == skipSlot) continue;
             var car = Cars[slot];
             SetPose(car.GameObject, Blend(from.Cars[slot].Body, to.Cars[slot].Body, amount));
             car.ApplyStatus(discrete.Cars[slot].Status);
@@ -131,8 +117,14 @@ public sealed class ArenaWorld
             SetPose(Ball.GameObject, ball);
             Ball.ApplyReplicatedVelocity(ball.Velocity);
         }
-        for (var pad = 0; pad < Math.Min(Pads.Count, discrete.PadCount); pad++)
-            Pads[pad].ApplyReplicatedReady(discrete.IsPadReady(pad));
+        ApplyPads(discrete);
+    }
+
+    /// <summary>Shows each boost pad's ready state from <paramref name="snapshot"/>.</summary>
+    public void ApplyPads(WorldSnapshot snapshot)
+    {
+        for (var pad = 0; pad < Math.Min(Pads.Count, snapshot.PadCount); pad++)
+            Pads[pad].ApplyReplicatedReady(snapshot.IsPadReady(pad));
     }
 
     private static BodyFrame BodyOf(GameObject entity, Vector3 velocity) =>

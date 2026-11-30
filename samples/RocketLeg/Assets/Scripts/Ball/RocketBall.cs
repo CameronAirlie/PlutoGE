@@ -49,6 +49,14 @@ public sealed class RocketBall : ScriptBehaviour
     /// <summary>Raised for every car touch, with the closing speed of the hit.</summary>
     public event Action<ArcadeCarController, float>? Touched;
 
+    /// <summary>
+    /// Raised at the start of every simulated fixed step (not replayed ones) while the ball is live, so rollback
+    /// prediction can record its state.
+    /// </summary>
+    public event Action? FixedStepStarting;
+
+    private bool _replaying;
+
     public override void OnCreate()
     {
         _spawnPosition = GameObject.WorldPosition;
@@ -75,6 +83,55 @@ public sealed class RocketBall : ScriptBehaviour
         SetFrozen(true);
     }
 
+    /// <summary>
+    /// Leaves replica mode and simulates again (a predicting client taking the ball over when the server releases
+    /// it). The transform should already be at the server's pose.
+    /// </summary>
+    public void ResumeSimulation(Vector3 velocity, Vector3 angularVelocity)
+    {
+        if (!IsReplica) return;
+        IsReplica = false;
+        _lastVelocity = velocity;
+        _touchCooldownTimer = 0.0f;
+        LastTouch = null;
+        if (_body is null) return;
+        _body.IsKinematic = false;
+        _body.Velocity = velocity;
+        _body.AngularVelocity = angularVelocity;
+    }
+
+    /// <summary>The ball's simulation state besides its rigid body, for rewinding to later.</summary>
+    public BallSimulationState CaptureSimulation() => new(LastTouch, _lastVelocity, _touchCooldownTimer);
+
+    /// <summary>Rewinds a simulating ball; the body moves at the next physics step.</summary>
+    public void RestoreSimulation(in BallSimulationState state, Vector3 position, Quaternion rotation, Vector3 velocity,
+                                  Vector3 angularVelocity)
+    {
+        if (IsReplica || _body is null) return;
+        LastTouch = state.LastTouch;
+        _lastVelocity = velocity;
+        _touchCooldownTimer = state.TouchCooldown;
+        GameObject.WorldPosition = position;
+        GameObject.WorldRotationQuaternion = rotation;
+        _body.Velocity = velocity;
+        _body.AngularVelocity = angularVelocity;
+    }
+
+    /// <summary>Replays one fixed step; call inside <see cref="Physics.Resimulate"/>.</summary>
+    public void ReplayFixedStep(float fixedDeltaTime)
+    {
+        if (IsReplica) return;
+        _replaying = true;
+        try
+        {
+            OnFixedUpdate(fixedDeltaTime);
+        }
+        finally
+        {
+            _replaying = false;
+        }
+    }
+
     public void ApplyReplicatedVelocity(Vector3 velocity)
     {
         if (IsReplica) _replicaVelocity = velocity;
@@ -82,8 +139,9 @@ public sealed class RocketBall : ScriptBehaviour
 
     public override void OnFixedUpdate(float fixedDeltaTime)
     {
-        _touchCooldownTimer = MathF.Max(0.0f, _touchCooldownTimer - fixedDeltaTime);
         if (IsReplica || _body is null || _body.IsKinematic) return;
+        if (!_replaying) FixedStepStarting?.Invoke();
+        _touchCooldownTimer = MathF.Max(0.0f, _touchCooldownTimer - fixedDeltaTime);
 
         // A very fast ball can slip through the thin stadium mesh; put it back.
         if (ArenaLayout.TryContain(GameObject.WorldPosition, Radius, out var inside, out var inward))
@@ -161,3 +219,6 @@ public sealed class RocketBall : ScriptBehaviour
         return Vector3.Normalize(value) * maximumLength;
     }
 }
+
+/// <summary>A <see cref="RocketBall"/>'s state besides its rigid body: who touched it last and its touch cooldown.</summary>
+public readonly record struct BallSimulationState(ArcadeCarController? LastTouch, Vector3 LastVelocity, float TouchCooldown);

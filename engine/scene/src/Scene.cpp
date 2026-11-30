@@ -4596,6 +4596,73 @@ namespace PlutoGE::scene
         return AddEntity(std::move(entity));
     }
 
+    void Scene::SynchronizeDynamicBodiesFromEntities()
+    {
+        if (!m_runtimePhysicsState || !m_runtimePhysicsState->world)
+            return;
+        auto &runtimeWorld = *m_runtimePhysicsState->world;
+        for (auto &stepBody : runtimeWorld.bodies)
+        {
+            if (!stepBody.body || !stepBody.entity || !stepBody.dynamic)
+                continue;
+            if (stepBody.entity->GetTransformRevision() != stepBody.synchronizedTransformRevision)
+            {
+                const btTransform requestedTransform =
+                    EntityToBodyTransform(*stepBody.entity, stepBody.centerOfMassOffset);
+                stepBody.body->setWorldTransform(requestedTransform);
+                if (stepBody.motionState)
+                    stepBody.motionState->setWorldTransform(requestedTransform);
+                stepBody.body->setInterpolationWorldTransform(requestedTransform);
+                stepBody.body->activate(true);
+                runtimeWorld.dynamicsWorld.updateSingleAabb(stepBody.body.get());
+                stepBody.synchronizedTransformRevision = stepBody.entity->GetTransformRevision();
+            }
+
+            if (stepBody.rigidbody &&
+                stepBody.rigidbody->GetVelocityRevision() != stepBody.synchronizedVelocityRevision)
+            {
+                const btVector3 requestedLinearVelocity = ToBullet(stepBody.rigidbody->GetVelocity());
+                const btVector3 requestedAngularVelocity = stepBody.rigidbody->HasFreezeRotation()
+                                                               ? btVector3(0.0f, 0.0f, 0.0f)
+                                                               : ToBullet(stepBody.rigidbody->GetAngularVelocity());
+                if ((requestedLinearVelocity - stepBody.body->getLinearVelocity()).length2() > btScalar(1.0e-8f))
+                    stepBody.body->setLinearVelocity(requestedLinearVelocity);
+                if ((requestedAngularVelocity - stepBody.body->getAngularVelocity()).length2() > btScalar(1.0e-8f))
+                    stepBody.body->setAngularVelocity(requestedAngularVelocity);
+                stepBody.synchronizedVelocityRevision = stepBody.rigidbody->GetVelocityRevision();
+            }
+        }
+    }
+
+    bool Scene::BeginPhysicsResimulationStep()
+    {
+        if (!m_runtimeStarted || m_inFixedScriptUpdate)
+            return false;
+        if (!m_runtimePhysicsState || !m_runtimePhysicsState->world)
+            return false;
+        // Rewound bodies move now, so forces applied in the scope use their rewound centres of mass.
+        SynchronizeDynamicBodiesFromEntities();
+        m_inFixedScriptUpdate = true;
+        return true;
+    }
+
+    void Scene::EndPhysicsResimulationStep()
+    {
+        if (!m_inFixedScriptUpdate)
+            return;
+        m_inFixedScriptUpdate = false;
+        StepPhysics(kFixedPhysicsStep);
+    }
+
+    void Scene::ForgetCollisionContacts(EntityID entityId)
+    {
+        std::erase_if(m_activeCollisionPairs, [entityId](uint64_t key)
+        {
+            const auto [first, second] = DecodeCollisionPairKey(key);
+            return first == entityId || second == entityId;
+        });
+    }
+
     void Scene::StepPhysics(float deltaTime)
     {
         if (!m_runtimeStarted)
@@ -4697,41 +4764,11 @@ namespace PlutoGE::scene
 
         auto &runtimeWorld = *m_runtimePhysicsState->world;
         SynchronizeFoliageBodies(runtimeWorld.foliage, runtimeWorld.dynamicsWorld, m_foliageComponents);
+        SynchronizeDynamicBodiesFromEntities();
         for (auto &stepBody : runtimeWorld.bodies)
         {
-            if (!stepBody.body || !stepBody.entity)
+            if (!stepBody.body || !stepBody.entity || stepBody.dynamic)
             {
-                continue;
-            }
-
-            if (stepBody.dynamic)
-            {
-                if (stepBody.entity->GetTransformRevision() != stepBody.synchronizedTransformRevision)
-                {
-                    const btTransform requestedTransform =
-                        EntityToBodyTransform(*stepBody.entity, stepBody.centerOfMassOffset);
-                    stepBody.body->setWorldTransform(requestedTransform);
-                    if (stepBody.motionState)
-                        stepBody.motionState->setWorldTransform(requestedTransform);
-                    stepBody.body->setInterpolationWorldTransform(requestedTransform);
-                    stepBody.body->activate(true);
-                    runtimeWorld.dynamicsWorld.updateSingleAabb(stepBody.body.get());
-                    stepBody.synchronizedTransformRevision = stepBody.entity->GetTransformRevision();
-                }
-
-                if (stepBody.rigidbody &&
-                    stepBody.rigidbody->GetVelocityRevision() != stepBody.synchronizedVelocityRevision)
-                {
-                    const btVector3 requestedLinearVelocity = ToBullet(stepBody.rigidbody->GetVelocity());
-                    const btVector3 requestedAngularVelocity = stepBody.rigidbody->HasFreezeRotation()
-                                                                   ? btVector3(0.0f, 0.0f, 0.0f)
-                                                                   : ToBullet(stepBody.rigidbody->GetAngularVelocity());
-                    if ((requestedLinearVelocity - stepBody.body->getLinearVelocity()).length2() > btScalar(1.0e-8f))
-                        stepBody.body->setLinearVelocity(requestedLinearVelocity);
-                    if ((requestedAngularVelocity - stepBody.body->getAngularVelocity()).length2() > btScalar(1.0e-8f))
-                        stepBody.body->setAngularVelocity(requestedAngularVelocity);
-                    stepBody.synchronizedVelocityRevision = stepBody.rigidbody->GetVelocityRevision();
-                }
                 continue;
             }
 

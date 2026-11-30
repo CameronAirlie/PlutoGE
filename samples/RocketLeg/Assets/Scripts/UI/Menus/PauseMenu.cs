@@ -148,7 +148,7 @@ public sealed class PausePage : MenuPage
         _heading.Text = online ? "MENU  ·  MATCH STILL LIVE" : "PAUSED";
         var status = session?.Status ?? default;
         var line = status.Headline ?? string.Empty;
-        if (status.PingMilliseconds is { } ping) line += $"  ·  {ping.ToString("0", CultureInfo.InvariantCulture)} MS";
+        if (status.PingMilliseconds is { } ping) line += $"  ·  {SessionLineView.PingText(ping, status.PingLabel)}";
         if (status.Detail is { } detail) line += $"<br>{detail}";
         _status.Text = line;
 

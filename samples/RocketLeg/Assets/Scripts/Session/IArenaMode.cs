@@ -5,7 +5,11 @@ namespace RocketLeg.Scripts.Session;
 
 /// <summary>A one-line description of the session for the HUD and pause menu.</summary>
 /// <param name="Detail">A second line, such as "WAITING FOR AN OPPONENT"; null when there is nothing to add.</param>
-public readonly record struct SessionStatus(string Headline, string? Detail = null, float? PingMilliseconds = null);
+/// <param name="PingMilliseconds">This player's round trip to the host (a client), or the highest of the joined
+/// players' (the host); null when not measured.</param>
+/// <param name="PingLabel">Whose ping that is when it is not this player's own ("ALEX").</param>
+public readonly record struct SessionStatus(string Headline, string? Detail = null, float? PingMilliseconds = null,
+                                           string? PingLabel = null);
 
 /// <summary>The scene objects and settings every arena mode works with.</summary>
 public sealed record ArenaContext(

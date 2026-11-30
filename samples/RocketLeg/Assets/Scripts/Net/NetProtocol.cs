@@ -35,7 +35,7 @@ public static class NetProtocol
     /// <summary>"RKLG": rejects connections from other games and stray tools.</summary>
     public const uint Magic = 0x474C4B52;
     /// <summary>Bump whenever any message layout changes; mismatched peers are turned away with a reason.</summary>
-    public const ushort Version = 2;
+    public const ushort Version = 3;
     public const ushort DefaultPort = 7777;
     public const int MaxNameLength = 16;
     /// <summary>Largest message either side accepts; snapshots are a few hundred bytes.</summary>
@@ -224,14 +224,22 @@ public readonly record struct NetMatchEvent(
     }
 }
 
-public readonly record struct PingMessage(double SentAt)
+/// <summary>
+/// A round-trip probe, echoed back unchanged. <see cref="ReportedRoundTripMs"/> is the sender's latest measured
+/// round trip (negative before the first), so the host can show each player's ping.
+/// </summary>
+public readonly record struct PingMessage(double SentAt, float ReportedRoundTripMs = -1.0f)
 {
-    public void Write(PacketWriter writer) => writer.F64(SentAt);
+    public void Write(PacketWriter writer)
+    {
+        writer.F64(SentAt);
+        writer.F32(ReportedRoundTripMs);
+    }
 
     public static PingMessage Read(ReadOnlySpan<byte> payload)
     {
         var reader = new PacketReader(payload);
-        var message = new PingMessage(reader.F64());
+        var message = new PingMessage(reader.F64(), reader.F32());
         reader.End();
         return message;
     }

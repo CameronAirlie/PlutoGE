@@ -171,14 +171,32 @@ internal static unsafe partial class ScriptBridge
         Registered = 1000,
     }
 
+    // A game's scripts and the assemblies they depend on: loaded from files beside the main assembly (editor and
+    // loose builds), or from images the host registered (an exported game's content pack: nothing is written to disk).
     private sealed class ScriptLoadContext : AssemblyLoadContext
     {
-        private readonly AssemblyDependencyResolver _resolver;
+        private readonly AssemblyDependencyResolver? _resolver;
+        private readonly IReadOnlyDictionary<string, ScriptAssemblyImage>? _images;
 
         public ScriptLoadContext(string mainAssemblyPath)
             : base($"PlutoGE-Scripts:{Path.GetFileNameWithoutExtension(mainAssemblyPath)}", isCollectible: true)
         {
             _resolver = new AssemblyDependencyResolver(mainAssemblyPath);
+        }
+
+        public ScriptLoadContext(string mainAssemblyName, IReadOnlyDictionary<string, ScriptAssemblyImage> images)
+            : base($"PlutoGE-Scripts:{mainAssemblyName}", isCollectible: true)
+        {
+            _images = images;
+        }
+
+        public Assembly LoadImage(string name)
+        {
+            if (_images is null || !_images.TryGetValue(name, out var image))
+                throw new FileNotFoundException($"No registered script assembly image named '{name}'.");
+            using var assembly = new MemoryStream(image.Assembly, writable: false);
+            using var symbols = image.Symbols is null ? null : new MemoryStream(image.Symbols, writable: false);
+            return LoadFromStream(assembly, symbols);
         }
 
         protected override Assembly? Load(AssemblyName assemblyName)
@@ -188,10 +206,17 @@ internal static unsafe partial class ScriptBridge
                 return typeof(ScriptBehaviour).Assembly;
             }
 
-            var resolvedPath = _resolver.ResolveAssemblyToPath(assemblyName);
+            if (_images is not null)
+                return assemblyName.Name is { } name && _images.ContainsKey(name) ? LoadImage(name) : null;
+            var resolvedPath = _resolver!.ResolveAssemblyToPath(assemblyName);
             return resolvedPath is null ? null : LoadFromAssemblyPath(resolvedPath);
         }
     }
+
+    private sealed record ScriptAssemblyImage(byte[] Assembly, byte[]? Symbols);
+
+    // Images the host registered for the next LoadRegisteredScriptAssembly, by assembly name.
+    private static readonly Dictionary<string, ScriptAssemblyImage> RegisteredImages = new(StringComparer.OrdinalIgnoreCase);
 
     // ElementType is set for T[] and List<T> members; Type then describes each element. The trailing members carry
     // inspector attributes and [FormerlySerializedAs] names to the engine.
@@ -832,47 +857,19 @@ internal static unsafe partial class ScriptBridge
 
             lock (Gate)
             {
-                ResetLoadedAssembly();
-
                 var fullPath = Path.GetFullPath(assemblyPath);
-                var fullSourcePath = Path.GetFullPath(sourceAssemblyPath);
                 var builtinAssembly = typeof(ScriptBehaviour).Assembly;
                 var isBuiltinAssembly = string.Equals(
                     Path.GetFullPath(builtinAssembly.Location),
                     fullPath,
                     StringComparison.OrdinalIgnoreCase);
-
-                if (isBuiltinAssembly)
-                {
-                    _loadedAssembly = builtinAssembly;
-                }
-                else
-                {
-                    _loadContext = new ScriptLoadContext(fullPath);
-                    _loadedAssembly = _loadContext.LoadFromAssemblyPath(fullPath);
-                }
-
-                Application.ConfigureForScriptAssembly(
-                    fullSourcePath,
-                    _loadedAssembly.GetName().Name ?? Path.GetFileNameWithoutExtension(fullPath));
-
-                ScriptClasses.Clear();
-                ScriptableMembers.Clear();
-                foreach (var scriptClass in DiscoverBuiltinScriptClasses())
-                {
-                    ScriptClasses[scriptClass.FullName] = scriptClass;
-                }
-
-                if (!isBuiltinAssembly)
-                {
-                    foreach (var scriptClass in DiscoverScriptClasses(_loadedAssembly))
+                return CompleteScriptAssemblyLoad(Path.GetFullPath(sourceAssemblyPath), Path.GetFileNameWithoutExtension(fullPath),
+                    isBuiltinAssembly, () =>
                     {
-                        ScriptClasses[scriptClass.FullName] = scriptClass;
-                    }
-                }
-
-                _lastError = string.Empty;
-                return 1;
+                        if (isBuiltinAssembly) return builtinAssembly;
+                        _loadContext = new ScriptLoadContext(fullPath);
+                        return _loadContext.LoadFromAssemblyPath(fullPath);
+                    });
             }
         }
         catch (Exception exception)
@@ -880,6 +877,97 @@ internal static unsafe partial class ScriptBridge
             SetError(exception.ToString());
             return 0;
         }
+    }
+
+    // Copies an assembly image (and its symbols, when given) for LoadRegisteredScriptAssembly.
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)], EntryPoint = "RegisterScriptAssemblyImage")]
+    public static int RegisterScriptAssemblyImage(nint namePtr, nint assemblyPtr, int assemblyLength, nint symbolsPtr, int symbolsLength)
+    {
+        try
+        {
+            var name = Marshal.PtrToStringUTF8(namePtr);
+            if (string.IsNullOrWhiteSpace(name) || assemblyPtr == 0 || assemblyLength <= 0)
+            {
+                SetError("Script assembly image was empty.");
+                return 0;
+            }
+            var assembly = new byte[assemblyLength];
+            Marshal.Copy(assemblyPtr, assembly, 0, assemblyLength);
+            byte[]? symbols = null;
+            if (symbolsPtr != 0 && symbolsLength > 0)
+            {
+                symbols = new byte[symbolsLength];
+                Marshal.Copy(symbolsPtr, symbols, 0, symbolsLength);
+            }
+            lock (Gate) RegisteredImages[name] = new ScriptAssemblyImage(assembly, symbols);
+            return 1;
+        }
+        catch (Exception exception)
+        {
+            SetError(exception.ToString());
+            return 0;
+        }
+    }
+
+    // Loads the registered image `name` and its registered dependencies from memory, as LoadScriptAssembly loads files.
+    // `sourceAssemblyPath` is where the assembly is in the game's content (Application paths derive from it).
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)], EntryPoint = "LoadRegisteredScriptAssembly")]
+    public static int LoadRegisteredScriptAssembly(nint namePtr, nint sourceAssemblyPathPtr)
+    {
+        try
+        {
+            var name = Marshal.PtrToStringUTF8(namePtr);
+            var sourceAssemblyPath = Marshal.PtrToStringUTF8(sourceAssemblyPathPtr);
+            if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(sourceAssemblyPath))
+            {
+                SetError("Registered script assembly name or path was empty.");
+                return 0;
+            }
+            lock (Gate)
+            {
+                var images = new Dictionary<string, ScriptAssemblyImage>(RegisteredImages, StringComparer.OrdinalIgnoreCase);
+                RegisteredImages.Clear();
+                return CompleteScriptAssemblyLoad(Path.GetFullPath(sourceAssemblyPath), name, false, () =>
+                {
+                    _loadContext = new ScriptLoadContext(name, images);
+                    return _loadContext.LoadImage(name);
+                });
+            }
+        }
+        catch (Exception exception)
+        {
+            SetError(exception.ToString());
+            return 0;
+        }
+    }
+
+    // What both ways of loading share: replaces the loaded assembly and discovers its script classes. Holds Gate.
+    private static int CompleteScriptAssemblyLoad(string fullSourcePath, string fallbackName, bool isBuiltinAssembly, Func<Assembly> load)
+    {
+        ResetLoadedAssembly();
+        _loadedAssembly = load();
+
+        Application.ConfigureForScriptAssembly(
+            fullSourcePath,
+            _loadedAssembly.GetName().Name ?? fallbackName);
+
+        ScriptClasses.Clear();
+        ScriptableMembers.Clear();
+        foreach (var scriptClass in DiscoverBuiltinScriptClasses())
+        {
+            ScriptClasses[scriptClass.FullName] = scriptClass;
+        }
+
+        if (!isBuiltinAssembly)
+        {
+            foreach (var scriptClass in DiscoverScriptClasses(_loadedAssembly))
+            {
+                ScriptClasses[scriptClass.FullName] = scriptClass;
+            }
+        }
+
+        _lastError = string.Empty;
+        return 1;
     }
 
     private static IEnumerable<ScriptClassMetadata> DiscoverBuiltinScriptClasses()

@@ -1,140 +1,174 @@
 # Content packs
 
-## Implementation plan and scope
+How an exported game stores its content: what export ships, the pack format, patches and optional content, and
+encryption. The reasoning and measurements behind the design are in
+[dev/CONTENT_PACKAGING_PLAN.md](dev/CONTENT_PACKAGING_PLAN.md).
 
-1. Add a reusable content library independent of the renderer: indexed archive
-   reads, bounded format parsing and legacy compatibility.
-2. Add independent block compression, integrity verification and safe replacement
-   of completed archives. Reuse the engine's pinned zlib dependency.
-3. Route runtime project, mesh, animation, material, scene, prefab, texture, audio,
-   terrain and UI reads through the content layer. Keep loose editor reads and
-   explicit disk materialization for .NET.
-4. Expose optional dependency pruning and explicit inclusion roots; preserve stable
-   asset identities independently of editor sidecar files.
-5. Support ordered additional packs and headless pack creation/verification.
-6. Validate random access, corruption rejection, compatibility, overlays, cooking
-   and runtime integration. Build the runtime and run relevant existing tests.
+## What export ships
 
-These steps implement the pack-system changes. The cooker copies source files
-unchanged; in addition, export block compresses material textures into
-`Cooked/TextureCompression`, which the runtime reads before encoding any itself
-([Texture compression: Cooking](TEXTURE_COMPRESSION.md#cooking)). Audio
-conversion and per-mip texture storage remain separate work.
+`ExportStandaloneProject` (`engine/assets/src/Project.cpp`) builds a game folder:
 
-## Runtime behavior
+| File | Contents |
+| --- | --- |
+| `Game.exe` | The runtime, with the content key written into it when the project encrypts its content |
+| `Game.plutopack` | The game's content |
+| `Game-<group>.plutopack` | One per content group (see [Content groups](#content-groups)) |
+| `Shaders/` | SPIR-V for Vulkan projects, GLSL for OpenGL ones (and shader sources only when shader graphs are not precompiled) |
+| `DotnetRuntime/` | The one .NET shared framework the game's scripts run on, and the host resolver |
+| DLLs | The runtime's libraries; NVIDIA DLSS and Streamline only with *Include NVIDIA DLSS*; Slang only when shader graphs compile at run time |
 
-`Game.plutopack` is mounted at a virtual project root. Project asset references
-still resolve to paths below that root, but `content::InputFile` and texture
-memory decoding read from the archive. No full content extraction is necessary.
-Loose files continue to use file streams. Reads within a mounted namespace never
-fall back to arbitrary loose files when an entry is missing or damaged.
+`ExportTarget` (`assets/ExportPolicy.h`) decides which runtime files ship, from the project's graphics API, packaging
+settings and build profile. The .NET framework is the version the host would choose for
+`PlutoGE.ScriptCore.runtimeconfig.json` under its roll-forward policy (`SelectDotnetFramework`); only that framework and
+the newest `hostfxr` are copied.
 
-The low-level `Pack::Read` API accepts byte ranges and decompresses only the blocks
-intersecting a read. The stream adapter currently holds one requested packed asset
-in memory; it is not an asynchronous streaming scheduler. Large texture/mesh
-streaming can use range reads later. CRC checks occur when blocks are accessed;
-`--verify-pack` scans all payloads without launching graphics.
+### Cooking
 
-Managed DLLs, PDBs, `.deps.json` and `.runtimeconfig.json` files are materialized
-under the virtual root for hostfxr. Game assets read through custom C# System.IO
-calls are not automatically virtualized. Such code must use engine asset APIs or
-an explicit native materialization integration. A crash can leave the temporary
-managed-file directory behind; normal shutdown removes it.
+`CookProjectContent` copies the project's assets into a staging folder; the export's cook steps (`ExportCookSteps.h`)
+then turn that into what ships, in order:
 
-`PlutoAssetIds.manifest` stores the ID/reference map, including identities of
-source models excluded from shipping. `PlutoCook.manifest` describes included
-files. Runtime model resolution no longer depends on shipping `.plutometa` files.
+1. **Material textures** are block compressed into `Cooked/TextureCompression` ([Texture compression: Cooking](TEXTURE_COMPRESSION.md#cooking)).
+2. **Source models** (`.glb`, `.gltf`, `.fbx`) are imported into `Cooked/Meshes` (`import/PackagedMeshes.h`): the
+   variants a mesh component asks for by its own settings (generated LODs, generated lightmap UVs), and every variant
+   the editor's import cache shows the project uses. The game loads these instead of importing at run time. A
+   self-contained source the editor has loaded is then left out.
+3. **Cooked-only textures.** A cooked texture that only materials (and model packages listing them) reference has its
+   source image left out. The game loads it from its cooked record (`TextureFileVersion::Cooked`), and CPU readers get
+   pixels decoded from the compressed form (`TextureBlockDecoding.h`): lossy, close to the source. Textures referenced
+   by scenes, prefabs, terrain, particle systems or UI keep their sources, because those readers may need exact texels.
+4. **Shader graphs.** For Vulkan games (`PACKAGING_PRECOMPILE_SHADER_GRAPHS`, on by default), the specialised shaders
+   of every shipped shader graph and the built-in graphs are compiled into `Cooked/ShaderGraphVariants`
+   (`PrecompileShaderGraphVariants`), so the game ships neither the Slang compiler (about 40 MB) nor the shader sources.
+   The game reads them through its content (`ShaderGraphVariantCache::AddPrecompiledRoot`); a graph without a
+   precompiled variant (a material override that changes a graph's structure, a compile failure, which the export
+   reports) is drawn by the graph interpreter.
+5. **Binary text.** Scenes, prefabs, materials, particle systems, shader graphs and post-process presets are stored as
+   binary text (`platform/ContentText.h`, below).
 
-## Format version 2
+Further steps go in `ExportOptions::additionalCookSteps`. Shipping builds leave out script debug symbols; script XML
+documentation and the editor's per-machine import caches never ship.
 
-All integer fields are unsigned little-endian. No XOR obfuscation or encryption.
-Header (40 bytes):
+## Runtime behaviour
 
-| Field | Bytes |
-|---|---:|
-| `PLUTOPK2` | 8 |
-| Version = 2 | 4 |
-| Block size = 262144 | 4 |
-| Index offset | 8 |
-| Index byte size | 8 |
-| Index CRC32 | 4 |
-| File count | 4 |
+The game mounts its packs at a virtual project root (`RuntimeContent::MountProject`, `content::MountGameContent`). Asset
+references resolve below that root as in the editor, but `content::InputFile`, `content::ReadFile` and the other content
+functions read from the packs. Nothing is extracted, except files .NET must find on disk: `PlutoGE.ScriptCore` and the
+runtime configuration and dependency manifests, written to `%TEMP%/PlutoGE/Content/<pack>-<stamp>/` and removed at exit,
+plus input mappings, which managed code reads from disk. The game's own script assemblies load from memory
+(`RegisterScriptAssemblyImage`, `LoadRegisteredScriptAssembly`); a ScriptCore without those exports falls back to
+extracting them.
 
-File payload blocks follow the header. The index occupies the end of the archive.
-Each file entry contains a 32-bit UTF-8 path length, path bytes, 64-bit decoded
-size, 32-bit block count, then block records. A block record contains a 64-bit
-absolute offset, 32-bit stored size, decoded size, decoded CRC32 and codec.
-Codec 0 is raw; codec 1 is a zlib stream. Compression uses zlib's fastest level and
-falls back to raw when compression does not reduce the block size.
+Code that reads game files must go through the content layer: a `std::ifstream` cannot see inside a pack. Game assets
+read through custom C# `System.IO` calls are not virtualized either; use the engine's asset APIs.
 
-Paths must be relative, normalized and free of traversal, drive prefixes,
-Windows device names and ambiguous separators. Duplicate paths, file/directory
-collisions, unsupported codecs, overlapping/out-of-bounds blocks, truncated
-indices and invalid checksums are rejected. Paths are limited to 4096 bytes and
-the index to 256 MiB. CRCs detect accidental damage, not malicious modification.
+## Format version 3
 
-Writers sort entries, write to an exclusively reserved sibling temporary
-directory, verify the result and atomically replace the destination pack. A pack
-write failure leaves the previous pack intact. The complete multi-file game export
-is not transactional: executable/dependency copies are separate operations.
+Packs are written in format 3; formats 1 and 2 still read. All integers are unsigned little-endian.
 
-Legacy `PLUTOPK1` packs are indexed by walking entry headers and seeking past
-payloads, without extracting them. Their fixed XOR encoding is decoded on read;
-they have no integrity checks, so verification can only validate their structure
-and readability. A new runtime is required to read version 2 output.
-Runtime binaries advertise their supported format through an embedded capability
-marker (`--pack-version` prints it). Editor discovery skips binaries without the
-current marker. Export checks it before changing any output files and reports
-the stale runtime path when it is incompatible. This prevents a newly built
-editor from pairing a version 2 pack with an older runtime executable.
+Header (40 bytes): `PLUTOPK3`, version 3, block size (262144), index offset (8), stored index size (8), stored index
+CRC32, flags (1: the index is a zstd frame; 2: encrypted).
 
-## Inclusion controls
+Payload blocks follow the header; the index is at the end. Each **payload** is one distinct file content (identical
+files share it), split into 256 KiB blocks compressed independently, so a read decodes only the blocks it touches. The
+index, zstd compressed, holds:
 
-`ExportOptions` and `Export-Game.ps1` support compression, pruning and explicit
-`project://` inclusion roots. Default inclusion stays broad for compatibility.
-Pruned export walks dependencies from the startup scene, script assembly and
-explicit roots. Missing project dependencies or incomplete scans fail the cook.
-Native/managed assembly companion files beside the configured assembly are kept.
-A static scanner cannot discover arbitrary runtime-generated filenames: list
-those assets or containing scene/prefab roots explicitly.
+- Metadata: content version, base version (what a patch applies to), content group, the writer's codec and level,
+  whether paths are stored.
+- Payloads: the first 16 bytes of the content's SHA-256, its size, and each block's offset, stored size, CRC32 of the
+  decoded bytes and codec (raw, zlib or zstd).
+- Entries: each path's 64-bit hash (FNV-1a of the case-folded, `/`-separated path) and its payload, or a tombstone
+  deleting the path from packs mounted before this one. With a name table (the default), each entry's path too.
 
-## Additional packs and patches
+Readers reject unsafe paths (traversal, absolute or drive paths, device names), duplicate paths, path hashes that do not
+match their names, overlapping or out-of-bounds blocks, unknown codecs and bad checksums. CRCs detect damage; they do not
+authenticate a publisher.
 
-Create a directory containing changed/new runtime-ready assets at their original
-relative paths, for example `Assets/Materials/Stone.plutomaterial`, then run:
+### Writing
 
-```powershell
-.\PlutoGERuntime.exe --pack C:\PatchContent C:\Game\patch-001.plutopack
-.\PlutoGERuntime.exe --verify-pack C:\Game\patch-001.plutopack
-```
+`content::WritePack(directory, output, PackOptions)` packs a folder. Writers verify the result and atomically replace the
+destination; a failed write leaves the previous pack. Compressed blocks of the previous pack at the output path are
+reused when their decoded bytes match and the codec and level are the same, and blocks compress in parallel batches, so
+rebuilding unchanged content is quick and byte-identical.
 
-Add `Game.plutomounts` beside `Game.exe`, one sibling `.plutopack` filename per
-line. Blank lines and lines beginning with `#` are ignored. Packs are mounted in
-listed order after `Game.plutopack`; later entries override earlier entries with
-the same asset path. A missing/invalid listed pack fails startup. Unlisted packs
-are not discovered automatically. Keep packs immutable while the game runs.
+- **Stable layout** (`stableLayout`, which export uses): payloads whose content the previous pack holds keep their
+  offsets, new payloads are appended, and removed ones leave zeroed gaps until gaps exceed `compactionThreshold` (25%)
+  of the payload bytes. A store that patches by chunks of the file (Steam) then sends what changed, not everything after
+  it. Export also aligns payloads to 4 KiB.
+- **Compression:** zstd at level 3 for Development builds and 19 for Shipping (`PACKAGING_COMPRESSION_LEVEL` overrides).
+- **Without a name table** (`PACKAGING_NAME_TABLE 0`) a pack answers lookups by path but cannot list its files, which
+  scripts that enumerate content and mods need.
 
-This is replacement/addition layering, not a patch generator or deletion system.
-Include updated project/identity manifests when introducing assets that need
-registry lookup or new stable IDs. Group and distribute these files consistently.
-Already-loaded assets are not refreshed by mounting a pack; mount before loading.
-Compression formats and logical content groups remain independent.
+## Binary text
+
+Text assets in a game's pack are binary text (`PACKAGING_BINARY_TEXT`, on by default): the text split into tokens at tab,
+newline, space, comma, equals, colon and semicolon, each distinct token stored once (most frequent first), and the text as
+a sequence of variable-length codes. It decodes to the exact original bytes, and `content::ReadFile`, `content::InputFile`
+and `content::FileSize` return the text, so every parser reads it unchanged. An extracted file is not readable text; loose
+text files (mods) still read as they are. Model packages and manifests stay text: their bytes are checked against
+recorded digests.
+
+## Patches, mods and content groups
+
+`content::DiscoverGameContent` finds a game's packs beside its base pack and `MountGameContent` mounts them in order:
+
+1. `Game.plutopack`
+2. Content groups, `Game-<group>.plutopack`, by name
+3. Patches, `Game_P<n>.plutopack`, in order of n
+4. Mods, one sibling `.plutopack` per line of `Game.plutomounts` (blank lines and `#` comments ignored)
+
+Later packs override earlier ones and their tombstones delete earlier files; listing applies both. A missing or invalid
+listed mod fails startup.
+
+### Patches
+
+`content::WritePatchPack(base, updated, output)`, `PlutoGERuntime --make-patch <base> <updated> <output>` or
+**Build > Create Patch...** in the editor writes the pack that turns one build's content into another's: changed and new
+files, and tombstones for removed ones. A patch records the content version it applies to (the base pack's) and the one
+it produces; mounting fails, naming both, when a patch's base version is not the content version reached so far (0
+applies to any). Set the version with `PACKAGING_CONTENT_VERSION` before each release build. Store-distributed games
+(Steam) can instead ship the full new pack: its stable layout keeps the download to what changed.
+
+### Content groups
+
+`PACKAGING_GROUP <name> <folder>` (Project Settings > Build > Content groups) ships a project folder in its own pack,
+`Game-<name>.plutopack`, mounted when present: downloadable content and optional downloads. Names are letters, digits and
+underscores. The cooked forms of a group's textures and models stay in the base pack.
+
+## Encryption
+
+`PACKAGING_ENCRYPT 1` (Project Settings > Build > Encrypt content; off by default) encrypts the index and every block of
+the game's packs with ChaCha20 (RFC 8439, `platform/ContentCipher.h`). The key is the project's
+(`PACKAGING_ENCRYPTION_KEY`, created by the editor when encryption is first turned on, kept between builds so patches and
+store updates still apply). Each block's nonce comes from its offset, so an unchanged block in a stable layout encrypts
+to the same bytes.
+
+Export writes the key, masked, into a reserved slot in the game's copy of the runtime (`EmbedPackKey`); the pack never
+contains it. The game registers it before mounting (`RegisterAvailablePackKeys`), and tools take it from
+`PLUTOGE_PACK_KEY` (64 hex digits). Running a game's own executable with `--pack-info` reads its packs.
+
+This keeps players from browsing or extracting assets with ordinary tools. Because the key ships with the game, it does
+not stop someone who reverse-engineers the executable, as in every engine that encrypts with a key it ships. Script code
+is .NET: it loads from memory, but obfuscating it is a separate concern.
+
+## Tools
+
+| Command | |
+| --- | --- |
+| `PlutoGERuntime --pack <folder> <output.plutopack>` | Pack a folder |
+| `PlutoGERuntime --verify-pack <pack>` | Decode every block and check it |
+| `PlutoGERuntime --pack-info <pack>` | Sizes by extension and folder, largest files, duplicates, metadata |
+| `PlutoGERuntime --pack-diff <before> <after>` | Added, changed and removed files, and the stored size of what changed |
+| `PlutoGERuntime --make-patch <base> <updated> <output>` | Write a patch |
+| `PlutoGERuntime --pack-version` | The pack format and asset pipeline the runtime reads; the editor pairs only matching runtimes with a project |
 
 ## Validation
 
-`PlutoGEContentPackTests` covers compressed/raw round trips, cross-block range
-reads, stream seeks, empty files, legacy input, damaged indices/payloads, unsafe
-paths, overlay precedence, loose-file isolation, selective materialization and
-failed/repeated writes. `PlutoGEAssetReferenceCookingTests` covers pruned dependency
-closure, explicit roots, missing roots, mounted project lookup and stable IDs.
-
-Local verification on Windows (RelWithDebInfo): the editor and runtime built;
-pack/cooking, asset-reference, model, UI, large-mesh, prefab-variant and
-surface-response tests passed. Large-mesh and prefab tests required execution
-outside the sandbox for temporary-directory resolution.
-A copy of the existing ShadowSouls build completed a packaged smoke run, including
-scene/material loading, managed scripts, RmlUi markup/styles and font loading,
-and normal temporary-directory cleanup. The smoke build used its configured
-upscaler fallback; this was a content-loading check, not a rendering benchmark.
-Repacking the same 23 legacy files reduced archive size from 739,512 to 252,234
-bytes (65.9%). This is one sample, not a general compression or startup-time claim.
+- `PlutoGEContentPackTests`: round trips, random access, damage, legacy formats 1 and 2, overlays, deduplication, packs
+  without names, stable layouts and compaction, binary text (including sizes), patches, discovery and version checks,
+  ChaCha20 against RFC 8439, encrypted packs (without, with, and after changing the key).
+- `PlutoGEPackagedMeshTests`: cooked imports load without their source, fallback to another variant, editor cache hints.
+- `PlutoGETextureResidencyTests`: cooked-only textures load and decode; every built-in block format decodes.
+- `PlutoGEShaderGraphPrecompileTests`: export-compiled variants serve a cache without Slang; others fall back quietly.
+- `PlutoGEHeadlessServerTests`: mounting extracts ScriptCore but not game assemblies.
+- `PlutoGEExportPolicyTests`: what ships per target, .NET roll-forward selection, `runtimeconfig.json` parsing, settings.
+- `PlutoGEAssetReferenceCookingTests`: pruned dependency closure, explicit roots, mounted project lookup, stable IDs.

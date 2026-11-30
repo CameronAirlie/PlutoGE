@@ -1,7 +1,9 @@
 #include "PlutoGE/render/ShaderGraphVariants.h"
+#include "PlutoGE/platform/ContentPack.h"
 #include "PlutoGE/render/ShaderGraphCodegen.h"
 
 #include <algorithm>
+#include <cstring>
 #include <condition_variable>
 #include <cstdlib>
 #include <deque>
@@ -96,6 +98,30 @@ namespace PlutoGE::render
             }
         }
 
+        std::mutex PrecompiledMutex;
+        std::vector<std::filesystem::path> PrecompiledRoots;
+
+        std::vector<std::filesystem::path> Precompiled()
+        {
+            std::lock_guard lock(PrecompiledMutex);
+            return PrecompiledRoots;
+        }
+
+        // A precompiled variant, through the content layer.
+        std::vector<std::uint32_t> ReadPrecompiled(const VariantKey &key, std::string_view entryPoint)
+        {
+            for (const auto &root : Precompiled())
+            {
+                std::string bytes;
+                if (!content::ReadFile(root / Hex(key.structure) / (std::string(entryPoint) + ".spv"), bytes) || bytes.size() % 4 || bytes.empty())
+                    continue;
+                std::vector<std::uint32_t> words(bytes.size() / 4);
+                std::memcpy(words.data(), bytes.data(), bytes.size());
+                return words;
+            }
+            return {};
+        }
+
         std::vector<std::uint32_t> ReadSpirv(const std::filesystem::path &path)
         {
             const auto bytes = ReadFile(path);
@@ -181,6 +207,14 @@ namespace PlutoGE::render
             const std::string_view entryPoint = ShaderGraphVariantEntryPoint(job.key.stage);
             try
             {
+                if (auto words = ReadPrecompiled(job.key, entryPoint); !words.empty())
+                {
+                    std::lock_guard lock(mutex);
+                    ++stats.diskHits;
+                    return std::make_shared<const std::vector<std::uint32_t>>(std::move(words));
+                }
+                // Precompiled only (an exported game without Slang): the interpreter draws the rest.
+                if (!compiler) return {};
                 const auto directory = PackageDirectory() / Hex(job.key.structure);
                 const auto binary = directory / (std::string(entryPoint) + ".spv");
                 if (std::filesystem::exists(binary))
@@ -214,7 +248,6 @@ namespace PlutoGE::render
     ShaderGraphVariantCache::ShaderGraphVariantCache(Options options, std::unique_ptr<ShaderGraphVariantCompiler> compiler)
         : m_state(std::make_unique<State>())
     {
-        if (!compiler) throw std::invalid_argument("ShaderGraphVariantCache requires a compiler");
         m_state->options = std::move(options);
         m_state->compiler = std::move(compiler);
         m_state->worker = std::thread([state = m_state.get()] { state->Run(); });
@@ -236,15 +269,16 @@ namespace PlutoGE::render
             return {};
         const auto sourceRoot = shaderRoot / "source";
         std::error_code error;
-        if (!std::filesystem::is_regular_file(sourceRoot / "shaders" / "BasicLit.slang", error))
+        const bool hasSources = std::filesystem::is_regular_file(sourceRoot / "shaders" / "BasicLit.slang", error);
+        if (!hasSources && Precompiled().empty())
             return {};
         static std::mutex registryMutex;
         static std::map<std::filesystem::path, std::weak_ptr<ShaderGraphVariantCache>> registry;
         std::lock_guard lock(registryMutex);
         auto &slot = registry[std::filesystem::weakly_canonical(sourceRoot, error)];
         if (auto existing = slot.lock()) return existing;
-        auto compiler = CreateSlangShaderGraphCompiler();
-        if (!compiler) return {};
+        auto compiler = hasSources ? CreateSlangShaderGraphCompiler() : nullptr;
+        if (!compiler && Precompiled().empty()) return {};
         auto cache = std::make_shared<ShaderGraphVariantCache>(
             Options{.sourceRoot = sourceRoot,
                     .cacheDirectory = std::filesystem::temp_directory_path() / "PlutoGE" / "ShaderGraphVariants"},
@@ -279,5 +313,46 @@ namespace PlutoGE::render
     {
         std::lock_guard lock(m_state->mutex);
         return m_state->stats;
+    }
+
+    void ShaderGraphVariantCache::AddPrecompiledRoot(const std::filesystem::path &directory)
+    {
+        std::lock_guard lock(PrecompiledMutex);
+        if (std::find(PrecompiledRoots.begin(), PrecompiledRoots.end(), directory) == PrecompiledRoots.end())
+            PrecompiledRoots.push_back(directory);
+    }
+
+    bool PrecompileShaderGraphVariants(const ShaderGraphProgram &program, const std::filesystem::path &shaderRoot,
+                                       const std::filesystem::path &outputRoot, std::string *error)
+    {
+        try
+        {
+            if (program.data.header.x <= 0) return true; // nothing to specialise
+            const auto sources = shaderRoot / "source" / "shaders";
+            if (!std::filesystem::is_regular_file(sources / "BasicLit.slang"))
+                throw std::runtime_error("the shader package has no sources: " + shaderRoot.string());
+            auto compiler = CreateSlangShaderGraphCompiler();
+            if (!compiler) throw std::runtime_error("the Slang compiler is not available beside this executable");
+            const auto directory = outputRoot / Hex(ShaderGraphStructureHash(program));
+            std::filesystem::create_directories(directory);
+            WriteFileAtomically(directory / "ShaderGraphGenerated.slang", GenerateShaderGraphSlang(program.data));
+            for (const auto stage : {ShaderGraphVariantStage::Surface, ShaderGraphVariantStage::Color, ShaderGraphVariantStage::ColorMotion,
+                                     ShaderGraphVariantStage::Coverage, ShaderGraphVariantStage::IndirectSurface})
+            {
+                const auto entryPoint = ShaderGraphVariantEntryPoint(stage);
+                const auto words = compiler->CompileFragment({.variantDirectory = directory, .sourceDirectory = sources, .entryPoint = entryPoint});
+                WriteFileAtomically(directory / (std::string(entryPoint) + ".spv"),
+                                    {reinterpret_cast<const char *>(words.data()), words.size() * sizeof(std::uint32_t)});
+            }
+            // The generated source is the compiler's input, not the game's: it stays out of the game.
+            std::filesystem::remove(directory / "ShaderGraphGenerated.slang");
+            if (error) error->clear();
+            return true;
+        }
+        catch (const std::exception &exception)
+        {
+            if (error) *error = exception.what();
+            return false;
+        }
     }
 }

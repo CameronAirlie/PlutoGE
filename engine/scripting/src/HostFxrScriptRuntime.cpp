@@ -114,6 +114,8 @@ namespace PlutoGE::scripting
         using load_assembly_and_get_function_pointer_fn = int(PLUTO_HOST_CALL *)(const char_t *, const char_t *, const char_t *, const char_t *, void *, void **);
 
         using load_script_assembly_fn = int(PLUTO_HOST_CALL *)(const char *, const char *);
+        using register_script_assembly_image_fn = int(PLUTO_HOST_CALL *)(const char *, const void *, int, const void *, int);
+        using load_registered_script_assembly_fn = int(PLUTO_HOST_CALL *)(const char *, const char *);
         using unload_script_assembly_fn = int(PLUTO_HOST_CALL *)();
         using get_marshaled_string_fn = const char *(PLUTO_HOST_CALL *)();
         using get_field_data_fn = const char *(PLUTO_HOST_CALL *)(int64_t);
@@ -3987,6 +3989,9 @@ namespace PlutoGE::scripting
         load_assembly_and_get_function_pointer_fn loadAssemblyAndGetFunctionPointer = nullptr;
 
         load_script_assembly_fn loadScriptAssembly = nullptr;
+        // Loading from memory (a game's content pack); null with a ScriptCore that predates it.
+        register_script_assembly_image_fn registerScriptAssemblyImage = nullptr;
+        load_registered_script_assembly_fn loadRegisteredScriptAssembly = nullptr;
         unload_script_assembly_fn unloadScriptAssembly = nullptr;
         get_marshaled_string_fn getScriptMetadata = nullptr;
         get_field_data_fn getFieldData = nullptr;
@@ -4136,6 +4141,8 @@ namespace PlutoGE::scripting
         {
             impl.loadAssemblyAndGetFunctionPointer = nullptr;
             impl.loadScriptAssembly = nullptr;
+            impl.registerScriptAssemblyImage = nullptr;
+            impl.loadRegisteredScriptAssembly = nullptr;
             impl.unloadScriptAssembly = nullptr;
             impl.getScriptMetadata = nullptr;
             impl.getFieldData = nullptr;
@@ -4218,6 +4225,71 @@ namespace PlutoGE::scripting
             impl.bridgeSourceAssemblyPath.clear();
             impl.bridgeSourceRuntimeConfigPath.clear();
             CleanupBridgeShadowCopy(impl);
+        }
+
+        // The managed assemblies beside a packed script assembly (its dependencies), except ScriptCore, which hostfxr
+        // has already loaded from disk.
+        std::vector<std::filesystem::path> PackedScriptAssemblies(const std::filesystem::path &assemblyPath)
+        {
+            // Mounted paths come back spelled from the mount root (case-folded on Windows): compare folders that way.
+            const auto folded = [](const std::filesystem::path &path) {
+                auto text = std::filesystem::absolute(path).lexically_normal().generic_string();
+                std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+                return text;
+            };
+            const auto directory = folded(assemblyPath.parent_path());
+            std::vector<std::filesystem::path> assemblies;
+            for (const auto &file : content::Files(assemblyPath.parent_path()))
+            {
+                auto name = file.filename().string();
+                std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+                if (name.ends_with(".dll") && name != "plutoge.scriptcore.dll" && folded(file.parent_path()) == directory)
+                    assemblies.push_back(file);
+            }
+            return assemblies;
+        }
+
+        // Hands every assembly (and its debug symbols, when packed) to ScriptCore as an image in memory.
+        bool RegisterPackedScriptAssemblies(HostFxrScriptRuntime::Impl &impl, const std::filesystem::path &assemblyPath)
+        {
+            for (const auto &assembly : PackedScriptAssemblies(assemblyPath))
+            {
+                std::string image, symbols, readError;
+                if (!content::ReadFile(assembly, image, &readError))
+                {
+                    impl.lastError = "Cannot read packed script assembly " + assembly.filename().string() + ": " + readError;
+                    return false;
+                }
+                auto symbolsPath = assembly;
+                symbolsPath.replace_extension(".pdb");
+                if (content::Exists(symbolsPath)) (void)content::ReadFile(symbolsPath, symbols);
+                const auto name = assembly.stem().string();
+                if (impl.registerScriptAssemblyImage(name.c_str(), image.data(), static_cast<int>(image.size()),
+                                                     symbols.empty() ? nullptr : symbols.data(), static_cast<int>(symbols.size())) == 0)
+                {
+                    impl.lastError = TakeManagedString(impl, impl.getLastError);
+                    if (impl.lastError.empty()) impl.lastError = "ScriptCore refused script assembly " + name;
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        // An older ScriptCore loads only files: extract the packed assemblies (and symbols) where it looks for them.
+        bool MaterializePackedScriptAssemblies(HostFxrScriptRuntime::Impl &impl, const std::filesystem::path &assemblyPath)
+        {
+            for (const auto &assembly : PackedScriptAssemblies(assemblyPath))
+            {
+                std::string error;
+                auto symbols = assembly;
+                symbols.replace_extension(".pdb");
+                if (!content::Materialize(assembly, &error) || (content::Exists(symbols) && !content::Materialize(symbols, &error)))
+                {
+                    impl.lastError = "Cannot extract packed script assembly " + assembly.filename().string() + ": " + error;
+                    return false;
+                }
+            }
+            return true;
         }
 
         bool PrepareShadowCopy(HostFxrScriptRuntime::Impl &impl,
@@ -4602,6 +4674,13 @@ namespace PlutoGE::scripting
             if (!LoadManagedExport(impl, HOST_TEXT("UnloadScriptAssembly"), impl.unloadScriptAssembly))
             {
                 impl.unloadScriptAssembly = nullptr;
+                impl.lastError.clear();
+            }
+            if (!LoadManagedExport(impl, HOST_TEXT("RegisterScriptAssemblyImage"), impl.registerScriptAssemblyImage) ||
+                !LoadManagedExport(impl, HOST_TEXT("LoadRegisteredScriptAssembly"), impl.loadRegisteredScriptAssembly))
+            {
+                impl.registerScriptAssemblyImage = nullptr;
+                impl.loadRegisteredScriptAssembly = nullptr;
                 impl.lastError.clear();
             }
             if (!LoadManagedExport(impl, HOST_TEXT("RegisterPrefabSpawnApi"), impl.registerPrefabSpawnApi))
@@ -5001,10 +5080,24 @@ namespace PlutoGE::scripting
             return false;
         }
 
+        // A game's scripts inside its content pack load from memory: no copy of them is written to disk. Otherwise
+        // (the editor, loose builds, an older ScriptCore) they load from a shadow copy, so the files stay replaceable.
+        const bool packed = content::IsMounted(assemblyPath);
+        const bool fromMemory = packed && m_impl->registerScriptAssemblyImage && m_impl->loadRegisteredScriptAssembly;
         std::filesystem::path shadowAssemblyPath;
-        if (!PrepareShadowCopy(*m_impl, std::filesystem::absolute(assemblyPath), shadowAssemblyPath))
+        if (fromMemory)
         {
-            return false;
+            if (!RegisterPackedScriptAssemblies(*m_impl, assemblyPath))
+                return false;
+        }
+        else
+        {
+            if (packed && !MaterializePackedScriptAssemblies(*m_impl, assemblyPath))
+                return false;
+            if (!PrepareShadowCopy(*m_impl, std::filesystem::absolute(assemblyPath), shadowAssemblyPath))
+            {
+                return false;
+            }
         }
 
         if (!m_impl->registerGameObjectApi ||
@@ -5711,7 +5804,16 @@ namespace PlutoGE::scripting
 
         const std::string assemblyPathUtf8 = shadowAssemblyPath.string();
         const std::string sourceAssemblyPathUtf8 = std::filesystem::absolute(assemblyPath).string();
-        if (!m_impl->loadScriptAssembly ||
+        if (fromMemory)
+        {
+            const auto name = assemblyPath.stem().string();
+            if (m_impl->loadRegisteredScriptAssembly(name.c_str(), sourceAssemblyPathUtf8.c_str()) == 0)
+            {
+                setManagedBridgeFailure("LoadRegisteredScriptAssembly");
+                return false;
+            }
+        }
+        else if (!m_impl->loadScriptAssembly ||
             m_impl->loadScriptAssembly(
                 assemblyPathUtf8.c_str(),
                 sourceAssemblyPathUtf8.c_str()) == 0)

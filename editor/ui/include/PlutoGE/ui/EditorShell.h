@@ -467,6 +467,8 @@ namespace PlutoGE::ui
         bool BuildServer(bool runAfterBuild);
         bool RunServerBuild();
         bool RunTestBuild();
+        // Build > Create Patch: a patch pack from two builds' content packs (platform/ContentPatching.h).
+        bool CreatePatch();
         void RenderProjectBenchmarkMenu();
         void RunProjectBenchmark();
         bool PollProjectBenchmark();

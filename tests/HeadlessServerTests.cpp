@@ -102,6 +102,7 @@ int main(int argc, char **argv) try
     std::filesystem::create_directories(contentRoot / "source" / "Assets");
     std::ofstream(contentRoot / "source" / "Game.plutoproject") << "test manifest";
     std::ofstream(contentRoot / "source" / "Assets" / "test.dll") << "managed bytes";
+    std::ofstream(contentRoot / "source" / "Assets" / "PlutoGE.ScriptCore.dll") << "script core bytes";
     std::string packError;
     Check(content::WritePack(contentRoot / "source", contentRoot / "Game.plutopack", {}, &packError), "Test content pack write failed");
     std::filesystem::path mountedManifest;
@@ -110,7 +111,9 @@ int main(int argc, char **argv) try
         mountedManifest = packed.MountProject(contentRoot / "Game.plutopack");
         std::string manifest;
         Check(content::ReadFile(mountedManifest, manifest) && manifest == "test manifest", "Packed project manifest missing");
-        Check(std::filesystem::exists(mountedManifest.parent_path() / "Assets" / "test.dll"), "Managed pack files not materialized");
+        // hostfxr needs ScriptCore on disk; game assemblies load from memory and stay in the pack.
+        Check(std::filesystem::exists(mountedManifest.parent_path() / "Assets" / "PlutoGE.ScriptCore.dll"), "ScriptCore not materialized");
+        Check(!std::filesystem::exists(mountedManifest.parent_path() / "Assets" / "test.dll"), "Game assembly written to disk");
     }
     Check(!std::filesystem::exists(mountedManifest.parent_path()), "Temporary packed content leaked");
     std::ofstream(contentRoot / "Game.plutomounts") << "../outside.plutopack";

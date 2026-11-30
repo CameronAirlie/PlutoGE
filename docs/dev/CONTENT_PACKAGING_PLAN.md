@@ -1,6 +1,25 @@
 # Content packaging plan: smaller builds, patchable content, obscured assets
 
-Status: proposal (2026-11-30). Measured on the RocketLeg development build of 2026-11-30 (`Build > Run Test Build`).
+Status: implemented (2026-11-30). The proposal below is as written; this section records the decisions, what was built
+and where it differs. [CONTENT_PACKS.md](../CONTENT_PACKS.md) documents the result.
+
+## Implementation status
+
+Decisions: encryption off by default; mods supported (name tables and `.plutomounts` stay in Shipping, no signing);
+shader-graph variants compiled at export; distribution both through Steam (stable layouts) and directly (patch packs).
+
+| Phase | Built | Notes |
+| --- | --- | --- |
+| 1. Build folder | `ExportTarget` (`assets/ExportPolicy.h`), `PackagingSettings.h`; one .NET framework by roll-forward rules; Vulkan builds ship SPIR-V only; DLSS optional (`PACKAGING_DLSS`); no `.glsl.raw`, managed XML or Shipping PDBs | Pruned export is still a project choice, not the Shipping default: scripts can load assets by path |
+| 2. Cooked-only content | Cooked-only textures (`TextureFileVersion::Cooked`, `TextureBlockDecoding.h`), packaged model imports (`import/PackagedMeshes.h`), export cook steps (`ExportCookSteps.h`) | Fixed on the way: lightmaps never loaded from packs (`std::ifstream`), and the shipped `.pmesh` caches were never used (path and time keyed) |
+| 3. Format 3 | zstd, deduplication, hashed index with name table, stable layout instead of a separate layout file (the previous pack is the layout), parallel compression, `--pack-info`, `--pack-diff` | |
+| 4. Binary formats | `platform/ContentText.h`: one reversible tokenised encoding for every engine text format, decoded by the content layer | Not per-type binary schemas: parsers are unchanged, so loading speed is the same as text |
+| 5. Patches and groups | `platform/ContentPatching.h`, `--make-patch`, Build > Create Patch, `PACKAGING_GROUP`, version-checked mounting | Cooked forms of a group's assets stay in the base pack |
+| 6. Obscurity | ChaCha20 encryption of index and blocks, key embedded in the game's executable, game scripts loaded from memory, shader graphs precompiled (no Slang or shader sources ship) | ChaCha20 (RFC 8439) instead of AES-GCM: portable and fast without OS or hardware crypto, no new dependency; integrity stays with CRCs. Signing not built (mods) |
+
+RocketLeg after all phases (Development profile, DLSS kept): build folder 650 MB to 203 MB; content pack 53 MB to 27 MB
+(zlib to zstd 19, without the 67 MB source texture and source models); arena load 1 s faster (no run-time model import);
+an unchanged rebuild is byte-identical; a patch between two real builds was 3.2 MB.
 Related: [CONTENT_PACKS.md](../CONTENT_PACKS.md) (format v2), [TEXTURE_COMPRESSION.md](../TEXTURE_COMPRESSION.md)
 (cooking, source index), [ASSET_IDENTITY_AND_OWNERSHIP.md](ASSET_IDENTITY_AND_OWNERSHIP.md).
 

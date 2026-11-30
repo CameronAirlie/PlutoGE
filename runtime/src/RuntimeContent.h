@@ -1,5 +1,7 @@
 #pragma once
 #include "PlutoGE/platform/ContentPack.h"
+#include "PlutoGE/platform/ContentPatching.h"
+#include "PlutoGE/platform/ContentCipher.h"
 #include <algorithm>
 #include <chrono>
 #include <cctype>
@@ -32,25 +34,21 @@ namespace PlutoGE
             std::filesystem::create_directories(directory.parent_path());
             if (!std::filesystem::create_directory(directory)) throw std::runtime_error("Cannot reserve runtime content directory");
             m_directory = directory;
+            // The base pack, content groups, patches and mods beside it (ContentPatching.h), with this executable's key.
+            content::RegisterAvailablePackKeys();
             std::string error;
-            if (!content::Mount(pack, m_directory, &error)) throw std::runtime_error(error);
-            auto mountsPath = pack; mountsPath.replace_extension(".plutomounts");
-            std::ifstream mounts(mountsPath);
-            std::string name;
-            while (std::getline(mounts, name))
-            {
-                if (!name.empty() && name.back() == '\r') name.pop_back();
-                if (name.empty() || name.front() == '#') continue;
-                const auto relative = std::filesystem::u8path(name);
-                if (relative.has_parent_path() || relative.is_absolute() || relative.extension() != ".plutopack" ||
-                    !content::Mount(pack.parent_path() / relative, m_directory, &error))
-                    throw std::runtime_error("Cannot mount patch pack " + name + ": " + error);
-            }
+            content::GameContentPacks packs;
+            if (!content::DiscoverGameContent(pack, packs, &error) || !content::MountGameContent(packs, m_directory, &error))
+                throw std::runtime_error(error);
             for (const auto &path : content::Files(m_directory))
             {
                 auto extension = path.extension().string();
                 std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-                if (extension == ".dll" || extension == ".pdb" || extension == ".plutoinput" || extension == ".json")
+                // hostfxr starts .NET from files: ScriptCore and the runtime configuration. Game scripts load from memory
+                // (HostFxrScriptRuntime), or are extracted by it for an older ScriptCore. Input mappings are read by
+                // managed code from disk.
+                const bool scriptCore = path.stem().string().starts_with("PlutoGE.ScriptCore");
+                if ((scriptCore && (extension == ".dll" || extension == ".pdb")) || extension == ".plutoinput" || extension == ".json")
                     if (!content::Materialize(path, &error)) throw std::runtime_error(error);
             }
             auto manifest = pack.filename(); manifest.replace_extension(".plutoproject");

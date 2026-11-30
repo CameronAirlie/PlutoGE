@@ -7,6 +7,10 @@
 #include "RuntimeViewportInput.h"
 #include <optional>
 #include "PlutoGE/platform/ContentPack.h"
+#include "PlutoGE/render/ShaderGraphVariants.h"
+#include "PlutoGE/platform/ContentPackReport.h"
+#include "PlutoGE/platform/ContentPatching.h"
+#include "PlutoGE/platform/ContentCipher.h"
 #include "PlutoGE/render/SceneEnvironment.h"
 #include "PlutoGE/assets/Project.h"
 #include "PlutoGE/core/Engine.h"
@@ -222,11 +226,50 @@ int RunRuntime(int argc, char **argv)
     }
     if (argc > 1 && std::string_view(argv[1]) == "--verify-pack")
     {
+        PlutoGE::content::RegisterAvailablePackKeys();
         if (argc != 3) { std::cerr << "Usage: --verify-pack <file.plutopack>\n"; return 2; }
         std::string error;
         auto pack = PlutoGE::content::Pack::Open(argv[2], &error);
         if (!pack || !pack->Verify(&error)) { std::cerr << error << '\n'; return 1; }
         std::cout << "Verified " << pack->Files().size() << " packed files.\n";
+        return 0;
+    }
+    if (argc > 1 && std::string_view(argv[1]) == "--pack-info")
+    {
+        PlutoGE::content::RegisterAvailablePackKeys();
+        if (argc != 3) { std::cerr << "Usage: --pack-info <file.plutopack>\n"; return 2; }
+        std::string error;
+        auto pack = PlutoGE::content::Pack::Open(argv[2], &error);
+        if (!pack) { std::cerr << error << '\n'; return 1; }
+        std::cout << PlutoGE::content::DescribePack(*pack);
+        return 0;
+    }
+    if (argc > 1 && std::string_view(argv[1]) == "--make-patch")
+    {
+        PlutoGE::content::RegisterAvailablePackKeys();
+        if (argc != 5) { std::cerr << "Usage: --make-patch <base.plutopack> <updated.plutopack> <Game_P<n>.plutopack>\n"; return 2; }
+        std::string error;
+        PlutoGE::content::PatchStatistics statistics;
+        PlutoGE::content::PackOptions options;
+        options.level = 19;
+        if (!PlutoGE::content::WritePatchPack(argv[2], argv[3], argv[4], options, &error, &statistics))
+        {
+            std::cerr << error << '\n';
+            return 1;
+        }
+        std::cout << "Patch: " << statistics.added << " added, " << statistics.changed << " changed, " << statistics.removed
+                  << " removed (" << statistics.unchanged << " unchanged)\n";
+        return 0;
+    }
+    if (argc > 1 && std::string_view(argv[1]) == "--pack-diff")
+    {
+        PlutoGE::content::RegisterAvailablePackKeys();
+        if (argc != 4) { std::cerr << "Usage: --pack-diff <before.plutopack> <after.plutopack>\n"; return 2; }
+        std::string error;
+        auto before = PlutoGE::content::Pack::Open(argv[2], &error);
+        auto after = before ? PlutoGE::content::Pack::Open(argv[3], &error) : nullptr;
+        if (!after) { std::cerr << error << '\n'; return 1; }
+        std::cout << PlutoGE::content::DescribeDifference(PlutoGE::content::ComparePacks(*before, *after));
         return 0;
     }
     if (argc > 1 && std::string_view(argv[1]) == "--export")
@@ -360,6 +403,8 @@ int RunRuntime(int argc, char **argv)
         {
             try { manifestPath = temporaryContent.MountProject(contentPackPath); }
             catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }
+            // Shader-graph variants the export compiled: the game ships no shader compiler (ExportCookSteps.h).
+            PlutoGE::render::ShaderGraphVariantCache::AddPrecompiledRoot(manifestPath.parent_path() / "Cooked" / "ShaderGraphVariants");
         }
     }
 
@@ -508,14 +553,15 @@ int RunRuntime(int argc, char **argv)
     {
         const PlutoGE::core::CpuScope scriptScope("Script assembly load");
         const std::string scriptAssemblyPath = engine.GetAssetManager().ResolveAssetPath(project->GetManifest().scriptAssembly);
-        if (scriptAssemblyPath.empty() || !std::filesystem::exists(scriptAssemblyPath) || !engine.GetScriptEngine().LoadAssembly(scriptAssemblyPath))
+        // Through the content layer: an exported game's scripts stay inside its content pack.
+        if (scriptAssemblyPath.empty() || !PlutoGE::content::Exists(scriptAssemblyPath) || !engine.GetScriptEngine().LoadAssembly(scriptAssemblyPath))
         {
             std::string scriptError;
             if (scriptAssemblyPath.empty())
             {
                 scriptError = "The configured assembly path could not be resolved: " + project->GetManifest().scriptAssembly;
             }
-            else if (!std::filesystem::exists(scriptAssemblyPath))
+            else if (!PlutoGE::content::Exists(scriptAssemblyPath))
             {
                 scriptError = "The script assembly does not exist: " + scriptAssemblyPath;
             }

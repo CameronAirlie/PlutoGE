@@ -5,9 +5,11 @@ using System.Numerics;
 namespace RocketLeg.Scripts.Net;
 
 /// <summary>A rigid body's pose and motion at one instant.</summary>
-public readonly record struct BodyFrame(Vector3 Position, Quaternion Rotation, Vector3 Velocity);
+public readonly record struct BodyFrame(Vector3 Position, Quaternion Rotation, Vector3 Velocity, Vector3 AngularVelocity);
 
-public readonly record struct CarFrame(BodyFrame Body, CarStatus Status);
+/// <param name="InputSequence">The last input the driving client sent that the server has received; 0 for none.</param>
+/// <param name="InputAge">Seconds between that input arriving and this snapshot.</param>
+public readonly record struct CarFrame(BodyFrame Body, CarStatus Status, uint InputSequence = 0, float InputAge = 0.0f);
 
 /// <summary>
 /// The whole replicated game state at one server instant: match, per-slot stats, cars in slot order, ball and boost
@@ -45,6 +47,8 @@ public sealed class WorldSnapshot
             writer.U16((ushort)Math.Clamp(stats.Touches, 0, ushort.MaxValue));
             WriteBody(writer, Cars[slot].Body);
             WriteStatus(writer, Cars[slot].Status);
+            writer.U32(Cars[slot].InputSequence);
+            writer.F32(Cars[slot].InputAge);
         }
         WriteBody(writer, Ball);
         writer.U8((byte)PadCount);
@@ -64,7 +68,7 @@ public sealed class WorldSnapshot
         for (var slot = 0; slot < carCount; slot++)
         {
             stats[slot] = new PlayerStatsData(reader.U16(), reader.U16(), reader.U16());
-            cars[slot] = new CarFrame(ReadBody(ref reader), ReadStatus(ref reader));
+            cars[slot] = new CarFrame(ReadBody(ref reader), ReadStatus(ref reader), reader.U32(), reader.F32());
         }
         var ball = ReadBody(ref reader);
         var padCount = reader.U8();
@@ -107,9 +111,10 @@ public sealed class WorldSnapshot
         writer.Vec3(body.Position);
         writer.Quat(body.Rotation);
         writer.Vec3(body.Velocity);
+        writer.Vec3(body.AngularVelocity);
     }
 
-    private static BodyFrame ReadBody(ref PacketReader reader) => new(reader.Vec3(), reader.Quat(), reader.Vec3());
+    private static BodyFrame ReadBody(ref PacketReader reader) => new(reader.Vec3(), reader.Quat(), reader.Vec3(), reader.Vec3());
 
     // Small, bounded values travel as half floats: plenty for a gauge, a wheel or a countdown.
     private static void WriteStatus(PacketWriter writer, in CarStatus status)

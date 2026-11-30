@@ -170,6 +170,14 @@ public sealed class ArcadeCarController : ScriptBehaviour
     /// <summary>True on a network client: the server simulates this car and this copy only mirrors it.</summary>
     public bool IsReplica { get; private set; }
 
+    /// <summary>
+    /// Whether this car's supersonic hits demolish others here. Only where the match is decided: a client
+    /// predicting its own car leaves demolitions to the server.
+    /// </summary>
+    public bool CanDemolish { get; set; } = true;
+
+    public Vector3 AngularVelocity => _body?.AngularVelocity ?? Vector3.Zero;
+
     private RigidbodyComponent? _body;
     private Vector3 _spawnPosition;
     private Vector3 _spawnRotation;
@@ -499,7 +507,7 @@ public sealed class ArcadeCarController : ScriptBehaviour
     {
         // Contacts report after the solver; use the velocity this car carried
         // into the step so a full-speed hit is judged at full speed.
-        if (IsReplica || !IsSupersonic || IsDemolished || !other.HasTag("car")) return;
+        if (IsReplica || !CanDemolish || !IsSupersonic || IsDemolished || !other.HasTag("car")) return;
         var victim = other.GetComponent<ArcadeCarController>();
         if (victim is null || victim.IsDemolished || victim.Team == Team) return;
         var toVictim = SafeDirection(other.WorldPosition - GameObject.WorldPosition, GameObject.Forward);
@@ -635,6 +643,55 @@ public sealed class ArcadeCarController : ScriptBehaviour
         _body.IsKinematic = true;
     }
 
+    /// <summary>
+    /// Leaves replica mode and simulates again from the given state (a predicting client taking its car back after
+    /// a kickoff freeze or a respawn). The transform should already be at the server's pose.
+    /// </summary>
+    public void ResumeSimulation(in CarStatus status, Vector3 velocity, Vector3 angularVelocity)
+    {
+        if (!IsReplica) return;
+        IsReplica = false;
+        BoostAmount = status.Boost;
+        IsSupersonic = status.Has(CarStatusFlags.Supersonic);
+        IsDemolished = false;
+        IsBoosting = false;
+        _airJumpAvailable = status.Has(CarStatusFlags.FlipAvailable) || status.Has(CarStatusFlags.Grounded);
+        _flipTimeRemaining = MathF.Max(status.FlipTimeRemaining, 0.0f);
+        _flipElapsed = -1.0f;
+        _jumpQueued = false;
+        _jumpHeld = false;
+        _jumpHoldTimer = 0.0f;
+        _rightingTimer = 0.0f;
+        _restingTimer = 0.0f;
+        _frozen = false;
+        _hadSurface = false;
+        _resyncJumpPresses = true;
+        _lastVelocity = velocity;
+        if (_body is null) return;
+        _body.IsKinematic = false;
+        _body.Velocity = velocity;
+        _body.AngularVelocity = angularVelocity;
+    }
+
+    /// <summary>
+    /// Shifts a simulating car by a correction: position and rotation (world space) and both velocities. Used by
+    /// client-side prediction to blend towards the server's state.
+    /// </summary>
+    public void Nudge(Vector3 positionDelta, Quaternion rotationDelta, Vector3 velocityDelta, Vector3 angularVelocityDelta)
+    {
+        if (IsReplica || _body is null || _body.IsKinematic) return;
+        GameObject.WorldPosition += positionDelta;
+        if (!rotationDelta.IsIdentity)
+            GameObject.WorldRotationQuaternion = Quaternion.Normalize(rotationDelta * GameObject.WorldRotationQuaternion);
+        _body.Velocity += velocityDelta;
+        _body.AngularVelocity += angularVelocityDelta;
+        _lastVelocity += velocityDelta;
+    }
+
+    /// <summary>Adjusts the tank by a correction (pickups happen on the server); clamped to capacity.</summary>
+    public void CorrectBoost(float delta) =>
+        BoostAmount = Math.Clamp(BoostAmount + delta, 0.0f, MathF.Max(boostCapacity, 1.0f));
+
     /// <summary>Mirrors the simulating car's state on a replica. Ignored on a simulating car.</summary>
     public void ApplyStatus(in CarStatus status)
     {
@@ -686,6 +743,8 @@ public sealed class ArcadeCarController : ScriptBehaviour
                 Vector3.Dot(hit.Normal, up) < 0.25f) continue;
             var otherBody = hit.Entity.GetComponent<RigidbodyComponent>();
             var isBall = hit.Entity.HasTag("ball");
+            // Never ride on another car, even one that is kinematic (frozen at kickoff, or a client's replica).
+            if (!isBall && hit.Entity.HasTag("car")) continue;
             if (_jumpDetachTimer > 0.0f && !isBall) continue;
             if (otherBody is not null && !otherBody.IsKinematic && !isBall) continue;
             var relativeVelocity = _body!.GetVelocityAtPoint(mount) - (otherBody?.GetVelocityAtPoint(hit.Point) ?? Vector3.Zero);

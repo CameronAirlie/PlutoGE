@@ -238,18 +238,46 @@ to `local`, `host`, `join` or `server`, plus `ROCKETLEG_ADDRESS`,
 
 The host is authoritative: it runs the physics and the rules, drives each
 remote car from the input its client sends, and streams snapshots (60 per
-second, about 230 bytes each) over the engine's TCP transport. Clients turn
-every car, the ball and the pads into kinematic replicas, play the snapshots
+second, about 280 bytes each) over the engine's TCP transport. Clients turn
+the ball, the pads and the other cars into kinematic replicas, play the snapshots
 back about 60 ms behind the newest one with interpolation, and hold goal and
 demolition events until playback reaches the moment they happened. Clients
 acknowledge snapshots in their input messages; a client more than two seconds
 behind (loading, a long hitch) gets no more until it catches up, so a stall
 cannot overflow its receive queue.
 
-There is no client-side prediction yet, so a joining player's car answers about
-one round trip plus the playback delay after the input (a few tens of
-milliseconds on a LAN). The listen host plays with no delay. Prediction would fit
-behind the existing `ICarInputSource` and `CarStatus` seams.
+### Client-side prediction
+
+A joining player's own car is predicted (`Net/LocalCarPredictor.cs`): it
+simulates locally with real physics and answers input at once, while the host
+stays authoritative. Each input message carries a sequence number; each snapshot
+echoes, per car, the last input the host received and how long it has applied
+it. The client's own state at that moment is the input's send time plus that
+age, so latency cancels out without synchronised clocks. The difference from the
+host's state is the prediction error (`Net/PredictionCorrector.cs`):
+
+- small errors blend out over about 0.1 s; errors over 4 m or about 50 degrees
+  (a contact the host resolved differently) snap at once;
+- boost corrects at once, since pickups only happen on the host;
+- every applied correction also shifts the recorded history, so the next
+  measurement sees only what is left and nothing is corrected twice.
+
+The engine cannot rewind and re-step one body, so the error is carried forward
+as an offset rather than replaying inputs; for the small differences prediction
+handles, the result is close to a replay. While the host holds the car (kickoff
+countdown, demolished, match over) it follows the host's newest state, and
+prediction resumes from it when the car is released.
+
+On a client, the ball and the other car have their colliders turned off, so the
+predicted car drives through them instead of bouncing off kinematic copies shown
+slightly in the past. Contacts with them are resolved by the host and arrive as a
+correction about one round trip later; ball touches therefore still show that
+delay. Predicting the ball too, or full rollback, would remove it. Demolitions
+are also the host's call.
+
+To compare, untick **Client Prediction** on the `Session` entity's
+`ArenaSession`: the own car then becomes a plain replica again and answers
+one round trip plus the playback delay late.
 
 ## Settings
 
@@ -280,7 +308,7 @@ Changes apply immediately and are saved when the settings screen closes.
 | `Match` | `RocketLegMatch` (rules and clock), `IMatchState` (what presenters read), `ReplicatedMatch` (a client's view of the host's match), `KickoffLayout` (mirrored spawns), shared match types |
 | `Camera` | `RocketChaseCamera` |
 | `Session` | `ArenaSession`, the arena's composition root; one `IArenaMode` per kind of session (`LocalArenaMode`, `HostArenaMode`, `ClientArenaMode`); `ArenaWorld` (replicated objects in a stable order), `PlayerRoster`, `GameSession` (menu-to-arena hand-over) and `LaunchOptions` |
-| `Net` | The wire protocol (`NetProtocol`, `PacketCodec`, `WorldSnapshot`), `MatchServer`, `MatchClient`, `SnapshotTimeline` (interpolated playback) and `RemoteCarInput` |
+| `Net` | The wire protocol (`NetProtocol`, `PacketCodec`, `WorldSnapshot`), `MatchServer`, `MatchClient`, `SnapshotTimeline` (interpolated playback), `RemoteCarInput`, and client-side prediction (`LocalCarPredictor` glue, engine-free `PredictionCorrector`) |
 | `Settings` | `GameSettings` (saved data), `SettingsService` (load, change, save), `SettingsApplier` (pushes to the engine) and `SettingsCatalog` (every option; the settings screen is generated from it) |
 | `Core` | Stadium layout, gravity, teams and `PlayerInputGate` (holds gameplay input while a menu has the controls) |
 | `UI` | `RocketLegHud` presenter, one view class per widget, and the `Kit` node/screen helpers |
@@ -317,6 +345,8 @@ turtle righting. Engine CCD sizing has a separate
 compiles the game's scripts against the built ScriptCore and checks every
 message codec (round trips, truncation, malformed and non-finite data, name
 sanitising), snapshot playback (interpolation, late packets, resync), remote
-input expiry, menu address parsing, and `MatchClient` against a scripted host
+input expiry, prediction (latency cancelled when lining states up, convergence
+without overshoot at 80 and 250 ms, snapping, rotation sign, boost), menu address
+parsing, and `MatchClient` against a scripted host
 over real TCP (handshake, roster, snapshot acknowledgement, rejection, bad data,
 dropped connections).

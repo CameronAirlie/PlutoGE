@@ -5,12 +5,14 @@ using RocketLeg.Scripts.Net;
 namespace RocketLeg.Scripts.Session;
 
 /// <summary>
-/// This machine mirrors a host's match. Every car, the ball and the pads become replicas posed from interpolated
-/// snapshots; the local player's input goes to the host, which drives their car. Match events are held until
-/// playback reaches the moment they happened, so a goal banner appears as the ball crosses on screen.
+/// This machine mirrors a host's match. The ball, the pads and the other cars become replicas posed from
+/// interpolated snapshots. This player's own car is predicted (<see cref="LocalCarPredictor"/>): it simulates
+/// locally at once and the server's state corrects it. The player's input also goes to the host, which drives the
+/// authoritative car. Match events are held until playback reaches the moment they happened, so a goal banner
+/// appears as the ball crosses on screen.
 /// <para>
-/// There is no client-side prediction yet: the local car answers after one round trip plus the playback delay.
-/// Prediction would slot in here, behind the same <see cref="ICarInputSource"/> and <see cref="CarStatus"/> seams.
+/// With <see cref="ArenaContext.ClientPrediction"/> off, the own car is a replica too and answers one round trip
+/// plus the playback delay after the input.
 /// </para>
 /// </summary>
 public sealed class ClientArenaMode : IArenaMode
@@ -24,6 +26,7 @@ public sealed class ClientArenaMode : IArenaMode
     private readonly SnapshotTimeline _timeline;
     private readonly List<NetMatchEvent> _pendingEvents = new();
     private ICarInputSource _localInput = NeutralCarInput.Instance;
+    private LocalCarPredictor? _predictor;
     private bool _ended;
 
     /// <param name="seatedClient">A client the menu already connected and seated, or null to connect from here.</param>
@@ -65,7 +68,7 @@ public sealed class ClientArenaMode : IArenaMode
         _client.Joined += OnJoined;
         _client.Failed += OnFailed;
         _client.RosterChanged += OnRosterChanged;
-        _client.SnapshotReceived += _timeline.Add;
+        _client.SnapshotReceived += OnSnapshot;
         _client.MatchEventReceived += OnMatchEvent;
 
         switch (_client.State)
@@ -91,32 +94,54 @@ public sealed class ClientArenaMode : IArenaMode
     {
         _client.Update(deltaTime);
         if (_ended) return;
-        // Read every frame (even before joining) so the input source keeps its press edges.
-        var input = _localInput.Read();
-        if (_client.State == ClientState.Joined) _client.SendInput(input);
+        if (_predictor is not null)
+        {
+            _predictor.Update(deltaTime);
+        }
+        else
+        {
+            // Read every frame (even before joining) so the input source keeps its press edges.
+            var input = _localInput.Read();
+            if (_client.State == ClientState.Joined) _client.SendInput(input);
+        }
 
         if (!_timeline.Advance(deltaTime, out var from, out var to, out var amount)) return;
-        _context.World.ApplyInterpolated(from, to, amount);
+        _context.World.ApplyInterpolated(from, to, amount, _predictor?.Slot ?? -1);
         var discrete = amount < 0.5f ? from : to;
         _match.Apply(discrete.Match, discrete.Stats);
         ReleaseDueEvents();
     }
 
-    public void LateUpdate(float deltaTime)
-    {
-    }
+    public void LateUpdate(float deltaTime) => _predictor?.LateUpdate();
+
+    /// <summary>The own car's prediction, while one runs (diagnostics, HUD).</summary>
+    public LocalCarPredictor? Prediction => _predictor;
 
     public void Dispose()
     {
         _client.Joined -= OnJoined;
         _client.Failed -= OnFailed;
         _client.RosterChanged -= OnRosterChanged;
-        _client.SnapshotReceived -= _timeline.Add;
+        _client.SnapshotReceived -= OnSnapshot;
         _client.MatchEventReceived -= OnMatchEvent;
         _client.Dispose();
     }
 
-    private void OnJoined() => _client.SendReady();
+    private void OnJoined()
+    {
+        if (_context.ClientPrediction && _predictor is null && _context.World.CarAt(_client.Slot) is { } car)
+        {
+            _predictor = new LocalCarPredictor(car, _client.Slot, _client, _localInput);
+            _context.World.DisableReplicaCollisions(_client.Slot);
+        }
+        _client.SendReady();
+    }
+
+    private void OnSnapshot(WorldSnapshot snapshot)
+    {
+        _timeline.Add(snapshot);
+        _predictor?.OnSnapshot(snapshot);
+    }
 
     private void OnFailed(string reason)
     {

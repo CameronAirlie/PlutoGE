@@ -46,6 +46,9 @@ public sealed class MatchClient : IDisposable
     private float _sinceInput;
     private CarInput _lastInput;
     private uint _lastSnapshotTick;
+    // When each recent input was sent, by sequence, so prediction can find the moment a snapshot describes.
+    private readonly (uint Sequence, double SentAt)[] _sentInputs = new (uint, double)[512];
+    private uint _inputSequence;
     private bool _sentInput;
     private string _playerName = string.Empty;
     private bool _disposed;
@@ -120,13 +123,27 @@ public sealed class MatchClient : IDisposable
         if (State == ClientState.Joined) _transport.Send(NetChannel.Ready, ReadOnlySpan<byte>.Empty);
     }
 
+    /// <summary>This client's clock in seconds: the time base of <see cref="TryGetInputSendTime"/>.</summary>
+    public double Now => _clock.Elapsed.TotalSeconds;
+
+    /// <summary>When the input with this sequence number was sent, if it is recent enough to remember.</summary>
+    public bool TryGetInputSendTime(uint sequence, out double sentAt)
+    {
+        var entry = _sentInputs[sequence % (uint)_sentInputs.Length];
+        sentAt = entry.SentAt;
+        return sequence != 0 && entry.Sequence == sequence;
+    }
+
     /// <summary>Sends this frame's driving input when it changed (or as a periodic heartbeat).</summary>
     public void SendInput(in CarInput input)
     {
         if (State != ClientState.Joined || _sinceInput < MinimumInputInterval) return;
         if (_sentInput && input == _lastInput && _sinceInput < InputHeartbeat) return;
-        new InputMessage(input, _lastSnapshotTick).Write(_writer.Reset());
+        var sequence = _inputSequence + 1;
+        new InputMessage(input, _lastSnapshotTick, sequence).Write(_writer.Reset());
         if (!_transport.Send(NetChannel.Input, _writer.Written)) return;
+        _inputSequence = sequence;
+        _sentInputs[sequence % (uint)_sentInputs.Length] = (sequence, Now);
         _lastInput = input;
         _sentInput = true;
         _sinceInput = 0.0f;

@@ -22,6 +22,8 @@ public sealed class ArenaSession : ScriptBehaviour
     // Server: snapshots sent per second. Client: how far behind the newest snapshot playback runs.
     [SerializedField] private int snapshotRate = 60;
     [SerializedField] private float interpolationDelay = 0.06f;
+    // Client: simulate this player's own car locally and correct it from the server (off: it is a plain replica).
+    [SerializedField] private bool clientPrediction = true;
     [SerializedField, InputMappingAsset] private string inputMappingAsset = "project://Input/RocketLeg.plutoinput";
 
     private InputActionMap? _actions;
@@ -73,7 +75,8 @@ public sealed class ArenaSession : ScriptBehaviour
         var (request, seatedClient) = GameSession.Take();
         request ??= LaunchOptions.FromEnvironment() ?? SessionRequest.Local();
         var context = new ArenaContext(world, rules, new PlayerRoster(world.Cars), _actions,
-                                       Math.Clamp(snapshotRate, 10, 120), Math.Clamp(interpolationDelay, 0.0f, 0.5f));
+                                       Math.Clamp(snapshotRate, 10, 120), Math.Clamp(interpolationDelay, 0.0f, 0.5f),
+                                       clientPrediction);
         Mode = request.Mode switch
         {
             SessionMode.Host => new HostArenaMode(context, request),

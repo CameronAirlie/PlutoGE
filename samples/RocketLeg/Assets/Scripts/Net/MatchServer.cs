@@ -34,6 +34,8 @@ public sealed class MatchServer : IDisposable
         public RemoteCarInput? Input { get; set; }
         public bool Ready { get; set; }
         public uint AckedTick { get; set; }
+        public uint InputSequence { get; set; }
+        public double InputReceivedAt { get; set; }
         public float Age { get; set; }
         public float? CloseIn { get; set; }
     }
@@ -130,7 +132,16 @@ public sealed class MatchServer : IDisposable
         _sinceSnapshot = MathF.Min(_sinceSnapshot - interval, interval);
         var behindLimit = (uint)MathF.Ceiling(MaxUnacknowledgedSeconds * _snapshotRate);
         if (!_peers.Values.Any(peer => peer.Ready && _tick - peer.AckedTick <= behindLimit)) return;
-        _world.Capture(_match, ++_tick, _time).Write(_writer.Reset());
+        var snapshot = _world.Capture(_match, ++_tick, _time);
+        // Echo each driver's last input and how long it has been applied, for client-side prediction.
+        foreach (var peer in _peers.Values)
+            if (peer.Slot is { } slot && slot.Index < snapshot.Cars.Length && peer.InputSequence != 0)
+                snapshot.Cars[slot.Index] = snapshot.Cars[slot.Index] with
+                {
+                    InputSequence = peer.InputSequence,
+                    InputAge = (float)(_time - peer.InputReceivedAt),
+                };
+        snapshot.Write(_writer.Reset());
         SendToReady(NetChannel.Snapshot, peer => _tick - peer.AckedTick <= behindLimit + 1);
     }
 
@@ -175,6 +186,11 @@ public sealed class MatchServer : IDisposable
                     var input = InputMessage.Read(message.Payload.Span);
                     peer.Input?.Receive(input.Input);
                     if (input.AckTick <= _tick) peer.AckedTick = Math.Max(peer.AckedTick, input.AckTick);
+                    if (input.Sequence > peer.InputSequence)
+                    {
+                        peer.InputSequence = input.Sequence;
+                        peer.InputReceivedAt = _time;
+                    }
                     break;
                 case NetChannel.Ping:
                     PingMessage.Read(message.Payload.Span).Write(_writer.Reset());

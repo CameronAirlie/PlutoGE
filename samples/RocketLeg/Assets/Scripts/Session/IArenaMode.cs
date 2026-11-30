@@ -14,7 +14,8 @@ public sealed record ArenaContext(
     PlayerRoster Roster,
     InputActionMap? Actions,
     int SnapshotRate,
-    float InterpolationDelay);
+    float InterpolationDelay,
+    bool ClientPrediction = true);
 
 /// <summary>
 /// How this machine takes part in the match: who simulates it, who drives which car, and what crosses the network.

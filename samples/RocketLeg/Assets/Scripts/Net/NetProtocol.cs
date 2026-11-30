@@ -35,7 +35,7 @@ public static class NetProtocol
     /// <summary>"RKLG": rejects connections from other games and stray tools.</summary>
     public const uint Magic = 0x474C4B52;
     /// <summary>Bump whenever any message layout changes; mismatched peers are turned away with a reason.</summary>
-    public const ushort Version = 1;
+    public const ushort Version = 2;
     public const ushort DefaultPort = 7777;
     public const int MaxNameLength = 16;
     /// <summary>Largest message either side accepts; snapshots are a few hundred bytes.</summary>
@@ -114,14 +114,17 @@ public readonly record struct RejectMessage(string Reason)
 }
 
 /// <summary>
-/// Driving input quantised to a byte per axis, plus the newest snapshot tick the client has received (12 bytes).
-/// The acknowledgement is the server's flow control: it stops streaming to a client that falls too far behind.
+/// Driving input quantised to a byte per axis, its sequence number, and the newest snapshot tick the client has
+/// received (16 bytes). The acknowledgement is the server's flow control: it stops streaming to a client that falls
+/// too far behind. The sequence comes back in snapshots (<see cref="CarFrame.InputSequence"/>) so a predicting
+/// client can line the server's state up with its own history.
 /// </summary>
-public readonly record struct InputMessage(CarInput Input, uint AckTick)
+public readonly record struct InputMessage(CarInput Input, uint AckTick, uint Sequence)
 {
     public void Write(PacketWriter writer)
     {
         writer.U32(AckTick);
+        writer.U32(Sequence);
         writer.I8(Quantise(Input.Throttle));
         writer.I8(Quantise(Input.Steer));
         writer.I8(Quantise(Input.Pitch));
@@ -134,10 +137,11 @@ public readonly record struct InputMessage(CarInput Input, uint AckTick)
     {
         var reader = new PacketReader(payload);
         var ack = reader.U32();
+        var sequence = reader.U32();
         var input = new CarInput(reader.I8() / 127.0f, reader.I8() / 127.0f, reader.I8() / 127.0f, reader.I8() / 127.0f,
                                  (CarButtons)reader.U8(), reader.U8());
         reader.End();
-        return new InputMessage(input.Sanitized(), ack);
+        return new InputMessage(input.Sanitized(), ack, sequence);
     }
 
     private static sbyte Quantise(float value) => (sbyte)MathF.Round(Math.Clamp(value, -1.0f, 1.0f) * 127.0f);

@@ -39,6 +39,7 @@ public class GameObject {
  public Vector3 WorldPosition {get=>Native.Position();set=>Native.SetPosition(value);}
  public Vector3 WorldRotation {get=>Vector3.Zero;set {var q=Quaternion.CreateFromYawPitchRoll(value.Y*MathF.PI/180,value.X*MathF.PI/180,value.Z*MathF.PI/180);Native.SetRotation(q.X,q.Y,q.Z,q.W);}}
  public Vector3 Forward=>Native.Forward(); public Vector3 Right=>Native.Right();
+ public Quaternion WorldRotationQuaternion {get=>Quaternion.Identity;set=>Native.SetRotation(value.X,value.Y,value.Z,value.W);}
  public Dictionary<Type,object> Components=new();
  public T? GetComponent<T>() where T:class => Ball && typeof(T)==typeof(RigidbodyComponent) ? new RigidbodyComponent {IsBall=true} as T : Static ? null : Components.GetValueOrDefault(typeof(T)) as T;
 }

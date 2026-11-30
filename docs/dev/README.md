@@ -18,6 +18,7 @@ PlutoGE, use the [manual](../README.md) instead.
 | [Project workflow performance](PROJECT_WORKFLOW_PERFORMANCE.md) | Project open, save and import times |
 | [Jungle scene plan](JUNGLE_SCENE_PLAN.md), [handover](jungle-scene-handover.md) | Showcase scene |
 | [Terrain volumes plan](TERRAIN_VOLUMES_PLAN.md) | Caves, overhangs and destructible ground over the heightfield terrain |
+| [Content packaging plan](CONTENT_PACKAGING_PLAN.md) | Smaller builds, patchable and obscured content packs, compared with other engines |
 
 ## Renderer architecture
 

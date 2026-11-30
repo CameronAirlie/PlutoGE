@@ -1,6 +1,7 @@
 using System;
 using System.Numerics;
 using PlutoGE.ScriptCore;
+using RocketLeg.Scripts.Session;
 
 namespace RocketLeg.Scripts.UI;
 
@@ -39,9 +40,9 @@ public sealed class BannerView
 
     public void ShowGo() => Show("GO!", string.Empty, "Countdown", 0.6f);
 
-    public void ShowGoal(in GoalEvent goal)
+    public void ShowGoal(in GoalEvent goal, IPlayerNames names)
     {
-        var who = HudText.Credit(goal);
+        var who = HudText.Credit(goal, names);
         var detail = goal.OwnGoal ? $"OWN GOAL  ·  {who}" : $"{who}  ·  {MathF.Round(goal.BallSpeed * 3.6f)} KM/H";
         Show(goal.OwnGoal ? "OWN GOAL!" : "GOAL!", detail, goal.Team == Team.Blue ? "Banner-Blue" : "Banner-Orange", 2.4f);
     }

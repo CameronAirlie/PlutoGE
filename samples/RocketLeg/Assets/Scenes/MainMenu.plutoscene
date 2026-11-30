@@ -1,0 +1,135 @@
+SCENE	1
+ENTITY	1	0	1	Menu Camera	0.000000,1.800000,0.000000	9.000000,-30.000000,0.000000	1.000000,1.000000,1.000000
+COMPONENT	1	CameraComponent	1
+PROPERTY	FOV	0	70	0
+PROPERTY	Projection	6	0	2	Perspective	Orthographic
+PROPERTY	OrthographicHeight	0	26	0
+PROPERTY	NearPlane	0	0.1	0
+PROPERTY	FarPlane	0	300	0
+PROPERTY	MainCamera	4	true	0
+PROPERTY	RenderType	6	0	2	Base	Overlay
+PROPERTY	OverlayOrder	1	0	0
+PROPERTY	RenderTags	2		0
+PROPERTY	IgnoredTags	2		0
+PROPERTY	TargetTexture	2		0
+PROPERTY	TransparentBackground	4	false	0
+PROPERTY	FilterLightsByTags	4	false	0
+PROPERTY	RenderRuntimeUI	4	true	0
+PROPERTY	PostProcessPresetAsset	2	project://PostProcessing/main.plutopostprocess	0
+END_COMPONENT
+ENTITY	2	0	1	Sky	0.000000,300.000000,0.000000	0.000000,0.000000,0.000000	1.000000,1.000000,1.000000
+COMPONENT	2	PhysicalSkyComponent	1
+PROPERTY	Rayleigh Strength	0	1	0
+PROPERTY	Mie Strength	0	0.65	0
+PROPERTY	Mie Anisotropy	0	0.8	0
+PROPERTY	Ozone Strength	0	1	0
+PROPERTY	Sun Intensity	0	12	0
+PROPERTY	Sun Angular Radius	0	0.27	0
+PROPERTY	Sun Color	3	1,0.98,0.92	0
+PROPERTY	Exposure	0	1	0
+PROPERTY	Night Intensity	0	0.035	0
+PROPERTY	Star Intensity	0	1	0
+PROPERTY	Star Twinkle	0	0.35	0
+PROPERTY	Milky Way Intensity	0	0.35	0
+PROPERTY	Light Pollution Color	3	1,0.62,0.32	0
+PROPERTY	Light Pollution Intensity	0	0	0
+PROPERTY	Moon Placement	6	0	2	Orbit	Manual
+PROPERTY	Moon Phase	0	0.5	0
+PROPERTY	Moon Azimuth	0	180	0
+PROPERTY	Moon Elevation	0	35	0
+PROPERTY	Moon Intensity	0	0.8	0
+PROPERTY	Moon Angular Radius	0	0.26	0
+PROPERTY	Moon Color	3	0.55,0.65,1	0
+PROPERTY	Moon Earthshine	0	0.02	0
+PROPERTY	Moon Casts Light	4	true	0
+PROPERTY	Moon Light Intensity	0	0.05	0
+PROPERTY	Moon Sky Intensity	0	0.01	0
+PROPERTY	Latitude	0	40	0
+PROPERTY	North Azimuth	0	0	0
+PROPERTY	Star Rotation	0	0	0
+PROPERTY	Ground Color	3	0.012,0.015,0.02	0
+END_COMPONENT
+COMPONENT	2	VolumetricCloudComponent	1
+PROPERTY	Size	3	1000,300,1000	0
+PROPERTY	Coverage	0	0.55	0
+PROPERTY	Density	0	0.42	0
+PROPERTY	Extinction	0	0.012	0
+PROPERTY	Scattering Albedo	0	0.9	0
+PROPERTY	Anisotropy	0	0.65	0
+PROPERTY	Ambient Light	0	0.22	0
+PROPERTY	Cloud Color	3	1,0.98,0.95	0
+PROPERTY	Base Noise Scale	0	0.006	0
+PROPERTY	Detail Noise Scale	0	0.035	0
+PROPERTY	Detail Erosion	0	0.32	0
+PROPERTY	Wind Direction	3	1,0,0.25	0
+PROPERTY	Wind Speed	0	8	0
+PROPERTY	Render Scale	0	0.5	0
+PROPERTY	Primary Steps	1	24	0
+PROPERTY	Light Steps	1	3	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Shadow Distance	0	3000	0
+PROPERTY	Shadow Density	0	1	0
+END_COMPONENT
+ENTITY	3	0	1	Arena Sun	0.000000,20.000000,0.000000	-138.699997,35.000000,0.000000	1.000000,1.000000,1.000000
+COMPONENT	3	LightComponent	1
+PROPERTY	Color	3	0.85,0.92,1	0
+PROPERTY	Intensity	0	15	0
+PROPERTY	CastsShadows	4	true	0
+PROPERTY	Direction	3	-0.573576,-0.540642,0.6154	0
+PROPERTY	LightType	6	1	4	Point	Directional	Spot	Rect
+PROPERTY	Mode	6	1	3	Realtime	Mixed	Baked
+PROPERTY	Shadow Method	6	1	2	Cascaded Shadow Maps (Legacy)	Virtual Shadow Maps (Default)
+PROPERTY	VSM Cluster Culling	4	true	0
+PROPERTY	VSM Pool Pages	1	256	0
+PROPERTY	VSM Spotlight Resolution	1	2048	0
+PROPERTY	VSM Maximum Page Age	1	8	0
+PROPERTY	VSM Allow Oversized Pages	4	true	0
+PROPERTY	VSM Coarse Minimum Caster Texels	0	0.5	0
+PROPERTY	VSM Page Updates per Frame	1	64	0
+PROPERTY	VSM Triangle Budget per Frame	1	1000000	0
+PROPERTY	VSM Adaptive Triangle Budget	4	true	0
+PROPERTY	Shadow Cascade Count	1	4	0
+PROPERTY	Shadow Resolution	1	2048	0
+PROPERTY	Shadow Cascade Resolution Falloff	0	0.75	0
+PROPERTY	Shadow Distance (0 = Camera Far)	0	100	0
+PROPERTY	Shadow Caster Distance (0 = Shadow Distance)	0	0	0
+PROPERTY	Near Shadow Distance (0 = Auto)	0	8	0
+PROPERTY	Shadow Split Lambda	0	0.9	0
+PROPERTY	Shadow Cascade Blend Distance	0	4	0
+PROPERTY	Shadow Softness (0 = Hard Shadows)	0	1.5	0
+PROPERTY	Shadow Min Caster Texel Radius	0	0	0
+PROPERTY	Shadow Filter Enabled	4	true	0
+PROPERTY	Shadow Filter Render Scale	0	0.5	0
+PROPERTY	Shadow Filter Radius	1	2	0
+PROPERTY	Shadow Filter Depth Scale	0	0.015	0
+PROPERTY	Shadow Filter Min Depth Scale	0	0.05	0
+PROPERTY	Shadow Filter Normal Threshold	0	0.72	0
+PROPERTY	Shadow Filter Normal Softness	0	0.26	0
+PROPERTY	Contact Shadow Length (0 = Off)	0	0.25	0
+END_COMPONENT
+ENTITY	4	0	1	Main Menu	0.000000,0.000000,0.000000	0.000000,0.000000,0.000000	1.000000,1.000000,1.000000
+COMPONENT	4	CanvasComponent	1
+PROPERTY	Enabled	4	true	0
+PROPERTY	RenderMode	6	0	4	Screen Space	World Screen Space	Screen Space Camera	World Space
+PROPERTY	ScaleMode	6	1	3	ConstantPixels	ScaleWithScreenSize	ConstantPhysicalSize
+PROPERTY	ScaleFactor	0	1	0
+PROPERTY	ReferenceResolution	7	1920,1080	0
+PROPERTY	MatchWidthOrHeight	0	1	0
+PROPERTY	ScreenMatchMode	6	0	3	MatchWidthOrHeight	Expand	Shrink
+PROPERTY	SortingOrder	1	10	0
+PROPERTY	WorldSizeMode	6	0	3	WorldUnits	ConstantScreenSize	DistanceScaled
+PROPERTY	FaceCamera	4	true	0
+PROPERTY	Backend	6	0	2	Legacy Native	RmlUi
+PROPERTY	ContentSource	6	0	2	RML Document	Text
+PROPERTY	DocumentPath	2		0
+END_COMPONENT
+COMPONENT	4	ScriptComponent	1
+PROPERTY	Source	2	RocketLeg.Scripts.UI.Menus.MainMenu	0
+PROPERTY	arenaScene	2	project://Scenes/Main.plutoscene	0
+PROPERTY	inputMappingAsset	2	project://Input/RocketLeg.plutoinput	0
+END_COMPONENT
+COMPONENT	4	UIStyleSheetComponent	1
+PROPERTY	Enabled	4	true	0
+PROPERTY	Theme	2	project://UI/Themes/RocketLeg.plutotheme	0
+PROPERTY	Rules	2		0
+END_COMPONENT

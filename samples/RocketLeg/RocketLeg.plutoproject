@@ -1,15 +1,21 @@
 PLUTOPROJECT	1
 NAME	RocketLeg
 ASSET_DIR	Assets
-STARTUP_SCENE	project://Scenes/Main.plutoscene
+STARTUP_SCENE	project://Scenes/MainMenu.plutoscene
 BUILD_USED_ASSETS_ONLY	0
 BUILD_PROFILE	Development
 BUILD_ALWAYS_INCLUDE	project://Lightmaps/Main.plutolightmap
-SERVER_SCENE	
+BUILD_ALWAYS_INCLUDE	project://Scenes/Main.plutoscene
+SERVER_SCENE	project://Scenes/Main.plutoscene
 SERVER_OUTPUT	Build/Server/GameServer.exe
 SERVER_TICK_RATE	60
+SERVER_SCRIPT	RocketLeg.Scripts.Session.ArenaSession
+SERVER_SCRIPT	RocketLeg.Scripts.RocketLegMatch
+SERVER_SCRIPT	RocketLeg.Scripts.ArcadeCarController
+SERVER_SCRIPT	RocketLeg.Scripts.RocketBall
+SERVER_SCRIPT	RocketLeg.Scripts.BoostPad
+SERVER_ENV	ROCKETLEG_PORT	7777
 SCRIPT_ASSEMBLY	project://Managed/RocketLeg.Scripts.dll
-LOADING_ACCENT	0.65	0.68	0.72
 QUALITY_PRESET	0	1	512	1	40	1	0	0	0	0	0	0	0	0.600000024	0	0.400000006	0.5	0	0	0
 QUALITY_PRESET	1	1	1024	2	80	1	1	0	0	0	1	0	0	0.75	1	0.699999988	0.75	1	1	1
 QUALITY_PRESET	2	1	2048	4	150	0	1	1	1	1	1	0	0	1	1	1	1	1	1	1
@@ -188,6 +194,7 @@ ASSET	project://Models/SetSkylineWindows.glb	29044	Model
 ASSET	project://Models/SetStandsConcrete.glb	465988	Model
 ASSET	project://PostProcessing/main.plutopostprocess	6818	Post Process Preset
 ASSET	project://Scenes/Main.plutoscene	14818411	Scene
+ASSET	project://Scenes/MainMenu.plutoscene	5431	Scene
 ASSET	project://Scripts/Arena/BoostPad.cs	4449	Script
 ASSET	project://Scripts/Ball/BallMarker.cs	2122	Script
 ASSET	project://Scripts/Ball/GoalExplosion.cs	1727	Script

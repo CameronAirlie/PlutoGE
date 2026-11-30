@@ -868,6 +868,13 @@ namespace PlutoGE::scene
         for (const auto &element : m_elements)
             if (auto *button = element.entity->GetComponent<UIButtonComponent>())
                 button->ResetFrameState();
+        // A button hidden by its own click (a menu page closing) is no longer collected above; clear it by ID so the
+        // click ends with the update that reported it instead of repeating every frame.
+        for (const UIEntityID id : m_buttonsWithFrameState)
+            if (auto *entity = scene.FindEntityByID(id))
+                if (auto *button = entity->GetComponent<UIButtonComponent>())
+                    button->ResetFrameState();
+        m_buttonsWithFrameState.clear();
         // Focus or press on an element that no longer exists is dropped.
         if (const std::uint32_t selected = IndexOf(m_selected); selected == kNoUIElement)
             m_selected = 0;
@@ -906,6 +913,9 @@ namespace PlutoGE::scene
                 updatable->UpdateUI(*this, deltaTime);
             if (auto *selectable = m_links[index].selectable)
                 selectable->UpdateTransition(deltaTime);
+            if (const auto *button = m_elements[index].entity->GetComponent<UIButtonComponent>();
+                button && (button->WasClicked() || button->WasReleased()))
+                m_buttonsWithFrameState.push_back(id);
         }
     }
 }

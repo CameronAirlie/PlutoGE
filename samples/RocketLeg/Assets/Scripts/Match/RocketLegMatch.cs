@@ -8,29 +8,27 @@ namespace RocketLeg.Scripts;
 /// <summary>
 /// Owns the rules of a timed match: kickoff countdowns, the clock (which waits
 /// for the first touch after each kickoff), goals, golden-goal overtime,
-/// demolition respawns and per-car stats. It has no UI; presenters poll
-/// <see cref="Snapshot"/> and subscribe to the events.
+/// demolition respawns and per-car stats. It has no UI or input; presenters
+/// read it through <see cref="IMatchState"/>, and the session decides who may
+/// <see cref="Restart"/> it. It only runs where the match is simulated (local
+/// play and the server); network clients disable it.
 /// </summary>
-public sealed class RocketLegMatch : ScriptBehaviour
+public sealed class RocketLegMatch : ScriptBehaviour, IMatchState
 {
     [SerializedField] private GameObject? ball;
     [SerializedField] private GameObject? blueCar;
     [SerializedField] private GameObject? orangeCar;
-    [SerializedField] private GameObject? goalExplosion;
     [SerializedField] private float matchSeconds = 300.0f;
     [SerializedField] private float countdownSeconds = 3.0f;
     [SerializedField] private float celebrationSeconds = 3.0f;
-    [SerializedField, InputMappingAsset] private string inputMappingAsset = "project://Input/RocketLeg.plutoinput";
 
     private static readonly Vector3 BallParking = new(0.0f, 200.0f, 0.0f);
 
     private readonly Dictionary<uint, PlayerStats> _stats = new();
     private readonly Random _random = new();
     private RocketBall? _ball;
-    private GoalExplosion? _explosion;
     private ArcadeCarController? _blue;
     private ArcadeCarController? _orange;
-    private InputActionMap? _inputActions;
     private MatchPhase _phase = MatchPhase.Countdown;
     private int _blueScore;
     private int _orangeScore;
@@ -41,6 +39,8 @@ public sealed class RocketLegMatch : ScriptBehaviour
     private int _respawnSlot;
     private bool _resetPending;
     private Team? _winner;
+
+    public bool HasStarted => _ball is not null && !_resetPending;
 
     public MatchSnapshot Snapshot => new(_phase, _blueScore, _orangeScore, _clock, _overtime, _clockRunning,
                                          _phase == MatchPhase.Countdown ? MathF.Max(_phaseTimer, 0.0f) : 0.0f, _winner);
@@ -57,25 +57,17 @@ public sealed class RocketLegMatch : ScriptBehaviour
         return stats;
     }
 
+    /// <summary>Starts a fresh match (scores, stats and clock reset) with a kickoff on the next update.</summary>
+    public void Restart() => _resetPending = true;
+
     public override void OnCreate()
     {
-        if (!string.IsNullOrWhiteSpace(inputMappingAsset))
-        {
-            try { _inputActions = InputActionMap.Load(inputMappingAsset); }
-            catch (Exception exception)
-            {
-                Debug.LogError($"Unable to load RocketLeg input map '{inputMappingAsset}': {exception.Message}");
-            }
-        }
-
         ball ??= GameObject.Find("Ball");
         blueCar ??= GameObject.Find("Blue Car");
         orangeCar ??= GameObject.Find("Orange Car");
-        goalExplosion ??= GameObject.Find("Goal Explosion");
         _ball = ball?.GetComponent<RocketBall>();
         _blue = blueCar?.GetComponent<ArcadeCarController>();
         _orange = orangeCar?.GetComponent<ArcadeCarController>();
-        _explosion = goalExplosion?.GetComponent<GoalExplosion>();
         if (_ball is null || _blue is null || _orange is null)
         {
             Debug.LogError("RocketLegMatch could not find the Ball, Blue Car and Orange Car scripts.");
@@ -98,7 +90,7 @@ public sealed class RocketLegMatch : ScriptBehaviour
     public override void OnUpdate(float deltaTime)
     {
         if (_ball is null) return;
-        if (_resetPending || _inputActions?.WasPressed("RestartMatch") == true)
+        if (_resetPending)
         {
             ResetMatch();
             return;
@@ -164,7 +156,6 @@ public sealed class RocketLegMatch : ScriptBehaviour
         if (scorer is not null && !ownGoal) Stats(scorer).Goals++;
         var position = _ball.Position;
         var speed = _ball.Velocity.Length();
-        _explosion?.Play(position, team);
 
         // The ball leaves play; cars keep driving through the celebration.
         _ball.SetFrozen(true);
@@ -172,7 +163,7 @@ public sealed class RocketLegMatch : ScriptBehaviour
         _clockRunning = false;
         _phaseTimer = MathF.Max(celebrationSeconds, 0.0f);
         SetPhase(MatchPhase.GoalScored);
-        GoalScored?.Invoke(new GoalEvent(team, scorer, speed, ownGoal, _overtime));
+        GoalScored?.Invoke(new GoalEvent(team, scorer, speed, ownGoal, _overtime, position));
     }
 
     private void AfterGoal()

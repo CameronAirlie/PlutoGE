@@ -396,20 +396,6 @@
           "Key": "R",
           "Scale": 1,
           "DeadZone": 0
-        },
-        {
-          "Kind": "GamepadButton",
-          "Button": "Start",
-          "Gamepad": 0,
-          "Scale": 1,
-          "DeadZone": 0
-        },
-        {
-          "Kind": "GamepadButton",
-          "Button": "Start",
-          "Gamepad": 1,
-          "Scale": 1,
-          "DeadZone": 0
         }
       ]
     },
@@ -432,6 +418,50 @@
         {
           "Kind": "GamepadButton",
           "Button": "Back",
+          "Gamepad": 1,
+          "Scale": 1,
+          "DeadZone": 0
+        }
+      ]
+    },
+    {
+      "Name": "Pause",
+      "Bindings": [
+        {
+          "Kind": "Key",
+          "Key": "Escape",
+          "Scale": 1,
+          "DeadZone": 0
+        },
+        {
+          "Kind": "GamepadButton",
+          "Button": "Start",
+          "Gamepad": 0,
+          "Scale": 1,
+          "DeadZone": 0
+        },
+        {
+          "Kind": "GamepadButton",
+          "Button": "Start",
+          "Gamepad": 1,
+          "Scale": 1,
+          "DeadZone": 0
+        }
+      ]
+    },
+    {
+      "Name": "MenuBack",
+      "Bindings": [
+        {
+          "Kind": "GamepadButton",
+          "Button": "B",
+          "Gamepad": 0,
+          "Scale": 1,
+          "DeadZone": 0
+        },
+        {
+          "Kind": "GamepadButton",
+          "Button": "B",
           "Gamepad": 1,
           "Scale": 1,
           "DeadZone": 0

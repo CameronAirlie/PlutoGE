@@ -8,6 +8,8 @@ namespace RocketLeg.Scripts;
 /// Shared floor pickup. Big pads fill the tank and have a floating orb; small
 /// pads top it up. A collected pad dims and recharges during active play. Cars
 /// are found by their "car" tag, and a full car leaves the pad for others.
+/// On a network client the pad is a replica (<see cref="EnterReplicaMode"/>)
+/// and only shows the server's ready state.
 /// </summary>
 public sealed class BoostPad : ScriptBehaviour
 {
@@ -34,6 +36,17 @@ public sealed class BoostPad : ScriptBehaviour
 
     public bool IsBig => big;
     public bool IsReady => _cooldown <= 0.0f;
+    public bool IsReplica { get; private set; }
+
+    public void EnterReplicaMode() => IsReplica = true;
+
+    /// <summary>Shows the server's ready state on a replica.</summary>
+    public void ApplyReplicatedReady(bool ready)
+    {
+        if (!IsReplica || ready == IsReady) return;
+        _cooldown = ready ? 0.0f : 1.0f;
+        ShowReady(ready);
+    }
 
     public override void OnCreate()
     {
@@ -60,6 +73,7 @@ public sealed class BoostPad : ScriptBehaviour
 
     public override void OnFixedUpdate(float fixedDeltaTime)
     {
+        if (IsReplica) return;
         if (_cars.Length == 0) _cars = FindCars();
         if (!AnyCarInPlay()) return;
         if (_cooldown > 0.0f)

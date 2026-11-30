@@ -1,15 +1,23 @@
 # RocketLeg
 
-RocketLeg is a local two-player car-football sample for PlutoGE: timed matches
-with kickoffs, boost, aerials, dodges, supersonic demolitions and golden-goal
-overtime, in a lit stadium with a native-UI HUD. All art is generated
+RocketLeg is a two-player car-football sample for PlutoGE, played on one
+machine or online: timed matches with kickoffs, boost, aerials, dodges,
+supersonic demolitions and golden-goal overtime, in a lit stadium with a
+native-UI HUD, main menu, pause menu and settings. All art is generated
 (`generate_arena.py`) or built in, so no external assets are required.
 
 ## Play
 
 1. Build `RocketLeg.Scripts.csproj` (or use **Runtime -> Build Scripts**).
 2. Open `RocketLeg.plutoproject` in PlutoGEEditor.
-3. Press **F5**.
+3. Open `Scenes/MainMenu.plutoscene` (the startup scene) and press **F5**.
+   Opening `Scenes/Main.plutoscene` and pressing F5 skips the menu and starts a
+   local match.
+
+The main menu offers **Play Local** (two players on one machine),
+**Host Online Match**, **Join Online Match**, **Settings** and **Quit**. Menus
+work with the mouse, the keyboard (arrows, Enter, Esc) or a gamepad (d-pad,
+A, B).
 
 ### Controls
 
@@ -67,8 +75,9 @@ All keyboard and controller bindings are configured in
 `Assets/Input/RocketLeg.plutoinput`. The car, camera, and match scripts reference
 that asset through an Input Mapping Asset field in the scene.
 
-Press **R** (or Start) to restart the match and **H** (or Back) to show or hide
-the controls panel.
+Press **Esc** (or Start) for the in-match menu, **R** to restart the match
+(local play and the host only) and **H** (or Back) to show or hide the controls
+panel.
 
 The camera starts behind the blue car. Press **C** to toggle ball cam, and
 **Tab** to switch the chase camera between the blue and orange cars. The field
@@ -190,19 +199,104 @@ without touching code. It shows:
 - the controls panel, which closes after ten seconds of play or on **H**
 - the end-of-match card
 
-`RocketLegHud` only presents state. It polls `RocketLegMatch.Snapshot` and
-subscribes to its `PhaseChanged`, `GoalScored` and `Demolition` events.
+Online, a session line in the top-left corner shows hosting or connection
+state, ping, and whether the match is waiting for an opponent, and the boost
+gauges carry the players' names.
+
+`RocketLegHud` only presents state. It reads the session's `IMatchState`
+(`Snapshot`, `PhaseChanged`, `GoalScored`, `Demolition`), so it works unchanged
+whether this machine runs the match or mirrors a host's.
+
+## Online play
+
+One player hosts and the other joins:
+
+- **Host Online Match**: enter a name and port (default 7777) and start. The
+  host drives the blue car. Others join with the host's IP address and port;
+  across the internet, forward the port (TCP) on the router and allow the game
+  through the firewall. The match restarts from a kickoff whenever a player
+  joins.
+- **Join Online Match**: enter a name, the host's address (an IP, a host name,
+  or `host:port`) and the port, then **Connect**. Connection errors ("No match is
+  hosted at...", "The match is full.", version mismatch) show on the page.
+- **Dedicated server**: the project's Dedicated Server settings use the arena
+  scene and the five simulation scripts, so **Build > Dedicated Server** produces
+  a headless host with no local player (port from `ROCKETLEG_PORT`). To run one
+  from source:
+  `PlutoGEServer.exe --project samples/RocketLeg/RocketLeg.plutoproject`.
+
+Leaving (pause menu **Leave Match**) returns to the main menu; if the host
+leaves, clients return to the menu with the reason. A local match pauses while
+its menu is open; an online match keeps running, and only this player's controls
+are held.
+
+Launch options skip the menu, which is handy for testing: set `ROCKETLEG_MODE`
+to `local`, `host`, `join` or `server`, plus `ROCKETLEG_ADDRESS`,
+`ROCKETLEG_PORT` and `ROCKETLEG_NAME` as needed.
+
+### How it works
+
+The host is authoritative: it runs the physics and the rules, drives each
+remote car from the input its client sends, and streams snapshots (60 per
+second, about 230 bytes each) over the engine's TCP transport. Clients turn
+every car, the ball and the pads into kinematic replicas, play the snapshots
+back about 60 ms behind the newest one with interpolation, and hold goal and
+demolition events until playback reaches the moment they happened. Clients
+acknowledge snapshots in their input messages; a client more than two seconds
+behind (loading, a long hitch) gets no more until it catches up, so a stall
+cannot overflow its receive queue.
+
+There is no client-side prediction yet, so a joining player's car answers about
+one round trip plus the playback delay after the input (a few tens of
+milliseconds on a LAN). The listen host plays with no delay. Prediction would fit
+behind the existing `ICarInputSource` and `CarStatus` seams.
+
+## Settings
+
+Settings are shared by the main and pause menus and saved to
+`settings.json` in the per-user project data folder
+(`%LOCALAPPDATA%/PlutoGE/RocketLeg`). Tabs:
+
+- **Graphics**: quality (Default keeps the scene's authored look; Low to Ultra
+  use the project's presets), shadows, ambient occlusion, global illumination,
+  reflections, volumetric lighting, contact shadows, bloom, motion blur, depth
+  of field, upscaling (FSR 2 or DLSS where supported). Changing one option
+  turns a preset into Custom.
+- **Display**: fullscreen, VSync, frame-rate limit (built games; the editor
+  ignores these).
+- **Audio**: master volume.
+- **Gameplay**: camera field of view, ball cam at kickoff, show the controls at
+  the start.
+
+Changes apply immediately and are saved when the settings screen closes.
 
 ## Scripts
 
 | Folder | Responsibility |
 |---|---|
-| `Car` | `ArcadeCarController` (physics, input, boost, jumps, supersonic, demolition) and `CarVisuals` (wheels, flame, trail, burst), which only reads car state |
-| `Ball` | `RocketBall` (limits, hit assist, last touch), `BallMarker`, `GoalExplosion` |
+| `Car` | `ArcadeCarController` (physics, boost, jumps, supersonic, demolition; replica mode), `CarInput`/`ICarInputSource` and `ActionMapCarInput` (where driving input comes from), `CarStatus` (the state presentation reads), and `CarVisuals` (wheels, flame, trail, burst), which only reads car state |
+| `Ball` | `RocketBall` (limits, hit assist, last touch; replica mode), `BallMarker`, `GoalExplosion` |
 | `Arena` | `BoostPad` |
-| `Match` | `RocketLegMatch` (rules and clock), `KickoffLayout` (mirrored spawns), shared match types |
+| `Match` | `RocketLegMatch` (rules and clock), `IMatchState` (what presenters read), `ReplicatedMatch` (a client's view of the host's match), `KickoffLayout` (mirrored spawns), shared match types |
 | `Camera` | `RocketChaseCamera` |
+| `Session` | `ArenaSession`, the arena's composition root; one `IArenaMode` per kind of session (`LocalArenaMode`, `HostArenaMode`, `ClientArenaMode`); `ArenaWorld` (replicated objects in a stable order), `PlayerRoster`, `GameSession` (menu-to-arena hand-over) and `LaunchOptions` |
+| `Net` | The wire protocol (`NetProtocol`, `PacketCodec`, `WorldSnapshot`), `MatchServer`, `MatchClient`, `SnapshotTimeline` (interpolated playback) and `RemoteCarInput` |
+| `Settings` | `GameSettings` (saved data), `SettingsService` (load, change, save), `SettingsApplier` (pushes to the engine) and `SettingsCatalog` (every option; the settings screen is generated from it) |
+| `Core` | Stadium layout, gravity, teams and `PlayerInputGate` (holds gameplay input while a menu has the controls) |
 | `UI` | `RocketLegHud` presenter, one view class per widget, and the `Kit` node/screen helpers |
+| `UI/Menus` | `MainMenu` and `PauseMenu` controllers, their pages, `SettingsPage`, `MenuStack`/`MenuPage` navigation and `MenuKit` controls (buttons, toggles, sliders, dropdowns, text fields) |
+
+Extending it:
+
+- **A new session kind** (bots, replays, more local players online) is a new
+  `IArenaMode`; the HUD, cars and menus do not change.
+- **A new setting** is a property on `GameSettings`, an entry in
+  `SettingsCatalog` and, if the engine needs telling, a line in
+  `SettingsApplier`.
+- **A new replicated value** goes in `CarStatus` or `WorldSnapshot` (bump
+  `NetProtocol.Version`); **a new one-off event** is a `MatchEventKind`.
+- **More cars** need only more `car`-tagged cars in the scene: roster slots
+  follow them, in team then player-number order.
 
 ### Driving regression checks (Windows GCC build)
 
@@ -216,3 +310,13 @@ height, supersonic entry/exit, demolition respawn, carving at top speed without 
 dodge stall and flip cancel, air-control settling, shell containment, stadium gravity and
 turtle righting. Engine CCD sizing has a separate
 `PlutoGEColliderCcdTests` CTest target.
+
+### Online play checks
+
+`dotnet run --project samples/RocketLeg/Tests/Net/RocketLeg.NetTests.csproj -c Release`
+compiles the game's scripts against the built ScriptCore and checks every
+message codec (round trips, truncation, malformed and non-finite data, name
+sanitising), snapshot playback (interpolation, late packets, resync), remote
+input expiry, menu address parsing, and `MatchClient` against a scripted host
+over real TCP (handshake, roster, snapshot acknowledgement, rejection, bad data,
+dropped connections).

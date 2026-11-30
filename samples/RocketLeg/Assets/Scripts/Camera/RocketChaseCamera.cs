@@ -1,12 +1,15 @@
 using System;
 using System.Numerics;
 using PlutoGE.ScriptCore;
+using RocketLeg.Scripts.Settings;
 
 namespace RocketLeg.Scripts;
 
 /// <summary>
 /// Rocket-style third-person camera. C toggles ball focus and Tab changes the
-/// followed car, which is useful for this local two-player sample.
+/// followed car. The session points it at the local player's car with
+/// <see cref="Follow"/>; field of view and the starting ball cam come from the
+/// player's settings.
 /// </summary>
 public sealed class RocketChaseCamera : ScriptBehaviour
 {
@@ -56,12 +59,23 @@ public sealed class RocketChaseCamera : ScriptBehaviour
         ball ??= GameObject.Find("Ball");
         _camera = GameObject.GetComponent<CameraComponent>();
         _baseFov = _camera?.Fov ?? 70.0f;
-        _ballCam = startInBallCam;
+        _ballCam = startInBallCam && SettingsService.Current.BallCamByDefault;
+        OnSettingsChanged(SettingsService.Current);
+        SettingsService.Changed += OnSettingsChanged;
         SetTarget(blueCar);
+    }
+
+    public override void OnDestroy() => SettingsService.Changed -= OnSettingsChanged;
+
+    /// <summary>Follows <paramref name="car"/> from now on, snapping straight behind it.</summary>
+    public void Follow(GameObject? car)
+    {
+        if (car is not null) SetTarget(car);
     }
 
     public override void OnUpdate(float deltaTime)
     {
+        if (PlayerInputGate.IsBlocked) return;
         if (_inputActions?.WasPressed("CameraBallToggle") == true) _ballCam = !_ballCam;
         if (_inputActions?.WasPressed("CameraSwitchCar") == true)
         {
@@ -162,6 +176,8 @@ public sealed class RocketChaseCamera : ScriptBehaviour
         _targetCar = target?.GetComponent<ArcadeCarController>();
         SnapToTarget();
     }
+
+    private void OnSettingsChanged(GameSettings settings) => _baseFov = Math.Clamp(settings.FieldOfView, 40.0f, 120.0f);
 
     private bool BallInPlay() => _ballCam && ball is not null && ball.WorldPosition.Y < ballCamCeiling;
 

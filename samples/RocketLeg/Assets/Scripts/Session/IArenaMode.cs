@@ -1,0 +1,45 @@
+using System;
+using PlutoGE.ScriptCore;
+
+namespace RocketLeg.Scripts.Session;
+
+/// <summary>A one-line description of the session for the HUD and pause menu.</summary>
+/// <param name="Detail">A second line, such as "WAITING FOR AN OPPONENT"; null when there is nothing to add.</param>
+public readonly record struct SessionStatus(string Headline, string? Detail = null, float? PingMilliseconds = null);
+
+/// <summary>The scene objects and settings every arena mode works with.</summary>
+public sealed record ArenaContext(
+    ArenaWorld World,
+    RocketLegMatch Rules,
+    PlayerRoster Roster,
+    InputActionMap? Actions,
+    int SnapshotRate,
+    float InterpolationDelay);
+
+/// <summary>
+/// How this machine takes part in the match: who simulates it, who drives which car, and what crosses the network.
+/// <see cref="ArenaSession"/> picks one per scene load; a new kind of session (bots, replays, split screen with
+/// online players) is a new implementation, with no changes to the HUD, cars or menus.
+/// </summary>
+public interface IArenaMode : IDisposable
+{
+    SessionMode Mode { get; }
+    IMatchState Match { get; }
+    PlayerRoster Roster { get; }
+    SessionStatus Status { get; }
+    /// <summary>Whether players on this machine may restart the match (only where it is simulated).</summary>
+    bool CanRestartMatch { get; }
+
+    /// <summary>The session cannot go on (connection lost, port in use); the argument says why.</summary>
+    event Action<string>? Ended;
+    /// <summary>Something worth a line in the event feed, such as a player joining.</summary>
+    event Action<string, Team>? Notice;
+
+    /// <summary>Called once from the arena's OnCreate, before any script updates.</summary>
+    void Start();
+    void RestartMatch();
+    /// <summary>Early in the frame: receive and apply network state.</summary>
+    void Update(float deltaTime);
+    /// <summary>Late in the frame: publish state.</summary>
+    void LateUpdate(float deltaTime);
+}

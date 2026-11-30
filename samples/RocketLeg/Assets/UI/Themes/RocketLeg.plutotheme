@@ -229,3 +229,206 @@
     UITextComponent.FontSize = 12
     UITextComponent.Color = @text-faint
 }
+
+// Session line (online HUD)
+
+.Session-Line extends .Caption {
+    UITextComponent.FontSize = 13
+    UITextComponent.Color = @text
+}
+
+.Session-Detail extends .Caption {
+    UITextComponent.FontSize = 11
+    UITextComponent.Color = @warn
+}
+
+// Menus (main menu, pause menu, settings)
+
+@control: color = 0.09,0.12,0.19,0.94
+@control-hover: color = 0.14,0.2,0.31,0.97
+@control-pressed: color = 0.05,0.07,0.12,0.97
+@backdrop: color = 0.01,0.02,0.05,0.7
+
+.Menu-Backdrop {
+    UIShapeComponent.Color = @backdrop
+}
+
+.Menu-Backdrop-Solid {
+    UIShapeComponent.Color = 0.03,0.06,0.14,1
+    UIShapeComponent.EndColor = 0.005,0.01,0.03,1
+    UIShapeComponent.FillType = 1
+    UIShapeComponent.GradientAngle = 90
+}
+
+.Menu-Panel extends .Card {
+    UIShapeComponent.CornerRadii = 18,18,18,18
+}
+
+.Menu-Title extends .Text {
+    UITextComponent.FontSize = 92
+    UITextComponent.Bold = true
+    UITextComponent.Italic = true
+    UITextComponent.LetterSpacing = 6
+    UITextComponent.OutlineColor = @outline
+    UITextComponent.OutlineWidth = 2
+}
+
+.Menu-Title-Accent extends .Menu-Title {
+    UITextComponent.Color = @orange
+}
+
+.Menu-Heading extends .Card-Title {
+    UITextComponent.FontSize = 26
+    UITextComponent.LetterSpacing = 5
+}
+
+.Menu-Subtitle extends .Caption {
+    UITextComponent.FontSize = 14
+    UITextComponent.LetterSpacing = 5
+}
+
+.Menu-Button {
+    UIShapeComponent.Color = @control
+    UIShapeComponent.CornerRadii = 10,10,10,10
+    UIShapeComponent.BorderWidth = 1
+    UIShapeComponent.BorderColor = @line
+    UITextComponent.FontPath = @font
+    UITextComponent.FontSize = 19
+    UITextComponent.Bold = true
+    UITextComponent.LetterSpacing = 3
+    UITextComponent.Color = @text
+    :hover {
+        UIShapeComponent.Color = @control-hover
+        UIShapeComponent.BorderColor = @blue
+    }
+    :selected {
+        UIShapeComponent.BorderColor = @blue
+        UIShapeComponent.BorderWidth = 2
+    }
+    :pressed {
+        UIShapeComponent.Color = @control-pressed
+    }
+    :disabled {
+        UITextComponent.Color = @text-faint
+        UIShapeComponent.BorderColor = @line
+    }
+}
+
+.Menu-Button-Primary extends .Menu-Button {
+    UIShapeComponent.Color = @blue-deep
+    UIShapeComponent.BorderColor = @blue
+    :hover {
+        UIShapeComponent.Color = @blue
+    }
+}
+
+.Menu-Button-Danger extends .Menu-Button {
+    :hover {
+        UIShapeComponent.Color = @orange-deep
+        UIShapeComponent.BorderColor = @orange
+    }
+    :selected {
+        UIShapeComponent.BorderColor = @orange
+    }
+}
+
+.Menu-Tab extends .Menu-Button {
+    UIShapeComponent.CornerRadii = 8,8,8,8
+    UITextComponent.FontSize = 15
+}
+
+.Menu-Tab-Active extends .Menu-Tab {
+    UIShapeComponent.Color = @blue-deep
+    UIShapeComponent.BorderColor = @blue
+}
+
+.Setting-Row {
+    UIShapeComponent.Color = 1,1,1,0.035
+    UIShapeComponent.CornerRadii = 8,8,8,8
+    UIShapeComponent.BorderColor = @blue
+    UIShapeComponent.BorderWidth = 0
+    :hover {
+        UIShapeComponent.Color = 1,1,1,0.08
+    }
+    :selected {
+        UIShapeComponent.BorderWidth = 2
+    }
+}
+
+.Setting-Label extends .Text {
+    UITextComponent.FontSize = 16
+    UITextComponent.Bold = true
+    UITextComponent.LetterSpacing = 2
+    UITextComponent.Color = @text-dim
+}
+
+.Setting-Value extends .Stat-Value {
+    UITextComponent.FontSize = 16
+}
+
+.Menu-Control {
+    UIShapeComponent.Color = @control
+    UIShapeComponent.CornerRadii = 8,8,8,8
+    UIShapeComponent.BorderWidth = 1
+    UIShapeComponent.BorderColor = @line
+    UITextComponent.FontPath = @font
+    UITextComponent.FontSize = 17
+    UITextComponent.Color = @text
+    UITextComponent.Padding = 14,0,14,0
+    :hover {
+        UIShapeComponent.BorderColor = @blue
+    }
+    :selected {
+        UIShapeComponent.BorderColor = @blue
+        UIShapeComponent.BorderWidth = 2
+    }
+}
+
+.Menu-Dropdown extends .Menu-Control {
+    UITextComponent.Padding = 14,0,40,0
+}
+
+.Placeholder extends .Text {
+    UITextComponent.FontSize = 17
+    UITextComponent.Color = @text-faint
+    UITextComponent.Padding = 14,0,14,0
+}
+
+.Toggle-Box {
+    UIShapeComponent.Color = @control
+    UIShapeComponent.CornerRadii = 6,6,6,6
+    UIShapeComponent.BorderWidth = 1
+    UIShapeComponent.BorderColor = @line
+}
+
+.Toggle-Check {
+    UIShapeComponent.Color = @blue
+    UIShapeComponent.CornerRadii = 3,3,3,3
+}
+
+.Slider-Track {
+    UIShapeComponent.Color = @track
+    UIShapeComponent.CornerRadii = 4,4,4,4
+}
+
+.Slider-Fill {
+    UIShapeComponent.Color = @blue
+    UIShapeComponent.CornerRadii = 4,4,4,4
+}
+
+.Slider-Handle {
+    UIShapeComponent.Color = @text
+    UIShapeComponent.CornerRadii = 11,11,11,11
+    UIShapeComponent.Shadow = true
+    UIShapeComponent.ShadowColor = @shadow
+    UIShapeComponent.ShadowBlur = 6
+}
+
+.Menu-Status extends .Text {
+    UITextComponent.FontSize = 16
+    UITextComponent.Color = @text-dim
+}
+
+.Menu-Error extends .Menu-Status {
+    UITextComponent.Color = @orange
+}

@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Protocol, playback and connection tests for RocketLeg's online play. They compile the game's scripts against
+       the built ScriptCore and only exercise code that needs no engine (codecs, timelines, the client over real TCP). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="../../Assets/Scripts/**/*.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="PlutoGE.ScriptCore">
+      <HintPath>../../../../engine/scripting/managed/PlutoGE.ScriptCore/bin/Release/net8.0/PlutoGE.ScriptCore.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+</Project>

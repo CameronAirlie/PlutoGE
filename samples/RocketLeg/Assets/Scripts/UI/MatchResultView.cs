@@ -1,5 +1,6 @@
 using System.Numerics;
 using PlutoGE.ScriptCore;
+using RocketLeg.Scripts.Session;
 
 namespace RocketLeg.Scripts.UI;
 
@@ -13,6 +14,7 @@ public sealed class MatchResultView
     private readonly HudNode _card;
     private readonly HudNode _title;
     private readonly HudNode _score;
+    private readonly HudNode _hint;
     private readonly HudNode[,] _cells = new HudNode[2, Columns.Length];
 
     public MatchResultView(HudNode parent)
@@ -30,11 +32,11 @@ public sealed class MatchResultView
             for (var column = 0; column < Columns.Length; column++)
                 _cells[row, column] = Cell(table, column, top, 44).Label(string.Empty, "Stat-Value", Alignment(column));
         }
-        _card.Add("Hint").Pin(Anchors.Bottom, new Vector2(0, 22), new Vector2(560, 20)).Label("PRESS R FOR A REMATCH", "Hint");
+        _hint = _card.Add("Hint").Pin(Anchors.Bottom, new Vector2(0, 22), new Vector2(560, 20)).Label(string.Empty, "Hint");
         _card.Visible = false;
     }
 
-    public void Show(in MatchSnapshot match, RocketLegMatch rules)
+    public void Show(in MatchSnapshot match, IMatchState rules, IPlayerNames names, string hint)
     {
         _title.Text = match.Winner is { } winner ? $"{winner.DisplayName()} WINS" : "DRAW";
         _title.Styles = match.Winner switch { Team.Blue => "Banner-Blue", Team.Orange => "Banner-Orange", _ => "Banner" };
@@ -45,11 +47,12 @@ public sealed class MatchResultView
             var car = rules.Car(team);
             var stats = car is null ? new PlayerStats() : rules.Stats(car);
             var colour = team == Team.Blue ? "#4FA0FF" : "#FF8A2A";
-            _cells[row, 0].Text = $"<color={colour}>{team.DisplayName()} P{car?.PlayerNumber ?? row + 1}</color>";
+            _cells[row, 0].Text = $"<color={colour}>{(car is null ? team.DisplayName() : names.NameOf(car))}</color>";
             _cells[row, 1].Text = stats.Goals.ToString();
             _cells[row, 2].Text = stats.Demolitions.ToString();
             _cells[row, 3].Text = stats.Touches.ToString();
         }
+        _hint.Text = hint;
         _card.Visible = true;
     }
 

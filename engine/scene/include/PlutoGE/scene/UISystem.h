@@ -211,6 +211,8 @@ namespace PlutoGE::scene
         // while the current frame is being collected.
         std::vector<UIResolvedElement> m_previousElements;
         std::unordered_map<std::uint32_t, std::size_t> m_previousByEntity;
+        // Buttons that ended the last update clicked or released, cleared at the next even if no longer collected.
+        std::vector<UIEntityID> m_buttonsWithFrameState;
         bool m_collecting = false;
         bool m_rectDriversEnabled = true;
         VisibilityFilter m_visibilityFilter;

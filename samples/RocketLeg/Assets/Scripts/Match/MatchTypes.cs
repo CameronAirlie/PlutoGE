@@ -11,8 +11,9 @@ public enum MatchPhase
     MatchOver,
 }
 
-/// <summary>A scored goal. <see cref="Scorer"/> is null when nobody touched the ball since kickoff.</summary>
-public readonly record struct GoalEvent(Team Team, ArcadeCarController? Scorer, float BallSpeed, bool OwnGoal, bool Overtime);
+/// <summary>A scored goal. <see cref="Scorer"/> is null when nobody touched the ball since kickoff; <see cref="Position"/> is where the ball crossed.</summary>
+public readonly record struct GoalEvent(Team Team, ArcadeCarController? Scorer, float BallSpeed, bool OwnGoal, bool Overtime,
+                                       System.Numerics.Vector3 Position);
 
 public readonly record struct DemolitionEvent(ArcadeCarController Attacker, ArcadeCarController Victim);
 

@@ -155,7 +155,6 @@ PROPERTY	supersonicHysteresis	0	2	0
 PROPERTY	demolitionClosingSpeed	0	15	0
 PROPERTY	respawnDelay	0	3	0
 PROPERTY	respawnHeight	0	-4	0
-PROPERTY	inputMappingAsset	2	project://Input/RocketLeg.plutoinput	0
 END_COMPONENT
 COMPONENT	20	ScriptComponent	1
 PROPERTY	Source	2	RocketLeg.Scripts.CarVisuals	0
@@ -482,7 +481,6 @@ PROPERTY	supersonicHysteresis	0	2	0
 PROPERTY	demolitionClosingSpeed	0	15	0
 PROPERTY	respawnDelay	0	3	0
 PROPERTY	respawnHeight	0	-4	0
-PROPERTY	inputMappingAsset	2	project://Input/RocketLeg.plutoinput	0
 END_COMPONENT
 COMPONENT	22	ScriptComponent	1
 PROPERTY	Source	2	RocketLeg.Scripts.CarVisuals	0
@@ -797,11 +795,9 @@ PROPERTY	Source	2	RocketLeg.Scripts.RocketLegMatch	0
 PROPERTY	ball	9	30	0
 PROPERTY	blueCar	9	20	0
 PROPERTY	orangeCar	9	22	0
-PROPERTY	goalExplosion	9	1059	0
 PROPERTY	matchSeconds	0	300	0
 PROPERTY	countdownSeconds	0	3	0
 PROPERTY	celebrationSeconds	0	3	0
-PROPERTY	inputMappingAsset	2	project://Input/RocketLeg.plutoinput	0
 END_COMPONENT
 ENTITY	50	0	1	Chase Camera	-19.750000,4.050000,18.670000	-15.700000,0.000000,0.000000	1.000000,1.000000,1.000000
 COMPONENT	50	CameraComponent	1
@@ -907,8 +903,7 @@ PROPERTY	DocumentPath	2		0
 END_COMPONENT
 COMPONENT	60	ScriptComponent	1
 PROPERTY	Source	2	RocketLeg.Scripts.UI.RocketLegHud	0
-PROPERTY	match	9	40	0
-PROPERTY	showHelpOnStart	4	true	0
+PROPERTY	session	9	1317	0
 PROPERTY	helpAutoCloseSeconds	0	10	0
 PROPERTY	inputMappingAsset	2	project://Input/RocketLeg.plutoinput	0
 END_COMPONENT
@@ -2970,4 +2965,42 @@ PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
 PROPERTY	MaterialSlots.0.MaterialAsset	2	project://Materials/SkylineWindows.plutomaterial	0
+END_COMPONENT
+ENTITY	1317	0	1	Session	0.000000,0.000000,0.000000	0.000000,0.000000,0.000000	1.000000,1.000000,1.000000
+COMPONENT	1317	ScriptComponent	1
+PROPERTY	Source	2	RocketLeg.Scripts.Session.ArenaSession	0
+PROPERTY	match	9	40	0
+PROPERTY	ball	9	30	0
+PROPERTY	chaseCamera	9	50	0
+PROPERTY	goalExplosion	9	1059	0
+PROPERTY	menuScene	2	project://Scenes/MainMenu.plutoscene	0
+PROPERTY	snapshotRate	1	60	0
+PROPERTY	interpolationDelay	0	0.06	0
+PROPERTY	inputMappingAsset	2	project://Input/RocketLeg.plutoinput	0
+END_COMPONENT
+ENTITY	1318	0	1	Pause Menu	0.000000,0.000000,0.000000	0.000000,0.000000,0.000000	1.000000,1.000000,1.000000
+COMPONENT	1318	CanvasComponent	1
+PROPERTY	Enabled	4	true	0
+PROPERTY	RenderMode	6	0	4	Screen Space	World Screen Space	Screen Space Camera	World Space
+PROPERTY	ScaleMode	6	1	3	ConstantPixels	ScaleWithScreenSize	ConstantPhysicalSize
+PROPERTY	ScaleFactor	0	1	0
+PROPERTY	ReferenceResolution	7	1920,1080	0
+PROPERTY	MatchWidthOrHeight	0	1	0
+PROPERTY	ScreenMatchMode	6	0	3	MatchWidthOrHeight	Expand	Shrink
+PROPERTY	SortingOrder	1	20	0
+PROPERTY	WorldSizeMode	6	0	3	WorldUnits	ConstantScreenSize	DistanceScaled
+PROPERTY	FaceCamera	4	true	0
+PROPERTY	Backend	6	0	2	Legacy Native	RmlUi
+PROPERTY	ContentSource	6	0	2	RML Document	Text
+PROPERTY	DocumentPath	2		0
+END_COMPONENT
+COMPONENT	1318	ScriptComponent	1
+PROPERTY	Source	2	RocketLeg.Scripts.UI.Menus.PauseMenu	0
+PROPERTY	session	9	1317	0
+PROPERTY	inputMappingAsset	2	project://Input/RocketLeg.plutoinput	0
+END_COMPONENT
+COMPONENT	1318	UIStyleSheetComponent	1
+PROPERTY	Enabled	4	true	0
+PROPERTY	Theme	2	project://UI/Themes/RocketLeg.plutotheme	0
+PROPERTY	Rules	2		0
 END_COMPONENT

@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.Numerics;
 using PlutoGE.ScriptCore;
+using RocketLeg.Scripts.Session;
 
 namespace RocketLeg.Scripts.UI;
 
@@ -16,10 +17,11 @@ public sealed class BoostMeterView
     private readonly string _fillStyle;
     private readonly HudNode _fill;
     private readonly HudNode _number;
+    private readonly HudNode _caption;
     private readonly HudNode _status;
     private readonly HudNode _root;
 
-    public BoostMeterView(HudNode parent, Team team, int playerNumber, Vector2 anchor)
+    public BoostMeterView(HudNode parent, Team team, Vector2 anchor)
     {
         _fillStyle = team == Team.Blue ? "Boost-Fill-Blue" : "Boost-Fill-Orange";
         _root = parent.Add($"{team} Boost").Pin(anchor, new Vector2(48, 44), new Vector2(Size, Size + 34));
@@ -30,15 +32,16 @@ public sealed class BoostMeterView
         _fill = dial.Add("Fill").Fill().Image(UIImageType.ProceduralArc, _fillStyle);
         _fill.Amount = 1.0f;
         _number = dial.Add("Amount").Centre(Anchors.Middle, new Vector2(0, 10), new Vector2(150, 64)).Label("100", "Boost-Number");
-        dial.Add("Caption").Centre(Anchors.Middle, new Vector2(0, -34), new Vector2(150, 18))
-            .Label($"P{playerNumber}  BOOST", "Boost-Caption");
+        _caption = dial.Add("Caption").Centre(Anchors.Middle, new Vector2(0, -34), new Vector2(184, 18))
+            .Label("BOOST", "Boost-Caption");
         _status = _root.Add("Status").Pin(Anchors.Bottom, Vector2.Zero, new Vector2(Size + 40, 24)).Label(string.Empty, "Car-Status");
     }
 
-    public void Update(ArcadeCarController? car)
+    public void Update(ArcadeCarController? car, IPlayerNames names)
     {
         _root.Visible = car is not null;
         if (car is null) return;
+        _caption.Text = names.NameOf(car);
 
         var fraction = car.IsDemolished ? 0.0f : car.BoostFraction;
         _fill.Amount = fraction;

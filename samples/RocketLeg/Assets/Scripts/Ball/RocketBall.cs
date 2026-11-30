@@ -9,6 +9,11 @@ namespace RocketLeg.Scripts;
 /// "hit assist" impulse on top of the rigid-body response, so a hit's power
 /// depends on how fast the car was closing rather than on the mass ratio, and
 /// the last toucher is tracked for goal credit.
+/// <para>
+/// On a network client the ball is a replica (<see cref="EnterReplicaMode"/>):
+/// kinematic, moved from outside, with the server's velocity in
+/// <see cref="Velocity"/>.
+/// </para>
 /// </summary>
 public sealed class RocketBall : ScriptBehaviour
 {
@@ -33,9 +38,13 @@ public sealed class RocketBall : ScriptBehaviour
 
     public Vector3 Position => GameObject.WorldPosition;
     public float Radius => MathF.Abs(GameObject.Scale.X) * _colliderRadius;
-    public Vector3 Velocity => _body?.Velocity ?? Vector3.Zero;
+    public Vector3 Velocity => IsReplica ? _replicaVelocity : _body?.Velocity ?? Vector3.Zero;
     public ArcadeCarController? LastTouch { get; private set; }
     public bool IsFrozen => _body is null || _body.IsKinematic;
+    /// <summary>True on a network client: the server simulates the ball and this copy only mirrors it.</summary>
+    public bool IsReplica { get; private set; }
+
+    private Vector3 _replicaVelocity;
 
     /// <summary>Raised for every car touch, with the closing speed of the hit.</summary>
     public event Action<ArcadeCarController, float>? Touched;
@@ -55,14 +64,26 @@ public sealed class RocketBall : ScriptBehaviour
         if (GameObject.GetComponent<ColliderComponent>() is { Shape: ColliderShape.Sphere } collider)
             _colliderRadius = MathF.Max(collider.Radius, 0.01f);
         _body.UseGravity = true;
-        _body.IsKinematic = false;
+        _body.IsKinematic = IsReplica;
         _body.FreezeRotation = false;
+    }
+
+    /// <summary>Stops simulating; the transform and <see cref="ApplyReplicatedVelocity"/> come from the server.</summary>
+    public void EnterReplicaMode()
+    {
+        IsReplica = true;
+        SetFrozen(true);
+    }
+
+    public void ApplyReplicatedVelocity(Vector3 velocity)
+    {
+        if (IsReplica) _replicaVelocity = velocity;
     }
 
     public override void OnFixedUpdate(float fixedDeltaTime)
     {
         _touchCooldownTimer = MathF.Max(0.0f, _touchCooldownTimer - fixedDeltaTime);
-        if (_body is null || _body.IsKinematic) return;
+        if (IsReplica || _body is null || _body.IsKinematic) return;
 
         // A very fast ball can slip through the thin stadium mesh; put it back.
         if (ArenaLayout.TryContain(GameObject.WorldPosition, Radius, out var inside, out var inward))
@@ -85,7 +106,7 @@ public sealed class RocketBall : ScriptBehaviour
 
     public override void OnCollisionEnter(GameObject other)
     {
-        if (_body is null || _body.IsKinematic || !other.HasTag("car")) return;
+        if (IsReplica || _body is null || _body.IsKinematic || !other.HasTag("car")) return;
         var car = other.GetComponent<ArcadeCarController>();
         if (car is null || car.IsDemolished) return;
 
@@ -124,6 +145,7 @@ public sealed class RocketBall : ScriptBehaviour
     public void SetFrozen(bool frozen)
     {
         if (_body is null) return;
+        frozen |= IsReplica;
         _body.Velocity = Vector3.Zero;
         _body.AngularVelocity = Vector3.Zero;
         _body.IsKinematic = frozen;

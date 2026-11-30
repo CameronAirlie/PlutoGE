@@ -5,10 +5,16 @@ using PlutoGE.ScriptCore;
 namespace RocketLeg.Scripts;
 
 /// <summary>
-/// Two-player, physics-backed arcade car controller. Each player can use their
-/// matching gamepad, with the original keyboard controls retained. The car's
-/// team comes from its "blue"/"orange" scene tag. Presentation lives in
+/// Physics-backed arcade car controller. It drives from whatever
+/// <see cref="InputSource"/> the session assigns (a local player's keyboard or
+/// gamepad, a remote player, or nothing for an open slot). The car's team comes
+/// from its "blue"/"orange" scene tag. Presentation lives in
 /// <see cref="CarVisuals"/>, which reads the state exposed here.
+/// <para>
+/// On a network client the car is a replica (<see cref="EnterReplicaMode"/>):
+/// it stops simulating, its body turns kinematic, and the server's state arrives
+/// through <see cref="ApplyStatus"/> while the transform is set from outside.
+/// </para>
 /// </summary>
 public sealed class ArcadeCarController : ScriptBehaviour
 {
@@ -26,7 +32,7 @@ public sealed class ArcadeCarController : ScriptBehaviour
     public float BoostAmount { get; private set; } = 100.0f;
     public float BoostFraction => BoostAmount / MathF.Max(boostCapacity, 1.0f);
     public bool IsBoosting { get; private set; }
-    public bool IsFrozen => _body is null || _body.IsKinematic;
+    public bool IsFrozen => IsReplica ? _replicaStatus.Has(CarStatusFlags.Frozen) : _body is null || _body.IsKinematic;
 
     public bool CollectBoost(float amount)
     {
@@ -127,7 +133,6 @@ public sealed class ArcadeCarController : ScriptBehaviour
     [SerializedField] private float demolitionClosingSpeed = 15.0f;
     [SerializedField] private float respawnDelay = 3.0f;
     [SerializedField] private float respawnHeight  = -4.0f;
-    [SerializedField, InputMappingAsset] private string inputMappingAsset = "project://Input/RocketLeg.plutoinput";
 
     public int PlayerNumber => Math.Max(playerNumber, 1);
     public Vector3 Position => GameObject.WorldPosition;
@@ -138,6 +143,8 @@ public sealed class ArcadeCarController : ScriptBehaviour
     /// <summary>Front-wheel steering angle in radians (positive steers right).</summary>
     public float SteerAngle => _steerAngle;
     public float Throttle => _throttle;
+    /// <summary>Current linear velocity (the server's, on a replica).</summary>
+    public Vector3 Velocity => IsReplica ? _replicaStatus.Velocity : _body?.Velocity ?? Vector3.Zero;
     /// <summary>Velocity at the end of the last fixed step, before contact resolution changed it.</summary>
     public Vector3 PreContactVelocity => _lastVelocity;
     /// <summary>Where a demolished car returns. The match moves it to the team's half.</summary>
@@ -147,6 +154,21 @@ public sealed class ArcadeCarController : ScriptBehaviour
     /// <summary>Raised on the victim; the argument is the car that demolished it.</summary>
     public event Action<ArcadeCarController>? Demolished;
     public event Action? Respawned;
+
+    /// <summary>Where this car's driving input comes from. Unassigned cars sit idle.</summary>
+    public ICarInputSource InputSource
+    {
+        get => _inputSource;
+        set
+        {
+            _inputSource = value ?? NeutralCarInput.Instance;
+            // Adopt the new source's press count on the next read instead of treating it as a press.
+            _resyncJumpPresses = true;
+        }
+    }
+
+    /// <summary>True on a network client: the server simulates this car and this copy only mirrors it.</summary>
+    public bool IsReplica { get; private set; }
 
     private RigidbodyComponent? _body;
     private Vector3 _spawnPosition;
@@ -190,23 +212,15 @@ public sealed class ArcadeCarController : ScriptBehaviour
     private Vector3 _previousSurfaceNormal = Vector3.UnitY;
     private bool _hadSurface;
     private Vector3 _surfaceAngularVelocity;
-    private InputActionMap? _inputActions;
-    private string _actionPrefix = "P1";
+    private ICarInputSource _inputSource = NeutralCarInput.Instance;
+    private bool _resyncJumpPresses = true;
+    private byte _lastJumpPresses;
+    private CarStatus _replicaStatus;
 
     public override void OnCreate()
     {
-        _actionPrefix = $"P{Math.Max(playerNumber, 1)}";
         BoostAmount = MathF.Max(boostCapacity, 1.0f);
         _flipTimeRemaining = MathF.Max(flipWindow, 0.0f);
-        if (!string.IsNullOrWhiteSpace(inputMappingAsset))
-        {
-            try { _inputActions = InputActionMap.Load(inputMappingAsset); }
-            catch (Exception exception)
-            {
-                Debug.LogError($"Unable to load RocketLeg input map '{inputMappingAsset}': {exception.Message}");
-            }
-        }
-
         Team = GameObject.HasTag(Team.Orange.Tag()) ? Team.Orange : Team.Blue;
         _spawnPosition = GameObject.WorldPosition;
         _spawnRotation = GameObject.WorldRotation;
@@ -231,12 +245,24 @@ public sealed class ArcadeCarController : ScriptBehaviour
         if (GameObject.GetComponent<ColliderComponent>() is { Shape: ColliderShape.Box } collider)
             _colliderSize = Vector3.Max(Vector3.Abs(collider.Size), new Vector3(0.01f));
         _body.UseGravity = true;
-        _body.IsKinematic = false;
+        _body.IsKinematic = IsReplica;
         _body.FreezeRotation = false;
     }
 
     public override void OnUpdate(float deltaTime)
     {
+        if (IsReplica) return;
+        // Read every frame, even while wrecked, so presses made during the
+        // respawn wait are spent rather than jumping the moment it returns.
+        var input = _inputSource.Read();
+        if (_resyncJumpPresses)
+        {
+            _lastJumpPresses = input.JumpPresses;
+            _resyncJumpPresses = false;
+        }
+        var jumpPressed = input.JumpPresses != _lastJumpPresses;
+        _lastJumpPresses = input.JumpPresses;
+
         if (IsDemolished)
         {
             _respawnTimer -= deltaTime;
@@ -244,26 +270,21 @@ public sealed class ArcadeCarController : ScriptBehaviour
             return;
         }
 
-        var forwards = GetAxis("Forward");
-        var backwards = GetAxis("Backward");
-        _throttle = Math.Clamp(forwards - backwards, -1.0f, 1.0f);
-        _steering = GetAxis("Steer");
-        _pitch = GetAxis("Pitch");
-        _roll = GetAxis("AirRoll");
-        _freeAirRoll = IsDown("FreeAirRoll");
-        _powerslide = IsDown("Powerslide");
-        _boosting = IsDown("Boost");
-        // Keep the edge locally instead of relying only on the engine's
-        // one-render-frame pressed flag. Fixed updates can run before or after
-        // that flag is sampled, while the held state remains stable.
-        var jumpDown = IsDown("Jump");
-        if ((jumpDown && !_jumpHeld) || WasPressed("Jump"))
+        input = input.Sanitized();
+        _throttle = input.Throttle;
+        _steering = input.Steer;
+        _pitch = input.Pitch;
+        _roll = input.Roll;
+        _freeAirRoll = input.Has(CarButtons.FreeAirRoll);
+        _powerslide = input.Has(CarButtons.Powerslide);
+        _boosting = input.Has(CarButtons.Boost);
+        if (jumpPressed)
         {
             _queuedJumpDirection = new Vector2(_steering, -_pitch);
             _jumpQueued = true;
             _jumpBufferTimer = MathF.Max(jumpBufferDuration, 0.0f);
         }
-        _jumpHeld = jumpDown;
+        _jumpHeld = input.Has(CarButtons.Jump);
 
         if (GameObject.WorldPosition.Y < respawnHeight)
         {
@@ -273,6 +294,7 @@ public sealed class ArcadeCarController : ScriptBehaviour
 
     public override void OnFixedUpdate(float fixedDeltaTime)
     {
+        if (IsReplica) return;
         IsBoosting = false;
         if (fixedDeltaTime <= 0.0f) return;
         if (_body is null || _body.IsKinematic)
@@ -477,7 +499,7 @@ public sealed class ArcadeCarController : ScriptBehaviour
     {
         // Contacts report after the solver; use the velocity this car carried
         // into the step so a full-speed hit is judged at full speed.
-        if (!IsSupersonic || IsDemolished || !other.HasTag("car")) return;
+        if (IsReplica || !IsSupersonic || IsDemolished || !other.HasTag("car")) return;
         var victim = other.GetComponent<ArcadeCarController>();
         if (victim is null || victim.IsDemolished || victim.Team == Team) return;
         var toVictim = SafeDirection(other.WorldPosition - GameObject.WorldPosition, GameObject.Forward);
@@ -518,13 +540,15 @@ public sealed class ArcadeCarController : ScriptBehaviour
     /// </summary>
     public float GetWheelExtension(int wheel)
     {
+        if (IsReplica) return _replicaStatus.GetWheelExtension(wheel);
         var full = suspensionRestLength + suspensionTravel;
         if (wheel < 0 || wheel >= WheelCount || !_wheelTouching[wheel]) return full;
         var height = MathF.Max(MathF.Abs(GameObject.Scale.Y), 0.2f);
         return Math.Clamp(_wheelHits[wheel].Distance / height, 0.0f, full);
     }
 
-    public bool IsWheelTouching(int wheel) => wheel >= 0 && wheel < WheelCount && _wheelTouching[wheel];
+    public bool IsWheelTouching(int wheel) =>
+        IsReplica ? _replicaStatus.IsWheelTouching(wheel) : wheel >= 0 && wheel < WheelCount && _wheelTouching[wheel];
 
     public void ResetCar()
     {
@@ -568,6 +592,7 @@ public sealed class ArcadeCarController : ScriptBehaviour
 
     public void SetFrozen(bool frozen)
     {
+        if (IsReplica) return;
         _frozen = frozen;
         IsBoosting = false;
         if (_body is null) return;
@@ -575,6 +600,72 @@ public sealed class ArcadeCarController : ScriptBehaviour
         _body.AngularVelocity = Vector3.Zero;
         // A wreck stays parked until it respawns, even when play resumes.
         _body.IsKinematic = frozen || IsDemolished;
+    }
+
+    /// <summary>The state presentation reads, for sending to network replicas.</summary>
+    public CarStatus CaptureStatus()
+    {
+        var flags = CarStatusFlags.None;
+        if (IsBoosting) flags |= CarStatusFlags.Boosting;
+        if (IsSupersonic) flags |= CarStatusFlags.Supersonic;
+        if (IsDemolished) flags |= CarStatusFlags.Demolished;
+        if (Grounded) flags |= CarStatusFlags.Grounded;
+        if (IsPowersliding) flags |= CarStatusFlags.Powersliding;
+        if (IsFlipping) flags |= CarStatusFlags.Flipping;
+        if (FlipAvailable) flags |= CarStatusFlags.FlipAvailable;
+        if (IsFrozen) flags |= CarStatusFlags.Frozen;
+        for (var wheel = 0; wheel < WheelCount; wheel++)
+            if (IsWheelTouching(wheel)) flags |= CarStatus.WheelFlag(wheel);
+        return new CarStatus(BoostAmount, flags, _steerAngle, FlipTimeRemaining, RespawnTimeRemaining, Velocity,
+                             new Vector4(GetWheelExtension(0), GetWheelExtension(1), GetWheelExtension(2), GetWheelExtension(3)));
+    }
+
+    /// <summary>
+    /// Stops simulating: the body turns kinematic and the car only mirrors
+    /// <see cref="ApplyStatus"/> and the transform it is given. One-way; a new
+    /// scene load starts a fresh car.
+    /// </summary>
+    public void EnterReplicaMode()
+    {
+        IsReplica = true;
+        _inputSource = NeutralCarInput.Instance;
+        if (_body is null) return;
+        _body.Velocity = Vector3.Zero;
+        _body.AngularVelocity = Vector3.Zero;
+        _body.IsKinematic = true;
+    }
+
+    /// <summary>Mirrors the simulating car's state on a replica. Ignored on a simulating car.</summary>
+    public void ApplyStatus(in CarStatus status)
+    {
+        if (!IsReplica) return;
+        var wasDemolished = IsDemolished;
+        _replicaStatus = status;
+        BoostAmount = status.Boost;
+        IsBoosting = status.Has(CarStatusFlags.Boosting);
+        IsSupersonic = status.Has(CarStatusFlags.Supersonic);
+        IsDemolished = status.Has(CarStatusFlags.Demolished);
+        Grounded = status.Has(CarStatusFlags.Grounded);
+        _powerslide = status.Has(CarStatusFlags.Powersliding);
+        _flipElapsed = status.Has(CarStatusFlags.Flipping) ? 0.0f : -1.0f;
+        _airJumpAvailable = status.Has(CarStatusFlags.FlipAvailable);
+        _flipTimeRemaining = _airJumpAvailable ? status.FlipTimeRemaining : 0.0f;
+        _respawnTimer = status.RespawnTimeRemaining;
+        _steerAngle = status.SteerAngle;
+        if (wasDemolished && !IsDemolished) Respawned?.Invoke();
+    }
+
+    /// <summary>
+    /// On a replica, plays the server's demolition of this car: raises
+    /// <see cref="Demolished"/> so presentation reacts as it does on the server.
+    /// </summary>
+    public void PlayReplicatedDemolition(ArcadeCarController attacker)
+    {
+        if (!IsReplica) return;
+        IsDemolished = true;
+        IsSupersonic = false;
+        IsBoosting = false;
+        Demolished?.Invoke(attacker);
     }
 
     private void QueryWheels(Vector3 up, Vector3 right, Vector3 forward, float dt)
@@ -784,21 +875,6 @@ public sealed class ArcadeCarController : ScriptBehaviour
         ApplyForceCouple(right * MathF.Sign(pitch), forward, MathF.Abs(pitch) / (2.0f * lever));
         ApplyForceCouple(up * MathF.Sign(yaw), forward, MathF.Abs(yaw) / (2.0f * lever));
         ApplyForceCouple(forward * MathF.Sign(roll), right, MathF.Abs(roll) / (2.0f * lever));
-    }
-
-    private float GetAxis(string action)
-    {
-        return _inputActions?.GetAxis(_actionPrefix + action) ?? 0.0f;
-    }
-
-    private bool IsDown(string action)
-    {
-        return _inputActions?.IsDown(_actionPrefix + action) ?? false;
-    }
-
-    private bool WasPressed(string action)
-    {
-        return _inputActions?.WasPressed(_actionPrefix + action) ?? false;
     }
 
     private void ApplyForceCouple(Vector3 torqueAxis, Vector3 leverDirection, float forceMagnitude)

@@ -24,7 +24,7 @@ ArcadeCarController Car(Vector3 position) {
  Native.SetRayMask(15);Native.SetBall(new(0,-100,0));
  Native.Clear(); Native.SetPosition(position); Native.SetRotation(0,1,0,0); Native.SetVelocity(Vector3.Zero);Native.SetAngularVelocity(Vector3.Zero);
  InputActionMap.Boost=false;InputActionMap.Jump=false;InputActionMap.Throttle=0;InputActionMap.Steer=0;InputActionMap.Pitch=0;InputActionMap.Powerslide=false;
- var c=new ArcadeCarController();c.GameObject.Components[typeof(RigidbodyComponent)]=new RigidbodyComponent();c.GameObject.Components[typeof(ColliderComponent)]=new ColliderComponent();c.OnCreate();return c;
+ var c=new ArcadeCarController();c.GameObject.Components[typeof(RigidbodyComponent)]=new RigidbodyComponent();c.GameObject.Components[typeof(ColliderComponent)]=new ColliderComponent();c.OnCreate();c.InputSource=new StubCarInput();return c;
 }
 void Tick(ArcadeCarController c,float dt) {var b=c.GameObject.GetComponent<RigidbodyComponent>()!;b.SyncIn();c.OnUpdate(dt);c.OnFixedUpdate(dt);b.SyncOut();Native.Step(dt);}
 // Inside the stadium shell (plan-view rounded wall, roof, or a goal), with a small margin.

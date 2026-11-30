@@ -189,6 +189,22 @@ namespace
         input.pointerPosition = {5, 5};
         ui.Update(scene, input, 0.016f);
         Require(!buttonComponent->IsHovered(), "Pointer elsewhere must not hover the button");
+
+        // A click that hides its own button (a menu page closing on "Settings") leaves the button out of the next
+        // layout; its click must still end with the update instead of repeating every frame.
+        input.pointerPosition = centre;
+        input.pointerDown = input.pointerPressed = true;
+        ui.Update(scene, input, 0.016f);
+        input.pointerDown = input.pointerPressed = false;
+        input.pointerReleased = true;
+        ui.Update(scene, input, 0.016f);
+        Require(buttonComponent->WasClicked(), "The button clicks again");
+        button->SetActive(false);
+        input.pointerReleased = false;
+        ui.Update(scene, input, 0.016f);
+        Require(!buttonComponent->WasClicked() && !buttonComponent->WasReleased(),
+                "A button hidden by its own click stops reporting the click");
+        button->SetActive(true);
     }
 
     // The designer's preview filter: hidden elements keep their layout slot but

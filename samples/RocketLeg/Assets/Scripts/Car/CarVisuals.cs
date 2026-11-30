@@ -26,7 +26,6 @@ public sealed class CarVisuals : ScriptBehaviour
     [SerializedField] private GameObject? demolitionEffect;
 
     private ArcadeCarController? _car;
-    private RigidbodyComponent? _body;
     private GameObject? _visualRoot;
     private readonly GameObject?[] _wheels = new GameObject?[ArcadeCarController.WheelCount];
     private readonly float[] _wheelSpin = new float[ArcadeCarController.WheelCount];
@@ -44,7 +43,6 @@ public sealed class CarVisuals : ScriptBehaviour
     public override void OnCreate()
     {
         _car = GameObject.GetComponent<ArcadeCarController>();
-        _body = GameObject.GetComponent<RigidbodyComponent>();
         if (_car is null)
         {
             Debug.LogError($"{GameObject.Name}: CarVisuals needs an ArcadeCarController on the same entity.");
@@ -97,7 +95,7 @@ public sealed class CarVisuals : ScriptBehaviour
         // Wheels follow suspension travel without adding snagging wheel
         // colliders. The chassis remains the sole body for ball/car impacts.
         var chassisHeight = MathF.Max(MathF.Abs(GameObject.Scale.Y), 0.2f);
-        var forwardSpeed = _body is null ? 0.0f : Vector3.Dot(_body.Velocity, GameObject.Forward);
+        var forwardSpeed = Vector3.Dot(_car!.Velocity, GameObject.Forward);
         var centre = GameObject.WorldPosition;
         var up = Vector3.Cross(GameObject.Right, GameObject.Forward);
         up = up.LengthSquared() > 0.0001f ? Vector3.Normalize(up) : Vector3.UnitY;

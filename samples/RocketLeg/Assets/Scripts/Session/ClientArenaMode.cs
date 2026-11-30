@@ -1,0 +1,176 @@
+using System;
+using System.Collections.Generic;
+using RocketLeg.Scripts.Net;
+
+namespace RocketLeg.Scripts.Session;
+
+/// <summary>
+/// This machine mirrors a host's match. Every car, the ball and the pads become replicas posed from interpolated
+/// snapshots; the local player's input goes to the host, which drives their car. Match events are held until
+/// playback reaches the moment they happened, so a goal banner appears as the ball crosses on screen.
+/// <para>
+/// There is no client-side prediction yet: the local car answers after one round trip plus the playback delay.
+/// Prediction would slot in here, behind the same <see cref="ICarInputSource"/> and <see cref="CarStatus"/> seams.
+/// </para>
+/// </summary>
+public sealed class ClientArenaMode : IArenaMode
+{
+    private const int MaxPendingEvents = 64;
+
+    private readonly ArenaContext _context;
+    private readonly SessionRequest _request;
+    private readonly MatchClient _client;
+    private readonly ReplicatedMatch _match;
+    private readonly SnapshotTimeline _timeline;
+    private readonly List<NetMatchEvent> _pendingEvents = new();
+    private ICarInputSource _localInput = NeutralCarInput.Instance;
+    private bool _ended;
+
+    /// <param name="seatedClient">A client the menu already connected and seated, or null to connect from here.</param>
+    public ClientArenaMode(ArenaContext context, SessionRequest request, MatchClient? seatedClient)
+    {
+        _context = context;
+        _request = request;
+        _client = seatedClient ?? new MatchClient();
+        _match = new ReplicatedMatch(context.World.Cars);
+        _timeline = new SnapshotTimeline(context.InterpolationDelay);
+    }
+
+    public SessionMode Mode => SessionMode.Client;
+    public IMatchState Match => _match;
+    public PlayerRoster Roster => _context.Roster;
+    public bool CanRestartMatch => false;
+
+    public SessionStatus Status => _client.State switch
+    {
+        ClientState.Connecting => new SessionStatus($"CONNECTING TO {_client.Address}"),
+        ClientState.Joining => new SessionStatus($"JOINING {_client.Address}"),
+        ClientState.Joined when !_timeline.HasSnapshots => new SessionStatus($"ONLINE  ·  {_client.Address}", "WAITING FOR THE HOST"),
+        ClientState.Joined => new SessionStatus($"ONLINE  ·  {_client.Address}",
+                                                Roster.HasOpenSlot ? "WAITING FOR AN OPPONENT" : null,
+                                                _client.RoundTripMilliseconds),
+        _ => new SessionStatus("OFFLINE", _client.FailureReason),
+    };
+
+    public event Action<string>? Ended;
+    public event Action<string, Team>? Notice;
+
+    public void Start()
+    {
+        _context.World.EnterReplicaMode();
+        // The host runs the rules; a local copy would fight the snapshots.
+        _context.Rules.Enabled = false;
+        _localInput = new ActionMapCarInput(_context.Actions, 1);
+
+        _client.Joined += OnJoined;
+        _client.Failed += OnFailed;
+        _client.RosterChanged += OnRosterChanged;
+        _client.SnapshotReceived += _timeline.Add;
+        _client.MatchEventReceived += OnMatchEvent;
+
+        switch (_client.State)
+        {
+            case ClientState.Idle:
+                _client.Connect(_request.Address, _request.Port, _request.PlayerName);
+                break;
+            case ClientState.Joined:
+                OnJoined();
+                if (_client.Roster.Length > 0) OnRosterChanged();
+                break;
+            case ClientState.Failed:
+                OnFailed(_client.FailureReason ?? "Not connected.");
+                break;
+        }
+    }
+
+    public void RestartMatch()
+    {
+    }
+
+    public void Update(float deltaTime)
+    {
+        _client.Update(deltaTime);
+        if (_ended) return;
+        // Read every frame (even before joining) so the input source keeps its press edges.
+        var input = _localInput.Read();
+        if (_client.State == ClientState.Joined) _client.SendInput(input);
+
+        if (!_timeline.Advance(deltaTime, out var from, out var to, out var amount)) return;
+        _context.World.ApplyInterpolated(from, to, amount);
+        var discrete = amount < 0.5f ? from : to;
+        _match.Apply(discrete.Match, discrete.Stats);
+        ReleaseDueEvents();
+    }
+
+    public void LateUpdate(float deltaTime)
+    {
+    }
+
+    public void Dispose()
+    {
+        _client.Joined -= OnJoined;
+        _client.Failed -= OnFailed;
+        _client.RosterChanged -= OnRosterChanged;
+        _client.SnapshotReceived -= _timeline.Add;
+        _client.MatchEventReceived -= OnMatchEvent;
+        _client.Dispose();
+    }
+
+    private void OnJoined() => _client.SendReady();
+
+    private void OnFailed(string reason)
+    {
+        if (_ended) return;
+        _ended = true;
+        Ended?.Invoke(reason);
+    }
+
+    private void OnRosterChanged()
+    {
+        var entries = _client.Roster;
+        for (var index = 0; index < Roster.Slots.Count; index++)
+        {
+            var slot = Roster.Slots[index];
+            var entry = index < entries.Length ? entries[index] : default;
+            var wasOccupied = !slot.IsOpen;
+            var previousName = slot.Name;
+            if (!entry.Occupied)
+            {
+                if (wasOccupied) Roster.Release(slot);
+                if (wasOccupied && index != _client.Slot) Notice?.Invoke($"{previousName}  LEFT", slot.Team);
+                continue;
+            }
+            var occupant = index == _client.Slot ? SlotOccupant.Local : SlotOccupant.Remote;
+            if (wasOccupied && slot.Occupant == occupant && slot.Name == entry.Name) continue;
+            Roster.Assign(slot, occupant, entry.Name);
+            if (!wasOccupied && occupant == SlotOccupant.Remote) Notice?.Invoke($"{entry.Name}  JOINED", slot.Team);
+        }
+    }
+
+    private void OnMatchEvent(NetMatchEvent matchEvent)
+    {
+        if (_pendingEvents.Count >= MaxPendingEvents) _pendingEvents.RemoveAt(0);
+        _pendingEvents.Add(matchEvent);
+    }
+
+    private void ReleaseDueEvents()
+    {
+        while (_pendingEvents.Count > 0 && _pendingEvents[0].Time <= _timeline.PlaybackTime)
+        {
+            var matchEvent = _pendingEvents[0];
+            _pendingEvents.RemoveAt(0);
+            var actor = _context.World.CarAt(matchEvent.ActorSlot);
+            switch (matchEvent.Kind)
+            {
+                case MatchEventKind.Goal:
+                    _match.RaiseGoal(new GoalEvent(matchEvent.Team, actor, matchEvent.BallSpeed, matchEvent.OwnGoal,
+                                                   matchEvent.Overtime, matchEvent.Position));
+                    break;
+                case MatchEventKind.Demolition when actor is not null && _context.World.CarAt(matchEvent.TargetSlot) is { } victim:
+                    victim.PlayReplicatedDemolition(actor);
+                    _match.RaiseDemolition(new DemolitionEvent(actor, victim));
+                    break;
+            }
+        }
+    }
+}

@@ -5,6 +5,9 @@
 //
 // The receiver comes from the depth (DepthReceiver.slang).
 #define PLUTO_STANDARD_MATERIAL 1
+// One pipeline per frame configuration filtering every pixel: the shadow filter's level loop is faster unrolled here
+// (about 6% of this pass on a Vega 8), and its size costs little (ShaderCodeSize.slang).
+#define PLUTO_UNROLL_LARGE_LOOPS 1
 #include "BasicLit.slang"
 #include "DepthReceiver.slang"
 

@@ -283,6 +283,28 @@ namespace PlutoGE::render
         return handle;
     }
 
+    rhi::PipelineHandle BasicRenderer::TransparentPipeline(const BasicDraw &draw)
+    {
+        const std::uint32_t features = DrawSurfaceFeatures(m_surfaceFeatures, draw,
+            SurfaceDrawContext{.lightmapSkyVisibility = m_surfaceLightmapSkyVisibility});
+        const std::uint64_t key = std::uint64_t(features) | (std::uint64_t(draw.twoSided) << 32) |
+                                  (std::uint64_t(draw.seeThrough) << 33);
+        if (const auto found = m_transparentPipelines.find(key); found != m_transparentPipelines.end())
+            return found->second.Get();
+        auto descriptor = m_transparentDescriptor;
+        if (draw.twoSided) descriptor.cullMode = rhi::CullMode::None;
+        // See-through translucency (MaterialConfig::seeThrough): the same shading, tested against no depth.
+        if (draw.seeThrough) descriptor.depthTest = false;
+        descriptor.debugName = draw.seeThrough
+            ? (draw.twoSided ? "RHI see-through translucency (two sided)" : "RHI see-through translucency")
+            : (draw.twoSided ? "RHI glass and translucency (two sided)" : "RHI glass and translucency");
+        ApplySurfaceFeatures(descriptor, features);
+        auto pipeline = rhi::GraphicsPipeline(*m_device, m_device->CreateGraphicsPipeline(descriptor));
+        const auto handle = pipeline.Get();
+        m_transparentPipelines.emplace(key, std::move(pipeline));
+        return handle;
+    }
+
     bool BasicRenderer::ShadowMaskOnly(const BasicDraw &draw) const noexcept
     {
         return m_shadowMaskOnlyActive && DirectionalShadowMaskExactFor(draw);

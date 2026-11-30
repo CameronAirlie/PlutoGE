@@ -1,6 +1,11 @@
 // Baked-volume sampling shared by ordinary, graph and transparent materials.
 // The atlas layout is owned by RhiSceneRenderer. Visibility and SH remain exact;
 // fixed coefficient/tap counts expose independent texture reads to the compiler.
+//
+// Code size: these functions are inlined into every surface shader, once per call. Small fixed loops (SH
+// coefficients, the 2x2 visibility taps, the sun-visibility gather) are unrolled for their independent loads;
+// the eight-probe loop of sampleDiffuseVolume is not: unrolled, its visibility tests were 60% of BasicLit's SPIR-V
+// and most of each surface pipeline's driver compile time (docs/dev/rendering-performance.md "Shader size").
 float4 probeTexel(int index, int row)
 {
     const int width = int(probeResolution.w);
@@ -243,7 +248,8 @@ DiffuseGridSample sampleDiffuseVolume(float3 position, float3 normal, float3 rec
     float sum = 0;
     const float spacing = min(size.x/res.x, min(size.y/res.y, size.z/res.z));
     const float bias = max(min(0.002, spacing * 0.01), min(positionError, spacing * 0.25));
-    [ForceUnroll] for (int neighbour = 0; neighbour < 8; ++neighbour) {
+    // A real loop (see the file comment): one copy of the visibility test, not eight.
+    [loop] for (int neighbour = 0; neighbour < 8; ++neighbour) {
         const int x = neighbour & 1, y = (neighbour >> 1) & 1, z = neighbour >> 2;
         const int3 c = clamp(cell + int3(x,y,z), int3(0), resolution - 1);
         const int index = base + c.x + resolution.x * (c.y + resolution.y * c.z);

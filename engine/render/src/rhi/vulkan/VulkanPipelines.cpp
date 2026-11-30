@@ -5,6 +5,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iostream>
+#include <sstream>
 #include <iterator>
 #include <string_view>
 #include <system_error>
@@ -29,6 +31,26 @@ namespace PlutoGE::render::rhi::vulkan
         m_done.wait(lock, [&] { return m_state == State::Done; });
         if (result) *result = m_result;
         return m_pipeline.load(std::memory_order_relaxed);
+    }
+
+    VkPipeline VulkanPipelineCompiler::Job::Abandon()
+    {
+        Compile compile;
+        {
+            std::unique_lock lock(m_mutex);
+            if (m_state == State::Queued)
+            {
+                compile = std::move(m_compile);
+                m_result = VK_ERROR_UNKNOWN;
+                m_state = State::Done;
+                m_finished.store(true, std::memory_order_release);
+            }
+            else
+                m_done.wait(lock, [&] { return m_state == State::Done; });
+        }
+        compile = {}; // releases what the unrun compile owned, outside the lock
+        m_done.notify_all();
+        return m_pipeline.load(std::memory_order_acquire);
     }
 
     void VulkanPipelineCompiler::Job::RunIfQueued()
@@ -65,6 +87,12 @@ namespace PlutoGE::render::rhi::vulkan
 
     VulkanPipelineCompiler::VulkanPipelineCompiler(unsigned workers)
     {
+        if (const char *setting = std::getenv("PLUTO_PIPELINE_TIMINGS"); setting && *setting)
+        {
+            char *end = nullptr;
+            const double threshold = std::strtod(setting, &end);
+            if (end && *end == 0) m_timingThresholdMs = threshold;
+        }
         m_workers.reserve(workers);
         for (unsigned i = 0; i < workers; ++i)
             m_workers.emplace_back([this] { Work(); });
@@ -84,11 +112,30 @@ namespace PlutoGE::render::rhi::vulkan
             job->RunIfQueued();
     }
 
-    std::shared_ptr<VulkanPipelineCompiler::Job> VulkanPipelineCompiler::Submit(Compile compile)
+    std::shared_ptr<VulkanPipelineCompiler::Job> VulkanPipelineCompiler::Submit(Compile compile, std::string name, Start start)
     {
         // Counted while it runs, on whichever thread runs it, for the idle callback.
-        auto job = std::make_shared<Job>([this, compile = std::move(compile)](VkPipeline &pipeline)
+        auto job = std::make_shared<Job>([this, compile = std::move(compile), name = std::move(name)](VkPipeline &pipeline)
         {
+            const double threshold = m_timingThresholdMs.load(std::memory_order_relaxed);
+            const auto started = std::chrono::steady_clock::now();
+            struct Timing
+            {
+                const std::string &name;
+                double threshold;
+                std::chrono::steady_clock::time_point started;
+                ~Timing()
+                {
+                    if (threshold < 0.0) return;
+                    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+                    if (ms >= threshold)
+                    {
+                        std::ostringstream line;
+                        line << "Pipeline compile: " << (name.empty() ? std::string("(unnamed)") : name) << ": " << ms << " ms\n";
+                        std::cerr << line.str() << std::flush;
+                    }
+                }
+            } timing{name, threshold, started};
             {
                 std::lock_guard lock(m_mutex);
                 ++m_compiling;
@@ -108,6 +155,8 @@ namespace PlutoGE::render::rhi::vulkan
             } finished{*this};
             return compile(pipeline);
         });
+        if (start == Start::OnFirstUse)
+            return job;
         if (m_workers.empty())
         {
             job->RunIfQueued();

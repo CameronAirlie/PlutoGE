@@ -3,8 +3,8 @@ NAME	RocketLeg
 ASSET_DIR	Assets
 STARTUP_SCENE	project://Scenes/MainMenu.plutoscene
 BUILD_USED_ASSETS_ONLY	0
-BUILD_PROFILE	Development
-BUILD_OUTPUT	C:/Users/CAMERO~1.AIR/AppData/Local/Temp/PlutoGE-TestBuild-252463241218500/RocketLeg.exe
+BUILD_PROFILE	Shipping
+BUILD_OUTPUT	D:/RocketLegBuild/RocketLeg.exe
 BUILD_ALWAYS_INCLUDE	project://Lightmaps/Main.plutolightmap
 BUILD_ALWAYS_INCLUDE	project://Scenes/Main.plutoscene
 SERVER_SCENE	project://Scenes/Main.plutoscene
@@ -58,8 +58,8 @@ ASSET	project://Managed/PlutoGE.ScriptCore.pdb	176388	Unknown
 ASSET	project://Managed/PlutoGE.ScriptCore.runtimeconfig.json	369	Unknown
 ASSET	project://Managed/PlutoGE.ScriptCore.xml	176441	Unknown
 ASSET	project://Managed/RocketLeg.Scripts.deps.json	862	Unknown
-ASSET	project://Managed/RocketLeg.Scripts.dll	232448	Assembly
-ASSET	project://Managed/RocketLeg.Scripts.pdb	85188	Unknown
+ASSET	project://Managed/RocketLeg.Scripts.dll	222720	Assembly
+ASSET	project://Managed/RocketLeg.Scripts.pdb	73172	Unknown
 ASSET	project://Materials/Arena.plutomaterial	649	Material
 ASSET	project://Materials/Ball.plutomaterial	645	Material
 ASSET	project://Materials/BallAccents.plutomaterial	200	Material

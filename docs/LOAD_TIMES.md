@@ -73,14 +73,17 @@ load (inside "Render device creation") and was written again whenever compiles w
 
 RocketLeg from the source project, with the 1.37 GB file: 21.4 s to a playable arena before, 3.3 s after.
 
-### Cold first launches (still open)
+### Cold first launches
 
-A cold RocketLeg (exported, new folder, `PLUTO_PIPELINE_CACHE=0`) reaches its menu in 2 s, then its arena takes another
-28 s: the driver compiles about 200 pipelines, 160 s of CPU in all. The critical path is the `BasicLit` family: its
-fragment shaders are 1.4 MB of SPIR-V each, and every pipeline that uses one ("BasicRenderer opaque pipeline", the
-translucency pipelines, "Geometry required outputs", "GPU-driven opaque geometry") takes 7-19 s on AMD's driver, because
-specialisation constants are applied only after the whole module is translated. A developer sees this after every engine
-change that touches those shaders; a player sees it on their first launch only.
+A cold RocketLeg (exported, new folder, `PLUTO_PIPELINE_CACHE=0`) reached its menu in 2 s, then its arena took another
+28 s: the driver compiled about 200 pipelines, 178 s of CPU in all, and every pipeline using a `BasicLit` fragment
+(1.4 MB of SPIR-V) took 7-19 s. A developer sees a cold start after every engine change that touches those shaders; a
+player on their first launch only.
+
+The shader is now 547 KB, the general opaque pipeline is compiled only if something draws with it, and translucency
+pipelines are specialised and created on first use (docs/dev/rendering-performance.md "Sixth pass"): launch to playable
+arena went from 33.1 s to 8.7 s. `PLUTO_PIPELINE_TIMINGS=<ms>` prints each pipeline compile that takes at least that
+long, to find what a cold start waits for.
 
 ### Texture decoding (every session: 1.4-3.5 s)
 

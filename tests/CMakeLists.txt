@@ -1555,6 +1555,14 @@ foreach(target IN ITEMS
     endif()
 endforeach()
 
+# Surface shader SPIR-V stays within its budget: each byte is driver compile time on a cold start (ShaderSizeBudgets.cmake).
+if (PLUTO_SLANGC_EXECUTABLE)
+    add_test(NAME PlutoGEShaderSizeBudgets
+             COMMAND ${CMAKE_COMMAND} "-DSHADER_DIR=${CMAKE_BINARY_DIR}/engine/render/shaders"
+                     "-DBUDGETS=${CMAKE_SOURCE_DIR}/engine/render/shaders/ShaderSizeBudgets.txt"
+                     -P "${CMAKE_CURRENT_SOURCE_DIR}/ShaderSizeBudgets.cmake")
+endif()
+
 # Give the tests their own OpenGL driver shader cache. The driver's per-user cache is shared with every other GL
 # application and the suite's shader variants fill it; once full, the driver stops storing programs and the OpenGL
 # tests recompile every changed shader on each run (20-30 s per BasicLit variant), which looks like a hang.

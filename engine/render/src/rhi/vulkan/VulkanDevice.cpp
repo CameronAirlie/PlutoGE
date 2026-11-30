@@ -346,6 +346,12 @@ namespace PlutoGE::render::rhi::vulkan
             return resource.compile ? resource.compile->Resolve() : resource.pipeline;
         }
 
+        // The driver pipeline to destroy with its resource: a compile that has not started is abandoned, not run.
+        VkPipeline PipelineToDestroy(const PipelineResource &resource) noexcept
+        {
+            return resource.compile ? resource.compile->Abandon() : resource.pipeline;
+        }
+
         // The pipeline to bind. Throws when its compile failed, as creating it did before compiles were deferred.
         VkPipeline ResolvePipeline(const PipelineResource &resource)
         {
@@ -1639,7 +1645,7 @@ namespace PlutoGE::render::rhi::vulkan
             };
             collect(deferredPipelines, [&](auto &resource)
                     {
-                        if (const auto pipeline = CompiledPipeline(resource)) vkDestroyPipeline(device, pipeline, nullptr);
+                        if (const auto pipeline = PipelineToDestroy(resource)) vkDestroyPipeline(device, pipeline, nullptr);
                         layoutCache.Release(device, resource);
                     });
             collect(deferredSamplers, [&](auto &resource)
@@ -2192,9 +2198,9 @@ namespace PlutoGE::render::rhi::vulkan
                         }
                 }
                 m_pipeline = pipeline;
-                vkCmdBindPipeline(CommandBuffer(), m_pipeline->compute ? VK_PIPELINE_BIND_POINT_COMPUTE
-                                                                       : VK_PIPELINE_BIND_POINT_GRAPHICS,
-                                  ResolvePipeline(*m_pipeline));
+                // The driver pipeline binds with the first draw or dispatch: a pipeline bound only for its resource
+                // layout (resources bind before draws choose their own pipelines) never waits for its compile.
+                m_pipelineBindPending = true;
             }
         }
         void BindVertexBuffer(BufferHandle handle, std::size_t offset) override
@@ -2775,6 +2781,13 @@ namespace PlutoGE::render::rhi::vulkan
         {
             if (!m_pipeline || (!m_pipeline->compute && !m_rendering))
                 throw std::logic_error("Vulkan draw requires active rendering and pipeline");
+            if (m_pipelineBindPending)
+            {
+                vkCmdBindPipeline(CommandBuffer(), m_pipeline->compute ? VK_PIPELINE_BIND_POINT_COMPUTE
+                                                                       : VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                  ResolvePipeline(*m_pipeline));
+                m_pipelineBindPending = false;
+            }
             const auto setCount = m_pipeline->descriptorSetCount;
             if (setCount > MaxDescriptorSets || m_pipeline->resourceBindings.size() > MaxDescriptorBindings)
                 throw std::logic_error("Vulkan pipeline exceeds fixed descriptor scratch capacity");
@@ -3050,6 +3063,8 @@ namespace PlutoGE::render::rhi::vulkan
         VkCommandBuffer m_commandBuffer = VK_NULL_HANDLE;
         VkDescriptorPool m_descriptorPool = VK_NULL_HANDLE;
         PipelineResource *m_pipeline = nullptr;
+        // m_pipeline's driver pipeline is not bound to the command buffer yet (BindPipeline, PrepareDraw).
+        bool m_pipelineBindPending = false;
         VkPipelineLayout m_boundBindlessLayout = VK_NULL_HANDLE;
         std::uint64_t m_descriptorBindGeneration = 0, m_boundBindlessSetsGeneration = 0;
         std::vector<TextureResource *> m_colors;
@@ -4993,7 +5008,7 @@ namespace PlutoGE::render::rhi::vulkan
         }
         // Every compile has finished (the compiler is gone); the cache then holds all of them.
         m_impl->pipelines.ForEach([&](auto &r)
-                                  { vkDestroyPipeline(m_impl->device, CompiledPipeline(r), nullptr); m_impl->layoutCache.Release(m_impl->device, r); });
+                                  { vkDestroyPipeline(m_impl->device, PipelineToDestroy(r), nullptr); m_impl->layoutCache.Release(m_impl->device, r); });
         if (m_impl->pipelineCache)
         {
             std::string cacheError;
@@ -5573,6 +5588,18 @@ namespace PlutoGE::render::rhi::vulkan
             VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
             // PLUTO_VULKAN_SHADER_STATS: logged once compiled.
             std::optional<GraphicsPipelineDescriptor> statistics;
+            // The compile destroys the modules once it is done with them; a compile that never runs (abandoned,
+            // VulkanPipelineCompiler::Job::Abandon) leaves them to this.
+            void DestroyModules() noexcept
+            {
+                for (auto *module : {&vertex, &fragment, &geometry})
+                    if (*module)
+                    {
+                        vkDestroyShaderModule(device, *module, nullptr);
+                        *module = VK_NULL_HANDLE;
+                    }
+            }
+            ~Build() { DestroyModules(); }
         };
         const auto build = std::make_shared<Build>();
         build->device = m_impl->device;
@@ -5669,11 +5696,10 @@ namespace PlutoGE::render::rhi::vulkan
             const VkResult result = vkCreateGraphicsPipelines(build->device, build->cache->Get(), 1, &build->info, nullptr, &pipeline);
             if (build->statistics && result == VK_SUCCESS)
                 LogShaderStatistics(build->device, pipeline, *build->statistics);
-            for (const auto module : {build->vertex, build->fragment, build->geometry})
-                if (module)
-                    vkDestroyShaderModule(build->device, module, nullptr);
+            build->DestroyModules();
             return result;
-        });
+        }, descriptor.debugName, descriptor.compileTiming == GraphicsPipelineDescriptor::CompileTiming::OnFirstUse
+            ? VulkanPipelineCompiler::Start::OnFirstUse : VulkanPipelineCompiler::Start::Background);
         // A serial compiler has already compiled it: report a failure now, as the device always did.
         if (m_impl->pipelineCompiler->IsSerial() && !CompiledPipeline(resource))
         {
@@ -5739,14 +5765,25 @@ namespace PlutoGE::render::rhi::vulkan
                       VK_SHADER_STAGE_COMPUTE_BIT, module, "main"};
         info.layout = resource.layout;
         // The create info holds no pointers into this frame (the entry point is a literal): it is copied to the compile.
+        // The module goes with the compile, compiled or abandoned (VulkanPipelineCompiler::Job::Abandon).
+        struct ComputeBuild
+        {
+            VkDevice device = VK_NULL_HANDLE;
+            VkShaderModule module = VK_NULL_HANDLE;
+            ~ComputeBuild() { if (module) vkDestroyShaderModule(device, module, nullptr); }
+        };
+        auto build = std::make_shared<ComputeBuild>();
+        build->device = m_impl->device;
+        build->module = module;
         resource.compile = m_impl->pipelineCompiler->Submit(
-            [device = m_impl->device, cache = m_impl->pipelineCache.get(), info, module](VkPipeline &pipeline)
+            [build, cache = m_impl->pipelineCache.get(), info](VkPipeline &pipeline)
             {
                 const auto use = cache->Use();
-                const VkResult result = vkCreateComputePipelines(device, cache->Get(), 1, &info, nullptr, &pipeline);
-                vkDestroyShaderModule(device, module, nullptr);
+                const VkResult result = vkCreateComputePipelines(build->device, cache->Get(), 1, &info, nullptr, &pipeline);
+                vkDestroyShaderModule(build->device, build->module, nullptr);
+                build->module = VK_NULL_HANDLE;
                 return result;
-            });
+            }, descriptor.debugName);
         if (m_impl->pipelineCompiler->IsSerial() && !CompiledPipeline(resource))
         {
             m_impl->layoutCache.Release(m_impl->device, resource);

@@ -2,6 +2,8 @@
 
 #include "PlutoGE/ui/SystemShell.h"
 
+#include <algorithm>
+
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -80,20 +82,7 @@ namespace PlutoGE::ui
             {
                 return {};
             }
-            // Multi-selection returns "directory\0name\0name\0\0"; one item is just the path.
-            std::vector<std::wstring> parts;
-            for (const wchar_t *part = buffer.c_str(); *part; part += std::wcslen(part) + 1) parts.emplace_back(part);
-            std::vector<std::filesystem::path> paths;
-            if (parts.size() == 1)
-            {
-                paths.emplace_back(std::filesystem::path(parts.front()).lexically_normal());
-            }
-            else
-            {
-                for (std::size_t index = 1; index < parts.size(); ++index)
-                    paths.emplace_back((std::filesystem::path(parts.front()) / parts[index]).lexically_normal());
-            }
-            return paths;
+            return ParseWindowsDialogResult(buffer, dialog.nFileOffset, mode);
         }
 #else
         std::vector<std::filesystem::path> SplitLines(const std::string &output)
@@ -200,6 +189,30 @@ namespace PlutoGE::ui
         }
         if (!filter.empty()) arguments.push_back(filter);
         return arguments;
+    }
+
+    std::vector<std::filesystem::path> ParseWindowsDialogResult(std::wstring_view buffer, std::size_t fileOffset,
+                                                                FileDialogMode mode)
+    {
+        std::vector<std::filesystem::path> paths;
+        const auto first = buffer.substr(0, std::min(buffer.find(L'\0'), buffer.size()));
+        if (first.empty())
+            return paths;
+        const bool list = mode == FileDialogMode::OpenMultiple && fileOffset > first.size() && fileOffset < buffer.size() &&
+                          buffer[fileOffset - 1] == L'\0';
+        if (!list)
+        {
+            paths.emplace_back(std::filesystem::path(std::wstring(first)).lexically_normal());
+            return paths;
+        }
+        const std::filesystem::path directory{std::wstring(first)};
+        for (std::size_t at = fileOffset; at < buffer.size() && buffer[at] != L'\0';)
+        {
+            const auto end = std::min(buffer.find(L'\0', at), buffer.size());
+            paths.emplace_back((directory / std::wstring(buffer.substr(at, end - at))).lexically_normal());
+            at = end + 1;
+        }
+        return paths;
     }
 
     std::filesystem::path ShowOpenFileDialog(std::span<const FileDialogFilter> filters, std::string *errorMessage)

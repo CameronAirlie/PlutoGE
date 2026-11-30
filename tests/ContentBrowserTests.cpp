@@ -258,6 +258,22 @@ namespace
         const auto kdialog = ui::BuildKDialogArguments(ui::FileDialogMode::Open, filters, {});
         Require(kdialog == std::vector<std::string>{"kdialog", "--getopenfilename", ".", "*.gltf *.glb|3D Models\n*|All Files"},
                 "kdialog must receive newline-separated 'patterns|name' filters");
+        // A save dialog writes the chosen path over its initial one: a shorter choice leaves the rest of the initial path
+        // after its terminator, which must not be read as a second file name (it made "D:/Build/Game.exe/cal/Temp/...").
+        using namespace std::string_view_literals;
+        const auto chosen = ui::ParseWindowsDialogResult(
+            L"D:\\Build\\Game.exe\0cal\\Temp\\PlutoGE-TestBuild-1\\Game.exe\0\0"sv, 9, ui::FileDialogMode::Save);
+        Require(chosen.size() == 1 && chosen.front() == std::filesystem::path(L"D:\\Build\\Game.exe").lexically_normal(),
+                "A save dialog's result is its first path only");
+        const auto several = ui::ParseWindowsDialogResult(L"C:\\Models\0a.glb\0b.glb\0\0stale\0"sv, 10,
+                                                          ui::FileDialogMode::OpenMultiple);
+        Require(several.size() == 2 && several[0] == std::filesystem::path(L"C:\\Models\\a.glb").lexically_normal() &&
+                    several[1] == std::filesystem::path(L"C:\\Models\\b.glb").lexically_normal(),
+                "A multiple selection lists its directory, then each name, up to the double null");
+        const auto one = ui::ParseWindowsDialogResult(L"C:\\Models\\a.glb\0stale\0\0"sv, 10, ui::FileDialogMode::OpenMultiple);
+        Require(one.size() == 1 && one.front() == std::filesystem::path(L"C:\\Models\\a.glb").lexically_normal(),
+                "A multiple selection of one file is one full path");
+        Require(ui::ParseWindowsDialogResult(L"\0\0"sv, 0, ui::FileDialogMode::Save).empty(), "An empty result has no path");
         const auto printed = ui::RunProcess({"printf", "a\nb"});
         Require(printed.started && printed.exitStatus == 0 && printed.output == "a\nb", "RunProcess must capture stdout");
         Require(!ui::RunProcess({"plutoge-no-such-program"}).started, "Missing programs must report that they did not start");

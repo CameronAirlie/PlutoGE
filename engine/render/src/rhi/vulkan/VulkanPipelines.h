@@ -43,6 +43,10 @@ namespace PlutoGE::render::rhi::vulkan
             void RunIfQueued();
             // Whether the compile finished (successfully or not), without waiting.
             [[nodiscard]] bool IsDone() const noexcept { return m_finished.load(std::memory_order_acquire); }
+            // Ends a compile nobody needs any more, for destroying its pipeline: one that has not started never runs
+            // (its compile function is released, with whatever it owns), one that is running is waited for. Returns
+            // the compiled pipeline, or VK_NULL_HANDLE when there is none.
+            VkPipeline Abandon();
 
         private:
             enum class State { Queued, Running, Done };
@@ -62,7 +66,11 @@ namespace PlutoGE::render::rhi::vulkan
         VulkanPipelineCompiler(const VulkanPipelineCompiler &) = delete;
         VulkanPipelineCompiler &operator=(const VulkanPipelineCompiler &) = delete;
 
-        [[nodiscard]] std::shared_ptr<Job> Submit(Compile compile);
+        // When a submitted compile runs. Background: on a worker as soon as one is free (at once on a serial
+        // compiler). OnFirstUse: only when Resolve first asks for the pipeline, on the resolving thread.
+        enum class Start { Background, OnFirstUse };
+        // `name` labels the compile in the timings log (SetTimingThreshold).
+        [[nodiscard]] std::shared_ptr<Job> Submit(Compile compile, std::string name = {}, Start start = Start::Background);
         [[nodiscard]] bool IsSerial() const noexcept { return m_workers.empty(); }
         // Called (on the thread that finished last) whenever every submitted compile has finished after at least one
         // new one did: a moment to persist what was compiled.
@@ -70,6 +78,9 @@ namespace PlutoGE::render::rhi::vulkan
         // Workers for a machine: half its hardware threads (the game and render threads keep theirs), 2 to 8;
         // PLUTO_PIPELINE_COMPILE_THREADS overrides it (0 for serial compiles, for comparisons).
         [[nodiscard]] static unsigned DefaultWorkerCount() noexcept;
+        // Logs each compile that takes at least `milliseconds` to stderr, with its name and duration, for finding the
+        // pipelines a cold start waits for; negative logs none. Starts from PLUTO_PIPELINE_TIMINGS=<milliseconds>.
+        void SetTimingThreshold(double milliseconds) noexcept { m_timingThresholdMs = milliseconds; }
 
     private:
         void Work();
@@ -82,6 +93,7 @@ namespace PlutoGE::render::rhi::vulkan
         bool m_stopping = false;
         std::size_t m_compiling = 0, m_compiledSinceIdle = 0;
         std::function<void()> m_idle;
+        std::atomic<double> m_timingThresholdMs{-1.0};
         std::vector<std::thread> m_workers;
     };
 

@@ -1,0 +1,22 @@
+# SPIR-V size budgets (bytes) for shaders the driver compiles into many pipelines, checked by
+# PlutoGEShaderSizeBudgets (tests/ShaderSizeBudgets.cmake). Each is its size on 2026-11-30 plus about 8%.
+# Every byte is driver compile time on a cold start (docs/dev/rendering-performance.md "Sixth pass"): before
+# raising a budget, find what grew (tools/Report-ShaderSize.py) and measure a cold start (docs/LOAD_TIMES.md).
+# Before 2026-11-30 the BasicLit fragment was 1426520 bytes.
+
+BasicLit.fragment.spv 593920
+BasicLitInstanced.fragment.spv 593920
+BasicLitIndirect.fragment.spv 589824
+BasicLitColorMotion.fragment.spv 585728
+BasicLitCoverage.fragment.spv 573440
+BasicLitStandard.fragment.spv 512000
+BasicLitStandardIndirect.fragment.spv 507904
+BasicLitTerrain.fragment.spv 659456
+BasicLitTerrainIndirect.fragment.spv 655360
+BasicLitBindless.fragment.spv 512000
+BasicLitGrass.fragment.spv 512000
+BasicLitImpostor.fragment.spv 512000
+Glass.fragment.spv 716800
+DirectionalShadowMask.fragment.spv 147456
+DeferredSurfaceLighting.fragment.spv 155648
+DeferredSurfaceLightingReflections.fragment.spv 155648

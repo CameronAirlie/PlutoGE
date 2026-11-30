@@ -3116,12 +3116,13 @@ namespace PlutoGE::ui
         static_cast<void>(m_panelManager.Present(m_engine.GetRhiRenderService()));
     }
 
-    bool EditorShell::BuildProjectToPath(const std::filesystem::path &destinationExecutablePath, bool headless)
+    bool EditorShell::BuildProjectToPath(const std::filesystem::path &destinationExecutablePath, bool headless,
+                                         bool rememberOutput)
     {
         if (!m_buildExecuting)
         {
             if (m_pendingBuild) return false;
-            m_pendingBuild = [=, this] { BuildProjectToPath(destinationExecutablePath, headless); };
+            m_pendingBuild = [=, this] { BuildProjectToPath(destinationExecutablePath, headless, rememberOutput); };
             return true;
         }
         ProjectOperationTiming timing("export", [this](std::string message) { Log(ConsoleSeverity::Info, message); });
@@ -3250,7 +3251,7 @@ namespace PlutoGE::ui
             return false;
         }
 
-        if (!headless)
+        if (!headless && rememberOutput)
         {
             // Remember where the game was built, relative to the project when inside it.
             auto remembered = destinationExecutablePath.lexically_normal();
@@ -3544,7 +3545,8 @@ namespace PlutoGE::ui
             return false;
         }
         const auto executable = directory / GetDefaultExportExecutablePath().filename();
-        if (!BuildProjectToPath(executable))
+        // A temporary folder: the project keeps the build location the user chose.
+        if (!BuildProjectToPath(executable, false, false))
         {
             std::filesystem::remove_all(directory, error);
             return false;

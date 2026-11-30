@@ -390,6 +390,12 @@ namespace PlutoGE::render::rhi
             std::uint32_t value = 0; // a bool is 0 or 1
         };
         std::vector<SpecializationConstant> specializationConstants;
+        // When a device that compiles pipelines asynchronously (Vulkan) compiles this one. Background starts at
+        // creation, so a pipeline needed soon is ready by its first draw. OnFirstUse waits for the first draw that
+        // needs it, and never compiles a pipeline that is only bound for its resource layout or never drawn with.
+        // Devices that compile at creation ignore it.
+        enum class CompileTiming : std::uint8_t { Background, OnFirstUse };
+        CompileTiming compileTiming = CompileTiming::Background;
     };
 
     struct ComputePipelineDescriptor

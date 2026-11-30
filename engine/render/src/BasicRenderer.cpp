@@ -912,7 +912,14 @@ namespace PlutoGE::render
             // winding conventions are not yet normalized across importers.
             descriptor.cullMode = rhi::CullMode::None;
             descriptor.debugName = "BasicRenderer opaque pipeline";
-            m_pipeline = rhi::GraphicsPipeline(device, device.CreateGraphicsPipeline(descriptor));
+            {
+                // The general pipeline: recordGeometry binds it for its resource layout, which every geometry pipeline
+                // shares, and each draw then binds its own specialised pipeline. It carries every surface path, so it
+                // is the slowest to compile and is compiled only if something ever draws with it.
+                auto general = descriptor;
+                general.compileTiming = rhi::GraphicsPipelineDescriptor::CompileTiming::OnFirstUse;
+                m_pipeline = rhi::GraphicsPipeline(device, device.CreateGraphicsPipeline(general));
+            }
             if (!shaders.skyQuadrature.fragment.glsl.empty() || !shaders.skyQuadrature.fragment.spirv.empty())
             {
                 // Surfaces filter the specular levels with hardware bilinear
@@ -995,19 +1002,9 @@ namespace PlutoGE::render
                     {32, 1, 19, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment});
                 transparentDescriptor.cullMode = rhi::CullMode::Back;
                 transparentDescriptor.debugName = "RHI glass and translucency";
-                m_transparentPipeline = rhi::GraphicsPipeline(device, device.CreateGraphicsPipeline(transparentDescriptor));
+                // The translucency pipelines themselves are created per variant on first use (TransparentPipeline).
+                m_transparentDescriptor = transparentDescriptor;
                 transparentDescriptor.cullMode = rhi::CullMode::None;
-                m_transparentTwoSidedPipeline = rhi::GraphicsPipeline(device, device.CreateGraphicsPipeline(transparentDescriptor));
-                // See-through translucency (MaterialConfig::seeThrough): the same shading, tested against no depth.
-                {
-                    auto seeThrough = transparentDescriptor;
-                    seeThrough.depthTest = false;
-                    seeThrough.debugName = "RHI see-through translucency (two sided)";
-                    m_seeThroughTwoSidedPipeline = rhi::GraphicsPipeline(device, device.CreateGraphicsPipeline(seeThrough));
-                    seeThrough.cullMode = rhi::CullMode::Back;
-                    seeThrough.debugName = "RHI see-through translucency";
-                    m_seeThroughPipeline = rhi::GraphicsPipeline(device, device.CreateGraphicsPipeline(seeThrough));
-                }
                 if (!shaders.particleBoundaryFragment.glsl.empty() || !shaders.particleBoundaryFragment.spirv.empty())
                 {
                     auto boundary = transparentDescriptor;
@@ -1932,10 +1929,8 @@ namespace PlutoGE::render
         m_displayPipeline.Reset();
         m_outlines.reset();
         m_outlineLayers = {};
-        m_transparentPipeline.Reset();
-        m_transparentTwoSidedPipeline.Reset();
-        m_seeThroughPipeline.Reset();
-        m_seeThroughTwoSidedPipeline.Reset();
+        m_transparentPipelines.clear();
+        m_transparentDescriptor = {};
         m_glassSceneCopyPipeline.Reset();
         m_glassColorCopyPipeline.Reset();
         m_glassDepthCopyPipeline.Reset();
@@ -4036,9 +4031,7 @@ namespace PlutoGE::render
             const auto pipeline = transparent
                 ? (recordingParticleBoundary
                     ? (draw.twoSided ? m_particleBoundaryTwoSidedPipeline.Get() : m_particleBoundaryPipeline.Get())
-                    : draw.seeThrough && m_seeThroughPipeline
-                        ? (draw.twoSided ? m_seeThroughTwoSidedPipeline.Get() : m_seeThroughPipeline.Get())
-                        : (draw.twoSided ? m_transparentTwoSidedPipeline.Get() : m_transparentPipeline.Get()))
+                    : TransparentPipeline(draw))
                 : GeometryPipeline(draw, instancedInput, geometryLayout, recordingDepth,
                     depthPrepassActive && prepassEligible(draw) && !recordingDepth);
             if (boundDrawPipeline != pipeline)
@@ -5066,7 +5059,7 @@ namespace PlutoGE::render
             transparencyPending = false;
             core::CpuScope transparencyScope("Transparency", core::CpuCategory::Rendering);
             ScopedGpuTiming transparencyTiming(commands, "RHI Transparency");
-            if (!m_transparentPipeline || !m_glassSceneCopyPipeline || !m_glassColorCopyPipeline || !m_glassDepthCopyPipeline)
+            if (!TransparencyAvailable() || !m_glassSceneCopyPipeline || !m_glassColorCopyPipeline || !m_glassDepthCopyPipeline)
                 throw std::runtime_error("Transparent RHI materials require the Glass shader artifacts");
             if (!m_glassReflectionBuffer)
                 m_glassReflectionBuffer = rhi::Buffer(*m_device, m_device->CreateBuffer(

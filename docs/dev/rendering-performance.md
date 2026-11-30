@@ -420,6 +420,61 @@ remaining dirty pages are grass within 30 m, whose sway crosses many 0.27 m page
 Every preset after both passes (GPU ms, before the fourth pass in brackets): Low 10.6 (15.6), Medium 15.3 (22.0),
 default 20.1 (29.6), default with SSAO and SSGI 32.4 (45.7).
 
+## Sixth pass: shader size and cold-start compiles (RocketLeg, Vega 8)
+
+A cold start (an exported game's first launch, or any launch after an engine change touches BasicLit) waited 28 s
+between pressing Play and the arena's first frame: the driver compiled about 200 pipelines, 178 s of CPU, and the
+BasicLit family took 7-19 s per pipeline. Measure with `PLUTO_PIPELINE_TIMINGS=<ms>`, which prints every pipeline compile
+at least that long (`VulkanPipelineCompiler::SetTimingThreshold`), and the load profile's scene-transition phases
+(docs/LOAD_TIMES.md). A cold run needs a new executable folder and `PLUTO_PIPELINE_CACHE=0`.
+
+### Shader size
+
+Slang inlines every call, so the SPIR-V holds one copy of a function per call site, and one per iteration of an unrolled
+loop. The BasicLit fragment was 1.43 MB (93,000 instructions) and 62% of it was the probe grid: `sampleDiffuseVolume`
+force-unrolled its eight probes, each with a 2x2 unrolled visibility test and a four-point fallback, and BasicLit called
+the grid from two places (the near side and, for thin transmitting surfaces, the far side). The virtual shadow filter
+had three call sites. `tools/Report-ShaderSize.py <shader> <entry>` attributes instructions to files, lines and
+functions (inclusive, with inlined copies); start there.
+
+- The probe loop (`AmbientProbeSampling.slang`) is a real loop: one copy of the visibility test. Its small loops (SH
+  coefficients, the 2x2 taps, the sun-visibility gather) stay unrolled for their independent loads.
+- Near and far grid samples share one call site, and `evaluateVirtualShadow` runs its at most two filter evaluations
+  (the chosen level, then the fallback or the blend's next level) through one call site.
+- Those two loops use `PLUTO_LARGE_LOOP` (`ShaderCodeSize.slang`): rolled by default, unrolled where a shader defines
+  `PLUTO_UNROLL_LARGE_LOOPS`. The directional shadow mask does: rolled, its filter loop cost 0.16 ms (6% of the pass),
+  and the mask compiles into few pipelines. The deferred probe resolve measured faster with the probe loop rolled.
+
+BasicLit's fragment is now 547 KB (37,400 instructions), BasicLitStandard 472 KB, Glass 661 KB.
+`PlutoGEShaderSizeBudgets` fails when a shader listed in `shaders/ShaderSizeBudgets.txt` outgrows its budget; raise one
+only after measuring a cold start, and list new surface shaders there.
+
+### Pipelines that were compiled but not needed
+
+- **The general opaque pipeline.** `recordGeometry` binds `BasicRenderer::m_pipeline` for its resource layout, which
+  every geometry pipeline shares, and each draw then binds its own specialised pipeline. Binding resolved the driver
+  pipeline, so the first geometry frame waited for the general pipeline's compile (every surface path: the slowest
+  pipeline in the engine). The Vulkan recorder now binds the driver pipeline with the first draw or dispatch, and that
+  pipeline is created with `GraphicsPipelineDescriptor::CompileTiming::OnFirstUse`: it is compiled only if something
+  draws with it. A pipeline destroyed before its compile started is no longer compiled to be destroyed
+  (`VulkanPipelineCompiler::Job::Abandon`).
+- **Translucency.** Four general translucency pipelines were created at start-up for every scene. They are now created
+  on first use per variant (`BasicRenderer::TransparentPipeline`) and specialised to the draw's surface features like
+  geometry, which Glass.slang reads through BasicLit.
+
+### Results (RocketLeg, cold start, Vega 8)
+
+| | Before | After |
+| --- | --- | --- |
+| Launch to playable arena (menu skipped) | 33.1 s | 8.7 s |
+| Pipeline compiles of 0.5 s or more, CPU | 178.5 s | 22.7 s |
+| Slowest BasicLit-family pipeline | 19.8 s | 2.5 s |
+| Warm frame, `RHI Geometry` / shadow mask / deferred probe resolve (GPU ms) | 13.3-13.8 / 2.85 / 1.56 | 13.3 / 2.86 / 1.52 |
+
+The remaining wait is throughput: geometry pipelines are created while their recording job runs, so their compiles start
+late and queue behind the frame's other first-use compiles. Creating a frame's pipelines before recording, and sharing
+identical pipelines between renderer instances (each BasicRenderer compiles its own), are the next steps.
+
 ## Next candidates
 
 * **SSAO (1.85 ms).** The raw pass costs about 0.37 ms fixed plus 0.2 ms per

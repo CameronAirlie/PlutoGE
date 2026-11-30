@@ -459,7 +459,10 @@ namespace PlutoGE::ui
         std::string m_buildStage;
         void PresentBuildProgress();
         void SetBuildProgress(float progress, std::string stage);
-        bool BuildProjectToPath(const std::filesystem::path &destinationExecutablePath, bool headless = false);
+        // rememberOutput: a game build saves its destination as the project's build location (BUILD_OUTPUT), which
+        // the Build dialogs suggest next time. Test builds go to temporary folders and leave it alone.
+        bool BuildProjectToPath(const std::filesystem::path &destinationExecutablePath, bool headless = false,
+                                bool rememberOutput = true);
         std::filesystem::path GetServerOutputPath() const;
         bool BuildServer(bool runAfterBuild);
         bool RunServerBuild();

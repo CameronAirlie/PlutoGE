@@ -185,6 +185,7 @@ if (PLUTO_SLANGC_EXECUTABLE)
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SurfaceWetness.slang"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SurfaceLayers.slang"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SurfaceFeatures.slang"
+                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ShaderCodeSize.slang"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SurfaceNormalMarks.slang"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/AmbientOcclusion.slang"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VirtualShadowTent.slang"

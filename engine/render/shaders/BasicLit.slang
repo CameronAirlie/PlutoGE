@@ -7,6 +7,7 @@ float4 shaderGraphTexture(int slot, float2 uv);
 #include "ShaderGraphEvaluation.slang"
 #endif
 #include "FoliageWind.slang"
+#include "ShaderCodeSize.slang"
 #include "SurfaceFeatures.slang"
 #include "VirtualShadowCommon.slang"
 [[vk::binding(1, 0)]]
@@ -867,21 +868,47 @@ float evaluateVirtualShadow(float3 world, float3 normal, float3 worldDx, float3 
     const bool dithered = temporalClipOffset.z > 0.5;
     const int ditheredLevel = dithered && blend > interleavedGradientNoise(pixel, temporalClipOffset.w)
         ? firstLevel + 1 : firstLevel;
-    float visibility = evaluateVirtualShadowLevels(world, normal, worldDx, worldDy,
-        slope, ditheredLevel, virtualRootLevel(vsm) + 1, rawVisibility, normalizedLevel);
-    // A non-resident neighbour falls back to the requested level, as the blend does.
-    if (ditheredLevel != firstLevel && normalizedLevel != float(ditheredLevel) / virtualRootLevel(vsm))
-        visibility = evaluateVirtualShadowLevels(world, normal, worldDx, worldDy,
-            slope, firstLevel, virtualRootLevel(vsm) + 1, rawVisibility, normalizedLevel);
-    if (dithered || visibility < 0.0 || blend <= 0.0 ||
-        normalizedLevel != float(firstLevel) / virtualRootLevel(vsm)) return visibility;
-    float nextRaw, nextLevel;
-    const float nextVisibility = evaluateVirtualShadowLevels(world, normal, worldDx, worldDy,
-        slope, firstLevel + 1, firstLevel + 2, nextRaw, nextLevel);
-    if (nextVisibility < 0.0) return visibility;
-    rawVisibility = lerp(rawVisibility, nextRaw, blend);
-    normalizedLevel = lerp(normalizedLevel, nextLevel, blend);
-    return lerp(visibility, nextVisibility, blend);
+    const int rootEnd = int(virtualRootLevel(vsm)) + 1;
+    // At most two filter evaluations: the chosen level, then either the requested level (a dithered neighbour that
+    // was not resident falls back to it, as the blend does) or the blend's next level. They share one call site in a
+    // real loop: the filter is this shader's largest function and every call site is a whole inlined copy of it.
+    // (ShaderCodeSize.slang: the directional shadow mask unrolls it, which is faster there.)
+    float visibility = -1.0;
+    int fromLevel = ditheredLevel, endLevel = rootEnd;
+    PLUTO_LARGE_LOOP for (int pass = 0; pass < 2; ++pass)
+    {
+        float passRaw, passLevel;
+        const float passVisibility = evaluateVirtualShadowLevels(world, normal, worldDx, worldDy,
+            slope, fromLevel, endLevel, passRaw, passLevel);
+        const bool fallback = ditheredLevel != firstLevel;
+        if (pass == 0 || fallback)
+        {
+            visibility = passVisibility;
+            rawVisibility = passRaw;
+            normalizedLevel = passLevel;
+        }
+        if (pass == 1)
+        {
+            if (!fallback && passVisibility >= 0.0)
+            {
+                rawVisibility = lerp(rawVisibility, passRaw, blend);
+                normalizedLevel = lerp(normalizedLevel, passLevel, blend);
+                visibility = lerp(visibility, passVisibility, blend);
+            }
+            break;
+        }
+        if (fallback)
+        {
+            if (normalizedLevel == float(ditheredLevel) / virtualRootLevel(vsm)) break;
+            fromLevel = firstLevel;
+            continue;
+        }
+        if (dithered || visibility < 0.0 || blend <= 0.0 ||
+            normalizedLevel != float(firstLevel) / virtualRootLevel(vsm)) break;
+        fromLevel = firstLevel + 1;
+        endLevel = firstLevel + 2;
+    }
+    return visibility;
 }
 
 // Bilinear taps per axis that can carry tent weight: a tent of half-width
@@ -1887,8 +1914,21 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
         ambientGrid.skyVisibility = lightmap.skyVisibility;
         ambientGrid.coverage = 1;
     }
-    else if (gridCovered && !gridDeferred)
-        ambientGrid = sampleDiffuseGrid(input.worldPosition, normal, ambientReceiverNormal);
+    // The grid on the near side and, for a thin surface transmitting ambient light (below), on its far side, through
+    // one call site in a real loop: each sampleDiffuseGrid call is a whole inlined copy of the probe sampler.
+    const bool nearGrid = !lightmapEnvironment && gridCovered && !gridDeferred;
+    bool farGrid = false;
+#ifndef PLUTO_GLASS
+    farGrid = transmits && !kSurfaceDeferredCaptures && captureCoverage < 1.0 && gridCovered && !gridIrradianceDeferred;
+#endif
+    float3 farGridIrradiance = 0.0;
+    PLUTO_LARGE_LOOP for (int side = nearGrid ? 0 : 1; side < (farGrid ? 2 : 1); ++side)
+    {
+        const float facing = side == 0 ? 1.0 : -1.0;
+        const DiffuseGridSample gridSample = sampleDiffuseGrid(input.worldPosition, normal * facing, ambientReceiverNormal * facing);
+        if (side == 0) ambientGrid = gridSample;
+        else farGridIrradiance = gridSample.irradiance;
+    }
     const float3 gridDiffuse = ambientGrid.irradiance * diffuseResponse;
     const float3 lightmapDiffuse = lightmap.radiance * diffuseResponse;
     const float3 reflectionDirection = reflect(-viewDirection, normal);
@@ -1971,8 +2011,7 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
         if (captureCoverage < 1.0)
         {
             if (gridCovered)
-                farAmbient = gridIrradianceDeferred ? float3(0.0)
-                    : sampleDiffuseGrid(input.worldPosition, farNormal, -ambientReceiverNormal).irradiance * farResponse;
+                farAmbient = gridIrradianceDeferred ? float3(0.0) : farGridIrradiance * farResponse; // sampled with the near side
             else if (physicalSkySettings.x > 0.5 && (transparentPass || pointParameters.w != 7.0))
                 farAmbient = cloudySky(samplePhysicalSkyIrradiance(farNormal) * farResponse * physicalSkySettings.z,
                                        farOvercast, cloudLighting);

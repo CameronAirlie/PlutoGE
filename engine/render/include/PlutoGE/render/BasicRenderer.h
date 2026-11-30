@@ -1750,10 +1750,19 @@ namespace PlutoGE::render
         rhi::Buffer m_emptyVirtualShadowTable;
 
         rhi::IRenderDevice *m_device = nullptr;
-        rhi::GraphicsPipeline m_transparentPipeline;
-        rhi::GraphicsPipeline m_transparentTwoSidedPipeline;
-        rhi::GraphicsPipeline m_seeThroughPipeline;          // Blend draws with MaterialConfig::seeThrough
-        rhi::GraphicsPipeline m_seeThroughTwoSidedPipeline;
+        // Translucent surfaces (Glass.slang transparentMain). Like geometry, each variant is created on first use and
+        // specialised to the draw's surface features (SurfaceFeatures.h): a general translucency pipeline carries every
+        // lighting path and took the driver several times longer to compile. m_transparentDescriptor is the
+        // back-culled, depth-tested base (no fragment shader: no translucency shaders were given).
+        rhi::GraphicsPipelineDescriptor m_transparentDescriptor;
+        std::unordered_map<std::uint64_t, rhi::GraphicsPipeline> m_transparentPipelines;
+        [[nodiscard]] bool TransparencyAvailable() const noexcept
+        {
+            return !m_transparentDescriptor.fragmentShader.glsl.empty() || !m_transparentDescriptor.fragmentShader.spirv.empty();
+        }
+        // The pipeline for a blended draw: its sidedness, MaterialConfig::seeThrough (no depth test) and features.
+        // Records on the thread that records translucency; that pass alone uses the map.
+        rhi::PipelineHandle TransparentPipeline(const BasicDraw &draw);
         rhi::GraphicsPipeline m_glassSceneCopyPipeline;
         rhi::GraphicsPipeline m_glassColorCopyPipeline, m_glassDepthCopyPipeline;
         rhi::GraphicsPipeline m_skyQuadraturePipeline;

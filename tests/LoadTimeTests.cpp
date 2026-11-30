@@ -185,6 +185,38 @@ namespace
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
             Require(idleCalls >= 1, "The compiler reports when it goes idle");
         }
+        // On first use: no worker starts it; the first resolver compiles it on its own thread.
+        {
+            VulkanPipelineCompiler compiler(2);
+            std::atomic<int> runs{0};
+            std::thread::id compiledOn;
+            const auto job = compiler.Submit([&](VkPipeline &pipeline) {
+                ++runs;
+                compiledOn = std::this_thread::get_id();
+                pipeline = FakePipeline(5);
+                return VK_SUCCESS;
+            }, "on first use", VulkanPipelineCompiler::Start::OnFirstUse);
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            Require(runs == 0 && !job->IsDone(), "An on-first-use compile waits for its first resolve");
+            Require(job->Resolve() == FakePipeline(5) && runs == 1 && compiledOn == std::this_thread::get_id(),
+                    "The first resolve compiles an on-first-use pipeline on its thread");
+            Require(job->Abandon() == FakePipeline(5), "Abandoning a compiled pipeline hands it over for destruction");
+        }
+        // Abandoning a compile that never started: it never runs, and what it owns is released.
+        {
+            VulkanPipelineCompiler compiler(1);
+            std::atomic<int> runs{0};
+            auto owned = std::make_shared<int>(0);
+            std::weak_ptr<int> watch = owned;
+            const auto job = compiler.Submit([&runs, owned = std::move(owned)](VkPipeline &pipeline) {
+                ++runs;
+                pipeline = FakePipeline(6);
+                return VK_SUCCESS;
+            }, "never used", VulkanPipelineCompiler::Start::OnFirstUse);
+            Require(job->Abandon() == VK_NULL_HANDLE && job->IsDone(), "An abandoned compile has no pipeline");
+            Require(runs == 0 && watch.expired(), "An abandoned compile never runs and releases what it owned");
+            Require(job->Resolve() == VK_NULL_HANDLE && runs == 0, "Resolving an abandoned compile does not run it");
+        }
         // Destruction finishes queued compiles.
         {
             std::atomic<int> compiled{0};

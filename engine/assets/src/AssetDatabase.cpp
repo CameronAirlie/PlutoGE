@@ -744,6 +744,23 @@ namespace PlutoGE::assets
         return true;
     }
 
+    namespace
+    {
+        // Assets whose texture references are loaded only through the texture manager (material slots, imported model
+        // materials), which serves a cooked-only texture. Scenes, prefabs, terrain, UI documents and the rest may hand
+        // a texture's exact texels to code that decodes the file itself (heightmaps, RmlUi images, weight maps), so
+        // their references keep the source.
+        bool TexturesLoadThroughMaterials(const AssetRecord &record)
+        {
+            if (record.type == ProjectAssetType::Material || record.type == ProjectAssetType::Mesh ||
+                record.type == ProjectAssetType::Model)
+                return true;
+            // A generated model package (.plutomodel) lists its materials' textures among its generated files.
+            const auto reference = std::string_view(record.reference);
+            return reference.ends_with(".plutomodel") || reference.ends_with(".plutomesh.materials");
+        }
+    }
+
     bool CookProjectContent(Project &project, const std::filesystem::path &requestedDestination, const CookOptions &options, std::string *errorMessage)
     {
         ProjectAssetLock projectLock;
@@ -894,6 +911,7 @@ namespace PlutoGE::assets
                 recordPath.parent_path() == assembly.parent_path() &&
                 (extension == ".dll" || extension == ".json" || extension == ".pdb");
             if (!options.includeUnreferencedAssets && !reachable.contains(record.reference) && !managedCompanion) continue;
+            if (options.shipsReference && !options.shipsReference(record.reference)) continue;
             auto relative = std::filesystem::path(record.reference.substr(Project::kProjectAssetScheme.size()));
             const auto source = record.storagePath.empty() ? project.ResolveAssetReference(record.reference) : record.storagePath;
             const auto target = destination / relative;
@@ -906,6 +924,26 @@ namespace PlutoGE::assets
         }
         manifest.close();
         if (!manifest) { SetError(errorMessage, "Cannot finish cook manifest."); return false; }
+        if (options.report)
+        {
+            // A cooked texture is material-only when materials reference it and every other shipped referrer only lists
+            // it for loading through materials (TexturesLoadThroughMaterials).
+            std::set<std::string> referencedByMaterials, referencedOtherwise;
+            for (const auto &record : database.GetRecords())
+            {
+                if (!cookedReferences.contains(record.reference)) continue;
+                for (const auto &dependency : record.dependencies)
+                {
+                    if (record.type == ProjectAssetType::Material) referencedByMaterials.insert(dependency);
+                    else if (!TexturesLoadThroughMaterials(record)) referencedOtherwise.insert(dependency);
+                }
+            }
+            options.report->materialOnlyTextures.clear();
+            for (const auto &record : database.GetRecords())
+                if (record.type == ProjectAssetType::Texture && cookedReferences.contains(record.reference) &&
+                    referencedByMaterials.contains(record.reference) && !referencedOtherwise.contains(record.reference))
+                    options.report->materialOnlyTextures.insert(record.reference);
+        }
         std::vector<AssetObjectDescriptor> runtimeObjects;
         for (const auto &object : database.GetCatalog()->GetObjects())
             if (cookedReferences.contains(object.location)) runtimeObjects.push_back(object);

@@ -7,10 +7,13 @@
 #include "PlutoGE/render/ImageDecoding.h"
 #include "PlutoGE/render/MaterialTextureSlots.h"
 #include "PlutoGE/render/TextureCooking.h"
+#include "PlutoGE/render/TextureBlockDecoding.h"
 #include "PlutoGE/render/TextureManager.h"
 #include "PlutoGE/render/TextureSourceIndex.h"
 
 #include <array>
+#include <cmath>
+#include <set>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -201,6 +204,85 @@ namespace
         Require(barkRecord && barkRecord->width == 256 && barkRecord->samplings.size() == 2, "A cooked file's samplings are indexed");
         const auto tiny = project / "Assets/Textures/Tiny.bmp";
         Require(!cooked.Find(tiny, *render::TextureSourceIndex::CurrentVersion(tiny)), "Uncompressed textures are not indexed");
+
+        // Cooked-only: the export leaves out sources whose cooked form the game can load and decode.
+        const auto original = render::DecodeImageFile(bark.string());
+        Require(original.has_value(), "The source decodes before it is removed");
+        const auto removal = assets::RemoveCookedTextureSources(project, "Assets",
+            std::set<std::string>{"project://Textures/Bark.bmp", "project://Textures/Tiny.bmp", "project://Textures/Missing.bmp"});
+        Require(removal.removed == 1 && removal.kept == 2 && !std::filesystem::exists(bark) && std::filesystem::exists(tiny),
+                "Only a cooked, decodable source is left out");
+        const auto record = cooked.Find(bark, render::TextureFileVersion::Cooked());
+        Require(record && record->width == 256 && record->samplings.size() == 2, "The cooked-only record is found by path");
+        Require(!render::TextureSourceIndex::CurrentVersion(bark), "The source is gone");
+
+        // The game loads it from the record alone, and CPU readers get its texels decoded from the cooked form.
+        render::TextureManager textures(true);
+        textures.SetSourceIndex(std::make_shared<render::TextureSourceIndex>(
+            std::filesystem::path{}, std::vector<render::TextureSourceIndex::Layer>{
+                {render::TextureSourceIndex::DirectoryBeside(project / render::kCookedTextureDirectory), project}}));
+        auto *texture = textures.LoadTextureFromFile(bark.string().c_str(), render::TextureColorSpace::SRGB);
+        Require(texture && texture->GetWidth() == 256 && texture->GetHeight() == 256 && !texture->HasResidentPixels(),
+                "A cooked-only texture loads without its source");
+        Require(texture->GetFileVersion() && texture->GetFileVersion()->cooked, "It is known by its cooked record");
+        const auto pixels = texture->GetRgba8Pixels();
+        Require(pixels.size() == 256 * 256 * 4, "Its pixels decode from the cooked form");
+        double pixelError = 0;
+        for (std::size_t i = 0; i < pixels.size(); ++i)
+            if (i % 4 != 3) pixelError += std::abs(int(pixels[i]) - int(original->rgba8[i]));
+        Require(pixelError / (256.0 * 256.0 * 3.0) < 4.0, "Decoded texels stay close to the source's");
+        Require(textures.LoadTextureFromFile(tiny.string().c_str()) != nullptr, "A kept source still loads from its file");
+    }
+
+    // Every built-in encoder's output decodes back close to its input (TextureBlockDecoding.h).
+    void BlockDecoding()
+    {
+        using render::rhi::Format;
+        constexpr std::uint32_t width = 64, height = 60; // not a multiple of four high: edge blocks are partial
+        std::vector<std::byte> rgba(width * height * 4);
+        for (std::uint32_t y = 0; y < height; ++y)
+            for (std::uint32_t x = 0; x < width; ++x)
+            {
+                auto *texel = rgba.data() + (y * width + x) * 4;
+                texel[0] = std::byte(x * 4);
+                texel[1] = std::byte(y * 4);
+                texel[2] = std::byte(128);
+                texel[3] = std::byte((x / 8) % 2 ? 255 : 96);
+            }
+        const struct
+        {
+            Format format;
+            render::TextureSemantic semantic;
+            std::array<bool, 4> compared; // channels the format keeps
+        } cases[] = {
+            {Format::BC1RgbaUnorm, render::TextureSemantic::Data, {true, true, true, false}},
+            {Format::BC3RgbaUnorm, render::TextureSemantic::Data, {true, true, true, true}},
+            {Format::BC4RUnorm, render::TextureSemantic::Data, {true, false, false, false}},
+            {Format::BC5RgUnorm, render::TextureSemantic::TangentNormal, {true, true, false, false}},
+        };
+        for (const auto &test : cases)
+        {
+            const auto encoded = render::EncodeTexture(rgba, width, height, test.semantic, test.format);
+            Require(encoded.has_value() && render::CanDecodeBlockCompressed(test.format), "Built-in formats encode and decode");
+            const auto decoded = render::DecodeBlockCompressedTopLevel(*encoded);
+            Require(decoded && decoded->size() == rgba.size(), "A decoded level is width x height RGBA8");
+            double error = 0, samples = 0;
+            for (std::size_t i = 0; i < rgba.size(); ++i)
+                if (test.compared[i % 4])
+                {
+                    error += std::abs(std::to_integer<int>((*decoded)[i]) - std::to_integer<int>(rgba[i]));
+                    ++samples;
+                }
+            Require(error / samples < 6.0, "Decoded texels stay close to the encoder's input");
+        }
+        // BC5 rebuilds the normal's Z: a flat normal (0.5, 0.5) decodes to Z = 1.
+        std::vector<std::byte> flat(16 * 16 * 4);
+        for (std::size_t i = 0; i < flat.size(); i += 4)
+            flat[i] = flat[i + 1] = std::byte(128), flat[i + 2] = std::byte(255), flat[i + 3] = std::byte(255);
+        const auto normal = render::DecodeBlockCompressedTopLevel(
+            *render::EncodeTexture(flat, 16, 16, render::TextureSemantic::TangentNormal, Format::BC5RgUnorm));
+        Require(normal && std::to_integer<int>((*normal)[2]) >= 253, "BC5 normals decode with their Z rebuilt");
+        Require(!render::CanDecodeBlockCompressed(Format::BC7RgbaUnorm), "Formats without a decoder say so");
     }
 
     void SourceIndex(const Scratch &scratch)
@@ -247,6 +329,7 @@ try
     Release(scratch);
     Sampling();
     Cooking(scratch);
+    BlockDecoding();
     SourceIndex(scratch);
     std::cout << "Texture residency tests passed\n";
     return 0;

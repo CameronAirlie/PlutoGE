@@ -159,6 +159,25 @@ add_library(PlutoGE_glfw INTERFACE)
 add_library(PlutoGE::glfw ALIAS PlutoGE_glfw)
 target_link_libraries(PlutoGE_glfw INTERFACE glfw)
 
+# zstd: content pack compression (engine/platform ContentPack, format v3). Static library only.
+FetchContent_Declare(
+    zstd
+    GIT_REPOSITORY https://github.com/facebook/zstd.git
+    GIT_TAG        v1.5.6
+    SOURCE_SUBDIR  build/cmake
+)
+set(ZSTD_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_STATIC ON CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(ZSTD_LEGACY_SUPPORT OFF CACHE BOOL "" FORCE)
+set(ZSTD_MULTITHREAD_SUPPORT OFF CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(zstd)
+add_library(PlutoGE_zstd INTERFACE)
+add_library(PlutoGE::zstd ALIAS PlutoGE_zstd)
+target_link_libraries(PlutoGE_zstd INTERFACE libzstd_static)
+target_include_directories(PlutoGE_zstd INTERFACE ${zstd_SOURCE_DIR}/lib)
+
 FetchContent_Declare(
     glm
     GIT_REPOSITORY https://github.com/g-truc/glm.git

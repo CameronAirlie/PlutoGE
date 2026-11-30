@@ -10,6 +10,7 @@
 #include "PlutoGE/scene/components/LightComponent.h"
 #include "PlutoGE/scene/components/MeshComponent.h"
 
+#include <iostream>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -320,8 +321,10 @@ namespace PlutoGE::scene
             if (atlasReference == m_bake.atlasReference)
                 bake->atlas = m_bake.atlas;
             SetBake(std::move(*bake));
-            std::string ignored;
-            LoadAtlas(&ignored);
+            // Lighting without its atlas renders unlit by bakes: say so rather than fail the scene.
+            std::string atlasError;
+            if (!LoadAtlas(&atlasError))
+                std::cerr << "Baked lighting atlas not loaded: " << atlasError << std::endl;
         }
     }
 

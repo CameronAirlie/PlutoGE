@@ -4,6 +4,9 @@
 #include "PlutoGE/render/ImageDecoding.h"
 #include "PlutoGE/render/MaterialTextureSlots.h"
 #include "PlutoGE/render/TextureCooking.h"
+#include "PlutoGE/render/TextureBlockDecoding.h"
+#include "PlutoGE/render/TextureSourceIndex.h"
+#include "PlutoGE/assets/Project.h"
 
 #include <algorithm>
 #include <fstream>
@@ -150,5 +153,36 @@ namespace PlutoGE::assets
             return false;
         }
         return true;
+    }
+
+    CookedOnlyTextureStats RemoveCookedTextureSources(const std::filesystem::path &projectRoot, const std::string &assetDirectory,
+                                                      const std::set<std::string> &textures)
+    {
+        CookedOnlyTextureStats stats;
+        const render::TextureSourceIndex index({}, {{render::TextureSourceIndex::DirectoryBeside(projectRoot / render::kCookedTextureDirectory), projectRoot}});
+        for (const auto &reference : textures)
+        {
+            if (!Project::IsProjectAssetReference(reference)) continue;
+            const auto file = projectRoot / std::filesystem::path(assetDirectory) /
+                              std::filesystem::u8path(reference.substr(Project::kProjectAssetScheme.size()));
+            const auto record = index.Find(file, render::TextureFileVersion::Cooked());
+            const bool decodable = record && std::any_of(record->samplings.begin(), record->samplings.end(),
+                [](const auto &sampling) { return render::CanDecodeBlockCompressed(sampling.format); });
+            std::error_code error;
+            const auto size = std::filesystem::file_size(file, error);
+            if (!decodable || error)
+            {
+                ++stats.kept;
+                continue;
+            }
+            if (std::filesystem::remove(file, error) && !error)
+            {
+                ++stats.removed;
+                stats.removedBytes += size;
+            }
+            else
+                ++stats.kept;
+        }
+        return stats;
     }
 }

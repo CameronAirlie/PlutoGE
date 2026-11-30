@@ -129,6 +129,14 @@ namespace PlutoGE::render
             return cacheKey;
         }
 
+        // Decodes a cooked-only texture's pixels from its compressed form (lossy: what the encoding kept).
+        Texture::PixelSource CookedPixelSource(std::shared_ptr<const TextureSourceIndex> index, std::string path)
+        {
+            return [index = std::move(index), path = std::move(path)]() -> std::optional<std::vector<unsigned char>> {
+                return index->DecodeCooked(path);
+            };
+        }
+
         // Reads a file texture's pixels again after they were released.
         Texture::PixelSource FilePixelSource(std::string path)
         {
@@ -263,6 +271,21 @@ namespace PlutoGE::render
                 texture->m_channels = record->channels;
                 texture->SetPixelSource(FilePixelSource(sourcePath));
                 texture->m_fileVersion = version;
+                texture->m_fileContentRevision = texture->m_contentRevision;
+                m_textureCache[cacheKey] = texture;
+                return texture;
+            }
+        // An exported game that left the source out ships only its cooked form: the GPU uploads that, and CPU readers
+        // get pixels decoded from it.
+        if (m_sourceIndex && !version)
+            if (const auto record = m_sourceIndex->Find(sourcePath, TextureFileVersion::Cooked()); record && !record->samplings.empty())
+            {
+                Texture *texture = new Texture(config);
+                texture->m_width = static_cast<int>(record->width);
+                texture->m_height = static_cast<int>(record->height);
+                texture->m_channels = record->channels;
+                texture->SetPixelSource(CookedPixelSource(m_sourceIndex, sourcePath));
+                texture->m_fileVersion = TextureFileVersion::Cooked();
                 texture->m_fileContentRevision = texture->m_contentRevision;
                 m_textureCache[cacheKey] = texture;
                 return texture;

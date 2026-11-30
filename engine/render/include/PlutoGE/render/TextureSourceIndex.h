@@ -81,15 +81,22 @@ namespace PlutoGE::render
         [[nodiscard]] static std::filesystem::path DirectoryBeside(const std::filesystem::path &storeDirectory);
 
         // The index shared by everything using these settings (records under the cache directory, the cooked roots'
-        // as read-only layers); null when compression is disabled.
+        // as read-only layers). With compression disabled, only the cooked roots' (cooked-only textures still need them);
+        // null when there are none either.
         [[nodiscard]] static std::shared_ptr<TextureSourceIndex> ForSettings(const TextureCompressionSettings &settings);
 
         // The record of `file` at `version` (what a texture's content is, Texture::GetFileVersion); nullopt when unknown.
+        // A cooked version (TextureFileVersion::Cooked) finds the record a cook wrote for a file it left out of the game.
         [[nodiscard]] std::optional<TextureSourceRecord> Find(const std::filesystem::path &file, const TextureFileVersion &version) const;
+        // The first mip level of a cooked-only file as RGBA8, decoded from its best decodable compressed sampling
+        // (colour or data before normals), for CPU readers of textures whose source the game does not ship.
+        [[nodiscard]] std::optional<std::vector<unsigned char>> DecodeCooked(const std::filesystem::path &file) const;
         // Adds (or replaces) a sampling of `file` at `version` in the writable index.
         bool Record(const std::filesystem::path &file, const TextureFileVersion &version, std::uint32_t width,
                     std::uint32_t height, int channels, const TextureMeans &means, const TextureSourceSampling &sampling) const;
-        // The same into a read-only layer's directory (a cook writing an exported game's index).
+        // The same into a read-only layer's directory (a cook writing an exported game's index). The record is written
+        // twice: by path and size, which a mod replacing the file at that path no longer matches, and by path alone
+        // (TextureFileVersion::Cooked), which serves when the export leaves the source file out.
         static bool RecordInLayer(const Layer &layer, const std::filesystem::path &file, std::uint32_t width,
                                   std::uint32_t height, int channels, const TextureMeans &means,
                                   const TextureSourceSampling &sampling);

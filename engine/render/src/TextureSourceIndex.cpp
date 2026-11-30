@@ -1,10 +1,13 @@
 #include "PlutoGE/render/TextureSourceIndex.h"
+#include "CompressedTextureStore.h"
+#include "PlutoGE/render/TextureBlockDecoding.h"
 
 #include "PlutoGE/platform/ContentPack.h"
 #include "PlutoGE/render/TextureCooking.h"
 #include "PlutoGE/render/rhi/FormatInfo.h"
 
 #include <algorithm>
+#include <cstring>
 #include <array>
 #include <charconv>
 #include <chrono>
@@ -29,14 +32,18 @@ namespace PlutoGE::render
                    std::to_string(version.size) + "\n" + std::to_string(version.modified);
         }
 
+        // A read-only layer knows a file by its path relative to the content root and its size, or, for the cooked
+        // record of a file the export left out, by its path alone.
         std::optional<std::string> LayerKey(const TextureSourceIndex::Layer &layer, const std::filesystem::path &file,
-                                            std::uint64_t size)
+                                            std::optional<std::uint64_t> size)
         {
             const auto relative = std::filesystem::absolute(file).lexically_normal().lexically_relative(
                 std::filesystem::absolute(layer.contentRoot).lexically_normal());
             if (relative.empty() || *relative.begin() == "..")
                 return std::nullopt;
-            return "content\n" + relative.generic_string() + "\n" + std::to_string(size);
+            if (!size)
+                return "cooked\n" + relative.generic_string();
+            return "content\n" + relative.generic_string() + "\n" + std::to_string(*size);
         }
 
         std::filesystem::path RecordPath(const std::filesystem::path &directory, const std::string &key)
@@ -249,12 +256,14 @@ namespace PlutoGE::render
 
     std::shared_ptr<TextureSourceIndex> TextureSourceIndex::ForSettings(const TextureCompressionSettings &settings)
     {
-        if (!settings.enabled)
-            return nullptr;
         std::vector<Layer> layers;
         for (const auto &root : settings.cookedRoots)
             layers.push_back({DirectoryBeside(root / kCookedTextureDirectory), root});
-        const auto directory = settings.cacheDirectory.empty() ? std::filesystem::path{} : DirectoryBeside(settings.cacheDirectory);
+        if (!settings.enabled && layers.empty())
+            return nullptr;
+        // Disabled compression writes nothing; cooked layers stay readable for textures that ship only cooked.
+        const auto directory = !settings.enabled || settings.cacheDirectory.empty() ? std::filesystem::path{}
+                                                                                    : DirectoryBeside(settings.cacheDirectory);
         // One index per configuration, shared by the texture manager and every renderer.
         static std::mutex registryMutex;
         static std::map<std::string, std::weak_ptr<TextureSourceIndex>> registry;
@@ -291,10 +300,11 @@ namespace PlutoGE::render
                                                                 const TextureFileVersion &version) const
     {
         std::vector<std::pair<std::string, std::filesystem::path>> candidates;
+        const auto size = version.cooked ? std::nullopt : std::optional<std::uint64_t>(version.size);
         for (const auto &layer : m_layers)
-            if (auto key = LayerKey(layer, file, version.size))
+            if (auto key = LayerKey(layer, file, size))
                 candidates.emplace_back("layer\n" + layer.directory.generic_string() + "\n" + *key, RecordPath(layer.directory, *key));
-        if (!m_directory.empty())
+        if (!m_directory.empty() && !version.cooked)
         {
             const auto key = WritableKey(file, version);
             candidates.emplace_back(key, RecordPath(m_directory, key));
@@ -344,9 +354,41 @@ namespace PlutoGE::render
         if (error)
             return false;
         const auto key = LayerKey(layer, file, size);
-        if (!key)
+        const auto cookedKey = LayerKey(layer, file, std::nullopt);
+        if (!key || !cookedKey)
             return false;
         // Cooks write each file's samplings from one thread (TextureCook), so no lock is needed across calls.
-        return WriteRecord(RecordPath(layer.directory, *key), width, height, channels, means, sampling, nullptr);
+        return WriteRecord(RecordPath(layer.directory, *key), width, height, channels, means, sampling, nullptr) &&
+               WriteRecord(RecordPath(layer.directory, *cookedKey), width, height, channels, means, sampling, nullptr);
+    }
+
+    std::optional<std::vector<unsigned char>> TextureSourceIndex::DecodeCooked(const std::filesystem::path &file) const
+    {
+        const auto record = Find(file, TextureFileVersion::Cooked());
+        if (!record)
+            return std::nullopt;
+        // Colour and data samplings hold the texels as stored; a normal's BC5 keeps only X and Y.
+        std::vector<const TextureSourceSampling *> order;
+        for (const auto &sampling : record->samplings)
+            if (CanDecodeBlockCompressed(sampling.format))
+                order.push_back(&sampling);
+        std::stable_sort(order.begin(), order.end(), [](const auto *a, const auto *b) {
+            return (a->semantic == TextureSemantic::TangentNormal) < (b->semantic == TextureSemantic::TangentNormal);
+        });
+        for (const auto &layer : m_layers)
+        {
+            // A layer's records live beside its store's entries (DirectoryBeside).
+            const CompressedTextureStore store({}, {layer.directory.parent_path()});
+            for (const auto *sampling : order)
+                if (const auto encoded = store.Load(sampling->entry);
+                    encoded && encoded->width == record->width && encoded->height == record->height)
+                    if (auto rgba = DecodeBlockCompressedTopLevel(*encoded))
+                    {
+                        std::vector<unsigned char> pixels(rgba->size());
+                        std::memcpy(pixels.data(), rgba->data(), rgba->size());
+                        return pixels;
+                    }
+        }
+        return std::nullopt;
     }
 }

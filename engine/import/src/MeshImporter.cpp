@@ -1,6 +1,7 @@
 #include "PlutoGE/platform/LoadingWork.h"
 #include "PlutoGE/platform/ContentPack.h"
 #include "PlutoGE/import/MeshImporter.h"
+#include "PlutoGE/import/PackagedMeshes.h"
 #include "PlutoGE/import/FoliageCards.h"
 #include "PlutoGE/import/MeshTriangleBudget.h"
 #include "PlutoGE/import/MaterialUvSets.h"
@@ -28,6 +29,7 @@
 #include <cctype>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <execution>
@@ -38,6 +40,7 @@
 #include <mutex>
 #include <optional>
 #include <span>
+#include <sstream>
 #include <stdexcept>
 #include <string_view>
 #include <type_traits>
@@ -964,6 +967,128 @@ namespace PlutoGE::assetimport
             {
                 std::cerr << "Failed to write cooked mesh cache for '" << filePath << "': " << exception.what() << std::endl;
             }
+        }
+
+        // Cooked imports inside an exported game's content (PackagedMeshes.h).
+        constexpr uint32_t kPackagedMeshMagic = 0x4d504750; // PGPM
+        constexpr std::string_view kPackagedMeshDirectory = "Cooked/Meshes";
+
+        // The game's import options only: developer environment flags (ResolveMeshCookOptions) never apply to a game.
+        MeshCookOptions PackagedCookOptions(const MeshImportOptions &options)
+        {
+            return MeshCookOptions{
+                .generateLods = options.generateLods,
+                .optimizeVertexCache = options.optimizeVertexCache,
+                .optimizeOverdraw = options.optimizeOverdraw,
+                .vegetationLods = options.vegetationLods,
+                .generateLightmapUvs = options.generateLightmapUvs,
+                .triangleBudget = options.triangleBudget,
+            };
+        }
+
+        std::string PackagedSourceIdentity(std::string_view relativeSource)
+        {
+            std::string identity(relativeSource);
+            std::replace(identity.begin(), identity.end(), '\\', '/');
+            std::transform(identity.begin(), identity.end(), identity.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            return identity;
+        }
+
+        // Cooked imports of one source share this file name prefix.
+        std::string PackagedMeshPrefix(std::string_view relativeSource)
+        {
+            char hex[17];
+            std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(HashCacheKey(PackagedSourceIdentity(relativeSource))));
+            return std::string(hex) + "-";
+        }
+
+        std::filesystem::path PackagedMeshFile(const std::filesystem::path &contentRoot, std::string_view relativeSource,
+                                               const MeshCookOptions &cookOptions)
+        {
+            return contentRoot / kPackagedMeshDirectory / (PackagedMeshPrefix(relativeSource) + cookOptions.CacheKey() + ".pmesh");
+        }
+
+        // Paths an import records (external texture files, source dependencies, texture cache keys) that lie under the
+        // content root are stored from this token, so the game resolves them under its own mount root and no build
+        // machine path ships.
+        constexpr std::string_view kContentRootToken = "<content>";
+
+        void RebasePaths(ImportedMeshSourceAsset &asset, std::string_view from, std::string_view to)
+        {
+            const auto rebase = [&](std::string &value) {
+                if (!from.empty() && value.size() >= from.size() &&
+                    std::equal(from.begin(), from.end(), value.begin(), [](char a, char b) {
+                        return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+                    }))
+                    value = std::string(to) + value.substr(from.size());
+            };
+            for (auto &texture : asset.textures)
+            {
+                rebase(texture.sourcePath);
+                rebase(texture.cacheKey);
+                rebase(texture.baseCacheKey);
+            }
+            for (auto &dependency : asset.sourceDependencies)
+                rebase(dependency);
+        }
+
+        std::optional<ImportedMeshSourceAsset> ReadPackagedMesh(const std::filesystem::path &path, std::string_view relativeSource,
+                                                               std::optional<uint32_t> expectedFlags)
+        {
+            std::string bytes;
+            if (!PlutoGE::content::ReadFile(path, bytes))
+                return std::nullopt;
+            std::istringstream input(std::move(bytes), std::ios::binary);
+            if (ReadPod<uint32_t>(input) != kPackagedMeshMagic || ReadPod<uint32_t>(input) != kCookedMeshCacheVersion)
+                return std::nullopt;
+            const auto identity = ReadString(input);
+            const auto flags = ReadPod<uint32_t>(input);
+            if (identity != PackagedSourceIdentity(relativeSource) || (expectedFlags && flags != *expectedFlags))
+                return std::nullopt;
+            auto asset = ReadCookedMeshAsset(input);
+            // `path` is <root>/Cooked/Meshes/<file>.
+            RebasePaths(asset, kContentRootToken, NormalizePath(path.parent_path().parent_path().parent_path().string()));
+            return asset;
+        }
+
+        // The cooked import of a mounted source model, when its game content holds one. A source the content left out
+        // falls back to another cooked variant of the same model (the one with the same LOD choice first): the export
+        // cooks the variants the project was seen to use, and a game asking for another still shows the model.
+        std::optional<ImportedMeshSourceAsset> TryLoadPackagedMeshAsset(const std::string &filePath, const MeshCookOptions &cookOptions)
+        {
+            const auto location = PlutoGE::content::LocateMounted(filePath);
+            if (!location)
+                return std::nullopt;
+            try
+            {
+                if (auto asset = ReadPackagedMesh(PackagedMeshFile(location->root, location->relative, cookOptions), location->relative,
+                                                  cookOptions.ToFlags()))
+                    return asset;
+                if (PlutoGE::content::Exists(filePath))
+                    return std::nullopt; // the source is there: import it with exactly the requested options
+                const auto prefix = PackagedMeshPrefix(location->relative);
+                std::vector<std::filesystem::path> variants;
+                for (const auto &file : PlutoGE::content::Files(location->root / kPackagedMeshDirectory))
+                    if (file.filename().string().starts_with(prefix))
+                        variants.push_back(file);
+                std::stable_partition(variants.begin(), variants.end(), [&](const auto &file) {
+                    const auto flags = file.filename().string().substr(prefix.size());
+                    return (std::strtoul(flags.c_str(), nullptr, 10) & 1u) == (cookOptions.ToFlags() & 1u);
+                });
+                for (const auto &variant : variants)
+                    if (auto asset = ReadPackagedMesh(variant, location->relative, std::nullopt))
+                    {
+                        std::cerr << "Model '" << location->relative << "' was not cooked with import options " << cookOptions.CacheKey()
+                                  << "; using " << variant.filename().string() << std::endl;
+                        return asset;
+                    }
+            }
+            catch (const std::exception &exception)
+            {
+                std::cerr << "Ignoring cooked model import for '" << filePath << "': " << exception.what() << std::endl;
+            }
+            return std::nullopt;
         }
 
         std::string ToLower(std::string value)
@@ -4949,6 +5074,11 @@ namespace PlutoGE::assetimport
             };
 
             logProgress("Starting");
+            if (auto packaged = useLegacyCache ? TryLoadPackagedMeshAsset(filePath, cookOptions) : std::nullopt)
+            {
+                logProgress("Loaded cooked game import; finished");
+                return std::move(*packaged);
+            }
             // Native import libraries require a real source file. Packed direct
             // model references (including embedded GLBs) are materialized lazily.
             if (PlutoGE::content::IsMounted(filePath))
@@ -5312,5 +5442,81 @@ namespace PlutoGE::assetimport
             std::cerr << "Failed to import mesh '" << filePath << "': " << exception.what() << std::endl;
             return {};
         }
+    }
+
+    std::filesystem::path PackagedMeshPath(const std::filesystem::path &contentRoot, std::string_view relativeSource,
+                                           const MeshImportOptions &options)
+    {
+        return PackagedMeshFile(contentRoot, relativeSource, PackagedCookOptions(options));
+    }
+
+    bool CookPackagedMesh(const std::filesystem::path &source, const std::filesystem::path &contentRoot,
+                          std::string_view relativeSource, const MeshImportOptions &options, std::string *error)
+    {
+        try
+        {
+            const auto cookOptions = PackagedCookOptions(options);
+            // Not through the editor cache: its key is this machine's path and time, and the game's is the content's.
+            auto asset = ParseMeshAsset(source.string(), cookOptions, false);
+            RebasePaths(asset, NormalizePath(contentRoot.string()), kContentRootToken);
+            const auto path = PackagedMeshFile(contentRoot, relativeSource, cookOptions);
+            std::filesystem::create_directories(path.parent_path());
+            std::ofstream output(path, std::ios::binary | std::ios::trunc);
+            WritePod(output, kPackagedMeshMagic);
+            WritePod(output, kCookedMeshCacheVersion);
+            WriteString(output, PackagedSourceIdentity(relativeSource));
+            WritePod(output, cookOptions.ToFlags());
+            WriteCookedMeshAsset(output, asset);
+            output.close();
+            if (!output)
+                throw std::runtime_error("cannot write " + path.string());
+            if (error) error->clear();
+            return true;
+        }
+        catch (const std::exception &exception)
+        {
+            if (error) *error = "Cannot cook model '" + std::string(relativeSource) + "': " + exception.what();
+            return false;
+        }
+    }
+
+    std::vector<MeshImportOptions> CachedMeshImportVariants(const std::filesystem::path &source)
+    {
+        std::vector<MeshImportOptions> variants;
+        // The editor keys its cache by the path as it spelled it: usually the file's true spelling, which canonical
+        // gives (drive letter and directory case), but possibly another (an 8.3 short name). Both are tried.
+        std::vector<std::string> prefixes{std::to_string(HashCacheKey(NormalizePath(source.string()))) + "-"};
+        std::error_code canonicalError;
+        if (const auto canonical = std::filesystem::canonical(source, canonicalError); !canonicalError)
+            if (auto prefix = std::to_string(HashCacheKey(NormalizePath(canonical.string()))) + "-"; prefix != prefixes.front())
+                prefixes.push_back(std::move(prefix));
+        std::error_code error;
+        for (std::filesystem::directory_iterator it(std::filesystem::path(NormalizePath(source.string())).parent_path() / ".plutoge-cache" / "meshes", error), end;
+             !error && it != end; it.increment(error))
+        {
+            const auto name = it->path().filename().string();
+            const auto prefix = std::find_if(prefixes.begin(), prefixes.end(), [&](const auto &candidate) { return name.starts_with(candidate); });
+            if (prefix == prefixes.end() || it->path().extension() != ".pmesh")
+                continue;
+            // "<flags>[-b<budget>].pmesh" (MeshCookOptions::CacheKey).
+            const auto key = name.substr(prefix->size(), name.size() - prefix->size() - 6);
+            char *flagsEnd = nullptr;
+            const auto flags = static_cast<uint32_t>(std::strtoul(key.c_str(), &flagsEnd, 10));
+            if (flagsEnd == key.c_str())
+                continue;
+            // Developer environment flags (Assimp post-processing, tangents) are never a game's options.
+            if (flags & (4u | 8u))
+                continue;
+            MeshImportOptions options;
+            options.generateLods = (flags & 1u) != 0;
+            options.optimizeOverdraw = (flags & 2u) != 0;
+            options.optimizeVertexCache = (flags & 16u) != 0;
+            options.vegetationLods = (flags & 32u) != 0;
+            options.generateLightmapUvs = (flags & 64u) != 0;
+            if (const auto budget = std::string_view(flagsEnd); budget.starts_with("-b"))
+                options.triangleBudget = static_cast<uint32_t>(std::strtoul(budget.data() + 2, nullptr, 10));
+            variants.push_back(options);
+        }
+        return variants;
     }
 }

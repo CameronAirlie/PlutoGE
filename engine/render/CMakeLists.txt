@@ -75,6 +75,7 @@ add_library(PlutoGERender
     src/TextureDecodeQueue.cpp
     src/ImageDecoding.cpp
     src/TextureCooking.cpp
+    src/TextureBlockDecoding.cpp
     src/TextureSourceIndex.cpp
     src/TextureCompression.cpp
     src/CompressedTextureStore.cpp

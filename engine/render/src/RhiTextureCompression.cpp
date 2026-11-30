@@ -121,6 +121,16 @@ namespace PlutoGE::render
         if (!record || record->width != width || record->height != height)
             return std::nullopt;
         const auto *sampling = record->Find(SemanticFor(kind), kind == TextureCacheKind::Srgb, m_policy);
+        // A cooked-only texture has no source to encode again under this device's policy: any cooked sampling of the
+        // same meaning in a format the device samples serves.
+        if (!sampling && version->cooked)
+            for (const auto &candidate : record->samplings)
+                if (candidate.semantic == SemanticFor(kind) && candidate.srgb == (kind == TextureCacheKind::Srgb))
+                    if (const auto supported = m_supported.find(candidate.format); supported != m_supported.end() && supported->second)
+                    {
+                        sampling = &candidate;
+                        break;
+                    }
         if (!sampling)
             return std::nullopt;
         auto encoded = m_store->Load(sampling->entry);

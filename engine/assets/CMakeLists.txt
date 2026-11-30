@@ -39,12 +39,16 @@ add_library(PlutoGEAssets
     src/PostProcessPresetAsset.cpp
     src/PostProcessStack.cpp
     src/Project.cpp
+    src/PackagingSettings.cpp
+    src/ExportPolicy.cpp
+    src/ExportCookSteps.cpp
     src/Json.cpp
 )
 
 add_library(PlutoGE::Assets ALIAS PlutoGEAssets)
 
 target_link_libraries(PlutoGEAssets PUBLIC
+    PlutoGE::Import
     PlutoGE::Math
     PlutoGE::Platform
     PlutoGE::Render

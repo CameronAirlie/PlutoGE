@@ -40,6 +40,10 @@ namespace PlutoGE::render
     {
         std::uint64_t size = 0;
         std::int64_t modified = 0; // file clock ticks; 0 where there is none (files inside content packs)
+        // The texture is known by its cooked record alone: an exported game left its source file out, and the content
+        // pack holds only its compressed form (TextureSourceIndex::Find, TextureBlockDecoding.h). Size is then 0.
+        bool cooked = false;
+        [[nodiscard]] static TextureFileVersion Cooked() noexcept { return {0, 0, true}; }
         friend bool operator==(const TextureFileVersion &, const TextureFileVersion &) = default;
     };
 

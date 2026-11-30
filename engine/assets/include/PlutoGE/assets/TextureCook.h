@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <set>
 #include <string>
 
 namespace PlutoGE::assets
@@ -26,4 +27,17 @@ namespace PlutoGE::assets
     bool CookMaterialTextures(const std::filesystem::path &projectRoot, const std::string &assetDirectory,
                               std::uint32_t assetPipelineVersion, TextureCookStats *stats = nullptr,
                               std::string *errorMessage = nullptr);
+
+    struct CookedOnlyTextureStats
+    {
+        std::size_t removed = 0;       // source files left out
+        std::uint64_t removedBytes = 0;
+        std::size_t kept = 0;          // candidates kept: no cooked record the runtime could decode
+    };
+    // Leaves out of a staged export the source images of `textures` (project:// references; a cook's
+    // CookReport::materialOnlyTextures) whose cooked record (CookMaterialTextures) the runtime can load and, for CPU
+    // readers, decode (render::CanDecodeBlockCompressed). The game then loads them from that record alone
+    // (render::TextureFileVersion::Cooked). Run after CookMaterialTextures, before the content is packed.
+    CookedOnlyTextureStats RemoveCookedTextureSources(const std::filesystem::path &projectRoot, const std::string &assetDirectory,
+                                                      const std::set<std::string> &textures);
 }

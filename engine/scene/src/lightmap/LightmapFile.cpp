@@ -1,4 +1,5 @@
 #include "PlutoGE/scene/LightmapFile.h"
+#include "PlutoGE/platform/ContentPack.h"
 
 #include "PlutoGE/assets/AssetMetadata.h"
 #include "PlutoGE/assets/Project.h"
@@ -79,8 +80,9 @@ namespace PlutoGE::scene
 
     std::optional<render::LightmapAtlas> ReadLightmapFile(const std::filesystem::path &path, std::string *error)
     {
-        std::ifstream file(path, std::ios::binary);
-        if (!file)
+        // Through the content layer: an exported game's lightmaps are inside its content pack.
+        content::InputFile file(path, std::ios::binary);
+        if (!file.is_open())
         {
             Fail(error, "Could not open " + path.string());
             return std::nullopt;

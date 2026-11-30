@@ -1,7 +1,10 @@
 #include "PlutoGE/assets/AssetPathPolicy.h"
 #include "PlutoGE/platform/ContentPack.h"
+#include "PlutoGE/platform/ContentCipher.h"
 #include "PlutoGE/platform/FilesystemPaths.h"
 #include "PlutoGE/assets/Project.h"
+#include "PlutoGE/assets/ExportPolicy.h"
+#include "PlutoGE/assets/ExportCookSteps.h"
 #include "PlutoGE/assets/TextureCook.h"
 #include "PlutoGE/assets/AssetDatabase.h"
 #include "PlutoGE/render/RenderTexture.h"
@@ -387,6 +390,7 @@ namespace PlutoGE::assets
 
         bool CopyRuntimeSidecarFiles(const std::filesystem::path &runtimeExecutablePath,
                                      const std::filesystem::path &destinationDirectory,
+                                     const ExportTarget &target,
                                      std::string *errorMessage)
         {
             const auto sourceDirectory = runtimeExecutablePath.parent_path();
@@ -419,6 +423,10 @@ namespace PlutoGE::assets
 #else
                 if (sourcePath.filename().string().find(".so") == std::string::npos)
 #endif
+                {
+                    continue;
+                }
+                if (!target.ShipsRuntimeLibrary(sourcePath.filename()))
                 {
                     continue;
                 }
@@ -518,7 +526,24 @@ namespace PlutoGE::assets
             return {};
         }
 
+        // The versions in a .NET directory whose subdirectories are named by version (shared/<framework>, host/fxr).
+        std::vector<std::pair<DotnetVersion, std::filesystem::path>> InstalledDotnetVersions(const std::filesystem::path &directory)
+        {
+            std::vector<std::pair<DotnetVersion, std::filesystem::path>> versions;
+            std::error_code errorCode;
+            for (std::filesystem::directory_iterator iterator(directory, std::filesystem::directory_options::skip_permission_denied, errorCode), end;
+                 !errorCode && iterator != end; iterator.increment(errorCode))
+                if (const auto version = DotnetVersion::Parse(iterator->path().filename().string()); version && iterator->is_directory())
+                    versions.emplace_back(*version, iterator->path());
+            std::sort(versions.begin(), versions.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+            return versions;
+        }
+
+        // Bundles the one shared framework the game runs on: the version the .NET host would pick for the script host's
+        // runtimeconfig.json (PlutoGE.ScriptCore.runtimeconfig.json beside the script assembly), and the newest host
+        // resolver (hostfxr is backward compatible with older frameworks).
         bool CopyBundledDotnetRuntime(const std::filesystem::path &destinationDirectory,
+                                      const std::filesystem::path &runtimeConfigPath,
                                       std::string *errorMessage)
         {
             const auto dotnetRoot = FindDotnetRuntimeRoot();
@@ -527,28 +552,71 @@ namespace PlutoGE::assets
                 SetError(errorMessage, "Failed to locate a .NET runtime to bundle. Install the .NET runtime or set DOTNET_ROOT before exporting.");
                 return false;
             }
-
-            const auto bundledRuntimeDirectory = destinationDirectory / std::filesystem::path(kBundledDotnetRuntimeDirectory);
-            const std::array<std::filesystem::path, 2> runtimeSubdirectories{
-                std::filesystem::path("host") / "fxr",
-                std::filesystem::path("shared") / "Microsoft.NETCore.App",
-            };
-
-            for (const auto &runtimeSubdirectory : runtimeSubdirectories)
+            std::string configText, configError;
+            if (!content::ReadFile(runtimeConfigPath, configText, &configError))
             {
-                const auto sourceDirectory = dotnetRoot / runtimeSubdirectory;
-                if (!std::filesystem::exists(sourceDirectory))
-                {
-                    SetError(errorMessage, "Failed to locate .NET runtime directory for export: " + PathToUtf8String(sourceDirectory));
-                    return false;
-                }
-
-                if (!CopyDirectoryRecursive(sourceDirectory, bundledRuntimeDirectory / runtimeSubdirectory, errorMessage))
-                {
-                    return false;
-                }
+                SetError(errorMessage, "Cannot read the script runtime configuration to choose a .NET runtime: " + PathToUtf8String(runtimeConfigPath));
+                return false;
+            }
+            const auto request = DotnetFrameworkRequest::ParseRuntimeConfig(configText, &configError);
+            if (!request)
+            {
+                SetError(errorMessage, configError + ": " + PathToUtf8String(runtimeConfigPath));
+                return false;
             }
 
+            const auto frameworks = InstalledDotnetVersions(dotnetRoot / "shared" / request->name);
+            std::vector<DotnetVersion> installed;
+            for (const auto &[version, path] : frameworks) installed.push_back(version);
+            const auto selected = SelectDotnetFramework(*request, installed);
+            if (!selected)
+            {
+                SetError(errorMessage, "No installed .NET runtime satisfies " + request->name + " " + request->version.ToString() +
+                                       " (rollForward " + request->rollForward + ") in " + PathToUtf8String(dotnetRoot) +
+                                       ". Install it before exporting.");
+                return false;
+            }
+            const auto hosts = InstalledDotnetVersions(dotnetRoot / "host" / "fxr");
+            if (hosts.empty())
+            {
+                SetError(errorMessage, "Failed to locate the .NET host resolver (host/fxr) in " + PathToUtf8String(dotnetRoot));
+                return false;
+            }
+
+            const auto bundledRuntimeDirectory = destinationDirectory / std::filesystem::path(kBundledDotnetRuntimeDirectory);
+            // A previous export may hold other versions; the host would still pick correctly, but they waste space.
+            std::error_code errorCode;
+            std::filesystem::remove_all(bundledRuntimeDirectory, errorCode);
+            const auto framework = std::find_if(frameworks.begin(), frameworks.end(), [&](const auto &entry) { return entry.first == *selected; });
+            const auto &host = hosts.back();
+            return CopyDirectoryRecursive(framework->second, bundledRuntimeDirectory / "shared" / request->name / framework->second.filename(), errorMessage) &&
+                   CopyDirectoryRecursive(host.second, bundledRuntimeDirectory / "host" / "fxr" / host.second.filename(), errorMessage);
+        }
+
+        // The runtime's shader directory, without the files this target never reads (ExportTarget::ShipsShaderFile).
+        bool CopyRuntimeShaders(const std::filesystem::path &sourceDirectory, const std::filesystem::path &destinationDirectory,
+                                const ExportTarget &target, std::string *errorMessage)
+        {
+            std::error_code errorCode;
+            // Files from an earlier export for another target (OpenGL shaders, say) must not stay behind.
+            std::filesystem::remove_all(destinationDirectory, errorCode);
+            for (std::filesystem::recursive_directory_iterator iterator(sourceDirectory, std::filesystem::directory_options::skip_permission_denied, errorCode), end;
+                 !errorCode && iterator != end; iterator.increment(errorCode))
+            {
+                if (!iterator->is_regular_file()) continue;
+                const auto relative = iterator->path().lexically_relative(sourceDirectory);
+                if (!target.ShipsShaderFile(relative)) continue;
+                const auto destination = destinationDirectory / relative;
+                std::filesystem::create_directories(destination.parent_path(), errorCode);
+                if (!errorCode)
+                    std::filesystem::copy_file(iterator->path(), destination, std::filesystem::copy_options::overwrite_existing, errorCode);
+                if (errorCode) break;
+            }
+            if (errorCode)
+            {
+                SetError(errorMessage, "Failed to copy runtime shaders: " + errorCode.message());
+                return false;
+            }
             return true;
         }
 
@@ -702,6 +770,7 @@ namespace PlutoGE::assets
                 continue;
             }
 
+            if (ParsePackagingSetting(tokens, manifest.packaging)) continue;
             if (tokens[0] == "BUILD_OUTPUT" && tokens.size() >= 2)
             {
                 manifest.buildOutput = tokens[1];
@@ -1224,6 +1293,7 @@ namespace PlutoGE::assets
             output << "BUILD_OUTPUT\t" << EscapeText(m_manifest.buildOutput) << '\n';
         for (const auto &reference : m_manifest.buildAlwaysInclude)
             output << "BUILD_ALWAYS_INCLUDE\t" << EscapeText(reference) << '\n';
+        WritePackagingSettings(output, m_manifest.packaging);
         output << "SERVER_SCENE\t" << EscapeText(m_manifest.server.startupScene) << '\n';
         output << "SERVER_OUTPUT\t" << EscapeText(m_manifest.server.outputExecutable) << '\n';
         output << "SERVER_TICK_RATE\t" << m_manifest.server.tickRate << '\n';
@@ -1682,7 +1752,24 @@ namespace PlutoGE::assets
             return false;
         }
 
-        if (!CopyRuntimeSidecarFiles(normalizedRuntimeExecutablePath, normalizedDestinationExecutablePath.parent_path(), errorMessage))
+        const auto target = ExportTarget::FromManifest(project.GetManifest());
+        if (project.GetManifest().packaging.encrypt)
+        {
+            std::string keyError;
+            if (!target.encryptionKey)
+            {
+                SetError(errorMessage, "Content encryption is on but the project has no valid encryption key (PACKAGING_ENCRYPTION_KEY). "
+                                       "Turn encryption off and on in Project Settings > Build to create one.");
+                return false;
+            }
+            // The game reads its own packs with the key in its executable (content::EmbeddedPackKey).
+            if (!content::EmbedPackKey(normalizedDestinationExecutablePath, *target.encryptionKey, &keyError))
+            {
+                SetError(errorMessage, keyError);
+                return false;
+            }
+        }
+        if (!CopyRuntimeSidecarFiles(normalizedRuntimeExecutablePath, normalizedDestinationExecutablePath.parent_path(), target, errorMessage))
         {
             return false;
         }
@@ -1690,21 +1777,18 @@ namespace PlutoGE::assets
         if (options.progress) options.progress(.15f);
         const auto runtimeShaders = normalizedRuntimeExecutablePath.parent_path() / "Shaders";
         const auto exportedShaders = normalizedDestinationExecutablePath.parent_path() / "Shaders";
-        if (std::filesystem::is_directory(runtimeShaders) && runtimeShaders != exportedShaders)
-        {
-            std::filesystem::copy(runtimeShaders, exportedShaders,
-                std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing, errorCode);
-            if (errorCode)
-            {
-                SetError(errorMessage, "Failed to copy runtime shaders: " + errorCode.message());
-                return false;
-            }
-        }
-
-        if (!manifest.scriptAssembly.empty() &&
-            !CopyBundledDotnetRuntime(normalizedDestinationExecutablePath.parent_path(), errorMessage))
+        if (std::filesystem::is_directory(runtimeShaders) && runtimeShaders != exportedShaders &&
+            !CopyRuntimeShaders(runtimeShaders, exportedShaders, target, errorMessage))
         {
             return false;
+        }
+
+        if (!manifest.scriptAssembly.empty())
+        {
+            const auto runtimeConfig = project.ResolveAssetReference(manifest.scriptAssembly).parent_path() /
+                                       "PlutoGE.ScriptCore.runtimeconfig.json";
+            if (!CopyBundledDotnetRuntime(normalizedDestinationExecutablePath.parent_path(), runtimeConfig, errorMessage))
+                return false;
         }
 
         if (options.progress) options.progress(.30f);
@@ -1722,12 +1806,10 @@ namespace PlutoGE::assets
         CookOptions cookOptions;
         cookOptions.includeUnreferencedAssets = !options.pruneUnused;
         cookOptions.alwaysInclude = options.alwaysInclude;
+        cookOptions.shipsReference = [target](std::string_view reference) { return target.ShipsCookedReference(reference); };
+        CookReport cookReport;
+        cookOptions.report = &cookReport;
         if (!CookProjectContent(cookProject, exportedAssetDirectory, cookOptions, errorMessage))
-        {
-            return false;
-        }
-        if (options.cookTextures &&
-            !CookMaterialTextures(stagingDirectory, manifest.assetDirectory, manifest.assetPipelineVersion, nullptr, errorMessage))
         {
             return false;
         }
@@ -1741,9 +1823,52 @@ namespace PlutoGE::assets
             return false;
         }
 
+        // After the runtime manifest names every asset: a source a step leaves out keeps its registry entry and catalog
+        // object, and the game resolves it to its cooked form.
+        const ExportCookContext cookContext{project, stagingDirectory, manifest, target, options, cookReport, runtimeShaders};
+        for (const auto &step : CreateExportCookSteps(options))
+        {
+            std::string stepError;
+            if (!step->Run(cookContext, &stepError))
+            {
+                SetError(errorMessage, std::string(step->Name()) + ": " + (stepError.empty() ? "failed" : stepError));
+                std::filesystem::remove_all(stagingDirectory, errorCode);
+                return false;
+            }
+        }
+
         if (options.progress) options.progress(.80f);
         const auto contentPackPath = GetRuntimeContentPackPathForExecutable(normalizedDestinationExecutablePath);
-        if (!content::WritePack(stagingDirectory, contentPackPath, {.compress = options.compress}, errorMessage))
+        // Content groups: each folder's staged files move into a pack of their own, written beside the base pack.
+        for (const auto &group : manifest.packaging.groups)
+        {
+            const auto groupStaging = stagingDirectory.parent_path() / (stagingDirectory.filename().string() + "-" + group.name);
+            std::filesystem::remove_all(groupStaging, errorCode);
+            const auto folder = Project::IsProjectAssetReference(group.folder)
+                ? group.folder.substr(Project::kProjectAssetScheme.size()) : group.folder;
+            const auto relative = std::filesystem::path(manifest.assetDirectory) / std::filesystem::u8path(folder);
+            errorCode.clear();
+            if (std::filesystem::is_directory(stagingDirectory / relative))
+            {
+                std::filesystem::create_directories((groupStaging / relative).parent_path(), errorCode);
+                if (!errorCode) std::filesystem::rename(stagingDirectory / relative, groupStaging / relative, errorCode);
+            }
+            else
+                std::filesystem::create_directories(groupStaging, errorCode);
+            auto groupOptions = target.PackOptions(options.compress);
+            groupOptions.group = group.name;
+            auto groupPack = contentPackPath;
+            groupPack.replace_filename(contentPackPath.stem().string() + "-" + group.name + contentPackPath.extension().string());
+            const bool packed = !errorCode && content::WritePack(groupStaging, groupPack, groupOptions, errorMessage);
+            std::filesystem::remove_all(groupStaging, errorCode);
+            if (!packed)
+            {
+                if (errorMessage && errorMessage->empty()) *errorMessage = "Cannot write content group " + group.name;
+                std::filesystem::remove_all(stagingDirectory, errorCode);
+                return false;
+            }
+        }
+        if (!content::WritePack(stagingDirectory, contentPackPath, target.PackOptions(options.compress), errorMessage))
         {
             std::filesystem::remove_all(stagingDirectory, errorCode);
             return false;

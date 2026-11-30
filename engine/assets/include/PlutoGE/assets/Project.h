@@ -1,6 +1,7 @@
 #pragma once
 #include <functional>
 
+#include "PlutoGE/assets/PackagingSettings.h"
 #include "PlutoGE/assets/AssetType.h"
 #include "PlutoGE/assets/ParticleSystemAsset.h"
 #include "PlutoGE/render/GraphicsQualityPresets.h"
@@ -93,6 +94,7 @@ namespace PlutoGE::assets
         // Last game build location, relative to the project root when inside it.
         std::string buildOutput;
         std::vector<std::string> buildAlwaysInclude;
+        ProjectPackagingSettings packaging;
         ProjectServerSettings server;
         // Project-wide .plutoloading asset for transitions that do not choose one.
         // Empty shows no loading screen.
@@ -193,16 +195,27 @@ namespace PlutoGE::assets
     inline constexpr std::string_view kHeadlessServerMarker = "PLUTOGE_HEADLESS_SERVER_VERSION=1";
     bool ValidateServerSettings(const Project &project, std::string *errorMessage = nullptr);
     // Embedded capability metadata: require a matching reader before exporting.
-    inline constexpr std::string_view kRuntimeContentPackMarker = "PLUTOGE_RUNTIME_CONTENT_PACK_VERSION=2";
+    inline constexpr std::string_view kRuntimeContentPackMarker = "PLUTOGE_RUNTIME_CONTENT_PACK_VERSION=3";
     bool IsRuntimeContentPackCompatible(const std::filesystem::path &runtimeExecutablePath);
     inline constexpr std::string_view kRuntimeAssetPipelineMarker = "PLUTOGE_RUNTIME_ASSET_PIPELINE_VERSION=4";
     bool IsRuntimeAssetPipelineCompatible(const std::filesystem::path &runtimeExecutablePath, std::uint32_t version);
+    class ExportCookStep;
+
     struct ExportOptions
     {
         bool compress = true;
         bool pruneUnused = false;
         // Block compress material textures into the pack (TextureCook.h), so players never encode them.
         bool cookTextures = true;
+        // Leave out the source images of cooked textures only materials use: the game loads their cooked forms
+        // (RemoveCookedTextureSources). Needs cookTextures.
+        bool cookedOnlyTextures = true;
+        // Cook source models (.glb, .gltf, .fbx) into the game's packaged imports (import/PackagedMeshes.h), and with
+        // cookedOnlyModels leave out the ones whose variants are known (CreateSourceModelCookStep).
+        bool cookModels = true;
+        bool cookedOnlyModels = true;
+        // Run after the engine's cook steps, in order (ExportCookSteps.h).
+        std::vector<std::shared_ptr<ExportCookStep>> additionalCookSteps;
         std::vector<std::string> alwaysInclude;
         std::function<void(float)> progress; // Stage completion, 0..1; called on the export thread.
     };

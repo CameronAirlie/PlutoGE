@@ -1,3 +1,5 @@
+#include "PlutoGE/platform/ContentPatching.h"
+#include "PlutoGE/platform/ContentCipher.h"
 #include "PlutoGE/asset_import/ModelImportTask.h"
 #include "PlutoGE/assets/AssetDatabase.h"
 #include "PlutoGE/platform/LoadingWork.h"
@@ -286,6 +288,7 @@ namespace PlutoGE::ui
         constexpr float kEditorCameraPitchLimitDegrees = 89.0f;
         constexpr std::array kSceneFileFilter{FileDialogFilter{"PlutoGE Scene", "*.plutoscene"}, FileDialogFilter{"All Files", "*"}};
         constexpr std::array kProjectFileFilter{FileDialogFilter{"PlutoGE Project", "*.plutoproject"}, FileDialogFilter{"All Files", "*"}};
+        constexpr std::array kContentPackFilter{FileDialogFilter{"PlutoGE Content Pack", "*.plutopack"}, FileDialogFilter{"All Files", "*"}};
 #ifdef _WIN32
         constexpr std::array kExecutableFileFilter{FileDialogFilter{"Executable", "*.exe"}, FileDialogFilter{"All Files", "*.*"}};
 #else
@@ -3564,6 +3567,33 @@ namespace PlutoGE::ui
         return true;
     }
 
+    bool EditorShell::CreatePatch()
+    {
+        // The pack players have, the new build's, and where the patch goes (beside the new pack by default).
+        const auto base = BrowseOpenPath(kContentPackFilter);
+        if (base.empty()) return false;
+        const auto updated = BrowseOpenPath(kContentPackFilter);
+        if (updated.empty()) return false;
+        const auto updatedPath = std::filesystem::path(updated);
+        const auto suggested = (updatedPath.parent_path() / (updatedPath.stem().string() + "_P1.plutopack")).string();
+        const auto output = BrowseSavePath(kContentPackFilter, suggested, "plutopack");
+        if (output.empty()) return false;
+        content::PackOptions options;
+        options.level = 19;
+        content::PatchStatistics statistics;
+        std::string error;
+        if (!content::WritePatchPack(base, updated, output, options, &error, &statistics))
+        {
+            m_statusMessage = "Could not create the patch: " + error;
+            Log(ConsoleSeverity::Error, m_statusMessage);
+            return false;
+        }
+        m_statusMessage = "Created patch " + output + ": " + std::to_string(statistics.added) + " added, " +
+                          std::to_string(statistics.changed) + " changed, " + std::to_string(statistics.removed) + " removed.";
+        Log(ConsoleEntry{.severity = ConsoleSeverity::Info, .source = ConsoleSource::Build, .text = m_statusMessage});
+        return true;
+    }
+
     bool EditorShell::BuildAndRunProjectToPath(const std::filesystem::path &destinationExecutablePath)
     {
         if (!m_buildExecuting)
@@ -3899,6 +3929,7 @@ namespace PlutoGE::ui
         std::string projectStartupScene;
         bool projectBuildUsedAssetsOnly = false;
         bool projectBuildShipping = false;
+        assets::ProjectPackagingSettings projectPackaging;
         std::vector<std::string> projectBuildAlwaysInclude;
         assets::ProjectServerSettings projectServer;
         std::string projectLoadingScreen;
@@ -3931,6 +3962,7 @@ namespace PlutoGE::ui
             projectStartupScene = manifest.startupScene;
             projectBuildUsedAssetsOnly = manifest.buildUsedAssetsOnly;
             projectBuildShipping = manifest.buildShipping;
+            projectPackaging = manifest.packaging;
             projectBuildAlwaysInclude = manifest.buildAlwaysInclude;
             projectServer = manifest.server;
             projectLoadingScreen = manifest.loadingScreen;
@@ -4980,6 +5012,10 @@ namespace PlutoGE::ui
                     {
                         RunTestBuild();
                     }
+                    if (ImGui::MenuItem("Create Patch..."))
+                    {
+                        CreatePatch();
+                    }
                     ImGui::Separator();
                     if (ImGui::BeginMenu("Dedicated Server"))
                     {
@@ -5493,6 +5529,15 @@ namespace PlutoGE::ui
                             widgets::SettingsRow("Build used assets only",
                                                  "Package only the startup scene, loading screen, scripts and their dependencies.");
                             widgets::ToggleSwitch("##BuildUsedAssetsOnly", &projectBuildUsedAssetsOnly);
+                            widgets::SettingsRow("Include NVIDIA DLSS",
+                                                 "Ships DLSS (about 60 MB) so players can choose it in your game's settings. Turn off if the game never offers DLSS.");
+                            widgets::ToggleSwitch("##PackagingDlss", &projectPackaging.includeDlss);
+                            widgets::SettingsRow("Encrypt content",
+                                                 "Encrypts the game's content packs so players cannot browse or extract assets with ordinary tools. "
+                                                 "The key ships inside the game: a deterrent, not protection from reverse engineering.");
+                            if (widgets::ToggleSwitch("##PackagingEncrypt", &projectPackaging.encrypt) && projectPackaging.encrypt &&
+                                !content::PackKeyFromHex(projectPackaging.encryptionKey))
+                                projectPackaging.encryptionKey = content::PackKeyToHex(content::GeneratePackKey());
                             widgets::EndSettingsTable();
                         }
                         widgets::EndCard();
@@ -5517,6 +5562,32 @@ namespace PlutoGE::ui
                             else ++i;
                         }
                         if (ImGui::Button((std::string(icons::Plus) + "  Add asset").c_str())) projectBuildAlwaysInclude.emplace_back();
+                        widgets::EndCard();
+
+                        widgets::SectionHeading("Content groups",
+                            "Folders that ship in their own pack (<Game>-<name>.plutopack), mounted when present: downloadable content and optional downloads.");
+                        widgets::BeginCard("##GroupsCard");
+                        if (projectPackaging.groups.empty())
+                            mutedText("Everything ships in the game's pack.");
+                        for (std::size_t i = 0; i < projectPackaging.groups.size();)
+                        {
+                            auto &group = projectPackaging.groups[i];
+                            ImGui::PushID(static_cast<int>(i));
+                            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.3f);
+                            textField("##GroupName", group.name);
+                            ImGui::SameLine();
+                            ImGui::SetNextItemWidth(listControlWidth());
+                            textField("##GroupFolder", group.folder);
+                            ImGui::SameLine();
+                            const bool remove = widgets::IconButton("##Remove", icons::Trash, "Remove");
+                            if (!assets::IsValidContentGroupName(group.name))
+                                warningText("Group names are letters, digits and underscores.");
+                            ImGui::PopID();
+                            if (remove) projectPackaging.groups.erase(projectPackaging.groups.begin() + i);
+                            else ++i;
+                        }
+                        if (ImGui::Button((std::string(icons::Plus) + "  Add group").c_str()))
+                            projectPackaging.groups.push_back({"dlc", "project://DLC"});
                         widgets::EndCard();
                         break;
                     }
@@ -5633,6 +5704,7 @@ namespace PlutoGE::ui
                         manifest.startupScene = projectStartupScene;
                         manifest.buildUsedAssetsOnly = projectBuildUsedAssetsOnly;
                         manifest.buildShipping = projectBuildShipping;
+                        manifest.packaging = projectPackaging;
                         manifest.buildAlwaysInclude = projectBuildAlwaysInclude;
                         manifest.server = projectServer;
                         std::erase(manifest.buildAlwaysInclude, std::string{});

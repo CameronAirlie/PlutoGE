@@ -1,5 +1,8 @@
 #pragma once
 
+#include <functional>
+#include <string_view>
+
 #include "PlutoGE/assets/Project.h"
 #include "PlutoGE/assets/AssetCatalog.h"
 #include "PlutoGE/assets/AssetStorageMap.h"
@@ -130,6 +133,16 @@ namespace PlutoGE::assets
         std::unordered_map<std::string, std::size_t> m_byReference;
     };
 
+    // What a cook found that later export steps act on.
+    struct CookReport
+    {
+        // Cooked textures (project:// references) that only materials reference. Every reader of such a texture goes
+        // through a material's texture slots, whose cooked compressed forms serve it, so an export may leave the source
+        // image out (ExportOptions::cookedOnlyTextures). Anything also referenced by a scene, prefab, terrain, particle
+        // system, UI document or model keeps its source: those readers may need its exact texels.
+        std::set<std::string> materialOnlyTextures;
+    };
+
     struct CookOptions
     {
         bool includeSourceAssets = false;
@@ -138,6 +151,11 @@ namespace PlutoGE::assets
         std::vector<std::string> alwaysInclude;
         // Validated importer generation locations; runtime output stays relative.
         std::shared_ptr<const AssetStorageMap> importedStorage;
+        // Whether a cooked file ships, by its project:// reference (an export's ExportTarget::ShipsCookedReference).
+        // Unset ships everything the other options select.
+        std::function<bool(std::string_view reference)> shipsReference;
+        // Filled when set.
+        CookReport *report = nullptr;
     };
 
     struct CookDependencyDiagnostic

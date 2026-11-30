@@ -1,9 +1,9 @@
-add_library(PlutoGEContent src/ContentPack.cpp src/ContentDigest.cpp src/FilesystemPaths.cpp)
+add_library(PlutoGEContent src/ContentPack.cpp src/ContentPackWriter.cpp src/ContentPackCodec.cpp src/ContentPackReport.cpp src/ContentText.cpp src/ContentPatching.cpp src/ContentCipher.cpp src/ContentDigest.cpp src/FilesystemPaths.cpp)
 add_library(PlutoGE::Content ALIAS PlutoGEContent)
 target_include_directories(PlutoGEContent PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_include_directories(PlutoGEContent PRIVATE
     $<TARGET_PROPERTY:zlibstatic,SOURCE_DIR> $<TARGET_PROPERTY:zlibstatic,BINARY_DIR>)
-target_link_libraries(PlutoGEContent PRIVATE zlibstatic)
+target_link_libraries(PlutoGEContent PRIVATE zlibstatic PlutoGE::zstd)
 target_compile_features(PlutoGEContent PUBLIC cxx_std_20)
 
 add_library(PlutoGEPlatform

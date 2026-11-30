@@ -220,16 +220,60 @@ namespace PlutoGE::render::rhi::vulkan
         return root.empty() ? std::filesystem::path{} : root / "PlutoGE" / "PipelineCache" / (ExecutableStem() + ".vkpipelines");
     }
 
+    std::uintmax_t VulkanPipelineCacheFile::MaxBytes()
+    {
+        if (const char *setting = std::getenv("PLUTO_PIPELINE_CACHE_MAX_MB"); setting && *setting)
+        {
+            char *end = nullptr;
+            const auto megabytes = std::strtoull(setting, &end, 10);
+            if (end && *end == 0 && megabytes > 0)
+                return static_cast<std::uintmax_t>(megabytes) << 20;
+        }
+        return std::uintmax_t(256) << 20;
+    }
+
+    std::vector<char> VulkanPipelineCacheFile::ReadFile(const std::filesystem::path &path, std::uintmax_t maxBytes,
+                                                        std::filesystem::file_time_type::duration staleAfter)
+    {
+        std::vector<char> data;
+        if (path.empty())
+            return data;
+        std::error_code error;
+        // Save copies are named "<file>.<stamp>.tmp" (Save).
+        const auto prefix = path.filename().string() + ".";
+        const auto now = std::filesystem::file_time_type::clock::now();
+        for (std::filesystem::directory_iterator entry(path.parent_path(), error), end; !error && entry != end;
+             entry.increment(error))
+        {
+            const auto name = entry->path().filename().string();
+            if (name.size() <= prefix.size() + 4 || name.compare(0, prefix.size(), prefix) != 0 ||
+                entry->path().extension() != ".tmp")
+                continue;
+            std::error_code timeError;
+            const auto written = entry->last_write_time(timeError);
+            if (!timeError && now - written > staleAfter)
+                std::filesystem::remove(entry->path(), timeError);
+        }
+        const auto size = std::filesystem::file_size(path, error);
+        if (error || size == 0)
+            return data;
+        if (size > maxBytes)
+        {
+            std::filesystem::remove(path, error);
+            return data;
+        }
+        std::ifstream input(path, std::ios::binary);
+        data.resize(static_cast<std::size_t>(size));
+        if (!input.read(data.data(), static_cast<std::streamsize>(data.size())))
+            data.clear();
+        return data;
+    }
+
     VulkanPipelineCacheFile::VulkanPipelineCacheFile(VkDevice device, const VkPhysicalDeviceProperties &properties,
                                                      std::filesystem::path path)
         : m_device(device), m_path(std::move(path))
     {
-        std::vector<char> data;
-        if (!m_path.empty())
-        {
-            std::ifstream input(m_path, std::ios::binary);
-            data.assign(std::istreambuf_iterator<char>(input), {});
-        }
+        std::vector<char> data = ReadFile(m_path, MaxBytes());
         // Drivers validate the header themselves, but some accept foreign data poorly: check it matches this device.
         VkPipelineCacheHeaderVersionOne header{};
         const bool complete = data.size() >= sizeof(header);
@@ -252,6 +296,13 @@ namespace PlutoGE::render::rhi::vulkan
             info.pInitialData = nullptr;
             if (vkCreatePipelineCache(m_device, &info, nullptr, &m_cache) != VK_SUCCESS)
                 m_cache = VK_NULL_HANDLE;
+        }
+        // Loaded data is already on disk: a session that compiles nothing new does not write it all again.
+        else if (m_cache && matches)
+        {
+            std::size_t size = 0;
+            if (vkGetPipelineCacheData(m_device, m_cache, &size, nullptr) == VK_SUCCESS)
+                m_savedSize = size;
         }
     }
 

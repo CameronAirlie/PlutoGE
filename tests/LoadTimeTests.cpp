@@ -201,6 +201,38 @@ namespace
             Require(compiled == 16, "Every submitted compile runs before the compiler is gone");
         }
     }
+
+    void PipelineCacheFiles(const Scratch &scratch)
+    {
+        using render::rhi::vulkan::VulkanPipelineCacheFile;
+        const auto directory = scratch.root / "PipelineCache";
+        std::filesystem::create_directories(directory);
+        const auto cache = directory / "Game.vkpipelines";
+        Require(VulkanPipelineCacheFile::ReadFile(cache, 1024).empty(), "A missing cache file reads empty");
+
+        WriteFile(cache, "pipeline data");
+        const auto data = VulkanPipelineCacheFile::ReadFile(cache, 1024);
+        Require(std::string(data.begin(), data.end()) == "pipeline data", "A cache file within the limit is read whole");
+
+        // Save copies: one left by a process that stopped mid-save, one another instance is writing now.
+        const auto stale = directory / "Game.vkpipelines.100.tmp";
+        const auto fresh = directory / "Game.vkpipelines.200.tmp";
+        const auto otherGame = directory / "Other.vkpipelines.100.tmp";
+        WriteFile(stale, "old");
+        WriteFile(fresh, "new");
+        WriteFile(otherGame, "old");
+        const auto old = std::filesystem::file_time_type::clock::now() - std::chrono::hours(1);
+        std::filesystem::last_write_time(stale, old);
+        std::filesystem::last_write_time(otherGame, old);
+        (void)VulkanPipelineCacheFile::ReadFile(cache, 1024, std::chrono::minutes(10));
+        Require(!std::filesystem::exists(stale), "An abandoned save copy is deleted");
+        Require(std::filesystem::exists(fresh), "A save in progress is kept");
+        Require(std::filesystem::exists(otherGame), "Another executable's save copies are left alone");
+
+        Require(VulkanPipelineCacheFile::ReadFile(cache, 4).empty() && !std::filesystem::exists(cache),
+                "A cache file past the limit is discarded");
+        Require(VulkanPipelineCacheFile::MaxBytes() >= (std::uintmax_t(1) << 20), "The default limit holds a real cache");
+    }
 }
 
 int main()
@@ -210,6 +242,7 @@ try
     Profile(scratch);
     FileChecks(scratch);
     PipelineCompiles();
+    PipelineCacheFiles(scratch);
     std::cout << "Load time tests passed\n";
     return 0;
 }

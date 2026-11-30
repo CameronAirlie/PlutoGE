@@ -21,7 +21,8 @@ to measure it. Figures are SurvivalGame (LakeDistrict) on a Ryzen 5700G with Veg
   the longest call. Any `core::CpuScope` on the main thread appears, so new load work is measured by adding scopes;
   code below the hosts never depends on `LoadProfile` itself.
 
-The runtime writes after its second frame and at exit; the editor after its third frame. To reproduce a player's
+The runtime writes after its second frame, again after the second frame following each scene transition (its load is
+"Transition N: scene loaded", its frames "Transition N: First frame" and so on), and at exit; the editor after its third frame. To reproduce a player's
 first launch, run the exported game from a folder it has not run from (drivers key their shader cache by path) with
 `PLUTO_PIPELINE_CACHE=0`.
 
@@ -59,6 +60,27 @@ had no pipeline cache of its own, so it relied on the driver's (kept per executa
 
 A first launch still waits for the longest single compile (the opaque uber-shader, about 15 s here). Shortening that
 means changing the shader itself.
+
+The cache file only grows: drivers keep every pipeline a cache was ever given, so each change to a shader adds new
+binaries and the old ones stay. An executable run through many shader iterations reached 1.37 GB, which took 10.5 s to
+load (inside "Render device creation") and was written again whenever compiles went idle. Now:
+
+- A file over 256 MiB (`PLUTO_PIPELINE_CACHE_MAX_MB`) is deleted at load instead of read. The next launch recompiles
+  what it uses (one cold start), and the file starts small again. Players never reach the limit: their shaders do not
+  change between launches.
+- The file is read in one block, and a session that compiles nothing new does not rewrite it.
+- Save copies (`<exe>.vkpipelines.<stamp>.tmp`) left by a process stopped mid-save are deleted once ten minutes old.
+
+RocketLeg from the source project, with the 1.37 GB file: 21.4 s to a playable arena before, 3.3 s after.
+
+### Cold first launches (still open)
+
+A cold RocketLeg (exported, new folder, `PLUTO_PIPELINE_CACHE=0`) reaches its menu in 2 s, then its arena takes another
+28 s: the driver compiles about 200 pipelines, 160 s of CPU in all. The critical path is the `BasicLit` family: its
+fragment shaders are 1.4 MB of SPIR-V each, and every pipeline that uses one ("BasicRenderer opaque pipeline", the
+translucency pipelines, "Geometry required outputs", "GPU-driven opaque geometry") takes 7-19 s on AMD's driver, because
+specialisation constants are applied only after the whole module is translated. A developer sees this after every engine
+change that touches those shaders; a player sees it on their first launch only.
 
 ### Texture decoding (every session: 1.4-3.5 s)
 

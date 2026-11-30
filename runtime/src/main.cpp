@@ -606,6 +606,8 @@ int RunRuntime(int argc, char **argv)
     PlutoGE::scene::RenderTextureViewBuilder renderTextureViews;
     bool hasLoggedFirstFrame = false;
     int profiledLoadFrames = 0;
+    // Scene transitions are profiled too: the load and the two frames after it, named by transition ("Transition 1").
+    int sceneTransitions = 0;
     bool hasLoggedFirstFrameDiagnostics = false;
     std::size_t benchmarkFrameIndex = 0;
     // The orientation --camera-pan swings about: the base camera's on the first frame.
@@ -660,7 +662,11 @@ int RunRuntime(int argc, char **argv)
         // thread presents a frame while the next is prepared, so the second frame's end waits for the first's.
         std::optional<PlutoGE::core::LoadProfile::Phase> loadFramePhase;
         if (profiledLoadFrames < 2)
-            loadFramePhase.emplace(++profiledLoadFrames == 1 ? "First frame" : "Second frame", true);
+        {
+            const char *frame = ++profiledLoadFrames == 1 ? "First frame" : "Second frame";
+            loadFramePhase.emplace(sceneTransitions == 0 ? std::string(frame)
+                : "Transition " + std::to_string(sceneTransitions) + ": " + frame, true);
+        }
         else if (profiledLoadFrames == 2)
         {
             ++profiledLoadFrames;
@@ -707,6 +713,13 @@ int RunRuntime(int argc, char **argv)
             const std::string requestedPath = reference.empty() ? std::string{} : engine.GetAssetManager().ResolveAssetPath(reference);
             // The loading screen records on this thread.
             (void)engine.GetRhiRenderService().WaitForFrame();
+            ++sceneTransitions;
+            std::optional<PlutoGE::core::LoadProfile::Phase> transitionPhase;
+            if (loadProfile.IsEnabled())
+            {
+                loadProfile.Mark("Transition " + std::to_string(sceneTransitions) + " requested");
+                transitionPhase.emplace("Transition " + std::to_string(sceneTransitions) + ": scene loaded", true);
+            }
             if (!loadWithScreen(requestedPath, [&](auto nextScene)
                 {
                     auto previousScene = std::move(scene);
@@ -714,6 +727,8 @@ int RunRuntime(int argc, char **argv)
                     engine.SetScene(scene.get());
                 }, requestedScene->loadingScreen))
                 std::cerr << "Scene transition failed: " << engine.GetSceneLoading().Status().error << std::endl;
+            transitionPhase.reset();
+            if (loadProfile.IsEnabled()) profiledLoadFrames = 0;
             // Loading uses wall time; do not feed that time into the next physics step.
             engine.GetFramePacer().Rebase();
             renderScene.ClearRenderCommands();

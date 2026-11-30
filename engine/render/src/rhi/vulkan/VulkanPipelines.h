@@ -3,6 +3,8 @@
 #include <volk.h>
 
 #include <atomic>
+#include <chrono>
+#include <cstdint>
 #include <condition_variable>
 #include <cstddef>
 #include <deque>
@@ -85,12 +87,22 @@ namespace PlutoGE::render::rhi::vulkan
 
     // A VkPipelineCache kept on disk between runs, so a warm start does not depend on the driver's own cache (which
     // drivers key by executable path, and may evict). Data from another device or driver version is discarded.
+    // A cache only grows: drivers keep every pipeline it was ever given, so each shader change adds binaries that
+    // nothing uses again. A file past MaxBytes() is discarded at load (one cold start rebuilds what is still used).
     class VulkanPipelineCacheFile
     {
     public:
         // The cache file for this executable under the user's local cache directory; empty where there is none, or
         // when PLUTO_PIPELINE_CACHE=0.
         [[nodiscard]] static std::filesystem::path DefaultPath();
+        // The largest cache file loaded: 256 MiB, or PLUTO_PIPELINE_CACHE_MAX_MB.
+        [[nodiscard]] static std::uintmax_t MaxBytes();
+
+        // The data of the cache file at `path` to load: empty when it is missing or unreadable, or larger than
+        // `maxBytes` (it is then deleted). Also deletes the file's save copies older than `staleAfter`, which a
+        // process left when it stopped mid-save (younger ones may be another instance's save in progress).
+        [[nodiscard]] static std::vector<char> ReadFile(const std::filesystem::path &path, std::uintmax_t maxBytes,
+            std::filesystem::file_time_type::duration staleAfter = std::chrono::minutes(10));
 
         // Creates the cache from `path` when its data suits `properties`' device and driver, else empty.
         VulkanPipelineCacheFile(VkDevice device, const VkPhysicalDeviceProperties &properties, std::filesystem::path path);

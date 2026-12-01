@@ -27,6 +27,8 @@ public static class NetChannel
     /// <summary>Client to server, echoed back unchanged on <see cref="Pong"/>: round-trip measurement.</summary>
     public const ushort Ping = 9;
     public const ushort Pong = 10;
+    /// <summary>Client to server: this player votes to skip the goal replay being shown. No payload.</summary>
+    public const ushort ReplaySkip = 11;
 }
 
 /// <summary>Protocol identity and limits shared by client and server.</summary>

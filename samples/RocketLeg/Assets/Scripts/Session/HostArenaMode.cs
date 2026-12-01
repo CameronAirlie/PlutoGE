@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using PlutoGE.ScriptCore;
 using RocketLeg.Scripts.Net;
+using RocketLeg.Scripts.Replay;
 
 namespace RocketLeg.Scripts.Session;
 
@@ -20,14 +22,15 @@ public sealed class HostArenaMode : IArenaMode
     {
         _context = context;
         _request = request;
+        ReplayFeed = new LiveWorldFeed(context.World);
     }
 
     public SessionMode Mode => SessionMode.Host;
     public IMatchState Match => _context.Rules;
     public PlayerRoster Roster => _context.Roster;
     public bool CanRestartMatch => true;
-    // The host runs the rules, so its skip ends the replay for the joined player too.
-    public bool CanSkipReplay => true;
+    public IReadOnlyList<int> LocalPlayerNumbers => _request.Dedicated ? Array.Empty<int>() : new[] { 1 };
+    public IReplayFeed ReplayFeed { get; }
 
     public SessionStatus Status
     {
@@ -59,6 +62,7 @@ public sealed class HostArenaMode : IArenaMode
             _context.Rules.Restart();
         };
         _server.PlayerLeft += (slot, name) => Notice?.Invoke($"{name}  LEFT", slot.Team);
+        _server.ReplaySkipRequested += slot => _context.Rules.VoteSkipReplay(slot.Index);
         try
         {
             _server.Start(_request.Port);
@@ -71,9 +75,17 @@ public sealed class HostArenaMode : IArenaMode
 
     public void RestartMatch() => _context.Rules.Restart();
 
-    public void SkipReplay() => _context.Rules.SkipReplay();
+    public void RequestReplaySkip()
+    {
+        if (Roster.LocalSlot is { } local) _context.Rules.VoteSkipReplay(local.Index);
+    }
 
-    public void Update(float deltaTime) => _server?.Update(deltaTime);
+    public void Update(float deltaTime)
+    {
+        _server?.Update(deltaTime);
+        // A replay is skipped once everyone playing has voted: this machine's player and each joined client.
+        _context.Rules.ReplayVotersNeeded = (Roster.LocalSlot is null ? 0 : 1) + (_server?.RemotePlayerCount ?? 0);
+    }
 
     public void LateUpdate(float deltaTime) => _server?.Publish(deltaTime);
 

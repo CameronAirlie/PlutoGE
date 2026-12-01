@@ -4,6 +4,7 @@ using System.Linq;
 using System.Numerics;
 using PlutoGE.ScriptCore;
 using RocketLeg.Scripts.Net;
+using RocketLeg.Scripts.Replay;
 
 namespace RocketLeg.Scripts.Session;
 
@@ -104,12 +105,12 @@ public sealed class ArenaWorld
         for (var slot = 0; slot < carCount; slot++)
         {
             var car = Cars[slot];
-            SetPose(car.GameObject, BodyFrame.Blend(from.Cars[slot].Body, to.Cars[slot].Body, amount));
+            SetPose(car.GameObject, BodyFrame.Interpolate(from.Cars[slot].Body, to.Cars[slot].Body, amount));
             car.ApplyStatus(discrete.Cars[slot].Status);
         }
         if (Ball is not null)
         {
-            var ball = BodyFrame.Blend(from.Ball, to.Ball, amount);
+            var ball = BodyFrame.Interpolate(from.Ball, to.Ball, amount);
             SetPose(Ball.GameObject, ball);
             Ball.ApplyReplicatedVelocity(ball.Velocity);
         }
@@ -123,8 +124,17 @@ public sealed class ArenaWorld
             Pads[pad].ApplyReplicatedReady(snapshot.IsPadReady(pad));
     }
 
-    /// <summary>The pose and motion of <paramref name="entity"/> as it is now, moving at <paramref name="velocity"/>.</summary>
-    public static BodyFrame BodyOf(GameObject entity, Vector3 velocity) =>
+    /// <summary>The cars and ball as presentation shows them now, for a goal replay recorded at <paramref name="time"/>.</summary>
+    public ReplayFrame CaptureReplayFrame(double time)
+    {
+        var cars = new ReplayCarFrame[Cars.Count];
+        for (var slot = 0; slot < Cars.Count; slot++)
+            cars[slot] = new ReplayCarFrame(BodyOf(Cars[slot].GameObject, Cars[slot].Velocity), Cars[slot].PresentedStatus);
+        var ball = Ball is null ? default : BodyOf(Ball.GameObject, Ball.Velocity);
+        return new ReplayFrame(time, cars, ball, Ball is { IsFrozen: false });
+    }
+
+    private static BodyFrame BodyOf(GameObject entity, Vector3 velocity) =>
         new(entity.WorldPosition, entity.WorldRotationQuaternion, velocity, AngularVelocityOf(entity));
 
     private static Vector3 AngularVelocityOf(GameObject entity) =>

@@ -9,9 +9,8 @@ namespace RocketLeg.Scripts;
 /// Rocket-style third-person camera. C toggles ball focus and Tab changes the
 /// followed car. The session points it at the local player's car with
 /// <see cref="Follow"/>; field of view and the starting ball cam come from the
-/// player's settings. A goal replay takes the view over with
-/// <see cref="DirectView"/>. When the followed car jumps across the arena
-/// (a kickoff, a respawn) the view cuts to it instead of sweeping after it.
+/// player's settings. When the followed car jumps across the arena (a kickoff,
+/// a respawn) the view cuts to it instead of sweeping after it.
 /// </summary>
 public sealed class RocketChaseCamera : ScriptBehaviour
 {
@@ -46,14 +45,7 @@ public sealed class RocketChaseCamera : ScriptBehaviour
     private Vector3 _smoothedRotation;
     private bool _ballCam;
     private InputActionMap? _inputActions;
-    // While set, the view follows this car in ball cam, whatever the player chose (a goal replay).
-    private GameObject? _directed;
-    private ArcadeCarController? _directedCar;
-    private Vector3 _lastViewTargetPosition;
-
-    private GameObject? ViewTarget => _directed ?? _target;
-    private ArcadeCarController? ViewCar => _directed is not null ? _directedCar : _targetCar;
-    private bool ViewBallCam => _directed is not null || _ballCam;
+    private Vector3 _lastTargetPosition;
 
     public override void OnCreate()
     {
@@ -85,26 +77,6 @@ public sealed class RocketChaseCamera : ScriptBehaviour
         if (car is not null) SetTarget(car);
     }
 
-    /// <summary>
-    /// Cuts to <paramref name="car"/> in ball cam and stays on it until <see cref="EndDirectedView"/>, overriding the
-    /// player's car and ball cam choice (which still change meanwhile and apply afterwards).
-    /// </summary>
-    public void DirectView(GameObject car)
-    {
-        _directed = car;
-        _directedCar = car.GetComponent<ArcadeCarController>();
-        SnapToTarget();
-    }
-
-    /// <summary>Cuts back to the player's own view.</summary>
-    public void EndDirectedView()
-    {
-        if (_directed is null) return;
-        _directed = null;
-        _directedCar = null;
-        SnapToTarget();
-    }
-
     public override void OnUpdate(float deltaTime)
     {
         if (PlayerInputGate.IsBlocked) return;
@@ -117,19 +89,18 @@ public sealed class RocketChaseCamera : ScriptBehaviour
 
     public override void OnLateUpdate(float deltaTime)
     {
-        var target = ViewTarget;
-        if (target is null || deltaTime <= 0.0f) return;
+        if (_target is null || deltaTime <= 0.0f) return;
         // Hold the last view while the followed car is a parked wreck.
-        if (ViewCar?.IsDemolished == true) return;
-        if (Vector3.DistanceSquared(target.WorldPosition, _lastViewTargetPosition) > CutDistance * CutDistance)
+        if (_targetCar?.IsDemolished == true) return;
+        if (Vector3.DistanceSquared(_target.WorldPosition, _lastTargetPosition) > CutDistance * CutDistance)
         {
             SnapToTarget();
             return;
         }
         UpdateFov(deltaTime);
 
-        var forward = FlatDirection(target.Forward, -Vector3.UnitZ);
-        var targetPosition = target.WorldPosition;
+        var forward = FlatDirection(_target.Forward, -Vector3.UnitZ);
+        var targetPosition = _target.WorldPosition;
         var carFocus = targetPosition + Vector3.UnitY * lookHeight;
         var cameraHeading = forward;
         var focus = carFocus + forward * lookAhead;
@@ -164,36 +135,35 @@ public sealed class RocketChaseCamera : ScriptBehaviour
                 targetPosition + Vector3.UnitY * lookHeight,
                 cameraRay / rayLength,
                 rayLength,
-                target,
+                _target,
                 out var hit))
         {
             desiredPosition = targetPosition + Vector3.UnitY * lookHeight +
                               cameraRay / rayLength * MathF.Max(1.0f, hit.Distance - 0.25f);
         }
 
-        var desiredRotation = LookRotation(desiredPosition, focus);
+        var desiredRotation = CameraMath.LookRotation(desiredPosition, focus);
         // Ball cam must follow its orbit promptly when the ball crosses behind
         // the car; a slow positional blend can pass through the car and lose it.
-        var positionAmount = Damp(ViewBallCam ? positionSharpness * 1.8f : positionSharpness, deltaTime);
-        var rotationAmount = Damp(rotationSharpness, deltaTime);
+        var positionAmount = CameraMath.Damp(_ballCam ? positionSharpness * 1.8f : positionSharpness, deltaTime);
+        var rotationAmount = CameraMath.Damp(rotationSharpness, deltaTime);
         _smoothedPosition = Vector3.Lerp(_smoothedPosition, desiredPosition, positionAmount);
         _smoothedRotation = new Vector3(
-            LerpAngle(_smoothedRotation.X, desiredRotation.X, rotationAmount),
-            LerpAngle(_smoothedRotation.Y, desiredRotation.Y, rotationAmount),
-            LerpAngle(_smoothedRotation.Z, desiredRotation.Z, rotationAmount));
+            CameraMath.LerpAngle(_smoothedRotation.X, desiredRotation.X, rotationAmount),
+            CameraMath.LerpAngle(_smoothedRotation.Y, desiredRotation.Y, rotationAmount),
+            CameraMath.LerpAngle(_smoothedRotation.Z, desiredRotation.Z, rotationAmount));
 
         GameObject.WorldPosition = _smoothedPosition;
         GameObject.WorldRotation = _smoothedRotation;
-        _lastViewTargetPosition = targetPosition;
+        _lastTargetPosition = targetPosition;
     }
 
     private void SnapToTarget()
     {
-        var target = ViewTarget;
-        if (target is null) return;
-        var forward = FlatDirection(target.Forward, -Vector3.UnitZ);
-        var targetPosition = target.WorldPosition;
-        _lastViewTargetPosition = targetPosition;
+        if (_target is null) return;
+        var forward = FlatDirection(_target.Forward, -Vector3.UnitZ);
+        var targetPosition = _target.WorldPosition;
+        _lastTargetPosition = targetPosition;
         var carFocus = targetPosition + Vector3.UnitY * lookHeight;
         var cameraHeading = forward;
         var focus = carFocus + forward * lookAhead;
@@ -206,7 +176,7 @@ public sealed class RocketChaseCamera : ScriptBehaviour
             focus = Vector3.Lerp(carFocus, ballFocus, 0.62f);
         }
         _smoothedPosition = targetPosition - cameraHeading * distance + Vector3.UnitY * height;
-        _smoothedRotation = LookRotation(_smoothedPosition, focus);
+        _smoothedRotation = CameraMath.LookRotation(_smoothedPosition, focus);
         GameObject.WorldPosition = _smoothedPosition;
         GameObject.WorldRotation = _smoothedRotation;
     }
@@ -215,54 +185,23 @@ public sealed class RocketChaseCamera : ScriptBehaviour
     {
         _target = target;
         _targetCar = target?.GetComponent<ArcadeCarController>();
-        if (_directed is null) SnapToTarget();
+        SnapToTarget();
     }
 
     private void OnSettingsChanged(GameSettings settings) => _baseFov = Math.Clamp(settings.FieldOfView, 40.0f, 120.0f);
 
-    private bool BallInPlay() => ViewBallCam && ball is not null && ball.WorldPosition.Y < ballCamCeiling;
+    private bool BallInPlay() => _ballCam && ball is not null && ball.WorldPosition.Y < ballCamCeiling;
 
     private void UpdateFov(float deltaTime)
     {
         if (_camera is null) return;
-        var car = ViewCar;
-        var kick = car?.IsSupersonic == true ? supersonicFovKick : car?.IsBoosting == true ? boostFovKick : 0.0f;
-        _camera.Fov += (_baseFov + kick - _camera.Fov) * Damp(fovSharpness, deltaTime);
-    }
-
-    private static Vector3 LookRotation(Vector3 position, Vector3 focus)
-    {
-        var direction = focus - position;
-        if (direction.LengthSquared() <= 0.000001f) return Vector3.Zero;
-        direction = Vector3.Normalize(direction);
-        var yaw = MathF.Atan2(-direction.X, -direction.Z);
-        var horizontal = MathF.Sqrt(direction.X * direction.X + direction.Z * direction.Z);
-        var pitch = MathF.Atan2(direction.Y, horizontal);
-        var sinYaw = MathF.Sin(yaw);
-        var cosYaw = MathF.Cos(yaw);
-        var sinPitch = MathF.Sin(pitch);
-        var cosPitch = MathF.Cos(pitch);
-        const float toDegrees = 180.0f / MathF.PI;
-        return new Vector3(
-            MathF.Atan2(sinPitch, cosYaw * cosPitch) * toDegrees,
-            MathF.Asin(Math.Clamp(sinYaw * cosPitch, -1.0f, 1.0f)) * toDegrees,
-            MathF.Atan2(-sinYaw * sinPitch, cosYaw) * toDegrees);
+        var kick = _targetCar?.IsSupersonic == true ? supersonicFovKick : _targetCar?.IsBoosting == true ? boostFovKick : 0.0f;
+        _camera.Fov += (_baseFov + kick - _camera.Fov) * CameraMath.Damp(fovSharpness, deltaTime);
     }
 
     private static Vector3 FlatDirection(Vector3 value, Vector3 fallback)
     {
         value.Y = 0.0f;
         return value.LengthSquared() > 0.0001f ? Vector3.Normalize(value) : fallback;
-    }
-
-    private static float Damp(float sharpness, float deltaTime) =>
-        sharpness <= 0.0f ? 1.0f : 1.0f - MathF.Exp(-sharpness * deltaTime);
-
-    private static float LerpAngle(float from, float to, float amount)
-    {
-        var delta = (to - from) % 360.0f;
-        if (delta > 180.0f) delta -= 360.0f;
-        if (delta < -180.0f) delta += 360.0f;
-        return from + delta * Math.Clamp(amount, 0.0f, 1.0f);
     }
 }

@@ -82,7 +82,7 @@ WorldSnapshot Snapshot(double time, float x, MatchPhase phase = MatchPhase.Playi
 {
     Tick = (uint)(time * 60),
     Time = time,
-    Match = new MatchSnapshot(phase, 2, 1, 123.5f, false, true, 0.0f, null),
+    Match = new MatchSnapshot(phase, 2, 1, 123.5f, false, true, 0.0f, null, new ReplayStatus(4.5f, 1, 2)),
     Stats = new[] { new PlayerStatsData(2, 1, 9, 5, 3), new PlayerStatsData(1, 0, 4, 2, 0) },
     Cars = new[]
     {
@@ -130,6 +130,71 @@ Check(Throws(() => WorldSnapshot.Read(badPhase)), "unknown match phase is reject
 
 // ---- Playback ---------------------------------------------------------------------------------------------------
 
+// ---- Goal replays ------------------------------------------------------------------------------------------------
+
+Check(copy.Match.Replay == new ReplayStatus(4.5f, 1, 2), "replay progress and skip votes round trip");
+var fromSnapshot = ReplayFrame.From(original);
+Check(fromSnapshot.Time == 3.0 && !fromSnapshot.BallLive && fromSnapshot.Cars.Length == 2 &&
+      fromSnapshot.Cars[0].Body == original.Cars[0].Body && fromSnapshot.Cars[1].Status == original.Cars[1].Status,
+      "a snapshot records as a replay frame on the server's clock");
+
+ReplayFrame Frame(double time, float x, bool live = true, CarStatusFlags flags = CarStatusFlags.None) => new(
+    time,
+    new[] { new ReplayCarFrame(new BodyFrame(new Vector3(x, 0.4f, 0), Quaternion.Identity, Vector3.Zero, Vector3.Zero),
+                               new CarStatus(50.0f, flags, 0.0f, 0.0f, 0.0f, Vector3.Zero, Vector4.One)) },
+    new BodyFrame(new Vector3(x * 2, 1.5f, 0), Quaternion.Identity, Vector3.Zero, Vector3.Zero), live);
+
+var recording = new ReplayBuffer(2.0);
+for (var step = 0; step <= 300; step++) recording.Add(Frame(step / 60.0, step * 0.01f));
+Check(recording.EndTime == 5.0 && recording.StartTime >= 3.0 - 1e-9 && recording.StartTime < 3.0 + 1.0 / 60.0,
+      $"the recording keeps only its last seconds ({recording.StartTime:0.000}-{recording.EndTime:0.000})");
+var between = recording.Sample(4.0 + 0.5 / 60.0)!;
+Check(MathF.Abs(between.Cars[0].Body.Position.X - (240.5f * 0.01f)) < 1e-4f && Math.Abs(between.Time - (4.0 + 0.5 / 60.0)) < 1e-9,
+      "sampling blends between recorded frames");
+Check(recording.Sample(-1.0)!.Time == recording.StartTime && recording.Sample(99.0)!.Time == 5.0, "sampling clamps to the recording");
+Check(!recording.TryFindGoal(out _), "no goal is found while the ball stays in play");
+
+var jump = ReplayFrame.Interpolate(Frame(0.0, 0.0f), Frame(0.1, 50.0f, flags: CarStatusFlags.Boosting), 0.4f);
+Check(jump.Cars[0].Body.Position.X == 0.0f && !jump.Cars[0].Status.Has(CarStatusFlags.Boosting),
+      "a teleport between frames snaps, and discrete state comes from the nearer frame");
+Check(ReplayFrame.Interpolate(Frame(0.0, 0.0f), Frame(0.1, 1.0f, flags: CarStatusFlags.Boosting), 0.6f).Cars[0].Status.Has(CarStatusFlags.Boosting),
+      "the later frame's state shows past the midpoint");
+
+var goalRecording = new ReplayBuffer(14.0);
+for (var step = 0; step <= 600; step++) goalRecording.Add(Frame(step / 60.0, 0.0f, live: step <= 420));
+Check(goalRecording.TryFindGoal(out var foundGoal) && Math.Abs(foundGoal - 7.0) < 1e-9, $"the goal is the last moment the ball was in play ({foundGoal})");
+goalRecording.Add(Frame(1.0, 0.0f));
+Check(goalRecording.Count == 1, "a clock that went back starts the recording afresh");
+
+var pacing = ReplayPacing.Default;
+var plan = ReplayTimeline.Plan(7.0, 0.0, 10.0, 7.0f, pacing);
+var slowPlayback = (pacing.SlowLead + pacing.SlowTail) / pacing.SlowRate;
+Check(MathF.Abs(plan.Duration - 7.0f) < 1e-4f, $"the replay fills the time the match holds ({plan.Duration:0.000} s)");
+Check(Math.Abs(plan.EndTime - (7.0 + pacing.Tail)) < 1e-6 && Math.Abs(plan.RecordedTime(plan.Duration) - plan.EndTime) < 1e-6,
+      "it ends a short tail after the goal");
+var leadIn = 7.0 - slowPlayback - (pacing.Tail - pacing.SlowTail);
+Check(Math.Abs(plan.StartTime - (7.0 - pacing.SlowLead - leadIn)) < 1e-5, $"the build-up takes what time is left (starts {plan.StartTime:0.000})");
+var goalPlayback = leadIn + pacing.SlowLead / pacing.SlowRate;
+Check(Math.Abs(plan.RecordedTime(goalPlayback) - 7.0) < 1e-5 && plan.Rate(goalPlayback - 0.1) < 1.0f && plan.Rate(0.5) == 1.0f &&
+      plan.Rate(plan.Duration - 0.05) == 1.0f, "slow motion runs through the goal and normal speed either side");
+var monotonic = true;
+for (var t = 0.0; t < plan.Duration; t += 0.01) monotonic &= plan.RecordedTime(t + 0.01) >= plan.RecordedTime(t);
+Check(monotonic, "replay time never runs backwards");
+var shortRecording = ReplayTimeline.Plan(7.0, 6.0, 10.0, 7.0f, pacing);
+Check(shortRecording.StartTime == 6.0 && shortRecording.Duration < 7.0f && Math.Abs(shortRecording.RecordedTime(0) - 6.0) < 1e-9,
+      "a goal soon after recording began replays what there is");
+var rushed = ReplayTimeline.Plan(7.0, 0.0, 10.0, 1.0f, pacing);
+Check(MathF.Abs(rushed.Duration - 1.0f) < 1e-4f && Math.Abs(rushed.EndTime - (7.0 + pacing.Tail)) < 1e-6,
+      "a short hold cuts the build-up and keeps the finish");
+var cutTail = ReplayTimeline.Plan(7.0, 0.0, 7.2, 7.0f, pacing);
+Check(Math.Abs(cutTail.EndTime - 7.2) < 1e-9, "the tail stops where the recording does");
+
+var skip = new ReplaySkipVote { VotersNeeded = 2 };
+Check(skip.Vote(0) && !skip.Vote(0) && skip.Votes == 1 && !skip.Passed, "each player votes once");
+Check(skip.Vote(1) && skip.Passed, "the replay is skipped once every player has voted");
+skip.Clear();
+Check(skip.Votes == 0 && !skip.Passed && !new ReplaySkipVote().Passed, "votes clear, and nobody to vote means no skip");
+
 var timeline = new SnapshotTimeline(0.05f);
 Check(!timeline.Advance(0.016f, out _, out _, out _), "no playback before the first snapshot");
 timeline.Add(Snapshot(1.0, 0.0f));
@@ -145,53 +210,6 @@ Check(from.Time == 1.1 && to.Time == 1.1, "playback holds the newest snapshot wh
 timeline.Add(Snapshot(5.0, 0.0f));
 timeline.Advance(0.016f, out from, out _, out _);
 Check(Math.Abs(timeline.PlaybackTime - 4.95) < 1e-6, "a long gap resynchronises instead of crawling");
-
-var replayPhase = new WorldSnapshot { Time = 4.0, Match = new MatchSnapshot(MatchPhase.Replay, 3, 1, 61.0f, false, false, 4.5f, null) };
-Check(WorldSnapshot.Read(Bytes(replayPhase.Write)).Match == replayPhase.Match, "the replay phase and its time left round trip");
-
-var bodyA = new BodyFrame(Vector3.Zero, Quaternion.Identity, Vector3.UnitX, Vector3.Zero);
-var bodyB = new BodyFrame(new Vector3(2, 0, 0), Quaternion.CreateFromAxisAngle(Vector3.UnitY, 1.0f), Vector3.UnitX * 3, Vector3.Zero);
-var halfway = BodyFrame.Blend(bodyA, bodyB, 0.5f);
-Check(Vector3.Distance(halfway.Position, new Vector3(1, 0, 0)) < 1e-5f && Vector3.Distance(halfway.Velocity, Vector3.UnitX * 2) < 1e-5f &&
-      MathF.Abs(Quaternion.Dot(halfway.Rotation, Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.5f))) > 0.9999f,
-      "bodies blend position, rotation and motion");
-var teleported = bodyB with { Position = new Vector3(BodyFrame.TeleportDistance + 1, 0, 0) };
-Check(BodyFrame.Blend(bodyA, teleported, 0.4f) == bodyA && BodyFrame.Blend(bodyA, teleported, 0.6f) == teleported,
-      "a body that jumped further than the teleport distance snaps instead of sweeping");
-
-// ---- Goal replay recording ---------------------------------------------------------------------------------------
-
-// The ball runs along x at 10 m/s; the one car's boost counts the frames, so its sampled state shows which was used.
-CarFrame ReplayCar(int frame) => new(new BodyFrame(new Vector3(0, 0.4f, frame * 0.1f), Quaternion.Identity, Vector3.Zero, Vector3.Zero),
-                                     new CarStatus(frame, CarStatusFlags.None, 0, 0, 0, Vector3.Zero, Vector4.Zero));
-BodyFrame ReplayBall(double time) => new(new Vector3((float)(time * 10.0), 2, 0), Quaternion.Identity, Vector3.UnitX * 10, Vector3.Zero);
-var recording = new ReplayRecording(1, seconds: 2.0f, sampleRate: 60.0f);
-var replayCars = new CarFrame[1];
-Check(recording.IsEmpty && !recording.Sample(0.0, out _, replayCars), "an empty recording has nothing to sample");
-for (var frame = 0; frame <= 120; frame++) recording.Record(frame / 60.0, ReplayBall(frame / 60.0), new[] { ReplayCar(frame) });
-Check(recording.StartTime == 0.0 && Math.Abs(recording.EndTime - 2.0) < 1e-9, "the recording spans the frames kept");
-Check(recording.Sample(1.0 + 0.25 / 60.0, out var sampledBall, replayCars) &&
-      MathF.Abs(sampledBall.Position.X - (10.0f + 2.5f / 60.0f)) < 1e-3f && replayCars[0].Status.Boost == 60 &&
-      MathF.Abs(replayCars[0].Body.Position.Z - (6.0f + 0.025f)) < 1e-3f,
-      "a sample between frames blends poses and takes the nearer frame's car state");
-recording.Sample(-5.0, out var beforeStart, replayCars);
-recording.Sample(50.0, out var afterEnd, replayCars);
-Check(beforeStart.Position.X == 0.0f && MathF.Abs(afterEnd.Position.X - 20.0f) < 1e-4f && replayCars[0].Status.Boost == 120,
-      "samples outside the recording hold its first or last frame");
-recording.Record(2.0 + 0.2 / 60.0, ReplayBall(99.0), new[] { ReplayCar(999) });
-Check(Math.Abs(recording.EndTime - 2.0) < 1e-9, "a frame much closer than the sample interval is dropped");
-recording.Record(2.0 + 1.0 / 60.0, new BodyFrame(new Vector3(0, 200, 0), Quaternion.Identity, Vector3.Zero, Vector3.Zero), new[] { ReplayCar(121) });
-recording.Sample(2.0 + 0.4 / 60.0, out var leaving, replayCars);
-Check(leaving.Position.Y == 2.0f, "the ball leaving play snaps away instead of flying off over the arena");
-for (var frame = 122; frame <= 600; frame++) recording.Record(frame / 60.0, ReplayBall(frame / 60.0), new[] { ReplayCar(frame) });
-Check(recording.StartTime > 5.0 && Math.Abs(recording.EndTime - 10.0) < 1e-9 &&
-      recording.Sample(9.0, out var wrapped, replayCars) && MathF.Abs(wrapped.Position.X - 90.0f) < 1e-3f && replayCars[0].Status.Boost == 540,
-      "old frames are overwritten and samples stay in order across the ring's wrap");
-var wrongCars = false;
-try { recording.Record(11.0, default, Array.Empty<CarFrame>()); }
-catch (ArgumentException) { wrongCars = true; }
-recording.Clear();
-Check(wrongCars && recording.IsEmpty, "a frame with the wrong number of cars is refused, and Clear empties the recording");
 
 var remote = new RemoteCarInput();
 remote.Receive(input);
@@ -331,6 +349,10 @@ using (var host = new NetworkServer { MaxPayloadSize = NetProtocol.MaxPayloadByt
     Check(client.TryGetInputSendTime(inputs[^1], out var sentAt) && sentAt <= client.Now && client.Now - sentAt < 2.0 &&
           !client.TryGetInputSendTime(0, out _) && !client.TryGetInputSendTime(inputs[^1] + 1, out _),
           "send times are remembered by sequence for prediction");
+    client.SendReplaySkip();
+    Check(await Pump(client, () => received.Any(message => message.Channel == NetChannel.ReplaySkip), host) &&
+          received.First(message => message.Channel == NetChannel.ReplaySkip).Payload.IsEmpty,
+          "a replay skip vote reaches the host");
 
     // Answer pings so the round trip is measured.
     host.MessageReceived += message =>

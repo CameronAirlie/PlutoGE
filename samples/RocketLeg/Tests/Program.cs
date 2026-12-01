@@ -440,7 +440,28 @@ Check(recorded.Count==150,"replayed steps are not recorded again");
 }
 var correctedError=ReplayFrom(recorded.Count-12,new Vector3(0,0,1));
 Check(correctedError>.5f,$"a corrected start state carries through the replay ({correctedError} m)");
-Console.WriteLine("PASS: Bullet ride height, 60/120 Hz boosted and unboosted floor-bank-wall traversal and ceiling release, rounded corner, wall jump, airborne gravity, front tyre steering, powerslide, Rocket League dodges (1.25s window after a jump, kept when leaving the ground without one, speed-scaled impulses, vertical damping, flip cancel, pitch lock, half flip, stall), 3-wheel floor/ball resets, finite boost, variable jump height, supersonic, demolition respawn, carving without spin-out, air control, stadium gravity, turtle righting, auto-righting, turning radius, fine steering, rollback replay");
+// A goal replay poses the car as a puppet: no simulation, no collisions, recorded presentation, handed back intact.
+var puppet=Car(new(0,.75f,-15));
+for(int i=0;i<90;i++)Tick(puppet,1/60f);
+var puppetBody=puppet.GameObject.GetComponent<RigidbodyComponent>()!;var puppetCollider=puppet.GameObject.GetComponent<ColliderComponent>()!;
+Check(puppet.Grounded && !puppetBody.IsKinematic && puppetCollider.Enabled,"puppet setup");
+puppet.BeginPuppet();
+Check(puppet.IsPuppet && puppetBody.IsKinematic && !puppetCollider.Enabled,"a puppet's body is kinematic and its collider off");
+var shown=new CarStatus(12,CarStatusFlags.Boosting|CarStatusFlags.Supersonic,.3f,0,0,new(30,0,0),new(.5f,.5f,.5f,.5f));
+puppet.ShowPuppetStatus(shown);
+Check(puppet.PresentedStatus==shown,"a puppet presents the recorded state");
+InputActionMap.Jump=true;InputActionMap.Throttle=1;
+var puppetStart=Native.Position();
+for(int i=0;i<30;i++){var b=puppetBody;b.SyncIn();puppet.OnUpdate(1/60f);puppet.OnFixedUpdate(1/60f);}
+Check(puppet.BoostAmount==100 && !puppet.IsBoosting,"a puppet does not simulate");
+Native.SetPosition(puppetStart);Native.SetVelocity(Vector3.Zero);
+puppet.EndPuppet();
+Check(!puppet.IsPuppet && !puppetBody.IsKinematic && puppetCollider.Enabled && puppet.PresentedStatus.Boost==100,"the car is handed back as it was");
+InputActionMap.Jump=true;InputActionMap.Throttle=0;
+for(int i=0;i<10;i++)Tick(puppet,1/60f);
+Check(Native.Position().Y<1.0f,"a jump held through the replay does not fire when play resumes");
+InputActionMap.Jump=false;
+Console.WriteLine("PASS: Bullet ride height, 60/120 Hz boosted and unboosted floor-bank-wall traversal and ceiling release, rounded corner, wall jump, airborne gravity, front tyre steering, powerslide, Rocket League dodges (1.25s window after a jump, kept when leaving the ground without one, speed-scaled impulses, vertical damping, flip cancel, pitch lock, half flip, stall), 3-wheel floor/ball resets, finite boost, variable jump height, supersonic, demolition respawn, carving without spin-out, air control, stadium gravity, turtle righting, auto-righting, turning radius, fine steering, rollback replay, replay puppets");
 
 
 return 0;

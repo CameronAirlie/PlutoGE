@@ -7,12 +7,10 @@ namespace RocketLeg.Scripts;
 /// <summary>
 /// Presentation for an <see cref="ArcadeCarController"/> on the same entity:
 /// suspension-following, steering and spinning wheels, the team-coloured boost
-/// flame, the supersonic trail and the demolition burst. It only reads car
-/// state, so the physics controller stays free of rendering concerns.
-/// <para>
-/// What it draws is a <see cref="CarStatus"/>: the car's own each frame, or a
-/// recorded one while a goal replay shows it (<see cref="ShowRecorded"/>).
-/// </para>
+/// flame, the supersonic trail and the demolition burst. It only reads the
+/// car's <see cref="ArcadeCarController.PresentedStatus"/>, so the physics
+/// controller stays free of rendering concerns and a goal replay, a network
+/// replica and the simulating car all look the same.
 /// <para>
 /// Expected children (created by <c>generate_arena.py</c>): <c>Visual Root</c>,
 /// which cancels the chassis scale so everything under it is in metres, holding
@@ -43,7 +41,6 @@ public sealed class CarVisuals : ScriptBehaviour
     private bool _trailOn;
     private bool _wreckHidden;
     private Vector3 _lastDrivenPosition;
-    private CarStatus? _recorded;
 
     public override void OnCreate()
     {
@@ -69,50 +66,48 @@ public sealed class CarVisuals : ScriptBehaviour
         _boostFlame?.Stop();
         _supersonicTrail?.Stop();
         _car.Demolished += OnDemolished;
+        _car.PresentationReset += OnPresentationReset;
         _lastDrivenPosition = GameObject.WorldPosition;
     }
 
     public override void OnDestroy()
     {
-        if (_car is not null) _car.Demolished -= OnDemolished;
+        if (_car is null) return;
+        _car.Demolished -= OnDemolished;
+        _car.PresentationReset -= OnPresentationReset;
     }
-
-    /// <summary>
-    /// Draws <paramref name="status"/> instead of the car's own state (a goal replay posing the car) until
-    /// <see cref="ShowLive"/>. A recorded demolition bursts as the live one does.
-    /// </summary>
-    public void ShowRecorded(in CarStatus status)
-    {
-        // Bursts when the recording reaches a demolition, not when a replay starts on a wreck.
-        if (_recorded is { } shown && !shown.Has(CarStatusFlags.Demolished) && status.Has(CarStatusFlags.Demolished)) Burst();
-        _recorded = status;
-    }
-
-    /// <summary>Goes back to drawing the car's own state.</summary>
-    public void ShowLive() => _recorded = null;
 
     public override void OnLateUpdate(float deltaTime)
     {
         if (_car is null) return;
-        var status = _recorded ?? _car.CaptureStatus();
 
+        var status = _car.PresentedStatus;
         var wrecked = status.Has(CarStatusFlags.Demolished);
         if (wrecked != _wreckHidden)
         {
+            // A replay has no Demolished event: it shows the burst where the recorded car went out.
+            if (wrecked && _car.IsPuppet) OnDemolished(_car);
             _wreckHidden = wrecked;
             if (_visualRoot is not null) _visualRoot.Active = !wrecked;
         }
-        if (wrecked)
-        {
-            SetFlame(false);
-            SetTrail(false);
-            return;
-        }
+        if (wrecked) return;
         _lastDrivenPosition = GameObject.WorldPosition;
 
         UpdateWheels(status, deltaTime);
         SetFlame(status.Has(CarStatusFlags.Boosting));
         SetTrail(status.Has(CarStatusFlags.Supersonic));
+    }
+
+    /// <summary>The car now shows a different source (a replay began or ended): show its state without effects.</summary>
+    private void OnPresentationReset()
+    {
+        _wreckHidden = _car!.PresentedStatus.Has(CarStatusFlags.Demolished);
+        if (_visualRoot is not null) _visualRoot.Active = !_wreckHidden;
+        _lastDrivenPosition = GameObject.WorldPosition;
+        _flameOn = _trailOn = false;
+        _boostFlame?.Stop();
+        _supersonicTrail?.Stop();
+        if (_exhaust is not null) _exhaust.Emission = _exhaustIdleEmission;
     }
 
     private void UpdateWheels(in CarStatus status, float deltaTime)
@@ -172,12 +167,6 @@ public sealed class CarVisuals : ScriptBehaviour
     }
 
     private void OnDemolished(ArcadeCarController attacker)
-    {
-        // A replay draws its own demolitions; this is the live car's.
-        if (_recorded is null) Burst();
-    }
-
-    private void Burst()
     {
         SetFlame(false);
         SetTrail(false);

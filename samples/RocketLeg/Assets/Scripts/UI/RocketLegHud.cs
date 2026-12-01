@@ -7,8 +7,8 @@ namespace RocketLeg.Scripts.UI;
 
 /// <summary>
 /// The match HUD, built in the native UI on this entity's canvas: scoreboard
-/// and clock, both players' boost meters, centre banners, the goal replay
-/// badge, the event feed, the session line, the controls panel and the
+/// and clock, both players' boost meters, centre banners, the event feed, the
+/// session line, the controls panel, the goal replay overlay and the
 /// end-of-match card. It presents the
 /// <see cref="ArenaSession"/>'s <see cref="IMatchState"/> and roster, whether
 /// this machine runs the match or mirrors a host's, and never changes them.
@@ -29,11 +29,11 @@ public sealed class RocketLegHud : ScriptBehaviour
     private BoostMeterView? _blueBoost;
     private BoostMeterView? _orangeBoost;
     private BannerView? _banner;
-    private ReplayView? _replay;
     private EventFeedView? _feed;
     private SessionLineView? _sessionLine;
     private HelpPanelView? _help;
     private MatchResultView? _result;
+    private ReplayHudView? _replay;
     private float _helpTimer = -1.0f;
 
     public override void OnCreate()
@@ -61,12 +61,14 @@ public sealed class RocketLegHud : ScriptBehaviour
 
         var snapshot = match.Snapshot;
         UpdateHelp(snapshot, deltaTime);
-        if (snapshot.Phase == MatchPhase.Countdown) _banner?.ShowCountdown(snapshot.PhaseSecondsLeft, snapshot.Overtime);
+        if (snapshot.Phase == MatchPhase.Countdown) _banner?.ShowCountdown(snapshot.CountdownSeconds, snapshot.Overtime);
         _scoreboard?.Update(snapshot, deltaTime);
-        _blueBoost?.Update(match.Car(Team.Blue), _names!);
-        _orangeBoost?.Update(match.Car(Team.Orange), _names!);
+        _replay?.Update(snapshot, _session!.Replay, deltaTime);
+        // A replay's cars are recordings: their live gauges would be misleading.
+        var replaying = _replay?.IsVisible == true;
+        _blueBoost?.Update(replaying ? null : match.Car(Team.Blue), _names!);
+        _orangeBoost?.Update(replaying ? null : match.Car(Team.Orange), _names!);
         _banner?.Update(deltaTime);
-        _replay?.Update(_session!.IsShowingReplay, _session.CanSkipReplay, deltaTime);
         _feed?.Update(deltaTime);
     }
 
@@ -84,12 +86,12 @@ public sealed class RocketLegHud : ScriptBehaviour
         _orangeBoost = new BoostMeterView(_root, Team.Orange, Anchors.BottomRight);
         _feed = new EventFeedView(_root);
         _banner = new BannerView(_root);
-        _replay = new ReplayView(_root);
         _sessionLine = new SessionLineView(_root);
         var showHelp = SettingsService.Current.ShowControlsOnStart;
         _help = new HelpPanelView(_root, local, _session.CanRestartMatch) { IsOpen = showHelp };
         if (showHelp) _helpTimer = MathF.Max(helpAutoCloseSeconds, 0.0f);
         _result = new MatchResultView(_root);
+        _replay = new ReplayHudView(_root);
 
         _match.PhaseChanged += OnPhaseChanged;
         _match.GoalScored += OnGoalScored;
@@ -135,6 +137,9 @@ public sealed class RocketLegHud : ScriptBehaviour
                 break;
             case MatchPhase.Playing:
                 _banner?.ShowGo();
+                break;
+            case MatchPhase.Replay:
+                _banner?.Hide();
                 break;
             case MatchPhase.MatchOver:
                 _banner?.Hide();

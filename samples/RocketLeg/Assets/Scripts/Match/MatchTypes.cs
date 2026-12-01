@@ -8,13 +8,19 @@ public enum MatchPhase
     Playing,
     /// <summary>A goal went in: the ball is gone, cars may keep driving, the clock is stopped.</summary>
     GoalScored,
+    MatchOver,
     /// <summary>
-    /// After the celebration: play is frozen while presentation shows the goal again. Where the match is simulated,
-    /// players may skip it.
+    /// After a goal's celebration: play is held (cars and ball frozen) while each machine shows a replay of the
+    /// goal. It ends when its time runs out or every player has voted to skip (<see cref="MatchSnapshot.Replay"/>).
     /// </summary>
     Replay,
-    MatchOver,
 }
+
+/// <summary>The goal replay's progress while the match is in <see cref="MatchPhase.Replay"/>; default otherwise.</summary>
+/// <param name="SecondsRemaining">Time left before the kickoff, if nobody skips.</param>
+/// <param name="SkipVotes">Players who have voted to skip.</param>
+/// <param name="VotersNeeded">Votes that skip it (every player); 0 when it cannot be skipped.</param>
+public readonly record struct ReplayStatus(float SecondsRemaining, int SkipVotes, int VotersNeeded);
 
 /// <summary>A scored goal. <see cref="Scorer"/> is null when nobody touched the ball since kickoff; <see cref="Position"/> is where the ball crossed.</summary>
 public readonly record struct GoalEvent(Team Team, ArcadeCarController? Scorer, float BallSpeed, bool OwnGoal, bool Overtime,
@@ -57,8 +63,8 @@ public sealed class PlayerStats
 
 /// <summary>Read-only match state a presenter polls each frame.</summary>
 /// <param name="ClockSeconds">Regulation time remaining, or time played in overtime.</param>
-/// <param name="PhaseSecondsLeft">Seconds left in a timed phase: the kickoff count in <see cref="MatchPhase.Countdown"/>
-/// or the goal replay in <see cref="MatchPhase.Replay"/>; 0 in the others.</param>
+/// <param name="CountdownSeconds">Seconds left on the kickoff count while in <see cref="MatchPhase.Countdown"/>.</param>
+/// <param name="Replay">The goal replay while in <see cref="MatchPhase.Replay"/>.</param>
 public readonly record struct MatchSnapshot(
     MatchPhase Phase,
     int BlueScore,
@@ -66,8 +72,9 @@ public readonly record struct MatchSnapshot(
     float ClockSeconds,
     bool Overtime,
     bool ClockRunning,
-    float PhaseSecondsLeft,
-    Team? Winner)
+    float CountdownSeconds,
+    Team? Winner,
+    ReplayStatus Replay = default)
 {
     public int Score(Team team) => team == Team.Blue ? BlueScore : OrangeScore;
 }

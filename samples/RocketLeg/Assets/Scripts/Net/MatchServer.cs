@@ -89,6 +89,8 @@ public sealed class MatchServer : IDisposable
     public event Action<PlayerSlot>? PlayerJoined;
     /// <summary>A seated client left (or dropped); its slot is open again.</summary>
     public event Action<PlayerSlot, string>? PlayerLeft;
+    /// <summary>A playing client voted to skip the goal replay.</summary>
+    public event Action<PlayerSlot>? ReplaySkipRequested;
 
     /// <summary>Starts listening. Throws (for example <see cref="System.Net.Sockets.SocketException"/>) if the port is taken.</summary>
     public void Start(ushort port, string bindAddress = "0.0.0.0")
@@ -199,6 +201,10 @@ public sealed class MatchServer : IDisposable
                         peer.InputSequence = input.Sequence;
                         peer.InputReceivedAt = _time;
                     }
+                    break;
+                case NetChannel.ReplaySkip when peer is { Ready: true, Slot: { } votingSlot }:
+                    if (!message.Payload.IsEmpty) throw new InvalidDataException("Unexpected replay skip payload.");
+                    ReplaySkipRequested?.Invoke(votingSlot);
                     break;
                 case NetChannel.Ping:
                     var ping = PingMessage.Read(message.Payload.Span);

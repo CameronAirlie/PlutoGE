@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using PlutoGE.ScriptCore;
 using RocketLeg.Scripts.Net;
 using RocketLeg.Scripts.Replay;
@@ -9,8 +10,8 @@ namespace RocketLeg.Scripts.Session;
 /// <summary>
 /// The arena scene's composition root. On load it takes the session chosen in the main menu (or by
 /// <see cref="LaunchOptions"/>, or plays locally when the arena is opened directly), builds the matching
-/// <see cref="IArenaMode"/>, and wires the shared pieces: goal effects and replays, the chase camera's car and match
-/// hotkeys.
+/// <see cref="IArenaMode"/>, and wires the shared pieces: goal effects, goal replays (<see cref="ReplayDirector"/>),
+/// the chase camera's car and match hotkeys.
 /// Presentation (HUD, pause menu) reads <see cref="Match"/>, <see cref="Roster"/> and <see cref="Status"/> from here
 /// and never needs to know which mode is running.
 /// </summary>
@@ -31,7 +32,7 @@ public sealed class ArenaSession : ScriptBehaviour
     private InputActionMap? _actions;
     private GoalExplosion? _explosion;
     private RocketChaseCamera? _camera;
-    private GoalReplay? _replay;
+    private ReplayDirector? _replay;
     private int _followedSlot = -1;
     private bool _leaving;
     private bool _modeEnded;
@@ -41,11 +42,9 @@ public sealed class ArenaSession : ScriptBehaviour
     public PlayerRoster? Roster => Mode?.Roster;
     public SessionStatus Status => Mode?.Status ?? new SessionStatus("NO SESSION");
     public bool CanRestartMatch => !_leaving && Mode?.CanRestartMatch == true;
-    /// <summary>A goal replay is posing the arena on this machine.</summary>
-    public bool IsShowingReplay => _replay?.IsPlaying == true;
-    /// <summary>A goal replay is showing and players here may cut it short (the SkipReplay action).</summary>
-    public bool CanSkipReplay => !_leaving && Mode?.CanSkipReplay == true && IsShowingReplay;
     public bool IsOnline => Mode?.Mode is SessionMode.Host or SessionMode.Client;
+    /// <summary>The goal replay on this machine, for the HUD; null before the session starts.</summary>
+    public IReplayView? Replay => _replay;
 
     /// <summary>Feed-worthy session news ("ALEX JOINED").</summary>
     public event Action<string, Team>? Notice;
@@ -95,8 +94,11 @@ public sealed class ArenaSession : ScriptBehaviour
         Mode.Ended += OnEnded;
         Mode.Notice += OnNotice;
         Mode.Match.GoalScored += PlayGoalEffect;
-        // Replays are presentation: a headless server only runs the replay phase's timing.
-        if (!LaunchOptions.IsHeadless) _replay = new GoalReplay(world, Mode.Match, _camera, _explosion);
+        _replay = new ReplayDirector(Mode.Match, world, Mode.ReplayFeed,
+                                     chaseCamera is null ? null : new ReplayCamera(chaseCamera, _camera),
+                                     new ReplaySkipInput(_actions, Mode.LocalPlayerNumbers.ToArray()),
+                                     Mode.RequestReplaySkip,
+                                     (position, team) => _explosion?.Play(position, team));
         Debug.Log($"[RocketLeg] Arena session: {request.Mode}{(request.Dedicated ? " (dedicated)" : string.Empty)}.");
         Mode.Start();
     }
@@ -106,19 +108,15 @@ public sealed class ArenaSession : ScriptBehaviour
         if (Mode is null || _leaving) return;
         Mode.Update(deltaTime);
         if (_leaving) return;
-        // After the mode has applied network state, so the replay's poses are the ones shown.
         _replay?.Update(deltaTime);
         FollowLocalCar();
-        if (PlayerInputGate.IsBlocked) return;
-        if (CanRestartMatch && _actions?.WasPressed("RestartMatch") == true) RestartMatch();
-        else if (CanSkipReplay && _actions?.WasPressed("SkipReplay") == true) Mode.SkipReplay();
+        if (CanRestartMatch && !PlayerInputGate.IsBlocked && _actions?.WasPressed("RestartMatch") == true) RestartMatch();
     }
 
     public override void OnLateUpdate(float deltaTime)
     {
         if (Mode is null || _leaving) return;
         Mode.LateUpdate(deltaTime);
-        _replay?.LateUpdate(deltaTime);
     }
 
     public override void OnDestroy()
@@ -152,11 +150,11 @@ public sealed class ArenaSession : ScriptBehaviour
     {
         if (Mode is null || _modeEnded) return;
         _modeEnded = true;
-        _replay?.Dispose();
-        _replay = null;
         Mode.Ended -= OnEnded;
         Mode.Notice -= OnNotice;
         Mode.Match.GoalScored -= PlayGoalEffect;
+        _replay?.Dispose();
+        _replay = null;
         Mode.Dispose();
     }
 
@@ -173,7 +171,8 @@ public sealed class ArenaSession : ScriptBehaviour
     /// <summary>The camera follows this machine's player once it has a seat (a client learns it on joining).</summary>
     private void FollowLocalCar()
     {
-        if (_camera is null || Roster?.LocalSlot is not { } local || local.Index == _followedSlot) return;
+        // A replay has the camera; the chase camera picks the car up once it is handed back.
+        if (_camera is null || _replay?.IsShowing == true || Roster?.LocalSlot is not { } local || local.Index == _followedSlot) return;
         _followedSlot = local.Index;
         _camera.Follow(local.Car.GameObject);
     }

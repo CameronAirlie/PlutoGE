@@ -9,7 +9,6 @@
 @text-dim: color = 0.72,0.77,0.85,1
 @text-faint: color = 0.5,0.55,0.62,1
 @warn: color = 1,0.84,0.3,1
-@replay: color = 1,0.24,0.28,1
 @panel: color = 0.02,0.04,0.08,0.84
 @panel-light: color = 0.08,0.11,0.17,0.88
 @track: color = 1,1,1,0.12
@@ -170,27 +169,6 @@
     UITextComponent.OutlineWidth = 1.5
 }
 
-// Goal replay
-
-.Replay-Badge {
-    UIShapeComponent.Color = @panel
-    UIShapeComponent.CornerRadii = 10,10,10,10
-    UIShapeComponent.BorderWidth = 1
-    UIShapeComponent.BorderColor = @line
-}
-
-.Replay-Dot {
-    UIShapeComponent.Color = @replay
-    UIShapeComponent.CornerRadii = 7,7,7,7
-}
-
-.Replay-Title extends .Text {
-    UITextComponent.FontSize = 24
-    UITextComponent.Bold = true
-    UITextComponent.Italic = true
-    UITextComponent.LetterSpacing = 6
-}
-
 // Event feed
 
 .Feed-Item {
@@ -250,6 +228,42 @@
 .Hint extends .Caption {
     UITextComponent.FontSize = 12
     UITextComponent.Color = @text-faint
+}
+
+// Goal replay
+
+.Replay-Tag {
+    UIShapeComponent.Color = @panel
+    UIShapeComponent.CornerRadii = 10,10,10,10
+    UIShapeComponent.BorderWidth = 2
+    UIShapeComponent.BorderColor = @warn
+}
+
+.Replay-Dot {
+    UIShapeComponent.Color = 1,0.29,0.29,1
+    UIShapeComponent.CornerRadii = 8,8,8,8
+}
+
+.Replay-Title extends .Text {
+    UITextComponent.FontSize = 30
+    UITextComponent.Bold = true
+    UITextComponent.Italic = true
+    UITextComponent.LetterSpacing = 6
+}
+
+.Replay-Detail extends .Caption {
+    UITextComponent.FontSize = 12
+    UITextComponent.Color = @warn
+}
+
+.Replay-Skip {
+    UIShapeComponent.Color = @panel
+    UIShapeComponent.CornerRadii = 22,22,22,22
+}
+
+.Replay-Skip-Text extends .Caption {
+    UITextComponent.FontSize = 14
+    UITextComponent.Color = @text
 }
 
 // Session line (online HUD)

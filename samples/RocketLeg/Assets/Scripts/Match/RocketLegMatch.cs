@@ -9,9 +9,9 @@ namespace RocketLeg.Scripts;
 /// Owns the rules of a timed match: kickoff countdowns, the clock (which waits
 /// for the first touch after each kickoff), goals, golden-goal overtime,
 /// demolition respawns and per-car stats, including shots on goal and saves
-/// (<see cref="GoalPrediction"/>). After each goal's celebration it holds play
-/// still for a <see cref="MatchPhase.Replay"/>, which presentation fills (see
-/// <see cref="Replay.GoalReplay"/>). It has no UI or input; presenters
+/// (<see cref="GoalPrediction"/>). After each goal's celebration it holds
+/// play for a goal replay (<see cref="MatchPhase.Replay"/>), which every
+/// player can vote to skip. It has no UI or input; presenters
 /// read it through <see cref="IMatchState"/>, and the session decides who may
 /// <see cref="Restart"/> it. It only runs where the match is simulated (local
 /// play and the server); network clients disable it.
@@ -24,8 +24,8 @@ public sealed class RocketLegMatch : ScriptBehaviour, IMatchState
     [SerializedField] private float matchSeconds = 300.0f;
     [SerializedField] private float countdownSeconds = 3.0f;
     [SerializedField] private float celebrationSeconds = 3.0f;
-    // How long play stays frozen for the goal replay after the celebration; 0 goes straight to the next kickoff.
-    [SerializedField] private float replaySeconds = 6.0f;
+    // How long play is held for a goal replay after the celebration; 0 turns replays off.
+    [SerializedField] private float goalReplaySeconds = 7.0f;
 
     private static readonly Vector3 BallParking = new(0.0f, 200.0f, 0.0f);
     // A touch is judged as a shot once the hit has played out: its hit assist lands on the step after the contact.
@@ -50,12 +50,32 @@ public sealed class RocketLegMatch : ScriptBehaviour, IMatchState
     private ArcadeCarController? _pendingShooter;
     private float _shotCheckTimer;
     private bool _lastTouchWasShot;
+    private readonly ReplaySkipVote _skipVote = new();
 
     public bool HasStarted => _ball is not null && !_resetPending;
 
     public MatchSnapshot Snapshot => new(_phase, _blueScore, _orangeScore, _clock, _overtime, _clockRunning,
-                                         _phase is MatchPhase.Countdown or MatchPhase.Replay ? MathF.Max(_phaseTimer, 0.0f) : 0.0f,
-                                         _winner);
+                                         _phase == MatchPhase.Countdown ? MathF.Max(_phaseTimer, 0.0f) : 0.0f, _winner,
+                                         _phase == MatchPhase.Replay
+                                             ? new ReplayStatus(MathF.Max(_phaseTimer, 0.0f), _skipVote.Votes, _skipVote.VotersNeeded)
+                                             : default);
+
+    /// <summary>Goal replays are held for this long after each celebration; 0 turns them off.</summary>
+    public float GoalReplaySeconds
+    {
+        get => MathF.Max(goalReplaySeconds, 0.0f);
+        set => goalReplaySeconds = MathF.Max(value, 0.0f);
+    }
+
+    /// <summary>
+    /// The players whose votes skip a replay (the session counts them: everyone playing, on every machine);
+    /// 0 lets replays only run out.
+    /// </summary>
+    public int ReplayVotersNeeded
+    {
+        get => _skipVote.VotersNeeded;
+        set => _skipVote.VotersNeeded = Math.Max(value, 0);
+    }
 
     public event Action<MatchPhase>? PhaseChanged;
     public event Action<GoalEvent>? GoalScored;
@@ -73,10 +93,14 @@ public sealed class RocketLegMatch : ScriptBehaviour, IMatchState
     /// <summary>Starts a fresh match (scores, stats and clock reset) with a kickoff on the next update.</summary>
     public void Restart() => _resetPending = true;
 
-    /// <summary>Ends a goal replay early; the next kickoff (or overtime, or the result) follows on the next update.</summary>
-    public void SkipReplay()
+    /// <summary>
+    /// <paramref name="voter"/> (a roster slot) votes to skip the goal replay being shown; it ends once every player
+    /// has. Ignored outside <see cref="MatchPhase.Replay"/>.
+    /// </summary>
+    public void VoteSkipReplay(int voter)
     {
-        if (_phase == MatchPhase.Replay) _phaseTimer = 0.0f;
+        if (_phase != MatchPhase.Replay || !_skipVote.Vote(voter)) return;
+        if (_skipVote.Passed) AfterReplay();
     }
 
     public override void OnCreate()
@@ -132,11 +156,13 @@ public sealed class RocketLegMatch : ScriptBehaviour, IMatchState
                 break;
             case MatchPhase.GoalScored:
                 _phaseTimer -= deltaTime;
-                if (_phaseTimer <= 0.0f) StartReplay();
+                if (_phaseTimer > 0.0f) break;
+                if (GoalReplaySeconds > 0.0f) StartReplay();
+                else AfterGoal();
                 break;
             case MatchPhase.Replay:
                 _phaseTimer -= deltaTime;
-                if (_phaseTimer <= 0.0f) AfterGoal();
+                if (_phaseTimer <= 0.0f) AfterReplay();
                 break;
         }
     }
@@ -196,22 +222,19 @@ public sealed class RocketLegMatch : ScriptBehaviour, IMatchState
         GoalScored?.Invoke(new GoalEvent(team, scorer, speed, ownGoal, _overtime, position));
     }
 
-    /// <summary>
-    /// Freezes play for the replay. A wreck waiting to respawn returns first, so nothing moves the cars while
-    /// presentation poses them; the kickoff that follows places everything again.
-    /// </summary>
+    /// <summary>Holds play while the goal is replayed: everything stands still until the kickoff.</summary>
     private void StartReplay()
     {
-        if (replaySeconds <= 0.0f)
-        {
-            AfterGoal();
-            return;
-        }
-        _blue!.CompleteRespawn();
-        _orange!.CompleteRespawn();
         SetFrozen(true);
-        _phaseTimer = replaySeconds;
+        _skipVote.Clear();
+        _phaseTimer = GoalReplaySeconds;
         SetPhase(MatchPhase.Replay);
+    }
+
+    private void AfterReplay()
+    {
+        _skipVote.Clear();
+        AfterGoal();
     }
 
     private void AfterGoal()

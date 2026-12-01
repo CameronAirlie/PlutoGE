@@ -194,7 +194,7 @@ ASSET	project://Models/SetSkyline.glb	22920	Model
 ASSET	project://Models/SetSkylineWindows.glb	29044	Model
 ASSET	project://Models/SetStandsConcrete.glb	465988	Model
 ASSET	project://PostProcessing/main.plutopostprocess	6818	Post Process Preset
-ASSET	project://Scenes/Main.plutoscene	14820352	Scene
+ASSET	project://Scenes/Main.plutoscene	14818450	Scene
 ASSET	project://Scenes/MainMenu.plutoscene	5296	Scene
 ASSET	project://Scripts/Arena/BoostPad.cs	4839	Script
 ASSET	project://Scripts/Ball/BallMarker.cs	2122	Script

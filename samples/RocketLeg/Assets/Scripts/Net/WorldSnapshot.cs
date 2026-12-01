@@ -5,7 +5,28 @@ using System.Numerics;
 namespace RocketLeg.Scripts.Net;
 
 /// <summary>A rigid body's pose and motion at one instant.</summary>
-public readonly record struct BodyFrame(Vector3 Position, Quaternion Rotation, Vector3 Velocity, Vector3 AngularVelocity);
+public readonly record struct BodyFrame(Vector3 Position, Quaternion Rotation, Vector3 Velocity, Vector3 AngularVelocity)
+{
+    /// <summary>
+    /// A body that moves further than this between two frames was teleported (kickoff, demolition, respawn): it
+    /// snaps instead of sweeping across the arena.
+    /// </summary>
+    public const float TeleportDistance = 8.0f;
+
+    /// <summary>
+    /// The body <paramref name="amount"/> (0..1) of the way from <paramref name="from"/> to <paramref name="to"/>;
+    /// the nearer frame when it teleported between them.
+    /// </summary>
+    public static BodyFrame Interpolate(in BodyFrame from, in BodyFrame to, float amount)
+    {
+        if (Vector3.DistanceSquared(from.Position, to.Position) > TeleportDistance * TeleportDistance)
+            return amount < 0.5f ? from : to;
+        return new BodyFrame(Vector3.Lerp(from.Position, to.Position, amount),
+                             Quaternion.Slerp(from.Rotation, to.Rotation, amount),
+                             Vector3.Lerp(from.Velocity, to.Velocity, amount),
+                             Vector3.Lerp(from.AngularVelocity, to.AngularVelocity, amount));
+    }
+}
 
 /// <param name="InputSequence">The last input the driving client sent that the server has received; 0 for none.</param>
 /// <param name="InputAge">Seconds between that input arriving and this snapshot.</param>
@@ -97,6 +118,9 @@ public sealed class WorldSnapshot
         var flags = (match.Overtime ? 1 : 0) | (match.ClockRunning ? 2 : 0) |
                     (match.Winner is not null ? 4 : 0) | (match.Winner == Team.Orange ? 8 : 0);
         writer.U8((byte)flags);
+        writer.F32(match.Replay.SecondsRemaining);
+        writer.U8((byte)Math.Clamp(match.Replay.SkipVotes, 0, byte.MaxValue));
+        writer.U8((byte)Math.Clamp(match.Replay.VotersNeeded, 0, byte.MaxValue));
     }
 
     private static MatchSnapshot ReadMatch(ref PacketReader reader)
@@ -109,7 +133,8 @@ public sealed class WorldSnapshot
         var countdown = reader.F32();
         var flags = reader.U8();
         Team? winner = (flags & 4) == 0 ? null : (flags & 8) != 0 ? Team.Orange : Team.Blue;
-        return new MatchSnapshot(phase, blue, orange, clock, (flags & 1) != 0, (flags & 2) != 0, countdown, winner);
+        var replay = new ReplayStatus(reader.F32(), reader.U8(), reader.U8());
+        return new MatchSnapshot(phase, blue, orange, clock, (flags & 1) != 0, (flags & 2) != 0, countdown, winner, replay);
     }
 
     private static void WriteBody(PacketWriter writer, in BodyFrame body)

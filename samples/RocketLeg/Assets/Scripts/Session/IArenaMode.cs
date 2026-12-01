@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using PlutoGE.ScriptCore;
+using RocketLeg.Scripts.Replay;
 
 namespace RocketLeg.Scripts.Session;
 
@@ -34,6 +36,10 @@ public interface IArenaMode : IDisposable
     SessionStatus Status { get; }
     /// <summary>Whether players on this machine may restart the match (only where it is simulated).</summary>
     bool CanRestartMatch { get; }
+    /// <summary>The control sets (<c>P1</c>, <c>P2</c>...) this machine's players use.</summary>
+    IReadOnlyList<int> LocalPlayerNumbers { get; }
+    /// <summary>What this machine records for goal replays: the world where it is simulated, snapshots otherwise.</summary>
+    IReplayFeed ReplayFeed { get; }
 
     /// <summary>The session cannot go on (connection lost, port in use); the argument says why.</summary>
     event Action<string>? Ended;
@@ -43,6 +49,8 @@ public interface IArenaMode : IDisposable
     /// <summary>Called once from the arena's OnCreate, before any script updates.</summary>
     void Start();
     void RestartMatch();
+    /// <summary>This machine's players vote to skip the goal replay being shown.</summary>
+    void RequestReplaySkip();
     /// <summary>Early in the frame: receive and apply network state.</summary>
     void Update(float deltaTime);
     /// <summary>Late in the frame: publish state.</summary>

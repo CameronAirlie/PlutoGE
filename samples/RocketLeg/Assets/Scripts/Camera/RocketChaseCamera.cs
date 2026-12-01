@@ -133,16 +133,16 @@ public sealed class RocketChaseCamera : ScriptBehaviour
                               cameraRay / rayLength * MathF.Max(1.0f, hit.Distance - 0.25f);
         }
 
-        var desiredRotation = LookRotation(desiredPosition, focus);
+        var desiredRotation = CameraMath.LookRotation(desiredPosition, focus);
         // Ball cam must follow its orbit promptly when the ball crosses behind
         // the car; a slow positional blend can pass through the car and lose it.
-        var positionAmount = Damp(_ballCam ? positionSharpness * 1.8f : positionSharpness, deltaTime);
-        var rotationAmount = Damp(rotationSharpness, deltaTime);
+        var positionAmount = CameraMath.Damp(_ballCam ? positionSharpness * 1.8f : positionSharpness, deltaTime);
+        var rotationAmount = CameraMath.Damp(rotationSharpness, deltaTime);
         _smoothedPosition = Vector3.Lerp(_smoothedPosition, desiredPosition, positionAmount);
         _smoothedRotation = new Vector3(
-            LerpAngle(_smoothedRotation.X, desiredRotation.X, rotationAmount),
-            LerpAngle(_smoothedRotation.Y, desiredRotation.Y, rotationAmount),
-            LerpAngle(_smoothedRotation.Z, desiredRotation.Z, rotationAmount));
+            CameraMath.LerpAngle(_smoothedRotation.X, desiredRotation.X, rotationAmount),
+            CameraMath.LerpAngle(_smoothedRotation.Y, desiredRotation.Y, rotationAmount),
+            CameraMath.LerpAngle(_smoothedRotation.Z, desiredRotation.Z, rotationAmount));
 
         GameObject.WorldPosition = _smoothedPosition;
         GameObject.WorldRotation = _smoothedRotation;
@@ -165,7 +165,7 @@ public sealed class RocketChaseCamera : ScriptBehaviour
             focus = Vector3.Lerp(carFocus, ballFocus, 0.62f);
         }
         _smoothedPosition = targetPosition - cameraHeading * distance + Vector3.UnitY * height;
-        _smoothedRotation = LookRotation(_smoothedPosition, focus);
+        _smoothedRotation = CameraMath.LookRotation(_smoothedPosition, focus);
         GameObject.WorldPosition = _smoothedPosition;
         GameObject.WorldRotation = _smoothedRotation;
     }
@@ -185,42 +185,12 @@ public sealed class RocketChaseCamera : ScriptBehaviour
     {
         if (_camera is null) return;
         var kick = _targetCar?.IsSupersonic == true ? supersonicFovKick : _targetCar?.IsBoosting == true ? boostFovKick : 0.0f;
-        _camera.Fov += (_baseFov + kick - _camera.Fov) * Damp(fovSharpness, deltaTime);
-    }
-
-    private static Vector3 LookRotation(Vector3 position, Vector3 focus)
-    {
-        var direction = focus - position;
-        if (direction.LengthSquared() <= 0.000001f) return Vector3.Zero;
-        direction = Vector3.Normalize(direction);
-        var yaw = MathF.Atan2(-direction.X, -direction.Z);
-        var horizontal = MathF.Sqrt(direction.X * direction.X + direction.Z * direction.Z);
-        var pitch = MathF.Atan2(direction.Y, horizontal);
-        var sinYaw = MathF.Sin(yaw);
-        var cosYaw = MathF.Cos(yaw);
-        var sinPitch = MathF.Sin(pitch);
-        var cosPitch = MathF.Cos(pitch);
-        const float toDegrees = 180.0f / MathF.PI;
-        return new Vector3(
-            MathF.Atan2(sinPitch, cosYaw * cosPitch) * toDegrees,
-            MathF.Asin(Math.Clamp(sinYaw * cosPitch, -1.0f, 1.0f)) * toDegrees,
-            MathF.Atan2(-sinYaw * sinPitch, cosYaw) * toDegrees);
+        _camera.Fov += (_baseFov + kick - _camera.Fov) * CameraMath.Damp(fovSharpness, deltaTime);
     }
 
     private static Vector3 FlatDirection(Vector3 value, Vector3 fallback)
     {
         value.Y = 0.0f;
         return value.LengthSquared() > 0.0001f ? Vector3.Normalize(value) : fallback;
-    }
-
-    private static float Damp(float sharpness, float deltaTime) =>
-        sharpness <= 0.0f ? 1.0f : 1.0f - MathF.Exp(-sharpness * deltaTime);
-
-    private static float LerpAngle(float from, float to, float amount)
-    {
-        var delta = (to - from) % 360.0f;
-        if (delta > 180.0f) delta -= 360.0f;
-        if (delta < -180.0f) delta += 360.0f;
-        return from + delta * Math.Clamp(amount, 0.0f, 1.0f);
     }
 }

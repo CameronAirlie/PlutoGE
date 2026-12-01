@@ -114,7 +114,8 @@ of view widens while the followed car boosts or is supersonic.
   next goal wins.
 - The whole ball must cross the goal line. The last car to touch it gets the
   goal (or an own goal). The ball bursts in the scoring team's colour, and cars
-  can keep driving for three seconds before the next kickoff.
+  can keep driving for three seconds. Then the goal is replayed (see
+  [Goal replays](#goal-replays)) before the next kickoff.
 - Hitting an opponent nose-first at **supersonic** speed (33 m/s or more, shown by
   a white trail) demolishes it. The wreck respawns near its own goal after three
   seconds with a full tank.
@@ -131,6 +132,39 @@ of view widens while the followed car boosts or is supersonic.
 - Players earn **points**: goal 100, save 50, demolition 25, shot 20, touch 2.
   The end-of-match card shows each player's score, goals, shots, saves and
   demolitions, and names the winner MVP.
+
+## Goal replays
+
+After each goal's three-second celebration, play is held for a **7-second goal
+replay** (`goalReplaySeconds` on the Match Manager; 0 turns replays off):
+
+- The build-up plays at normal speed, filmed from behind the scorer the way
+  their ball cam shows it. When nobody on the scoring team touched the ball (an
+  own goal), the camera follows the ball instead.
+- 0.8 s before the goal the camera cuts to an angle in front of the goal and
+  the replay drops to 40% speed until 0.3 s after the goal. The explosion
+  plays again as the ball crosses, then a short tail runs at normal speed.
+- Cars show their recorded boost flames, wheels, supersonic trails and
+  demolitions. The HUD shows a blinking **REPLAY** tag (with SLOW MOTION) and
+  hides the boost gauges.
+- **Jump skips it.** In a local match one press from any player skips. Online
+  every player must vote: the prompt shows the votes so far (1/2), and the
+  replay ends for everyone once all have voted.
+
+It works the same in every session:
+
+| Piece | Role |
+|---|---|
+| `RocketLegMatch` | Owns the flow: the `MatchPhase.Replay` phase freezes the cars and ball, and the time left and skip votes (`ReplaySkipVote`) travel in `MatchSnapshot.Replay`, so clients follow the host's replay and skip. |
+| `IReplayFeed` | What each machine records. Local play and the host record their simulated world every frame (`LiveWorldFeed`). A client records the host's snapshots (`SnapshotReplayFeed`), so its replay shows the authoritative match, not its own prediction. |
+| `ReplayBuffer` | The last 14 s of frames. The goal is the last moment the ball was in play. |
+| `ReplayTimeline` | Fits the replay to the time the match holds: it keeps the slow-motion finish and trims the build-up, using only what was recorded. |
+| `ReplayStage` | Turns the scene's own cars and ball into puppets (`BeginPuppet`: no simulation, no collisions, recorded `PresentedStatus`) and hands them back afterwards. |
+| `ReplayCamera` | Takes the camera from the chase camera and frames `IReplayShot`s (`ChaseShot`, `BallShot`, `GoalShot`). |
+| `ReplayDirector` | Ties these together and asks the session to skip (`IArenaMode.RequestReplaySkip`). |
+
+A new camera angle is an `IReplayShot`, and different pacing is a
+`ReplayPacing`.
 
 ## Scene structure
 
@@ -227,6 +261,7 @@ without touching code. It shows:
 - the scoreboard and clock (with KICKOFF / OVERTIME / FINAL captions)
 - a radial boost gauge per player, with a car status line
 - centre banners for the countdown, GO, goals and own goals
+- the goal replay overlay: REPLAY tag, slow-motion note and skip prompt with votes
 - an event feed for goals, demolitions, shots and saves
 - the controls panel, which closes after ten seconds of play or on **H**
 - the end-of-match card
@@ -356,11 +391,12 @@ Changes apply immediately and are saved when the settings screen closes.
 
 | Folder | Responsibility |
 |---|---|
-| `Car` | `ArcadeCarController` (physics, boost, jumps, supersonic, demolition, bumps; replica mode), `CarInput`/`ICarInputSource` and `ActionMapCarInput` (where driving input comes from), `CarStatus` (the state presentation reads), and `CarVisuals` (wheels, flame, trail, burst), which only reads car state |
+| `Car` | `ArcadeCarController` (physics, boost, jumps, supersonic, demolition, bumps; replica and replay-puppet modes), `CarInput`/`ICarInputSource` and `ActionMapCarInput` (where driving input comes from), `CarStatus` (the state presentation reads), and `CarVisuals` (wheels, flame, trail, burst), which only reads the car's `PresentedStatus` |
 | `Ball` | `RocketBall` (limits, hit assist, last touch; replica mode; meshes under its `Visual Root`), `BallMarker`, `GoalExplosion` |
 | `Arena` | `BoostPad` |
 | `Match` | `RocketLegMatch` (rules, clock, shots and saves), `GoalPrediction` (is the ball going in?), `IMatchState` (what presenters read), `ReplicatedMatch` (a client's view of the host's match), `KickoffLayout` (mirrored spawns), shared match types |
-| `Camera` | `RocketChaseCamera` |
+| `Camera` | `RocketChaseCamera` and `CameraMath` (aiming and smoothing shared with the replay camera) |
+| `Replay` | Goal replays: `ReplayDirector`, `ReplayBuffer`, `ReplayTimeline`, feeds, `ReplayStage`, `ReplayCamera` and its shots (see [Goal replays](#goal-replays)) |
 | `Session` | `ArenaSession`, the arena's composition root; one `IArenaMode` per kind of session (`LocalArenaMode`, `HostArenaMode`, `ClientArenaMode`); `ArenaWorld` (replicated objects in a stable order), `PlayerRoster`, `GameSession` (menu-to-arena hand-over) and `LaunchOptions` |
 | `Net` | The wire protocol (`NetProtocol`, `PacketCodec`, `WorldSnapshot`), `MatchServer`, `MatchClient`, `SnapshotTimeline` (interpolated playback without prediction), `RemoteCarInput`, and rollback prediction (`RollbackPrediction`, engine-free `RollbackHistory`, `ServerClock`, `BodyExtrapolation`) |
 | `Settings` | `GameSettings` (saved data), `SettingsService` (load, change, save), `SettingsApplier` (pushes to the engine) and `SettingsCatalog` (every option; the settings screen is generated from it) |
@@ -397,7 +433,9 @@ turtle righting. Engine CCD sizing has a separate
 The driving checks also cover rollback: they drive with steering, boost, a jump, a
 dodge and a powerslide, rewind 12 and 30 steps, replay the recorded inputs, and
 require the replay to land where the run did (0.2 mm and 6 mm), proving that the
-car's captured simulation state is complete.
+car's captured simulation state is complete. They also check that a goal-replay
+puppet stops simulating and colliding, shows the recorded state, and is handed
+back intact.
 
 ### Online play checks
 
@@ -407,7 +445,8 @@ message codec (round trips, truncation, malformed and non-finite data, name
 sanitising), snapshot playback (interpolation, late packets, resync), remote
 input expiry, rollback history (step stamps, window, nearest step), the server
 clock mapping (jitter, stalled echoes), extrapolation and divergence tolerances,
-ping reports, menu address
+ping reports, goal replays (recording window, sampling, teleports, finding the goal,
+timeline pacing and trimming, skip votes, the skip message), menu address
 parsing, and `MatchClient` against a scripted host
 over real TCP (handshake, roster, snapshot acknowledgement, rejection, bad data,
 dropped connections).

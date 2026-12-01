@@ -27,6 +27,8 @@ public static class NetChannel
     /// <summary>Client to server, echoed back unchanged on <see cref="Pong"/>: round-trip measurement.</summary>
     public const ushort Ping = 9;
     public const ushort Pong = 10;
+    /// <summary>Client to server: this player votes to skip the goal replay being shown. No payload.</summary>
+    public const ushort ReplaySkip = 11;
 }
 
 /// <summary>Protocol identity and limits shared by client and server.</summary>
@@ -35,7 +37,7 @@ public static class NetProtocol
     /// <summary>"RKLG": rejects connections from other games and stray tools.</summary>
     public const uint Magic = 0x474C4B52;
     /// <summary>Bump whenever any message layout changes; mismatched peers are turned away with a reason.</summary>
-    public const ushort Version = 4;
+    public const ushort Version = 5;
     public const ushort DefaultPort = 7777;
     public const int MaxNameLength = 16;
     /// <summary>Largest message either side accepts; snapshots are a few hundred bytes.</summary>

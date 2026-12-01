@@ -46,6 +46,12 @@ public sealed class RocketBall : ScriptBehaviour
     /// <summary>True on a network client: the server simulates the ball and this copy only mirrors it.</summary>
     public bool IsReplica { get; private set; }
 
+    /// <summary>True while a goal replay poses the ball (<see cref="BeginPuppet"/>): it neither simulates nor collides.</summary>
+    public bool IsPuppet { get; private set; }
+
+    private bool _puppetKinematic;
+    private bool _puppetCollider;
+
     private Vector3 _replicaVelocity;
 
     /// <summary>Raised for every car touch, with the closing speed of the hit.</summary>
@@ -134,6 +140,36 @@ public sealed class RocketBall : ScriptBehaviour
         }
     }
 
+    /// <summary>
+    /// Hands the ball to a goal replay: its body goes kinematic and its collider off while it is posed from outside.
+    /// <see cref="EndPuppet"/> hands it back as it was.
+    /// </summary>
+    public void BeginPuppet()
+    {
+        if (IsPuppet) return;
+        IsPuppet = true;
+        if (_body is not null)
+        {
+            _puppetKinematic = _body.IsKinematic;
+            _body.Velocity = Vector3.Zero;
+            _body.AngularVelocity = Vector3.Zero;
+            _body.IsKinematic = true;
+        }
+        if (GameObject.GetComponent<ColliderComponent>() is { } collider)
+        {
+            _puppetCollider = collider.Enabled;
+            collider.Enabled = false;
+        }
+    }
+
+    public void EndPuppet()
+    {
+        if (!IsPuppet) return;
+        IsPuppet = false;
+        if (_body is not null) _body.IsKinematic = _puppetKinematic || IsReplica;
+        if (GameObject.GetComponent<ColliderComponent>() is { } collider) collider.Enabled = _puppetCollider;
+    }
+
     public void ApplyReplicatedVelocity(Vector3 velocity)
     {
         if (IsReplica) _replicaVelocity = velocity;
@@ -141,7 +177,7 @@ public sealed class RocketBall : ScriptBehaviour
 
     public override void OnFixedUpdate(float fixedDeltaTime)
     {
-        if (IsReplica || _body is null || _body.IsKinematic) return;
+        if (IsReplica || IsPuppet || _body is null || _body.IsKinematic) return;
         if (!_replaying) FixedStepStarting?.Invoke();
         _touchCooldownTimer = MathF.Max(0.0f, _touchCooldownTimer - fixedDeltaTime);
 
@@ -166,7 +202,7 @@ public sealed class RocketBall : ScriptBehaviour
 
     public override void OnCollisionEnter(GameObject other)
     {
-        if (IsReplica || _body is null || _body.IsKinematic || !other.HasTag("car")) return;
+        if (IsReplica || IsPuppet || _body is null || _body.IsKinematic || !other.HasTag("car")) return;
         var car = other.GetComponent<ArcadeCarController>();
         if (car is null || car.IsDemolished) return;
 
@@ -205,7 +241,7 @@ public sealed class RocketBall : ScriptBehaviour
     public void SetFrozen(bool frozen)
     {
         if (_body is null) return;
-        frozen |= IsReplica;
+        frozen |= IsReplica || IsPuppet;
         _body.Velocity = Vector3.Zero;
         _body.AngularVelocity = Vector3.Zero;
         _body.IsKinematic = frozen;

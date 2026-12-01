@@ -45,7 +45,7 @@ public class GameObject {
 }
 public enum ColliderShape {Box}
 // Defaults match the cars' authored collider in Main.plutoscene.
-public class ColliderComponent {public ColliderShape Shape=ColliderShape.Box; public Vector3 Center=new(0,.1f,0),Size=new(.92f,.75f,.88f);}
+public class ColliderComponent {public bool Enabled=true; public ColliderShape Shape=ColliderShape.Box; public Vector3 Center=new(0,.1f,0),Size=new(.92f,.75f,.88f);}
 public class RigidbodyComponent {
  public bool IsBall;
  // Defaults match the cars' authored rigidbody in Main.plutoscene (and BulletHost's body).

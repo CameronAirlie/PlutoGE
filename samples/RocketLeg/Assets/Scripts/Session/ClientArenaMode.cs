@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using RocketLeg.Scripts.Net;
+using RocketLeg.Scripts.Replay;
 
 namespace RocketLeg.Scripts.Session;
 
@@ -18,6 +19,10 @@ namespace RocketLeg.Scripts.Session;
 /// past, and events are held until playback reaches the moment they happened. The own car then answers one round
 /// trip plus the playback delay after the input.
 /// </para>
+/// <para>
+/// Goal replays are recorded from the host's snapshots. While the match is in <see cref="MatchPhase.Replay"/> the
+/// world is left to the replay: snapshots still update the match, but nothing poses the cars or ball.
+/// </para>
 /// </summary>
 public sealed class ClientArenaMode : IArenaMode
 {
@@ -29,6 +34,7 @@ public sealed class ClientArenaMode : IArenaMode
     private readonly ReplicatedMatch _match;
     private readonly SnapshotTimeline _timeline;
     private readonly List<NetMatchEvent> _pendingEvents = new();
+    private readonly SnapshotReplayFeed _replayFeed = new();
     private ICarInputSource _localInput = NeutralCarInput.Instance;
     private RollbackPrediction? _prediction;
     private WorldSnapshot? _latest;
@@ -48,6 +54,8 @@ public sealed class ClientArenaMode : IArenaMode
     public IMatchState Match => _match;
     public PlayerRoster Roster => _context.Roster;
     public bool CanRestartMatch => false;
+    public IReadOnlyList<int> LocalPlayerNumbers { get; } = new[] { 1 };
+    public IReplayFeed ReplayFeed => _replayFeed;
 
     public SessionStatus Status => _client.State switch
     {
@@ -95,13 +103,16 @@ public sealed class ClientArenaMode : IArenaMode
     {
     }
 
+    public void RequestReplaySkip() => _client.SendReplaySkip();
+
     public void Update(float deltaTime)
     {
         _client.Update(deltaTime);
         if (_ended) return;
         if (_prediction is not null)
         {
-            _prediction.Update(deltaTime);
+            // A replay owns the world: keep sending input, but leave the cars and ball where it poses them.
+            _prediction.Update(deltaTime, poseWorld: _latest?.Match.Phase != MatchPhase.Replay);
             if (_latest is not { } latest) return;
             _context.World.ApplyPads(latest);
             _match.Apply(latest.Match, latest.Stats);
@@ -113,8 +124,8 @@ public sealed class ClientArenaMode : IArenaMode
         var input = _localInput.Read();
         if (_client.State == ClientState.Joined) _client.SendInput(input);
         if (!_timeline.Advance(deltaTime, out var from, out var to, out var amount)) return;
-        _context.World.ApplyInterpolated(from, to, amount);
         var discrete = amount < 0.5f ? from : to;
+        if (discrete.Match.Phase != MatchPhase.Replay) _context.World.ApplyInterpolated(from, to, amount);
         _match.Apply(discrete.Match, discrete.Stats);
         ReleaseDueEvents(_timeline.PlaybackTime);
     }
@@ -147,6 +158,7 @@ public sealed class ClientArenaMode : IArenaMode
     private void OnSnapshot(WorldSnapshot snapshot)
     {
         _latest = snapshot;
+        _replayFeed.Push(snapshot);
         if (_prediction is not null) _prediction.OnSnapshot(snapshot);
         else _timeline.Add(snapshot);
     }

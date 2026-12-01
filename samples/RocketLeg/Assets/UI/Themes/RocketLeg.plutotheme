@@ -230,6 +230,42 @@
     UITextComponent.Color = @text-faint
 }
 
+// Goal replay
+
+.Replay-Tag {
+    UIShapeComponent.Color = @panel
+    UIShapeComponent.CornerRadii = 10,10,10,10
+    UIShapeComponent.BorderWidth = 2
+    UIShapeComponent.BorderColor = @warn
+}
+
+.Replay-Dot {
+    UIShapeComponent.Color = 1,0.29,0.29,1
+    UIShapeComponent.CornerRadii = 8,8,8,8
+}
+
+.Replay-Title extends .Text {
+    UITextComponent.FontSize = 30
+    UITextComponent.Bold = true
+    UITextComponent.Italic = true
+    UITextComponent.LetterSpacing = 6
+}
+
+.Replay-Detail extends .Caption {
+    UITextComponent.FontSize = 12
+    UITextComponent.Color = @warn
+}
+
+.Replay-Skip {
+    UIShapeComponent.Color = @panel
+    UIShapeComponent.CornerRadii = 22,22,22,22
+}
+
+.Replay-Skip-Text extends .Caption {
+    UITextComponent.FontSize = 14
+    UITextComponent.Color = @text
+}
+
 // Session line (online HUD)
 
 .Session-Line extends .Caption {

@@ -4,6 +4,7 @@ using System.Linq;
 using System.Numerics;
 using PlutoGE.ScriptCore;
 using RocketLeg.Scripts.Net;
+using RocketLeg.Scripts.Replay;
 
 namespace RocketLeg.Scripts.Session;
 
@@ -14,10 +15,6 @@ namespace RocketLeg.Scripts.Session;
 /// </summary>
 public sealed class ArenaWorld
 {
-    // A body that moves further than this between two snapshots was teleported (kickoff, demolition, respawn):
-    // it snaps instead of sweeping across the arena.
-    private const float TeleportDistance = 8.0f;
-
     private ArenaWorld(ArcadeCarController[] cars, RocketBall? ball, BoostPad[] pads)
     {
         Cars = cars;
@@ -108,12 +105,12 @@ public sealed class ArenaWorld
         for (var slot = 0; slot < carCount; slot++)
         {
             var car = Cars[slot];
-            SetPose(car.GameObject, Blend(from.Cars[slot].Body, to.Cars[slot].Body, amount));
+            SetPose(car.GameObject, BodyFrame.Interpolate(from.Cars[slot].Body, to.Cars[slot].Body, amount));
             car.ApplyStatus(discrete.Cars[slot].Status);
         }
         if (Ball is not null)
         {
-            var ball = Blend(from.Ball, to.Ball, amount);
+            var ball = BodyFrame.Interpolate(from.Ball, to.Ball, amount);
             SetPose(Ball.GameObject, ball);
             Ball.ApplyReplicatedVelocity(ball.Velocity);
         }
@@ -127,6 +124,16 @@ public sealed class ArenaWorld
             Pads[pad].ApplyReplicatedReady(snapshot.IsPadReady(pad));
     }
 
+    /// <summary>The cars and ball as presentation shows them now, for a goal replay recorded at <paramref name="time"/>.</summary>
+    public ReplayFrame CaptureReplayFrame(double time)
+    {
+        var cars = new ReplayCarFrame[Cars.Count];
+        for (var slot = 0; slot < Cars.Count; slot++)
+            cars[slot] = new ReplayCarFrame(BodyOf(Cars[slot].GameObject, Cars[slot].Velocity), Cars[slot].PresentedStatus);
+        var ball = Ball is null ? default : BodyOf(Ball.GameObject, Ball.Velocity);
+        return new ReplayFrame(time, cars, ball, Ball is { IsFrozen: false });
+    }
+
     private static BodyFrame BodyOf(GameObject entity, Vector3 velocity) =>
         new(entity.WorldPosition, entity.WorldRotationQuaternion, velocity, AngularVelocityOf(entity));
 
@@ -135,16 +142,6 @@ public sealed class ArenaWorld
 
     /// <summary>Pose and motion of a replica or prediction target, snapped to <paramref name="body"/>.</summary>
     public static void Pose(GameObject entity, in BodyFrame body) => SetPose(entity, body);
-
-    private static BodyFrame Blend(in BodyFrame from, in BodyFrame to, float amount)
-    {
-        if (Vector3.DistanceSquared(from.Position, to.Position) > TeleportDistance * TeleportDistance)
-            return amount < 0.5f ? from : to;
-        return new BodyFrame(Vector3.Lerp(from.Position, to.Position, amount),
-                             Quaternion.Slerp(from.Rotation, to.Rotation, amount),
-                             Vector3.Lerp(from.Velocity, to.Velocity, amount),
-                             Vector3.Lerp(from.AngularVelocity, to.AngularVelocity, amount));
-    }
 
     private static void SetPose(GameObject entity, in BodyFrame body)
     {

@@ -123,6 +123,12 @@ public sealed class MatchClient : IDisposable
         if (State == ClientState.Joined) _transport.Send(NetChannel.Ready, ReadOnlySpan<byte>.Empty);
     }
 
+    /// <summary>Votes to skip the goal replay being shown.</summary>
+    public void SendReplaySkip()
+    {
+        if (State == ClientState.Joined) _transport.Send(NetChannel.ReplaySkip, ReadOnlySpan<byte>.Empty);
+    }
+
     /// <summary>This client's clock in seconds: the time base of <see cref="TryGetInputSendTime"/>.</summary>
     public double Now => _clock.Elapsed.TotalSeconds;
 

@@ -104,11 +104,13 @@ public sealed class RollbackPrediction : IDisposable
 
     /// <summary>
     /// Early in the frame: sends this frame's input, reconciles the newest snapshot (rolling back if needed),
-    /// poses the other cars for the present and eases visual corrections.
+    /// poses the other cars for the present and eases visual corrections. Without <paramref name="poseWorld"/>
+    /// (a goal replay is posing the world) it only sends input; the newest snapshot is reconciled afterwards.
     /// </summary>
-    public void Update(float deltaTime)
+    public void Update(float deltaTime, bool poseWorld = true)
     {
         _input.Read();
+        if (!poseWorld) return;
         if (_pending && _latest is { } latest)
         {
             _pending = false;

@@ -198,6 +198,26 @@ public sealed class ArcadeCarController : ScriptBehaviour
     public bool IsReplica { get; private set; }
 
     /// <summary>
+    /// True while a goal replay poses this car (<see cref="BeginPuppet"/>): it stops simulating, does not collide,
+    /// and presentation shows the recorded state instead of its own.
+    /// </summary>
+    public bool IsPuppet { get; private set; }
+
+    /// <summary>
+    /// What presentation (wheels, flames, wreck) shows for this car now: the recorded state while a replay poses it,
+    /// the server's on a replica, its own otherwise.
+    /// </summary>
+    public CarStatus PresentedStatus => IsPuppet ? _puppetStatus
+        : IsReplica ? _replicaStatus with { Flags = IsDemolished ? _replicaStatus.Flags | CarStatusFlags.Demolished : _replicaStatus.Flags & ~CarStatusFlags.Demolished }
+        : CaptureStatus();
+
+    /// <summary>
+    /// The car's presentation jumped to a different source (a replay began or ended): presentation should take the
+    /// new state as it is, not animate the change (a wreck appearing is not a fresh demolition).
+    /// </summary>
+    public event Action? PresentationReset;
+
+    /// <summary>
     /// Whether this car's supersonic hits demolish others here. Only where the match is decided: a client
     /// predicting its own car leaves demolitions to the server.
     /// </summary>
@@ -262,6 +282,9 @@ public sealed class ArcadeCarController : ScriptBehaviour
     private CarStatus _replicaStatus;
     private bool _jumpPressedSinceStep;
     private bool _replaying;
+    private CarStatus _puppetStatus;
+    private bool _puppetKinematic;
+    private bool _puppetCollider;
 
     public override void OnCreate()
     {
@@ -297,7 +320,7 @@ public sealed class ArcadeCarController : ScriptBehaviour
 
     public override void OnUpdate(float deltaTime)
     {
-        if (IsReplica) return;
+        if (IsReplica || IsPuppet) return;
         // Read every frame, even while wrecked, so presses made during the
         // respawn wait are spent rather than jumping the moment it returns.
         var input = _inputSource.Read();
@@ -343,7 +366,7 @@ public sealed class ArcadeCarController : ScriptBehaviour
 
     public override void OnFixedUpdate(float fixedDeltaTime)
     {
-        if (IsReplica) return;
+        if (IsReplica || IsPuppet) return;
         if (!_replaying)
         {
             FixedStepStarting?.Invoke(new CarStepInput(_throttle, _steering, _pitch, _roll, _freeAirRoll, _powerslide, _boosting,
@@ -541,7 +564,7 @@ public sealed class ArcadeCarController : ScriptBehaviour
 
     public override void OnCollisionEnter(GameObject other)
     {
-        if (IsReplica || IsDemolished || !other.HasTag("car")) return;
+        if (IsReplica || IsPuppet || IsDemolished || !other.HasTag("car")) return;
         var otherCar = other.GetComponent<ArcadeCarController>();
         if (otherCar is null || otherCar.IsDemolished) return;
         if (!Demolishes(otherCar)) TakeBump(otherCar);
@@ -672,8 +695,8 @@ public sealed class ArcadeCarController : ScriptBehaviour
         if (_body is null) return;
         _body.Velocity = Vector3.Zero;
         _body.AngularVelocity = Vector3.Zero;
-        // A wreck stays parked until it respawns, even when play resumes.
-        _body.IsKinematic = frozen || IsDemolished;
+        // A wreck stays parked until it respawns, even when play resumes; a puppet stays still for its replay.
+        _body.IsKinematic = frozen || IsDemolished || IsPuppet;
     }
 
     /// <summary>The state presentation reads, for sending to network replicas.</summary>
@@ -837,6 +860,58 @@ public sealed class ArcadeCarController : ScriptBehaviour
         {
             _replaying = false;
         }
+    }
+
+    /// <summary>
+    /// Hands the car to a goal replay: it stops simulating and colliding (its body goes kinematic, its collider
+    /// off) and is posed from outside, presenting <see cref="ShowPuppetStatus"/>. <see cref="EndPuppet"/> hands it
+    /// back as it was.
+    /// </summary>
+    public void BeginPuppet()
+    {
+        if (IsPuppet) return;
+        _puppetStatus = PresentedStatus;
+        IsPuppet = true;
+        IsBoosting = false;
+        if (_body is not null)
+        {
+            _puppetKinematic = _body.IsKinematic;
+            _body.Velocity = Vector3.Zero;
+            _body.AngularVelocity = Vector3.Zero;
+            _body.IsKinematic = true;
+        }
+        if (GameObject.GetComponent<ColliderComponent>() is { } collider)
+        {
+            _puppetCollider = collider.Enabled;
+            collider.Enabled = false;
+        }
+        PresentationReset?.Invoke();
+    }
+
+    /// <summary>The recorded state presentation shows while this car is a puppet.</summary>
+    public void ShowPuppetStatus(in CarStatus status)
+    {
+        if (IsPuppet) _puppetStatus = status;
+    }
+
+    /// <summary>
+    /// Returns the car from a goal replay. A simulating car takes the body mode its own state calls for (it is
+    /// normally frozen for the kickoff by now); a replica gets back the body it had. Jump presses made during the
+    /// replay are not carried into play.
+    /// </summary>
+    public void EndPuppet()
+    {
+        if (!IsPuppet) return;
+        IsPuppet = false;
+        if (_body is not null)
+        {
+            _body.Velocity = Vector3.Zero;
+            _body.AngularVelocity = Vector3.Zero;
+            _body.IsKinematic = IsReplica ? _puppetKinematic : _frozen || IsDemolished;
+        }
+        if (GameObject.GetComponent<ColliderComponent>() is { } collider) collider.Enabled = _puppetCollider;
+        _resyncJumpPresses = true;
+        PresentationReset?.Invoke();
     }
 
     /// <summary>Mirrors the simulating car's state on a replica. Ignored on a simulating car.</summary>

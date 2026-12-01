@@ -7,8 +7,10 @@ namespace RocketLeg.Scripts;
 /// <summary>
 /// Presentation for an <see cref="ArcadeCarController"/> on the same entity:
 /// suspension-following, steering and spinning wheels, the team-coloured boost
-/// flame, the supersonic trail and the demolition burst. It only reads car
-/// state, so the physics controller stays free of rendering concerns.
+/// flame, the supersonic trail and the demolition burst. It only reads the
+/// car's <see cref="ArcadeCarController.PresentedStatus"/>, so the physics
+/// controller stays free of rendering concerns and a goal replay, a network
+/// replica and the simulating car all look the same.
 /// <para>
 /// Expected children (created by <c>generate_arena.py</c>): <c>Visual Root</c>,
 /// which cancels the chassis scale so everything under it is in metres, holding
@@ -64,38 +66,56 @@ public sealed class CarVisuals : ScriptBehaviour
         _boostFlame?.Stop();
         _supersonicTrail?.Stop();
         _car.Demolished += OnDemolished;
+        _car.PresentationReset += OnPresentationReset;
         _lastDrivenPosition = GameObject.WorldPosition;
     }
 
     public override void OnDestroy()
     {
-        if (_car is not null) _car.Demolished -= OnDemolished;
+        if (_car is null) return;
+        _car.Demolished -= OnDemolished;
+        _car.PresentationReset -= OnPresentationReset;
     }
 
     public override void OnLateUpdate(float deltaTime)
     {
         if (_car is null) return;
 
-        var wrecked = _car.IsDemolished;
+        var status = _car.PresentedStatus;
+        var wrecked = status.Has(CarStatusFlags.Demolished);
         if (wrecked != _wreckHidden)
         {
+            // A replay has no Demolished event: it shows the burst where the recorded car went out.
+            if (wrecked && _car.IsPuppet) OnDemolished(_car);
             _wreckHidden = wrecked;
             if (_visualRoot is not null) _visualRoot.Active = !wrecked;
         }
         if (wrecked) return;
         _lastDrivenPosition = GameObject.WorldPosition;
 
-        UpdateWheels(deltaTime);
-        SetFlame(_car.IsBoosting);
-        SetTrail(_car.IsSupersonic);
+        UpdateWheels(status, deltaTime);
+        SetFlame(status.Has(CarStatusFlags.Boosting));
+        SetTrail(status.Has(CarStatusFlags.Supersonic));
     }
 
-    private void UpdateWheels(float deltaTime)
+    /// <summary>The car now shows a different source (a replay began or ended): show its state without effects.</summary>
+    private void OnPresentationReset()
+    {
+        _wreckHidden = _car!.PresentedStatus.Has(CarStatusFlags.Demolished);
+        if (_visualRoot is not null) _visualRoot.Active = !_wreckHidden;
+        _lastDrivenPosition = GameObject.WorldPosition;
+        _flameOn = _trailOn = false;
+        _boostFlame?.Stop();
+        _supersonicTrail?.Stop();
+        if (_exhaust is not null) _exhaust.Emission = _exhaustIdleEmission;
+    }
+
+    private void UpdateWheels(in CarStatus status, float deltaTime)
     {
         // Wheels follow suspension travel without adding snagging wheel
         // colliders. The chassis remains the sole body for ball/car impacts.
         var chassisHeight = MathF.Max(MathF.Abs(GameObject.Scale.Y), 0.2f);
-        var forwardSpeed = Vector3.Dot(_car!.Velocity, GameObject.Forward);
+        var forwardSpeed = Vector3.Dot(status.Velocity, GameObject.Forward);
         var centre = GameObject.WorldPosition;
         var up = Vector3.Cross(GameObject.Right, GameObject.Forward);
         up = up.LengthSquared() > 0.0001f ? Vector3.Normalize(up) : Vector3.UnitY;
@@ -103,7 +123,7 @@ public sealed class CarVisuals : ScriptBehaviour
         {
             var visual = _wheels[wheel];
             if (visual is null) continue;
-            var extension = _car!.GetWheelExtension(wheel);
+            var extension = status.GetWheelExtension(wheel);
             // The suspension measured the ground before the physics step moved
             // the chassis; on a landing the car has since dropped by up to one
             // step of fall. Re-measure from where the chassis is drawn now so a
@@ -119,9 +139,9 @@ public sealed class CarVisuals : ScriptBehaviour
             visual.Position = position;
 
             // Free wheels keep spinning down slowly rather than stopping dead.
-            var spinRate = _car.IsWheelTouching(wheel) ? forwardSpeed / MathF.Max(wheelRadius, 0.05f) : 0.0f;
+            var spinRate = status.IsWheelTouching(wheel) ? forwardSpeed / MathF.Max(wheelRadius, 0.05f) : 0.0f;
             _wheelSpin[wheel] = (_wheelSpin[wheel] - spinRate * deltaTime) % (MathF.PI * 2.0f);
-            var steer = wheel < 2 ? -_car.SteerAngle : 0.0f;
+            var steer = wheel < 2 ? -status.SteerAngle : 0.0f;
             // The cylinder's axis is local Y: lay it along the axle (X), then spin about the axle.
             visual.RotationQuaternion = Quaternion.CreateFromAxisAngle(Vector3.UnitY, steer) *
                                         Quaternion.CreateFromAxisAngle(Vector3.UnitX, _wheelSpin[wheel]) *

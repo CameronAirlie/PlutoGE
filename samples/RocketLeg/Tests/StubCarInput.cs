@@ -15,6 +15,6 @@ public sealed class StubCarInput : ICarInputSource
         if (InputActionMap.Jump) buttons |= CarButtons.Jump;
         if (InputActionMap.Boost) buttons |= CarButtons.Boost;
         if (InputActionMap.Powerslide) buttons |= CarButtons.Powerslide;
-        return new CarInput(InputActionMap.Throttle, InputActionMap.Steer, InputActionMap.Pitch, 0.0f, buttons, _jumpPresses);
+        return new CarInput(InputActionMap.Throttle, InputActionMap.Steer, InputActionMap.Pitch, InputActionMap.Roll, buttons, _jumpPresses);
     }
 }

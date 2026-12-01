@@ -4,7 +4,8 @@ namespace RocketLeg.Scripts;
 
 /// <summary>
 /// The input one fixed step of an <see cref="ArcadeCarController"/> used, recorded so the step can be replayed
-/// (rollback prediction). <see cref="JumpPressed"/> marks a press read since the previous step.
+/// (rollback prediction). <see cref="JumpPressed"/> marks a press read since the previous step, and
+/// <see cref="DodgeStick"/> is the (yaw, pitch, roll) stick it was pressed with.
 /// </summary>
 public readonly record struct CarStepInput(
     float Throttle,
@@ -16,7 +17,7 @@ public readonly record struct CarStepInput(
     bool Boosting,
     bool JumpHeld,
     bool JumpPressed,
-    Vector2 JumpDirection);
+    Vector3 DodgeStick);
 
 /// <summary>
 /// Everything an <see cref="ArcadeCarController"/> carries from one fixed step to the next besides its rigid body
@@ -29,14 +30,14 @@ public readonly struct CarSimulationState
     internal bool Supersonic { get; init; }
     internal float SteerAngle { get; init; }
     internal float GroundSteer { get; init; }
-    internal Vector2 QueuedJumpDirection { get; init; }
+    internal Vector3 QueuedDodgeStick { get; init; }
+    internal bool HasJumped { get; init; }
     internal bool AirJumpAvailable { get; init; }
     internal float FlipTimeRemaining { get; init; }
     internal float FlipElapsed { get; init; }
     internal Vector2 FlipSpin { get; init; }
     internal float RightingTimer { get; init; }
     internal float RestingTimer { get; init; }
-    internal Vector2 DodgeDirection { get; init; }
     internal bool JumpQueued { get; init; }
     internal bool JumpAvailable { get; init; }
     internal float JumpBufferTimer { get; init; }

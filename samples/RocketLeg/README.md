@@ -32,9 +32,11 @@ The left stick steers left/right and pitches up/down in the air. Hold left bumpe
 to powerslide on the ground or change stick left/right from yaw to free air roll
 in the air. A jumps, B boosts, and X air-rolls right.
 
-Press jump a second time within **1.5 seconds** of leaving contact: neutral input
-performs a double jump; stick/WASD direction performs a forward, backward, side,
-or diagonal flip. Holding jump does not repeat it. The second jump/flip is spent
+Press jump a second time within **1.25 seconds** of the end of a jump: a
+centred stick performs a double jump; a stick direction (or air roll) performs a
+forward, backward, side or diagonal flip. A car that leaves a surface without
+jumping (driving off a wall, a ball touch) keeps its flip until it lands, as in
+Rocket League. Holding jump does not repeat it. The second jump/flip is spent
 once used and is restored when **at least three of the four wheels** touch a
 surface or the ball. Two wheels or a body-only ball collision cannot reset it.
 Tap jump for a hop; hold it for up to 0.2 s to jump higher. Throttle still
@@ -59,13 +61,31 @@ availability/countdown, powerslide, supersonic and demolition state.
   than a small car would (pitch 10, yaw 7.5, roll 25 rad/s²). Holding an input
   keeps rotating up to 5.5 rad/s; releasing pitch or yaw stops the car where it
   points. Roll always settles.
-- **Dodges** push 9 m/s along the car's heading flattened to the ground, so a
-  nose-up car still dodges forwards. Side dodges gain up to 90% more at top
-  speed. A dodge cancels vertical speed and holds the car level for 0.3 s. It
-  spins at a fixed rate (about one turn) for 0.65 s, then hands back to air
-  control. Holding the stick against a forward or backward dodge pushes back on
-  its flip (harder with more stick) until the spin stops, leaving the dodge's
-  speed. This is a flip cancel.
+- **Dodges** follow Rocket League's, using the values RocketSim (an open
+  recreation of its physics) uses. Times and spin rates are RL's; speeds are
+  scaled by this car's 36 m/s top speed against RL's 23 m/s.
+  - **Direction** comes from the stick when jump is pressed: stick forward/back
+    flips forward/back, and yaw and air roll both flip sideways. A second jump is
+    a flip once |yaw| + |pitch| + |roll| reaches 0.5, otherwise a double jump.
+  - **Push**: 7.8 m/s along the car's heading flattened to the ground, so a
+    nose-up car still dodges forwards. Side dodges grow to 1.9x at top speed.
+    A dodge against the car's motion counts as backward: it grows to 2.5x at top
+    speed and is always 16/15 stronger, so a back flip at speed brakes hard.
+  - **Spin**: the dodge drives its spin (capped at 5.5 rad/s) for 0.65 s and
+    takes air control away meanwhile. The car keeps turning as that spin is
+    damped, so a dodge turns most of the way round (about 250-270 degrees).
+  - **Vertical speed**: the jump's rise carries on for 0.15 s, is damped away by
+    0.21 s, and the dodge then hangs, damping any fall until it ends.
+  - **Flip cancel**: pitch held against a forward or backward dodge removes that
+    share of its pitch spin and hands back air control. Pulled back at once, a
+    front flip keeps its forward speed and barely turns. A **half flip** is a
+    back flip, cancelled after a beat with stick forward, then air-rolled upright
+    (diagonal dodges keep their roll part when cancelled).
+  - **Pitch lock**: pitch input does nothing during the dodge and for 0.3 s
+    after it, so a held stick cannot add to the flip.
+  - **Stall**: yaw against an equal air roll (with no pitch) is a dodge with no
+    direction. It spends the dodge, does not push or spin the car, damps its
+    vertical speed and leaves air control on.
 - **Gravity** in the stadium is 15 m/s² for cars and ball (`Core/Gravity.cs`).
   The engine supplies 9.81 m/s² and each body adds the rest.
 - **Stuck on the roof or a side?** Press jump, or just wait a second: the car
@@ -366,10 +386,11 @@ Run `powershell -ExecutionPolicy Bypass -File samples/RocketLeg/Tests/run.ps1` f
 after building the engine. This runs the production car controller in a headless
 Bullet host against the actual stadium GLB triangles. It checks suspension ride
 height, boosted/unboosted wall driving at 60/120 Hz, ceiling release, rounded
-corners, wall jumps, directional flips and expiry, three-wheel floor/ball resets,
+corners, wall jumps, Rocket League dodges (impulse scaling, vertical damping, flip
+cancel, pitch lock, half flip, stall, window and its expiry), three-wheel floor/ball resets,
 front-wheel steering, powerslide, airborne gravity, boost limits, variable jump
 height, supersonic entry/exit, demolition respawn, carving at top speed without spin-out,
-dodge stall and flip cancel, air-control settling, shell containment, stadium gravity and
+air-control settling, shell containment, stadium gravity and
 turtle righting. Engine CCD sizing has a separate
 `PlutoGEColliderCcdTests` CTest target.
 

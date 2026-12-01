@@ -72,27 +72,47 @@ public sealed class ArcadeCarController : ScriptBehaviour
     [SerializedField] private float maximumSteerAngle = 32.0f;
     [SerializedField] private float powerslideFrontGrip = 0.45f;
     [SerializedField] private float powerslideRearGrip = 0.08f;
-    [SerializedField] private float flipWindow = 1.5f;
-    [SerializedField] private float dodgeForwardImpulse = 9.0f;
-    [SerializedField] private float dodgeSideImpulse = 9.0f;
-    // Side dodges are this much stronger at top speed.
-    [SerializedField] private float dodgeSideSpeedBonus = 0.9f;
-    // A dodge spins at a fixed rate for flipDuration, then air control resumes.
-    [SerializedField] private float flipSpinRate = 8.4f;
-    [SerializedField] private float flipDuration = 0.65f;
-    // After a dodge, gravity is held off this long so the dodge travels flat.
-    [SerializedField] private float flipStallDuration = 0.3f;
-    // Pulling the stick against a forward/backward dodge by more than this stops its pitch spin.
-    // Stick held against a forward/backward dodge (beyond the dead zone)
-    // decelerates its pitch spin at up to flipCancelAcceleration rad/s².
-    [SerializedField] private float flipCancelDeadZone = 0.1f;
-    [SerializedField] private float flipCancelAcceleration = 45.0f;
+    // Dodges follow Rocket League's (as reproduced by RocketSim, which these values come from). Times and spin
+    // rates are RL's; speeds are scaled by this car's top boost speed against RL's 23 m/s (500 uu/s -> 7.8 m/s).
+    // The second jump or dodge must come within flipWindow of the end of a surface jump; a car that left the
+    // surface without jumping keeps it until it lands.
+    [SerializedField] private float flipWindow = 1.25f;
+    // Dodge speed along the stick direction, flattened onto the ground plane.
+    [SerializedField] private float dodgeImpulse = 7.8f;
+    // At top speed, side dodges are this much stronger, and dodges against the car's motion this much.
+    [SerializedField] private float dodgeSideMaxSpeedScale = 1.9f;
+    [SerializedField] private float dodgeBackwardMaxSpeedScale = 2.5f;
+    // Backward dodges are always this much stronger, and a car slower than dodgeBackwardSpeedThreshold judges
+    // "backward" by the stick alone.
+    [SerializedField] private float dodgeBackwardScale = 16.0f / 15.0f;
+    [SerializedField] private float dodgeBackwardSpeedThreshold = 1.6f;
+    // The dodge drives its spin (rad/s², capped by maximumAngularSpeed) for flipTorqueTime. Pitch held against
+    // a forward or backward dodge removes that share of its pitch spin and hands back air control: a flip cancel.
+    [SerializedField] private float flipPitchTorque = 224.0f;
+    [SerializedField] private float flipRollTorque = 260.0f;
+    [SerializedField] private float flipTorqueTime = 0.65f;
+    // Pitch input does nothing during the dodge and for this long after it. From the dodge until landing, a
+    // released pitch stick damps at flipPitchDamping (RL's air pitch damping) instead of airPitchDamping, so the
+    // dodge winds down as in RL and lands on the wheels.
+    [SerializedField] private float flipPitchLockExtraTime = 0.3f;
+    [SerializedField] private float flipPitchDamping = 2.88f;
+    // Vertical speed is damped by flipZDamping per 1/120 s from flipZDampStart to flipZDampEnd into the dodge, and
+    // after that while falling until the dodge ends: a dodge kills the jump's rise and hangs before it falls.
+    [SerializedField] private float flipZDamping = 0.35f;
+    [SerializedField] private float flipZDampStart = 0.15f;
+    [SerializedField] private float flipZDampEnd = 0.21f;
     // Jumping while resting on the roof or a side rolls the car back onto its wheels.
     [SerializedField] private float rightingImpulse = 3.5f;
     [SerializedField] private float rightingSpinRate = 9.0f;
     [SerializedField] private float rightingDuration = 0.8f;
     // Lying still off the wheels this long rights the car without any input.
     [SerializedField] private float autoRightDelay = 1.0f;
+    // Standing on its nose or tail (forward this close to vertical), the car tips over after this long.
+    private const float OnEndForwardY = 0.8f;
+    private const float OnEndRightDelay = 0.25f;
+    // A second jump is a dodge when |yaw| + |pitch| + |roll| on the stick reaches this; otherwise a double jump.
+    // A dodge whose yaw and roll cancel out (with no pitch) has no direction: a stall, which spends the dodge
+    // without spinning or pushing the car.
     [SerializedField] private float flipDeadZone = 0.5f;
     [SerializedField] private float airPitchAcceleration = 10.0f;
     [SerializedField] private float airYawAcceleration = 7.5f;
@@ -102,7 +122,9 @@ public sealed class ArcadeCarController : ScriptBehaviour
     [SerializedField] private float airRollDamping = 4.5f;
     public bool FlipAvailable => _airJumpAvailable && _flipTimeRemaining > 0.0f;
     public float FlipTimeRemaining => FlipAvailable ? _flipTimeRemaining : 0.0f;
-    public bool IsFlipping => _flipElapsed >= 0.0f;
+    /// <summary>The dodge is still driving its spin (the first <c>flipTorqueTime</c> after it).</summary>
+    public bool IsFlipping => _flipElapsed >= 0.0f && _flipElapsed < MathF.Max(flipTorqueTime, 0.0f);
+    private bool HasFlipped => _flipElapsed >= 0.0f;
     public bool IsPowersliding => Grounded && _powerslide;
     public int ResetWheelContacts { get; private set; }
     // Distances are relative to chassis height, so resized sample cars keep
@@ -201,17 +223,20 @@ public sealed class ArcadeCarController : ScriptBehaviour
     private bool _freeAirRoll;
     private bool _powerslide;
     private float _steerAngle;
-    private Vector2 _queuedJumpDirection;
+    // The stick (yaw, pitch, roll) when jump was pressed: a dodge's direction, or a double jump.
+    private Vector3 _queuedDodgeStick;
     private bool _airJumpAvailable = true;
-    private float _flipTimeRemaining = 1.5f;
+    // Counts down only after a surface jump has ended (see flipWindow).
+    private float _flipTimeRemaining = 1.25f;
+    // Time since the dodge, kept counting after its spin ends for the pitch lock; -1 when the car has not dodged.
     private float _flipElapsed = -1.0f;
+    private bool _hasJumped;
     // Dodge spin as (right, forward) weights in the car's own axes.
     private Vector2 _flipSpin;
     private float _rightingTimer;
     private float _restingTimer;
     // Collider box size in chassis-scale units; replaced by the authored size in OnCreate.
     private Vector3 _colliderSize = new(0.92f, 0.75f, 0.88f);
-    private Vector2 _dodgeDirection;
     private bool _boosting;
     private bool _jumpHeld;
     private bool _jumpQueued;
@@ -301,7 +326,9 @@ public sealed class ArcadeCarController : ScriptBehaviour
         _boosting = input.Has(CarButtons.Boost);
         if (jumpPressed)
         {
-            _queuedJumpDirection = new Vector2(_steering, -_pitch);
+            // Stick X is yaw, or roll with free air roll held; the roll buttons add roll.
+            _queuedDodgeStick = new Vector3(_freeAirRoll ? 0.0f : _steering, _pitch,
+                                            Math.Clamp(_roll + (_freeAirRoll ? _steering : 0.0f), -1.0f, 1.0f));
             _jumpQueued = true;
             _jumpBufferTimer = MathF.Max(jumpBufferDuration, 0.0f);
             _jumpPressedSinceStep = true;
@@ -320,7 +347,7 @@ public sealed class ArcadeCarController : ScriptBehaviour
         if (!_replaying)
         {
             FixedStepStarting?.Invoke(new CarStepInput(_throttle, _steering, _pitch, _roll, _freeAirRoll, _powerslide, _boosting,
-                                                       _jumpHeld, _jumpPressedSinceStep, _queuedJumpDirection));
+                                                       _jumpHeld, _jumpPressedSinceStep, _queuedDodgeStick));
             _jumpPressedSinceStep = false;
         }
         IsBoosting = false;
@@ -363,14 +390,18 @@ public sealed class ArcadeCarController : ScriptBehaviour
             _airJumpAvailable = true;
             _flipTimeRemaining = MathF.Max(flipWindow, 0.0f);
             _flipElapsed = -1.0f;
+            _hasJumped = false;
             _rightingTimer = 0.0f;
         }
-        else
+        else if (_hasJumped && _jumpHoldTimer <= 0.0f)
         {
+            // The window runs from the end of a surface jump; leaving a surface any other way keeps the dodge.
             _flipTimeRemaining = MathF.Max(0.0f, _flipTimeRemaining - fixedDeltaTime);
         }
-        _restingTimer = !grounded && _rightingTimer <= 0.0f && IsRestingOffWheels(up, velocity)
+        _restingTimer = !grounded && _rightingTimer <= 0.0f && IsRestingOffWheels(up, forward, velocity)
             ? _restingTimer + fixedDeltaTime : 0.0f;
+        // A car cannot balance on its nose or tail (a dodge can land it there): it tips over almost at once.
+        var onEnd = MathF.Abs(forward.Y) > OnEndForwardY;
         if (grounded) _groundedGraceTimer = 0.12f;
         else
         {
@@ -393,6 +424,7 @@ public sealed class ArcadeCarController : ScriptBehaviour
             _jumpHoldTimer = MathF.Max(jumpHoldDuration, 0.0f);
             _jumpHoldNormal = jumpNormal;
             _flipTimeRemaining = MathF.Max(flipWindow, 0.0f);
+            _hasJumped = true;
             _jumpQueued = false;
             _jumpAvailable = false;
             _jumpBufferTimer = 0.0f;
@@ -402,8 +434,9 @@ public sealed class ArcadeCarController : ScriptBehaviour
             _hadSurface = false;
             _jumpDetachTimer = 0.20f;
         }
-        else if (!grounded && _rightingTimer <= 0.0f && (_jumpQueued || _restingTimer >= autoRightDelay) &&
-                 IsRestingOffWheels(up, velocity))
+        else if (!grounded && _rightingTimer <= 0.0f &&
+                 (onEnd ? _restingTimer >= OnEndRightDelay : _jumpQueued || _restingTimer >= autoRightDelay) &&
+                 IsRestingOffWheels(up, forward, velocity))
         {
             // Stuck on the roof or a side: jump (or wait a moment) to hop and
             // roll back onto the wheels.
@@ -417,23 +450,20 @@ public sealed class ArcadeCarController : ScriptBehaviour
         }
         else if (_jumpQueued && !grounded && FlipAvailable && !IsFlipping)
         {
-            var direction = _queuedJumpDirection;
+            var stick = _queuedDodgeStick;
             var impulse = up * jumpImpulse;
-            if (direction.LengthSquared() >= flipDeadZone * flipDeadZone)
+            if (MathF.Abs(stick.X) + MathF.Abs(stick.Y) + MathF.Abs(stick.Z) >= flipDeadZone)
             {
                 // Dodges push along the heading flattened onto the ground, so a
                 // nose-up car still dodges forwards rather than into the sky.
-                direction = direction.LengthSquared() > 1.0f ? Vector2.Normalize(direction) : direction;
+                var direction = CarHandling.DodgeDirection(stick.X, stick.Y, stick.Z);
                 var flatForward = SafeDirection(Flatten(forward), Flatten(-up));
                 var flatRight = Vector3.Cross(flatForward, Vector3.UnitY);
-                var speedFraction = Vector3.Dot(velocity, flatForward) / MathF.Max(maximumBoostSpeed, 1.0f);
-                var push = CarHandling.DodgeImpulse(SafeDirection(direction, Vector2.UnitY), speedFraction,
-                                                    dodgeForwardImpulse, dodgeSideImpulse, dodgeSideSpeedBonus);
-                // A dodge cancels vertical motion: it travels flat instead of
-                // carrying the jump's rise or a fall.
-                impulse = flatForward * push.Y + flatRight * push.X - Vector3.UnitY * velocity.Y;
-                _dodgeDirection = SafeDirection(direction, Vector2.UnitY);
-                _flipSpin = CarHandling.DodgeSpin(_dodgeDirection) * flipSpinRate;
+                var push = CarHandling.DodgeImpulse(direction, Vector3.Dot(velocity, forward), maximumBoostSpeed,
+                    new DodgeTuning(dodgeImpulse, dodgeSideMaxSpeedScale, dodgeBackwardMaxSpeedScale,
+                                    dodgeBackwardScale, dodgeBackwardSpeedThreshold));
+                impulse = flatForward * push.Y + flatRight * push.X;
+                _flipSpin = CarHandling.DodgeSpin(direction);
                 _flipElapsed = 0.0f;
             }
             _body.AddImpulse(impulse * _body.Mass);
@@ -454,6 +484,7 @@ public sealed class ArcadeCarController : ScriptBehaviour
             _jumpHoldTimer = _jumpHeld ? MathF.Max(0.0f, _jumpHoldTimer - fixedDeltaTime) : 0.0f;
         }
 
+        UpdateFlipTime(ref velocity, fixedDeltaTime);
         if (IsFlipping) grounded = Grounded = false;
         _groundSteer = CarHandling.SlewSteering(_groundSteer, CarHandling.ShapeInput(_steering, steeringExpo),
                                                 steerRiseRate, steerReturnRate, fixedDeltaTime);
@@ -474,31 +505,13 @@ public sealed class ArcadeCarController : ScriptBehaviour
             // Surface alignment supplies pitch/roll only; yaw is set by ApplySteering.
             ApplyAngularAcceleration(alignmentAcceleration, right, up, forward);
         }
-        else if (IsFlipping)
-        {
-            UpdateFlip(right, forward, fixedDeltaTime);
-        }
-        else if (_rightingTimer > 0.0f)
+        else if (_rightingTimer > 0.0f && !IsFlipping)
         {
             UpdateRighting(up, forward, fixedDeltaTime);
         }
         else
         {
-            // Stick Y pitches the nose. Stick X yaws normally, but while the
-            // left bumper is held it produces roll instead (free air roll).
-            // The air-roll buttons add roll in either mode.
-            // The stick curve gives fine aim adjustments; the roll buttons stay full strength.
-            var stickX = CarHandling.ShapeInput(_steering, airInputExpo);
-            var aerialPitch = CarHandling.ShapeInput(_pitch, airInputExpo);
-            var aerialYaw = _freeAirRoll ? 0.0f : stickX;
-            var aerialRoll = Math.Clamp(_roll + (_freeAirRoll ? stickX : 0.0f), -1.0f, 1.0f);
-            var tuning = new AirControlTuning(new Vector3(airPitchAcceleration, airYawAcceleration, airRollAcceleration),
-                                              new Vector3(airPitchDamping, airYawDamping, airRollDamping));
-            // Local axes: +pitch about right (nose up), +yaw about -up (nose right), +roll about forward (roll right).
-            var angular = _body.AngularVelocity;
-            var local = new Vector3(Vector3.Dot(angular, right), Vector3.Dot(angular, -up), Vector3.Dot(angular, forward));
-            local = CarHandling.AirControl(local, new Vector3(aerialPitch, aerialYaw, aerialRoll), tuning, fixedDeltaTime);
-            _body.AngularVelocity = right * local.X - up * local.Y + forward * local.Z;
+            UpdateAirRotation(right, up, forward, fixedDeltaTime);
             if (MathF.Abs(_throttle) > 0.01f && Vector3.Dot(velocity, forward) * _throttle < maximumSpeed)
                 _body.AddForce(forward * (_throttle * airThrottleAcceleration * _body.Mass));
         }
@@ -520,9 +533,7 @@ public sealed class ArcadeCarController : ScriptBehaviour
         // their magnitudes are capped, preserving combined pitch/yaw/roll.
         _lastVelocity = ClampMagnitude(velocity, MathF.Max(maximumBoostSpeed, 0.0f));
         _body.Velocity = _lastVelocity;
-        _body.AngularVelocity = ClampMagnitude(_body.AngularVelocity, IsFlipping
-            ? MathF.Max(maximumAngularSpeed, flipSpinRate)
-            : MathF.Max(maximumAngularSpeed, 0.0f));
+        _body.AngularVelocity = ClampMagnitude(_body.AngularVelocity, MathF.Max(maximumAngularSpeed, 0.0f));
 
         var speed = _lastVelocity.Length();
         IsSupersonic = speed >= supersonicSpeed || (IsSupersonic && speed >= supersonicSpeed - supersonicHysteresis);
@@ -637,6 +648,7 @@ public sealed class ArcadeCarController : ScriptBehaviour
         _airJumpAvailable = true;
         _flipTimeRemaining = MathF.Max(flipWindow, 0.0f);
         _flipElapsed = -1.0f;
+        _hasJumped = false;
         _steerAngle = 0.0f;
         _groundSteer = 0.0f;
         ResetWheelContacts = 0;
@@ -725,6 +737,7 @@ public sealed class ArcadeCarController : ScriptBehaviour
         _airJumpAvailable = status.Has(CarStatusFlags.FlipAvailable) || status.Has(CarStatusFlags.Grounded);
         _flipTimeRemaining = MathF.Max(status.FlipTimeRemaining, 0.0f);
         _flipElapsed = -1.0f;
+        _hasJumped = !status.Has(CarStatusFlags.Grounded);
         _jumpQueued = false;
         _jumpHeld = false;
         _jumpHoldTimer = 0.0f;
@@ -745,9 +758,9 @@ public sealed class ArcadeCarController : ScriptBehaviour
     public CarSimulationState CaptureSimulation() => new()
     {
         Boost = BoostAmount, Supersonic = IsSupersonic, SteerAngle = _steerAngle, GroundSteer = _groundSteer,
-        QueuedJumpDirection = _queuedJumpDirection, AirJumpAvailable = _airJumpAvailable,
+        QueuedDodgeStick = _queuedDodgeStick, AirJumpAvailable = _airJumpAvailable, HasJumped = _hasJumped,
         FlipTimeRemaining = _flipTimeRemaining, FlipElapsed = _flipElapsed, FlipSpin = _flipSpin,
-        RightingTimer = _rightingTimer, RestingTimer = _restingTimer, DodgeDirection = _dodgeDirection,
+        RightingTimer = _rightingTimer, RestingTimer = _restingTimer,
         JumpQueued = _jumpQueued, JumpAvailable = _jumpAvailable, JumpBufferTimer = _jumpBufferTimer,
         GroundedGraceTimer = _groundedGraceTimer, JumpDetachTimer = _jumpDetachTimer, JumpHoldTimer = _jumpHoldTimer,
         JumpHoldNormal = _jumpHoldNormal, LastVelocity = _lastVelocity, PreviousSurfaceNormal = _previousSurfaceNormal,
@@ -767,14 +780,14 @@ public sealed class ArcadeCarController : ScriptBehaviour
         IsSupersonic = state.Supersonic;
         _steerAngle = state.SteerAngle;
         _groundSteer = state.GroundSteer;
-        _queuedJumpDirection = state.QueuedJumpDirection;
+        _queuedDodgeStick = state.QueuedDodgeStick;
+        _hasJumped = state.HasJumped;
         _airJumpAvailable = state.AirJumpAvailable;
         _flipTimeRemaining = state.FlipTimeRemaining;
         _flipElapsed = state.FlipElapsed;
         _flipSpin = state.FlipSpin;
         _rightingTimer = state.RightingTimer;
         _restingTimer = state.RestingTimer;
-        _dodgeDirection = state.DodgeDirection;
         _jumpQueued = state.JumpQueued;
         _jumpAvailable = state.JumpAvailable;
         _jumpBufferTimer = state.JumpBufferTimer;
@@ -811,7 +824,7 @@ public sealed class ArcadeCarController : ScriptBehaviour
         _jumpHeld = input.JumpHeld;
         if (input.JumpPressed)
         {
-            _queuedJumpDirection = input.JumpDirection;
+            _queuedDodgeStick = input.DodgeStick;
             _jumpQueued = true;
             _jumpBufferTimer = MathF.Max(jumpBufferDuration, 0.0f);
         }
@@ -992,38 +1005,72 @@ public sealed class ArcadeCarController : ScriptBehaviour
     }
 
     /// <summary>
-    /// A dodge spins at a fixed rate about the axis chosen at its start, then
-    /// hands back to air control. Pulling the stick against a forward or
-    /// backward dodge cancels its pitch spin; any roll part continues.
+    /// Advances the time since the dodge. While its spin runs, vertical speed is damped from flipZDampStart to
+    /// flipZDampEnd whatever its direction, then only while falling: the jump's rise dies and the dodge hangs.
     /// </summary>
-    private void UpdateFlip(Vector3 right, Vector3 forward, float deltaTime)
+    private void UpdateFlipTime(ref Vector3 velocity, float deltaTime)
     {
-        if (_body is null) return;
-        var stickForward = -_pitch;
-        // Holding the stick against the dodge pushes back on its pitch spin
-        // (harder with more stick) until it stops; it never reverses it.
-        var against = MathF.Abs(_dodgeDirection.Y) > 0.1f ? -stickForward * MathF.Sign(_dodgeDirection.Y) : 0.0f;
-        if (against > flipCancelDeadZone && _flipSpin.X != 0.0f)
-        {
-            var slowed = MathF.Abs(_flipSpin.X) - MathF.Min(against, 1.0f) * flipCancelAcceleration * deltaTime;
-            _flipSpin.X = MathF.Sign(_flipSpin.X) * MathF.Max(slowed, 0.0f);
-        }
-        _body.AngularVelocity = right * _flipSpin.X + forward * _flipSpin.Y;
-        // Hold the dodge level for a moment instead of letting it fall at once.
-        if (_flipElapsed < flipStallDuration) _body.AddForce(Vector3.UnitY * (Gravity.Stadium * _body.Mass));
+        if (!HasFlipped) return;
         _flipElapsed += deltaTime;
-        if (_flipElapsed >= MathF.Max(flipDuration, 0.05f)) _flipElapsed = -1.0f;
+        if (_flipElapsed > flipTorqueTime || _flipElapsed < flipZDampStart) return;
+        if (velocity.Y < 0.0f || _flipElapsed < flipZDampEnd)
+            velocity.Y *= MathF.Pow(1.0f - Math.Clamp(flipZDamping, 0.0f, 1.0f), deltaTime * 120.0f);
     }
 
     /// <summary>
-    /// On the roof, a side, or tipped well over, slow, and lying on the floor:
-    /// it is within a side's half-width below the chassis and the car is not
-    /// rising or falling. A car rocking or sliding on its roof still counts; a
-    /// tilted car in mid-jump does not, so its dodge is never taken away.
+    /// Airborne rotation. A dodge drives its spin for flipTorqueTime and takes air control away, except that
+    /// pitch held against a forward or backward dodge cancels that share of its pitch spin and gives air control
+    /// back (a flip cancel), and a stall (a dodge without direction) leaves air control on. Pitch input is locked
+    /// through the dodge and flipPitchLockExtraTime after it. Otherwise stick Y pitches the nose and stick X yaws,
+    /// or rolls while free air roll is held; the air-roll buttons add roll in either mode.
     /// </summary>
-    private bool IsRestingOffWheels(Vector3 up, Vector3 velocity) =>
-        up.Y < 0.7f && velocity.LengthSquared() < 100.0f && MathF.Abs(velocity.Y) < 2.0f &&
-        Physics.Raycast(GameObject.WorldPosition, -Vector3.UnitY, 0.75f, GameObject, out _);
+    private void UpdateAirRotation(Vector3 right, Vector3 up, Vector3 forward, float deltaTime)
+    {
+        if (_body is null) return;
+        var airControl = true;
+        if (IsFlipping && _flipSpin != Vector2.Zero)
+        {
+            airControl = false;
+            var pitchSpin = _flipSpin.X;
+            if (pitchSpin != 0.0f && _pitch != 0.0f && MathF.Sign(_pitch) == -MathF.Sign(pitchSpin))
+            {
+                pitchSpin *= 1.0f - MathF.Min(MathF.Abs(_pitch), 1.0f);
+                airControl = true;
+            }
+            _body.AngularVelocity += (right * (pitchSpin * flipPitchTorque) + forward * (_flipSpin.Y * flipRollTorque)) * deltaTime;
+        }
+        if (!airControl) return;
+
+        var pitchLocked = HasFlipped && _flipElapsed < flipTorqueTime + flipPitchLockExtraTime;
+        // The stick curve gives fine aim adjustments; the roll buttons stay full strength.
+        var stickX = CarHandling.ShapeInput(_steering, airInputExpo);
+        var aerialPitch = pitchLocked ? 0.0f : CarHandling.ShapeInput(_pitch, airInputExpo);
+        var aerialYaw = _freeAirRoll ? 0.0f : stickX;
+        var aerialRoll = Math.Clamp(_roll + (_freeAirRoll ? stickX : 0.0f), -1.0f, 1.0f);
+        var tuning = new AirControlTuning(new Vector3(airPitchAcceleration, airYawAcceleration, airRollAcceleration),
+                                          new Vector3(HasFlipped ? flipPitchDamping : airPitchDamping, airYawDamping,
+                                                      airRollDamping));
+        // Local axes: +pitch about right (nose up), +yaw about -up (nose right), +roll about forward (roll right).
+        var angular = _body.AngularVelocity;
+        var local = new Vector3(Vector3.Dot(angular, right), Vector3.Dot(angular, -up), Vector3.Dot(angular, forward));
+        local = CarHandling.AirControl(local, new Vector3(aerialPitch, aerialYaw, aerialRoll), tuning, deltaTime);
+        _body.AngularVelocity = right * local.X - up * local.Y + forward * local.Z;
+    }
+
+    /// <summary>
+    /// On the roof, a side, its nose or tail, or tipped well over, slow, and lying on the floor: the floor is
+    /// within a side's half-width below the chassis (half its length when standing on end) and the car is not
+    /// rising or falling. A car rocking or sliding on its roof still counts; a tilted car in mid-jump does not,
+    /// so its dodge is never taken away.
+    /// </summary>
+    private bool IsRestingOffWheels(Vector3 up, Vector3 forward, Vector3 velocity)
+    {
+        if (up.Y >= 0.7f || velocity.LengthSquared() >= 100.0f || MathF.Abs(velocity.Y) >= 2.0f) return false;
+        var reach = MathF.Abs(forward.Y) > OnEndForwardY
+            ? 0.5f * MathF.Abs(GameObject.Scale.Z) * _colliderSize.Z + 0.15f
+            : 0.75f;
+        return Physics.Raycast(GameObject.WorldPosition, -Vector3.UnitY, reach, GameObject, out _);
+    }
 
     /// <summary>Rolls the car's up vector back towards the sky, easing off as it arrives.</summary>
     private void UpdateRighting(Vector3 up, Vector3 forward, float deltaTime)

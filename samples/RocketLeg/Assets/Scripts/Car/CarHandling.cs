@@ -6,6 +6,10 @@ namespace RocketLeg.Scripts;
 /// <summary>Per-axis air control: angular acceleration from input and damping, in local axes (x pitch, y yaw, z roll).</summary>
 public readonly record struct AirControlTuning(Vector3 Acceleration, Vector3 Damping);
 
+/// <summary>Dodge strength: speed in m/s, how it grows with forward speed, and the backward-dodge rules.</summary>
+public readonly record struct DodgeTuning(float Impulse, float SideMaxSpeedScale, float BackwardMaxSpeedScale,
+                                          float BackwardScale, float BackwardSpeedThreshold);
+
 /// <summary>
 /// The arcade handling model, as pure functions of input and car state so it
 /// can be reasoned about (and tested) without physics. The controller applies
@@ -17,7 +21,7 @@ public readonly record struct AirControlTuning(Vector3 Acceleration, Vector3 Dam
 /// <item>Air control accelerates each axis directly. Roll is always damped;
 /// pitch and yaw are damped only when their input is released, so a held input
 /// keeps rotating and letting go stops the car where it points.</item>
-/// <item>Dodges push along the car's heading flattened to the ground plane.
+/// <item>Dodges follow Rocket League: they push along the car's heading flattened to the ground plane.
 /// Side dodges gain strength with forward speed.</item>
 /// </list>
 /// </summary>
@@ -95,14 +99,39 @@ public static class CarHandling
     }
 
     /// <summary>
-    /// Dodge velocity change in flat car axes: X along the car's right, Y along
-    /// its heading. <paramref name="direction"/> is the normalised stick (Y forward).
+    /// A dodge's direction as (right, forward), from the stick when jump was pressed, as in Rocket League: stick
+    /// forward (negative pitch) dodges forward, and yaw and roll both dodge sideways and add up, so yaw against air
+    /// roll cancels out. Zero (a stall) when both parts are under 0.1, else unit length.
     /// </summary>
-    public static Vector2 DodgeImpulse(Vector2 direction, float speedFraction, float forwardImpulse, float sideImpulse,
-                                       float sideSpeedBonus)
+    public static Vector2 DodgeDirection(float yaw, float pitch, float roll)
     {
-        var side = sideImpulse * (1.0f + sideSpeedBonus * Math.Clamp(speedFraction, 0.0f, 1.0f));
-        return new Vector2(direction.X * side, direction.Y * forwardImpulse);
+        var direction = new Vector2(yaw + roll, -pitch);
+        if (MathF.Abs(direction.X) < 0.1f && MathF.Abs(direction.Y) < 0.1f) return Vector2.Zero;
+        return Vector2.Normalize(direction);
+    }
+
+    /// <summary>
+    /// Rocket League's dodge velocity change, in flat car axes (X along the car's right, Y along its heading).
+    /// Near-zero parts of the direction are dropped. Side dodges grow with forward speed, up to
+    /// <see cref="DodgeTuning.SideMaxSpeedScale"/> at <paramref name="maximumSpeed"/>; a dodge against the car's
+    /// motion (or, nearly stopped, a backward stick) is "backward" and grows up to
+    /// <see cref="DodgeTuning.BackwardMaxSpeedScale"/>, times <see cref="DodgeTuning.BackwardScale"/> always.
+    /// </summary>
+    /// <param name="forwardSpeed">Velocity along the car's nose (negative reversing).</param>
+    public static Vector2 DodgeImpulse(Vector2 direction, float forwardSpeed, float maximumSpeed, in DodgeTuning tuning)
+    {
+        if (MathF.Abs(direction.X) < 0.1f) direction.X = 0.0f;
+        if (MathF.Abs(direction.Y) < 0.1f) direction.Y = 0.0f;
+        if (direction == Vector2.Zero) return Vector2.Zero;
+        var speedRatio = Math.Clamp(MathF.Abs(forwardSpeed) / MathF.Max(maximumSpeed, 0.01f), 0.0f, 1.0f);
+        var backward = MathF.Abs(forwardSpeed) < tuning.BackwardSpeedThreshold
+            ? direction.Y < 0.0f
+            : (direction.Y >= 0.0f) != (forwardSpeed >= 0.0f);
+        var along = direction.Y * tuning.Impulse *
+                    (((backward ? tuning.BackwardMaxSpeedScale : 1.0f) - 1.0f) * speedRatio + 1.0f);
+        if (backward) along *= tuning.BackwardScale;
+        var side = direction.X * tuning.Impulse * ((tuning.SideMaxSpeedScale - 1.0f) * speedRatio + 1.0f);
+        return new Vector2(side, along);
     }
 
     /// <summary>

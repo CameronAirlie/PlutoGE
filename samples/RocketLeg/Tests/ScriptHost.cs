@@ -61,7 +61,7 @@ public class RigidbodyComponent {
  public void AddForceAtPosition(Vector3 f,Vector3 p)=>Native.ForceAt(f,p);
 }
 public class InputActionMap {
- public static bool Boost,Jump,Powerslide; public static float Throttle,Steer,Pitch;
+ public static bool Boost,Jump,Powerslide; public static float Throttle,Steer,Pitch,Roll;
  public static InputActionMap Load(string p)=>new();
  public float GetAxis(string a)=>a.EndsWith("Forward")?MathF.Max(Throttle,0):a.EndsWith("Backward")?MathF.Max(-Throttle,0):a.EndsWith("Steer")?Steer:a.EndsWith("Pitch")?Pitch:0;
  public bool IsDown(string a)=>(Boost&&a.EndsWith("Boost"))||(Jump&&a.EndsWith("Jump"))||(Powerslide&&a.EndsWith("Powerslide"));

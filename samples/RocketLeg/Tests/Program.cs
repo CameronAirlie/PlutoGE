@@ -23,7 +23,7 @@ const float WallStart=ArenaLayout.BankRadius+1;
 ArcadeCarController Car(Vector3 position) {
  Native.SetRayMask(15);Native.SetBall(new(0,-100,0));
  Native.Clear(); Native.SetPosition(position); Native.SetRotation(0,1,0,0); Native.SetVelocity(Vector3.Zero);Native.SetAngularVelocity(Vector3.Zero);
- InputActionMap.Boost=false;InputActionMap.Jump=false;InputActionMap.Throttle=0;InputActionMap.Steer=0;InputActionMap.Pitch=0;InputActionMap.Powerslide=false;
+ InputActionMap.Boost=false;InputActionMap.Jump=false;InputActionMap.Throttle=0;InputActionMap.Steer=0;InputActionMap.Pitch=0;InputActionMap.Roll=0;InputActionMap.Powerslide=false;
  var c=new ArcadeCarController();c.GameObject.Components[typeof(RigidbodyComponent)]=new RigidbodyComponent();c.GameObject.Components[typeof(ColliderComponent)]=new ColliderComponent();c.OnCreate();c.InputSource=new StubCarInput();return c;
 }
 void Tick(ArcadeCarController c,float dt) {var b=c.GameObject.GetComponent<RigidbodyComponent>()!;b.SyncIn();c.OnUpdate(dt);c.OnFixedUpdate(dt);b.SyncOut();Native.Step(dt);}
@@ -104,11 +104,11 @@ var roof=Car(new(0,ArenaLayout.CeilingHeight-.34f,0));Native.SetRotation(0,0,1,0
 for(int i=0;i<45;i++)Tick(roof,1/60f);
 Check(!roof.Grounded && Native.Position().Y<ArenaLayout.CeilingHeight-2 && Native.Velocity().Y<-5,"ceiling falls rather than sticks");
 
-void PressJump(ArcadeCarController c,float pitch=0,float steer=0,float dt=1/120f) {
+void PressJump(ArcadeCarController c,float pitch=0,float steer=0,float dt=1/120f,float roll=0) {
  InputActionMap.Jump=false;Tick(c,dt);
- InputActionMap.Pitch=pitch;InputActionMap.Steer=steer;
+ InputActionMap.Pitch=pitch;InputActionMap.Steer=steer;InputActionMap.Roll=roll;
  InputActionMap.Jump=true;Tick(c,dt);
- InputActionMap.Jump=false;InputActionMap.Pitch=0;InputActionMap.Steer=0;
+ InputActionMap.Jump=false;InputActionMap.Pitch=0;InputActionMap.Steer=0;InputActionMap.Roll=0;
 }
 ArcadeCarController JumpFromFloor() {
  var c=Car(new(0,.34f,0));for(int i=0;i<30;i++)Tick(c,1/120f);
@@ -127,23 +127,27 @@ foreach(var input in new[]{new Vector2(0,-1),new Vector2(0,1),new Vector2(-1,0),
  var direction=Vector3.Normalize(Native.Forward()*-input.Y+Native.Right()*input.X);
  var axis=Vector3.Normalize(Vector3.Cross(up,direction));
  var initialVelocity=Native.Velocity();PressJump(flip,input.Y,input.X,flipDt);
- Check(flip.IsFlipping && !flip.FlipAvailable && Vector3.Dot(Native.Velocity()-initialVelocity,direction)>8,"directional dodge impulse");
+ var dodged=Vector3.Dot(Native.Velocity()-initialVelocity,direction);
+ Check(flip.IsFlipping && !flip.FlipAvailable && dodged>7.4f && dodged<8.6f,$"directional dodge impulse ({dodged} m/s)");
  float rotation=0;
  for(int i=0;i<(int)MathF.Round(1/flipDt);i++){Tick(flip,flipDt);rotation+=Vector3.Dot(Native.AngularVelocity(),axis)*flipDt;}
  Console.WriteLine($"Flip {input}, dt={flipDt}: radians={rotation}");
- Check(!flip.IsFlipping && rotation>5.6f && rotation<7.0f,"directional flip turns about once");
+ // As in Rocket League: 0.65 s of spin capped at 5.5 rad/s, then it winds down short of a full turn.
+ Check(!flip.IsFlipping && rotation>4.3f && rotation<5.8f,"directional flip turns most of the way round");
 }
 
 var timely=JumpFromFloor();Native.SetPosition(new(0,25,0));
-for(int i=0;i<170;i++)Tick(timely,1/120f);
-Check(timely.FlipAvailable,"flip retained inside 1.5 second window");
+for(int i=0;i<140;i++)Tick(timely,1/120f);
+Check(timely.FlipAvailable,"flip retained inside the 1.25 second window after a jump");
 PressJump(timely,-1);Check(timely.IsFlipping,"late valid flip succeeds");
 var held=JumpFromFloor();InputActionMap.Jump=true;
 for(int i=0;i<30;i++)Tick(held,1/120f);
 Check(held.FlipAvailable && !held.IsFlipping,"holding jump cannot consume second jump");
 
-var expired=Car(new(0,25,0));for(int i=0;i<181;i++)Tick(expired,1/120f);
-Check(!expired.FlipAvailable,"flip expires after 1.5 seconds");
+var dropped=Car(new(0,25,0));for(int i=0;i<181;i++)Tick(dropped,1/120f);
+Check(dropped.FlipAvailable,"a car that left the ground without jumping keeps its dodge");
+var expired=JumpFromFloor();Native.SetPosition(new(0,25,0));for(int i=0;i<160;i++)Tick(expired,1/120f);
+Check(!expired.FlipAvailable,"flip expires 1.25 seconds after a jump");
 float expiredSpeed=Native.Velocity().Y;PressJump(expired,-1);Check(!expired.IsFlipping && Native.Velocity().Y<expiredSpeed,"expired dodge denied");
 
 // Mask individual wheel rays to verify the requested 3-of-4 threshold.
@@ -151,7 +155,7 @@ Native.SetPosition(new(0,.34f,0));Native.SetRotation(0,1,0,0);Native.SetVelocity
 Native.SetRayMask(3);Tick(expired,1/120f);Check(expired.ResetWheelContacts==2 && !expired.FlipAvailable,"two floor wheels cannot reset flip");
 Native.SetRayMask(7);Tick(expired,1/120f);Check(expired.ResetWheelContacts==3 && expired.FlipAvailable,"three floor wheels reset flip");
 
-var ballReset=Car(new(0,25,0));for(int i=0;i<181;i++)Tick(ballReset,1/120f);
+var ballReset=JumpFromFloor();Native.SetPosition(new(0,25,0));for(int i=0;i<160;i++)Tick(ballReset,1/120f);
 Native.SetPosition(new(0,10,0));Native.SetRotation(0,1,0,0);Native.SetVelocity(Vector3.Zero);Native.SetAngularVelocity(Vector3.Zero);
 Native.SetBall(new(0,8.785f,0));Native.SetRayMask(3);
 Tick(ballReset,1/120f);Check(ballReset.ResetWheelContacts==2 && !ballReset.FlipAvailable,"two ball wheels cannot reset flip");
@@ -226,22 +230,76 @@ Console.WriteLine($"Carve at speed: worst side slip={worstSlip}, worst yaw rate=
 Check(carve.Grounded && worstSlip<4 && worstYaw<3,"full steer at speed does not spin out");
 InputActionMap.Boost=false;InputActionMap.Steer=0;InputActionMap.Throttle=0;
 
-// A dodge cancels the jump's rise, then a pulled-back stick cancels its pitch spin.
-var stall=JumpFromFloor();for(int i=0;i<10;i++)Tick(stall,1/120f);
+// Rocket League's vertical damping: a dodge keeps the jump's rise for 0.15 s, kills it by 0.21 s, then hangs.
+var rise=JumpFromFloor();for(int i=0;i<10;i++)Tick(rise,1/120f);
 Check(Native.Velocity().Y>2,"rising before the dodge");
-PressJump(stall,-1);Check(stall.IsFlipping && MathF.Abs(Native.Velocity().Y)<1,"dodge cancels vertical velocity");
-var cancel=JumpFromFloor();Native.SetPosition(new(0,10,0));PressJump(cancel,-1);
-var pitchAxis=-Native.Right();float pitched=0;
-for(int i=0;i<12;i++){Tick(cancel,1/120f);pitched+=Vector3.Dot(Native.AngularVelocity(),pitchAxis)/120;}
-InputActionMap.Pitch=1;
-var spinBeforeCancel=Vector3.Dot(Native.AngularVelocity(),pitchAxis);
-for(int i=0;i<4;i++){Tick(cancel,1/120f);pitched+=Vector3.Dot(Native.AngularVelocity(),pitchAxis)/120;}
-var spinEarly=Vector3.Dot(Native.AngularVelocity(),pitchAxis);
-for(int i=0;i<104;i++){Tick(cancel,1/120f);pitched+=Vector3.Dot(Native.AngularVelocity(),pitchAxis)/120;}
+PressJump(rise,-1);var riseAtDodge=Native.Velocity().Y;
+for(int i=0;i<10;i++)Tick(rise,1/120f);
+Check(rise.IsFlipping && Native.Velocity().Y>riseAtDodge*.5f,"a dodge keeps its rise for its first 0.15 s");
+for(int i=0;i<16;i++)Tick(rise,1/120f);
+Check(MathF.Abs(Native.Velocity().Y)<1,$"the dodge's vertical speed is damped away by 0.21 s ({Native.Velocity().Y} m/s)");
+for(int i=0;i<40;i++)Tick(rise,1/120f);
+Check(rise.IsFlipping && Native.Velocity().Y>-2,$"a dodge hangs instead of falling ({Native.Velocity().Y} m/s at 0.55 s)");
+
+// A front flip off the floor lands back on its wheels, travelling forwards.
+foreach(int wait in new[]{6,18}) {
+ var hop=JumpFromFloor();for(int i=0;i<wait;i++)Tick(hop,1/120f);var hopForward=Native.Forward();PressJump(hop,-1);
+ // A late flip can land on the rear bumper; the car tips straight back onto its wheels rather than balancing there.
+ bool landed=false;for(int i=0;i<360 && !landed;i++){Tick(hop,1/120f);landed=hop.Grounded && !hop.IsFlipping;}
+ for(int i=0;i<30;i++)Tick(hop,1/120f);
+ Console.WriteLine($"Floor front flip after {wait} ticks: grounded={hop.Grounded} up={Vector3.Cross(Native.Right(),Native.Forward()).Y} forward speed={Vector3.Dot(Native.Velocity(),hopForward)}");
+ Check(hop.Grounded && Vector3.Cross(Native.Right(),Native.Forward()).Y>.9f && Vector3.Dot(Native.Velocity(),hopForward)>3,"a front flip off the floor ends on its wheels, still moving forwards");
+}
+
+// Flip cancel: pulling back right after a front flip takes its pitch spin away; what spin it built is then damped
+// (RL's 2.88/s), so the car stops short. Rocket League's dodge torque reaches the 5.5 rad/s cap within three
+// ticks, so a cancel has to come at once, and a partial stick barely slows it.
+float FlipPitch(float cancelPitch) {
+ var c=JumpFromFloor();Native.SetPosition(new(0,15,0));PressJump(c,-1);
+ var pitchAxis=-Native.Right();float pitched=0;
+ for(int i=0;i<1;i++){Tick(c,1/120f);pitched+=Vector3.Dot(Native.AngularVelocity(),pitchAxis)/120;}
+ InputActionMap.Pitch=cancelPitch;
+ for(int i=0;i<119;i++){Tick(c,1/120f);pitched+=Vector3.Dot(Native.AngularVelocity(),pitchAxis)/120;}
+ InputActionMap.Pitch=0;return pitched;
+}
+float fullFlip=FlipPitch(0),fullCancel=FlipPitch(1),halfCancel=FlipPitch(.5f);
+Console.WriteLine($"Flip cancel: front flip pitched {fullFlip} rad, half-stick cancel {halfCancel}, full cancel {fullCancel}");
+Check(fullCancel<1.5f && fullCancel<fullFlip-2.5f,"pulling back at once cancels a front flip");
+var pushedIn=JumpFromFloor();Native.SetPosition(new(0,15,0));PressJump(pushedIn,-1);
+InputActionMap.Pitch=-1;var pitchLockAxis=-Native.Right();float pushPitched=0;
+for(int i=0;i<120;i++){Tick(pushedIn,1/120f);pushPitched+=Vector3.Dot(Native.AngularVelocity(),pitchLockAxis)/120;}
 InputActionMap.Pitch=0;
-Console.WriteLine($"Flip cancel: spin {spinBeforeCancel} -> {spinEarly} after 33 ms, pitched {pitched} rad in total");
-Check(spinEarly>1 && spinEarly<spinBeforeCancel-.5f,"flip cancel pushes against the spin rather than stopping it dead");
-Check(pitched<2.5f,"pulling back cancels a forward flip");
+Check(MathF.Abs(pushPitched-fullFlip)<.6f,"pitch along the flip is locked out: it neither cancels nor speeds it");
+
+// Half flip: a back dodge, cancelled after a beat, with air roll, turns the car round and upright.
+var half=JumpFromFloor();Native.SetPosition(new(0,15,0));var startForward=Native.Forward();PressJump(half,1);
+for(int i=0;i<18;i++)Tick(half,1/120f);
+// Cancel, and air roll until the wheels face down again, as a player would.
+InputActionMap.Pitch=-1;InputActionMap.Roll=1;
+for(int i=0;i<90 && (i<10 || Vector3.Cross(Native.Right(),Native.Forward()).Y<.85f);i++)Tick(half,1/120f);
+InputActionMap.Roll=0;for(int i=0;i<20;i++)Tick(half,1/120f);
+InputActionMap.Pitch=0;InputActionMap.Roll=0;for(int i=0;i<30;i++)Tick(half,1/120f);
+var halfFacing=Vector3.Dot(Native.Forward(),startForward);var halfUp=Vector3.Cross(Native.Right(),Native.Forward()).Y;
+Console.WriteLine($"Half flip: facing {halfFacing}, up {halfUp}, velocity {Native.Velocity()}");
+Check(Vector3.Dot(Native.Velocity(),startForward)< -7,"a back dodge carries the car backwards");
+Check(halfFacing< -.5f && halfUp>.5f,"a cancelled back flip with air roll is a half flip: turned round and upright");
+
+// Stall: yaw against an equal air roll dodges with no direction, spending the dodge without spin or push.
+var stall=JumpFromFloor();Native.SetPosition(new(0,15,0));var stallVelocity=Native.Velocity();
+PressJump(stall,0,1,1/120f,-1);
+Check(stall.IsFlipping && !stall.FlipAvailable && Vector2.Distance(new(Native.Velocity().X,Native.Velocity().Z),new(stallVelocity.X,stallVelocity.Z))<.3f,
+      "a stall spends the dodge without pushing the car");
+for(int i=0;i<20;i++)Tick(stall,1/120f);
+Check(Native.AngularVelocity().Length()<.5f,"a stall does not spin");
+
+// Dodging against the car's motion is stronger: the backward-dodge scale grows with speed.
+float DodgeAtSpeed(float speed,float pitch,float steer) {
+ var c=JumpFromFloor();Native.SetPosition(new(0,15,0));Native.SetVelocity(Native.Forward()*speed);
+ var before=Native.Velocity();PressJump(c,pitch,steer);return (Native.Velocity()-before).Length();
+}
+float frontFast=DodgeAtSpeed(25,-1,0),backFast=DodgeAtSpeed(25,1,0),sideFast=DodgeAtSpeed(25,0,1),sideSlow=DodgeAtSpeed(0,0,1);
+Console.WriteLine($"Dodge at 25 m/s: front {frontFast}, back {backFast}, side {sideFast} (side at rest {sideSlow})");
+Check(MathF.Abs(frontFast-7.8f)<.4f && backFast>frontFast*1.9f && sideFast>sideSlow*1.6f,"dodge strength follows speed as in Rocket League");
 
 // Lying on the roof, a jump hops and rolls the car back onto its wheels.
 var turtle=Car(new(0,.6f,0));Native.SetRotation(0,0,1,0);for(int i=0;i<30;i++)Tick(turtle,1/60f);
@@ -298,7 +356,8 @@ for(int i=0;i<40;i++)Tick(air,1/60f);
 Console.WriteLine($"Air control: held={spinning}, released={Native.AngularVelocity().Length()}");
 Check(spinning>3 && Native.AngularVelocity().Length()<.6f,"air rotation responds and settles on release");
 // Rollback: rewinding to a recorded step and replaying the recorded inputs must land where the original run did,
-// so capture/restore/replay miss no simulation state (jump, flip and steering timers, surface memory, boost).
+// so capture/restore/replay miss no simulation state (jump and steering timers, surface memory, boost). Its second
+// jump is a double jump so the run ends on its wheels; the mid-air replay below covers dodge state.
 Quaternion BodyRotation() {
  var right=Native.Right(); var forward=Native.Forward(); var up=Vector3.Cross(right,forward);
  return Quaternion.Normalize(Quaternion.CreateFromRotationMatrix(new Matrix4x4(right.X,right.Y,right.Z,0, up.X,up.Y,up.Z,0, -forward.X,-forward.Y,-forward.Z,0, 0,0,0,1)));
@@ -307,13 +366,13 @@ Quaternion BodyRotation() {
  var probe=Quaternion.CreateFromYawPitchRoll(.7f,.2f,-.3f); Native.SetRotation(probe.X,probe.Y,probe.Z,probe.W);
  Check(MathF.Abs(MathF.Abs(Quaternion.Dot(BodyRotation(),probe))-1)<1e-4f,"rotation read back from the body basis");
 }
-var rollback=Car(new(0,.75f,12)); var rollbackBody=rollback.GameObject.GetComponent<RigidbodyComponent>()!;
+var rollback=Car(new(0,.75f,-15)); var rollbackBody=rollback.GameObject.GetComponent<RigidbodyComponent>()!;
 for(int i=0;i<90;i++)Tick(rollback,1/60f);
 var recorded=new List<(CarStepInput Input,CarSimulationState State,float Boost,Vector3 Position,Quaternion Rotation,Vector3 Velocity,Vector3 Angular)>();
 rollback.FixedStepStarting+=input=>recorded.Add((input,rollback.CaptureSimulation(),rollback.BoostAmount,Native.Position(),BodyRotation(),rollbackBody.Velocity,rollbackBody.AngularVelocity));
 for(int i=0;i<150;i++) {
  InputActionMap.Throttle=i<100?1:-.4f; InputActionMap.Steer=MathF.Sin(i*.07f); InputActionMap.Boost=i>20&&i<70;
- InputActionMap.Jump=i>=60&&i<66 || i>=80&&i<83; InputActionMap.Pitch=i>=80?-1:0; InputActionMap.Powerslide=i>110&&i<130;
+ InputActionMap.Jump=i>=60&&i<66 || i>=80&&i<83; InputActionMap.Pitch=0; InputActionMap.Powerslide=i>110&&i<130;
  Tick(rollback,1/60f);
 }
 InputActionMap.Throttle=0;InputActionMap.Steer=0;InputActionMap.Boost=false;InputActionMap.Jump=false;InputActionMap.Pitch=0;InputActionMap.Powerslide=false;
@@ -340,9 +399,26 @@ Check(replayError<.001f && replayVelocityError<.01f && MathF.Abs(MathF.Abs(Quate
       "replaying recorded inputs from a rewound step reproduces the run");
 Check(longReplayError<.02f,"a 30-step (500 ms) replay through a powerslide stays within 2 cm");
 Check(recorded.Count==150,"replayed steps are not recorded again");
+{
+ var midAir=Car(new(0,20,0));var midAirBody=midAir.GameObject.GetComponent<RigidbodyComponent>()!;
+ var airSteps=new List<(CarStepInput Input,CarSimulationState State,float Boost,Vector3 Position,Quaternion Rotation,Vector3 Velocity,Vector3 Angular)>();
+ midAir.FixedStepStarting+=input=>airSteps.Add((input,midAir.CaptureSimulation(),midAir.BoostAmount,Native.Position(),BodyRotation(),midAirBody.Velocity,midAirBody.AngularVelocity));
+ for(int i=0;i<60;i++) {
+  InputActionMap.Jump=i>=4&&i<7; InputActionMap.Pitch=i<10?1:i<30?-1:0; InputActionMap.Roll=i>=30&&i<50?1:0;
+  Tick(midAir,1/60f);
+ }
+ InputActionMap.Jump=false;InputActionMap.Pitch=0;InputActionMap.Roll=0;
+ var airEnd=(Position:Native.Position(),Rotation:BodyRotation());
+ var airFrom=airSteps[8];
+ midAir.RestoreSimulation(airFrom.State,airFrom.Boost,airFrom.Position,airFrom.Rotation,airFrom.Velocity,airFrom.Angular);
+ Native.SetVelocity(airFrom.Velocity);Native.SetAngularVelocity(airFrom.Angular);
+ for(int step=8;step<airSteps.Count;step++){midAir.ReplayFixedStep(airSteps[step].Input,1/60f);midAirBody.SyncOut();Native.Step(1/60f);midAirBody.SyncIn();}
+ Check(Vector3.Distance(Native.Position(),airEnd.Position)<.001f && MathF.Abs(MathF.Abs(Quaternion.Dot(BodyRotation(),airEnd.Rotation))-1)<1e-4f,
+       "a replay from mid-dodge (back flip, cancel, air roll) reproduces it exactly");
+}
 var correctedError=ReplayFrom(recorded.Count-12,new Vector3(0,0,1));
 Check(correctedError>.5f,$"a corrected start state carries through the replay ({correctedError} m)");
-Console.WriteLine("PASS: Bullet ride height, 60/120 Hz boosted and unboosted floor-bank-wall traversal and ceiling release, rounded corner, wall jump, airborne gravity, front tyre steering, powerslide, 1.5s flips, 3-wheel floor/ball resets, finite boost, variable jump height, supersonic, demolition respawn, carving without spin-out, dodge stall and pushing flip cancel, air control, stadium gravity, turtle righting, auto-righting, turning radius, fine steering, rollback replay");
+Console.WriteLine("PASS: Bullet ride height, 60/120 Hz boosted and unboosted floor-bank-wall traversal and ceiling release, rounded corner, wall jump, airborne gravity, front tyre steering, powerslide, Rocket League dodges (1.25s window after a jump, kept when leaving the ground without one, speed-scaled impulses, vertical damping, flip cancel, pitch lock, half flip, stall), 3-wheel floor/ball resets, finite boost, variable jump height, supersonic, demolition respawn, carving without spin-out, air control, stadium gravity, turtle righting, auto-righting, turning radius, fine steering, rollback replay");
 
 
 return 0;

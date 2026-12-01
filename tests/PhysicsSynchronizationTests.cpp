@@ -305,6 +305,42 @@ namespace
                                                         std::to_string(targetBody->GetVelocity().x) + " m/s)");
         world.scene.StopRuntime();
     }
+
+    // Render frames shorter than a physics step draw moving bodies extrapolated, and the next frame restores their
+    // stepped pose. A teleport made between those (a kickoff reset on a frame without a step, or in a late update)
+    // must survive both, whether the body stays dynamic or is frozen kinematic at the same time.
+    void TeleportSurvivesRenderExtrapolation()
+    {
+        constexpr float kRenderFrame = 1.0f / 240.0f;
+        for (const bool freeze : {false, true})
+        {
+            PhysicsScene world;
+            auto *box = world.AddBox({0.0f, 20.0f, 0.0f}, true);
+            auto *body = box->GetComponent<RigidbodyComponent>();
+            body->SetUseGravity(false);
+            world.scene.StartRuntime();
+            body->SetVelocity({6.0f, 0.0f, 0.0f});
+            for (int frame = 0; frame < 30; ++frame)
+                world.scene.Update(kRenderFrame);
+            Require(box->GetWorldPosition().x > 0.5f, "The box moves before the teleport");
+
+            const glm::vec3 target{-8.0f, 4.0f, 3.0f};
+            box->SetPosition(target);
+            box->SetRotation({0.0f, 45.0f, 0.0f});
+            body->SetVelocity(glm::vec3(0.0f));
+            if (freeze)
+                body->SetKinematic(true);
+            const std::string label = freeze ? " (frozen)" : " (dynamic)";
+            for (int frame = 0; frame < 6; ++frame)
+            {
+                world.scene.Update(kRenderFrame);
+                Require(glm::length(box->GetWorldPosition() - target) < 0.01f,
+                        "A teleport survives render frame " + std::to_string(frame) + label);
+                Require(std::abs(box->GetWorldRotation().y - 45.0f) < 0.5f, "A teleport keeps its rotation" + label);
+            }
+            world.scene.StopRuntime();
+        }
+    }
 }
 
 int main()
@@ -317,6 +353,7 @@ int main()
         SimulationSpawnsAreIncremental();
         ResimulationReplaysFromARewind();
         KinematicVelocityReachesContacts();
+        TeleportSurvivesRenderExtrapolation();
     }
     catch (const std::exception &error)
     {

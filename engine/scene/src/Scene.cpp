@@ -71,6 +71,7 @@
 #include <sstream>
 #include <span>
 #include <unordered_set>
+#include <utility>
 
 #define GLM_ENABLE_EXPERIMENTAL
 #include <glm/gtx/euler_angles.hpp>
@@ -787,6 +788,9 @@ namespace PlutoGE::scene
             uint64_t configurationSignature = 0;
             uint64_t synchronizedTransformRevision = 0;
             uint64_t synchronizedVelocityRevision = 0;
+            // The entity's transform revision just after render extrapolation posed it, or 0 when it is not posed.
+            // A different revision at restore time means something moved the entity after extrapolation.
+            uint64_t renderTransformRevision = 0;
             btVector3 centerOfMassOffset{0.0f, 0.0f, 0.0f};
             bool dynamic = false;
         };
@@ -1878,7 +1882,12 @@ namespace PlutoGE::scene
 
         for (auto &stepBody : m_runtimePhysicsState->world->bodies)
         {
-            if (!stepBody.dynamic || !stepBody.entity || !stepBody.body)
+            const uint64_t renderRevision = std::exchange(stepBody.renderTransformRevision, 0);
+            if (!stepBody.dynamic || !stepBody.entity || !stepBody.body || renderRevision == 0)
+                continue;
+            // Moved since it was posed (a teleport in a late update, or between frames): that pose is the one the
+            // body takes at the next step, so leave it, and the transform revision still marks it pending.
+            if (stepBody.entity->GetTransformRevision() != renderRevision)
                 continue;
             ApplyWorldPhysicsTransform(*stepBody.entity,
                                        BodyToEntityTransform(stepBody.body->getWorldTransform(), stepBody.centerOfMassOffset));
@@ -1898,6 +1907,10 @@ namespace PlutoGE::scene
         {
             if (!stepBody.dynamic || !stepBody.entity || !stepBody.body)
                 continue;
+            // A script moved the entity since the last step (a teleport on a frame without a physics step). Its
+            // pose reaches the body at the next step; drawing the body's old pose would undo the teleport.
+            if (stepBody.entity->GetTransformRevision() != stepBody.synchronizedTransformRevision)
+                continue;
 
             btTransform renderTransform = stepBody.body->getWorldTransform();
             renderTransform.setOrigin(
@@ -1916,6 +1929,7 @@ namespace PlutoGE::scene
 
             ApplyWorldPhysicsTransform(*stepBody.entity,
                                        BodyToEntityTransform(renderTransform, stepBody.centerOfMassOffset));
+            stepBody.renderTransformRevision = stepBody.entity->GetTransformRevision();
             applied = true;
         }
         m_runtimePhysicsState->renderTransformsApplied = applied;

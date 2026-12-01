@@ -161,7 +161,7 @@ public sealed class RollbackPrediction : IDisposable
         if (_client.TryGetInputSendTime(frame.InputSequence, out var sentAt))
             _clock.AddSample(sentAt + frame.InputAge, snapshot.Time);
 
-        var carHeld = frame.Status.Has(CarStatusFlags.Frozen) || frame.Status.Has(CarStatusFlags.Demolished);
+        var carHeld = IsHeld(frame.Status);
         var ballHeld = snapshot.BallFrozen || _ball is null;
         if (carHeld)
         {
@@ -340,11 +340,14 @@ public sealed class RollbackPrediction : IDisposable
         }
     }
 
-    private static BodyFrame RemotePose(in CarFrame frame, double secondsSinceSnapshot)
-    {
-        var held = frame.Status.Has(CarStatusFlags.Frozen) || frame.Status.Has(CarStatusFlags.Demolished);
-        return held ? frame.Body : BodyExtrapolation.Advance(frame.Body, (float)Math.Clamp(secondsSinceSnapshot, 0.0, MaxExtrapolation));
-    }
+    /// <summary>The server holds the car (kickoff, wreck, goal replay): it is posed where it is told, not predicted.</summary>
+    private static bool IsHeld(in CarStatus status) =>
+        status.Has(CarStatusFlags.Frozen) || status.Has(CarStatusFlags.Demolished);
+
+    private static BodyFrame RemotePose(in CarFrame frame, double secondsSinceSnapshot) =>
+        IsHeld(frame.Status)
+            ? frame.Body
+            : BodyExtrapolation.Advance(frame.Body, (float)Math.Clamp(secondsSinceSnapshot, 0.0, MaxExtrapolation));
 
     /// <summary>A new snapshot moves where the other cars are drawn; carry that jump in their visuals and ease it out.</summary>
     private void SmoothRemoteJumps(WorldSnapshot latest)
@@ -353,7 +356,8 @@ public sealed class RollbackPrediction : IDisposable
         var now = _client.Now;
         for (var slot = 0; slot < Math.Min(_world.Cars.Count, Math.Min(previous.Cars.Length, latest.Cars.Length)); slot++)
         {
-            if (slot == Slot) continue;
+            // A held car snaps to where the server puts it; easing its jumps would only draw it off its pose.
+            if (slot == Slot || IsHeld(latest.Cars[slot].Status)) continue;
             var before = RemotePose(previous.Cars[slot], now - _clock.ToClient(previous.Time));
             var after = RemotePose(latest.Cars[slot], now - _clock.ToClient(latest.Time));
             _smoothers[slot].Add(before.Position - after.Position);

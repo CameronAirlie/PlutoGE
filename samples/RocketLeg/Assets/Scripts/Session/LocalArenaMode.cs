@@ -14,6 +14,7 @@ public sealed class LocalArenaMode : IArenaMode
     public PlayerRoster Roster => _context.Roster;
     public SessionStatus Status => new("LOCAL MATCH");
     public bool CanRestartMatch => true;
+    public bool CanSkipReplay => true;
 
     public event Action<string>? Ended { add { } remove { } }
     public event Action<string, Team>? Notice { add { } remove { } }
@@ -28,6 +29,8 @@ public sealed class LocalArenaMode : IArenaMode
     }
 
     public void RestartMatch() => _context.Rules.Restart();
+
+    public void SkipReplay() => _context.Rules.SkipReplay();
 
     public void Update(float deltaTime)
     {

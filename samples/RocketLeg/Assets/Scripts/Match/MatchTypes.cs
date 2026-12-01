@@ -8,6 +8,11 @@ public enum MatchPhase
     Playing,
     /// <summary>A goal went in: the ball is gone, cars may keep driving, the clock is stopped.</summary>
     GoalScored,
+    /// <summary>
+    /// After the celebration: play is frozen while presentation shows the goal again. Where the match is simulated,
+    /// players may skip it.
+    /// </summary>
+    Replay,
     MatchOver,
 }
 
@@ -52,7 +57,8 @@ public sealed class PlayerStats
 
 /// <summary>Read-only match state a presenter polls each frame.</summary>
 /// <param name="ClockSeconds">Regulation time remaining, or time played in overtime.</param>
-/// <param name="CountdownSeconds">Seconds left on the kickoff count while in <see cref="MatchPhase.Countdown"/>.</param>
+/// <param name="PhaseSecondsLeft">Seconds left in a timed phase: the kickoff count in <see cref="MatchPhase.Countdown"/>
+/// or the goal replay in <see cref="MatchPhase.Replay"/>; 0 in the others.</param>
 public readonly record struct MatchSnapshot(
     MatchPhase Phase,
     int BlueScore,
@@ -60,7 +66,7 @@ public readonly record struct MatchSnapshot(
     float ClockSeconds,
     bool Overtime,
     bool ClockRunning,
-    float CountdownSeconds,
+    float PhaseSecondsLeft,
     Team? Winner)
 {
     public int Score(Team team) => team == Team.Blue ? BlueScore : OrangeScore;

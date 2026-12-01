@@ -42,6 +42,28 @@ Check(ArenaLayout.TryContain(new(0,15,ArenaLayout.FloorHalfWidth+ArenaLayout.Ban
       MathF.Abs(backInside.Z-(ArenaLayout.FloorHalfWidth+ArenaLayout.BankRadius-.4f))<.01f && wallInward.Z< -.99f,"containment returns a car behind the side wall");
 Check(ArenaLayout.TryContain(new(0,ArenaLayout.CeilingHeight+.2f,0),.4f,out var underRoof,out var roofInward) &&
       MathF.Abs(underRoof.Y-(ArenaLayout.CeilingHeight-.4f))<.01f && roofInward.Y< -.99f,"containment returns a car above the roof");
+// Every car in the scene uses the collider these tests (and BulletHost's body) model: a box enclosing the chassis
+// origin the wheel rays start from. A box floating above the origin let hard landings sink the wheels into the floor.
+static Vector3 SceneVector(string text)=>new(text.Split(',').Select(v=>float.Parse(v,System.Globalization.CultureInfo.InvariantCulture)).ToArray());
+var modelCollider=new ColliderComponent();
+var sceneCars=0;
+foreach(var entity in File.ReadAllText(Path.Combine(args[0],"..","Scenes","Main.plutoscene")).Replace("\r","").Split("\nENTITY\t").Skip(1)) {
+ var lines=entity.Split('\n');
+ if(!lines.Any(line=>line.StartsWith("TAGS\t") && line.Split('\t').Skip(3).Contains("car")))continue;
+ var collider=lines.SkipWhile(line=>!line.EndsWith("\tColliderComponent\t1")).TakeWhile(line=>line!="END_COMPONENT")
+  .Where(line=>line.StartsWith("PROPERTY\t")).Select(line=>line.Split('\t')).ToDictionary(fields=>fields[1],fields=>fields[3]);
+ var name=lines[0].Split('\t')[3];
+ Check(SceneVector(collider["Center"])==modelCollider.Center && SceneVector(collider["Size"])==modelCollider.Size,
+       $"{name}'s collider (centre {collider["Center"]}, size {collider["Size"]}) is the modelled one");
+ sceneCars++;
+}
+Check(sceneCars==2,$"both scene cars' colliders are checked ({sceneCars})");
+// A hard landing near the speed cap ends riding on the wheels, not with the chassis sunk into the floor.
+foreach(float dt in new[]{1/60f,1/120f}) {
+ var lander=Car(new(0,8,0));Native.SetVelocity(new(0,-34,0));
+ for(int i=0;i<1.5f/dt;i++)Tick(lander,dt);
+ Check(lander.Grounded && Native.Position().Y>.27f && Native.Position().Y<.45f,$"a hard landing ends at ride height ({Native.Position().Y:0.00} m)");
+}
 foreach(float dt in new[]{1/60f,1/120f})
 foreach(bool boost in new[]{false,true}) {
  var c=Car(new(0,.75f,12));

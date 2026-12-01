@@ -48,6 +48,8 @@ public sealed class ClientArenaMode : IArenaMode
     public IMatchState Match => _match;
     public PlayerRoster Roster => _context.Roster;
     public bool CanRestartMatch => false;
+    // The host's rules time the replay; a client watches it to the end.
+    public bool CanSkipReplay => false;
 
     public SessionStatus Status => _client.State switch
     {
@@ -92,6 +94,10 @@ public sealed class ClientArenaMode : IArenaMode
     }
 
     public void RestartMatch()
+    {
+    }
+
+    public void SkipReplay()
     {
     }
 

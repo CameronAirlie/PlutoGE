@@ -9,6 +9,7 @@
 @text-dim: color = 0.72,0.77,0.85,1
 @text-faint: color = 0.5,0.55,0.62,1
 @warn: color = 1,0.84,0.3,1
+@replay: color = 1,0.24,0.28,1
 @panel: color = 0.02,0.04,0.08,0.84
 @panel-light: color = 0.08,0.11,0.17,0.88
 @track: color = 1,1,1,0.12
@@ -167,6 +168,27 @@
     UITextComponent.LetterSpacing = 2
     UITextComponent.OutlineColor = @outline
     UITextComponent.OutlineWidth = 1.5
+}
+
+// Goal replay
+
+.Replay-Badge {
+    UIShapeComponent.Color = @panel
+    UIShapeComponent.CornerRadii = 10,10,10,10
+    UIShapeComponent.BorderWidth = 1
+    UIShapeComponent.BorderColor = @line
+}
+
+.Replay-Dot {
+    UIShapeComponent.Color = @replay
+    UIShapeComponent.CornerRadii = 7,7,7,7
+}
+
+.Replay-Title extends .Text {
+    UITextComponent.FontSize = 24
+    UITextComponent.Bold = true
+    UITextComponent.Italic = true
+    UITextComponent.LetterSpacing = 6
 }
 
 // Event feed

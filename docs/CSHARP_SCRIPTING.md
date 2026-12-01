@@ -456,6 +456,11 @@ A kinematic body does not move itself, but contacts see its `Velocity` and
 is moving at (a network replica, a moving platform) pushes the dynamic bodies it
 touches as a moving body would. Leave them at zero for a static-like body.
 
+Moving a rigidbody's entity (`WorldPosition`, `WorldRotation`) teleports the body at the next physics step, from
+`OnUpdate`, `OnLateUpdate` or between frames alike, and setting `IsKinematic` in the same frame freezes it at the new
+pose. Between steps the window draws dynamic bodies slightly extrapolated along their motion; a body moved since the last
+step is drawn where it was put instead.
+
 Methods:
 
 ```csharp

@@ -400,6 +400,37 @@
       ]
     },
     {
+      "Name": "SkipReplay",
+      "Bindings": [
+        {
+          "Kind": "Key",
+          "Key": "Space",
+          "Scale": 1,
+          "DeadZone": 0
+        },
+        {
+          "Kind": "Key",
+          "Key": "Enter",
+          "Scale": 1,
+          "DeadZone": 0
+        },
+        {
+          "Kind": "GamepadButton",
+          "Button": "A",
+          "Gamepad": 0,
+          "Scale": 1,
+          "DeadZone": 0
+        },
+        {
+          "Kind": "GamepadButton",
+          "Button": "A",
+          "Gamepad": 1,
+          "Scale": 1,
+          "DeadZone": 0
+        }
+      ]
+    },
+    {
       "Name": "ToggleHelp",
       "Bindings": [
         {

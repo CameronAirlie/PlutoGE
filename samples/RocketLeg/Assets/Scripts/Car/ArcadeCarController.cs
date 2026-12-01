@@ -289,7 +289,16 @@ public sealed class ArcadeCarController : ScriptBehaviour
         // The collider box (in chassis-scale units) sets the inertia used to turn
         // alignment into torque; it is read, never written.
         if (GameObject.GetComponent<ColliderComponent>() is { Shape: ColliderShape.Box } collider)
+        {
             _colliderSize = Vector3.Max(Vector3.Abs(collider.Size), new Vector3(0.01f));
+            // The wheels cast from the chassis origin. A box that does not reach below it lets a hard landing settle
+            // the origin under the floor, where the wheels find no ground and hang through it.
+            var bottom = collider.Center.Y - 0.5f * _colliderSize.Y;
+            var top = collider.Center.Y + 0.5f * _colliderSize.Y;
+            if (bottom >= 0.0f || top <= 0.0f)
+                Debug.LogWarning($"{GameObject.Name}: the chassis collider (centre {collider.Center}, size {collider.Size}) " +
+                                 "must enclose the entity origin, where the wheel rays start.");
+        }
         _body.UseGravity = true;
         _body.IsKinematic = IsReplica;
         _body.FreezeRotation = false;
@@ -598,6 +607,12 @@ public sealed class ArcadeCarController : ScriptBehaviour
         // Park the wreck above the stadium roof, clear of every collider.
         GameObject.WorldPosition = new Vector3(0.0f, 120.0f + PlayerNumber * 8.0f, 0.0f);
         Demolished?.Invoke(attacker);
+    }
+
+    /// <summary>Ends a wreck's respawn wait now (the match freezing play); does nothing to a car in play.</summary>
+    public void CompleteRespawn()
+    {
+        if (IsDemolished && !IsReplica) Respawn();
     }
 
     private void Respawn()

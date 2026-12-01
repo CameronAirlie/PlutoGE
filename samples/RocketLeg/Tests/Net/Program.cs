@@ -6,6 +6,7 @@ using System.Numerics;
 using PlutoGE.ScriptCore.Networking;
 using RocketLeg.Scripts;
 using RocketLeg.Scripts.Net;
+using RocketLeg.Scripts.Replay;
 using RocketLeg.Scripts.UI.Menus;
 
 var failures = 0;
@@ -144,6 +145,53 @@ Check(from.Time == 1.1 && to.Time == 1.1, "playback holds the newest snapshot wh
 timeline.Add(Snapshot(5.0, 0.0f));
 timeline.Advance(0.016f, out from, out _, out _);
 Check(Math.Abs(timeline.PlaybackTime - 4.95) < 1e-6, "a long gap resynchronises instead of crawling");
+
+var replayPhase = new WorldSnapshot { Time = 4.0, Match = new MatchSnapshot(MatchPhase.Replay, 3, 1, 61.0f, false, false, 4.5f, null) };
+Check(WorldSnapshot.Read(Bytes(replayPhase.Write)).Match == replayPhase.Match, "the replay phase and its time left round trip");
+
+var bodyA = new BodyFrame(Vector3.Zero, Quaternion.Identity, Vector3.UnitX, Vector3.Zero);
+var bodyB = new BodyFrame(new Vector3(2, 0, 0), Quaternion.CreateFromAxisAngle(Vector3.UnitY, 1.0f), Vector3.UnitX * 3, Vector3.Zero);
+var halfway = BodyFrame.Blend(bodyA, bodyB, 0.5f);
+Check(Vector3.Distance(halfway.Position, new Vector3(1, 0, 0)) < 1e-5f && Vector3.Distance(halfway.Velocity, Vector3.UnitX * 2) < 1e-5f &&
+      MathF.Abs(Quaternion.Dot(halfway.Rotation, Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.5f))) > 0.9999f,
+      "bodies blend position, rotation and motion");
+var teleported = bodyB with { Position = new Vector3(BodyFrame.TeleportDistance + 1, 0, 0) };
+Check(BodyFrame.Blend(bodyA, teleported, 0.4f) == bodyA && BodyFrame.Blend(bodyA, teleported, 0.6f) == teleported,
+      "a body that jumped further than the teleport distance snaps instead of sweeping");
+
+// ---- Goal replay recording ---------------------------------------------------------------------------------------
+
+// The ball runs along x at 10 m/s; the one car's boost counts the frames, so its sampled state shows which was used.
+CarFrame ReplayCar(int frame) => new(new BodyFrame(new Vector3(0, 0.4f, frame * 0.1f), Quaternion.Identity, Vector3.Zero, Vector3.Zero),
+                                     new CarStatus(frame, CarStatusFlags.None, 0, 0, 0, Vector3.Zero, Vector4.Zero));
+BodyFrame ReplayBall(double time) => new(new Vector3((float)(time * 10.0), 2, 0), Quaternion.Identity, Vector3.UnitX * 10, Vector3.Zero);
+var recording = new ReplayRecording(1, seconds: 2.0f, sampleRate: 60.0f);
+var replayCars = new CarFrame[1];
+Check(recording.IsEmpty && !recording.Sample(0.0, out _, replayCars), "an empty recording has nothing to sample");
+for (var frame = 0; frame <= 120; frame++) recording.Record(frame / 60.0, ReplayBall(frame / 60.0), new[] { ReplayCar(frame) });
+Check(recording.StartTime == 0.0 && Math.Abs(recording.EndTime - 2.0) < 1e-9, "the recording spans the frames kept");
+Check(recording.Sample(1.0 + 0.25 / 60.0, out var sampledBall, replayCars) &&
+      MathF.Abs(sampledBall.Position.X - (10.0f + 2.5f / 60.0f)) < 1e-3f && replayCars[0].Status.Boost == 60 &&
+      MathF.Abs(replayCars[0].Body.Position.Z - (6.0f + 0.025f)) < 1e-3f,
+      "a sample between frames blends poses and takes the nearer frame's car state");
+recording.Sample(-5.0, out var beforeStart, replayCars);
+recording.Sample(50.0, out var afterEnd, replayCars);
+Check(beforeStart.Position.X == 0.0f && MathF.Abs(afterEnd.Position.X - 20.0f) < 1e-4f && replayCars[0].Status.Boost == 120,
+      "samples outside the recording hold its first or last frame");
+recording.Record(2.0 + 0.2 / 60.0, ReplayBall(99.0), new[] { ReplayCar(999) });
+Check(Math.Abs(recording.EndTime - 2.0) < 1e-9, "a frame much closer than the sample interval is dropped");
+recording.Record(2.0 + 1.0 / 60.0, new BodyFrame(new Vector3(0, 200, 0), Quaternion.Identity, Vector3.Zero, Vector3.Zero), new[] { ReplayCar(121) });
+recording.Sample(2.0 + 0.4 / 60.0, out var leaving, replayCars);
+Check(leaving.Position.Y == 2.0f, "the ball leaving play snaps away instead of flying off over the arena");
+for (var frame = 122; frame <= 600; frame++) recording.Record(frame / 60.0, ReplayBall(frame / 60.0), new[] { ReplayCar(frame) });
+Check(recording.StartTime > 5.0 && Math.Abs(recording.EndTime - 10.0) < 1e-9 &&
+      recording.Sample(9.0, out var wrapped, replayCars) && MathF.Abs(wrapped.Position.X - 90.0f) < 1e-3f && replayCars[0].Status.Boost == 540,
+      "old frames are overwritten and samples stay in order across the ring's wrap");
+var wrongCars = false;
+try { recording.Record(11.0, default, Array.Empty<CarFrame>()); }
+catch (ArgumentException) { wrongCars = true; }
+recording.Clear();
+Check(wrongCars && recording.IsEmpty, "a frame with the wrong number of cars is refused, and Clear empties the recording");
 
 var remote = new RemoteCarInput();
 remote.Receive(input);

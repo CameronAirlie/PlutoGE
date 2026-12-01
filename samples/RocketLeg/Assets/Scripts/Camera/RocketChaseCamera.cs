@@ -9,7 +9,9 @@ namespace RocketLeg.Scripts;
 /// Rocket-style third-person camera. C toggles ball focus and Tab changes the
 /// followed car. The session points it at the local player's car with
 /// <see cref="Follow"/>; field of view and the starting ball cam come from the
-/// player's settings.
+/// player's settings. A goal replay takes the view over with
+/// <see cref="DirectView"/>. When the followed car jumps across the arena
+/// (a kickoff, a respawn) the view cuts to it instead of sweeping after it.
 /// </summary>
 public sealed class RocketChaseCamera : ScriptBehaviour
 {
@@ -29,6 +31,8 @@ public sealed class RocketChaseCamera : ScriptBehaviour
     [SerializedField] private float fovSharpness = 4.0f;
     // The ball is ignored above this height (it is parked there between goals).
     [SerializedField] private float ballCamCeiling = 60.0f;
+    // A followed car that moves further than this in one frame was teleported: cut to it.
+    private const float CutDistance = 8.0f;
     [SerializedField, InputMappingAsset] private string inputMappingAsset = "project://Input/RocketLeg.plutoinput";
 
     public GameObject? FollowedCar => _target;
@@ -42,6 +46,14 @@ public sealed class RocketChaseCamera : ScriptBehaviour
     private Vector3 _smoothedRotation;
     private bool _ballCam;
     private InputActionMap? _inputActions;
+    // While set, the view follows this car in ball cam, whatever the player chose (a goal replay).
+    private GameObject? _directed;
+    private ArcadeCarController? _directedCar;
+    private Vector3 _lastViewTargetPosition;
+
+    private GameObject? ViewTarget => _directed ?? _target;
+    private ArcadeCarController? ViewCar => _directed is not null ? _directedCar : _targetCar;
+    private bool ViewBallCam => _directed is not null || _ballCam;
 
     public override void OnCreate()
     {
@@ -73,6 +85,26 @@ public sealed class RocketChaseCamera : ScriptBehaviour
         if (car is not null) SetTarget(car);
     }
 
+    /// <summary>
+    /// Cuts to <paramref name="car"/> in ball cam and stays on it until <see cref="EndDirectedView"/>, overriding the
+    /// player's car and ball cam choice (which still change meanwhile and apply afterwards).
+    /// </summary>
+    public void DirectView(GameObject car)
+    {
+        _directed = car;
+        _directedCar = car.GetComponent<ArcadeCarController>();
+        SnapToTarget();
+    }
+
+    /// <summary>Cuts back to the player's own view.</summary>
+    public void EndDirectedView()
+    {
+        if (_directed is null) return;
+        _directed = null;
+        _directedCar = null;
+        SnapToTarget();
+    }
+
     public override void OnUpdate(float deltaTime)
     {
         if (PlayerInputGate.IsBlocked) return;
@@ -85,13 +117,19 @@ public sealed class RocketChaseCamera : ScriptBehaviour
 
     public override void OnLateUpdate(float deltaTime)
     {
-        if (_target is null || deltaTime <= 0.0f) return;
+        var target = ViewTarget;
+        if (target is null || deltaTime <= 0.0f) return;
         // Hold the last view while the followed car is a parked wreck.
-        if (_targetCar?.IsDemolished == true) return;
+        if (ViewCar?.IsDemolished == true) return;
+        if (Vector3.DistanceSquared(target.WorldPosition, _lastViewTargetPosition) > CutDistance * CutDistance)
+        {
+            SnapToTarget();
+            return;
+        }
         UpdateFov(deltaTime);
 
-        var forward = FlatDirection(_target.Forward, -Vector3.UnitZ);
-        var targetPosition = _target.WorldPosition;
+        var forward = FlatDirection(target.Forward, -Vector3.UnitZ);
+        var targetPosition = target.WorldPosition;
         var carFocus = targetPosition + Vector3.UnitY * lookHeight;
         var cameraHeading = forward;
         var focus = carFocus + forward * lookAhead;
@@ -126,7 +164,7 @@ public sealed class RocketChaseCamera : ScriptBehaviour
                 targetPosition + Vector3.UnitY * lookHeight,
                 cameraRay / rayLength,
                 rayLength,
-                _target,
+                target,
                 out var hit))
         {
             desiredPosition = targetPosition + Vector3.UnitY * lookHeight +
@@ -136,7 +174,7 @@ public sealed class RocketChaseCamera : ScriptBehaviour
         var desiredRotation = LookRotation(desiredPosition, focus);
         // Ball cam must follow its orbit promptly when the ball crosses behind
         // the car; a slow positional blend can pass through the car and lose it.
-        var positionAmount = Damp(_ballCam ? positionSharpness * 1.8f : positionSharpness, deltaTime);
+        var positionAmount = Damp(ViewBallCam ? positionSharpness * 1.8f : positionSharpness, deltaTime);
         var rotationAmount = Damp(rotationSharpness, deltaTime);
         _smoothedPosition = Vector3.Lerp(_smoothedPosition, desiredPosition, positionAmount);
         _smoothedRotation = new Vector3(
@@ -146,13 +184,16 @@ public sealed class RocketChaseCamera : ScriptBehaviour
 
         GameObject.WorldPosition = _smoothedPosition;
         GameObject.WorldRotation = _smoothedRotation;
+        _lastViewTargetPosition = targetPosition;
     }
 
     private void SnapToTarget()
     {
-        if (_target is null) return;
-        var forward = FlatDirection(_target.Forward, -Vector3.UnitZ);
-        var targetPosition = _target.WorldPosition;
+        var target = ViewTarget;
+        if (target is null) return;
+        var forward = FlatDirection(target.Forward, -Vector3.UnitZ);
+        var targetPosition = target.WorldPosition;
+        _lastViewTargetPosition = targetPosition;
         var carFocus = targetPosition + Vector3.UnitY * lookHeight;
         var cameraHeading = forward;
         var focus = carFocus + forward * lookAhead;
@@ -174,17 +215,18 @@ public sealed class RocketChaseCamera : ScriptBehaviour
     {
         _target = target;
         _targetCar = target?.GetComponent<ArcadeCarController>();
-        SnapToTarget();
+        if (_directed is null) SnapToTarget();
     }
 
     private void OnSettingsChanged(GameSettings settings) => _baseFov = Math.Clamp(settings.FieldOfView, 40.0f, 120.0f);
 
-    private bool BallInPlay() => _ballCam && ball is not null && ball.WorldPosition.Y < ballCamCeiling;
+    private bool BallInPlay() => ViewBallCam && ball is not null && ball.WorldPosition.Y < ballCamCeiling;
 
     private void UpdateFov(float deltaTime)
     {
         if (_camera is null) return;
-        var kick = _targetCar?.IsSupersonic == true ? supersonicFovKick : _targetCar?.IsBoosting == true ? boostFovKick : 0.0f;
+        var car = ViewCar;
+        var kick = car?.IsSupersonic == true ? supersonicFovKick : car?.IsBoosting == true ? boostFovKick : 0.0f;
         _camera.Fov += (_baseFov + kick - _camera.Fov) * Damp(fovSharpness, deltaTime);
     }
 

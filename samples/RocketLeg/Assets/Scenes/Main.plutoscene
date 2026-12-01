@@ -57,8 +57,8 @@ ENTITY	20	0	1	Blue Car	-22.000000,0.750000,0.000000	0.000000,-90.000000,0.000000
 TAGS	20	2	car	blue
 COMPONENT	20	ColliderComponent	1
 PROPERTY	Shape	6	0	6	Box	Sphere	Capsule	Terrain	Mesh	ConvexHull
-PROPERTY	Center	3	0,1,0	0
-PROPERTY	Size	3	1.1,1.75,1.1	0
+PROPERTY	Center	3	0,0.1,0	0
+PROPERTY	Size	3	0.92,0.75,0.88	0
 PROPERTY	Radius	0	0.5	0
 PROPERTY	Height	0	2	0
 PROPERTY	Is Trigger	4	false	0

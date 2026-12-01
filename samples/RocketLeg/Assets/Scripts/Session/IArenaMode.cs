@@ -34,6 +34,8 @@ public interface IArenaMode : IDisposable
     SessionStatus Status { get; }
     /// <summary>Whether players on this machine may restart the match (only where it is simulated).</summary>
     bool CanRestartMatch { get; }
+    /// <summary>Whether players on this machine may cut a goal replay short (only where the match is simulated).</summary>
+    bool CanSkipReplay { get; }
 
     /// <summary>The session cannot go on (connection lost, port in use); the argument says why.</summary>
     event Action<string>? Ended;
@@ -43,6 +45,8 @@ public interface IArenaMode : IDisposable
     /// <summary>Called once from the arena's OnCreate, before any script updates.</summary>
     void Start();
     void RestartMatch();
+    /// <summary>Ends the goal replay being shown, for everyone in the match; ignored where <see cref="CanSkipReplay"/> is false.</summary>
+    void SkipReplay();
     /// <summary>Early in the frame: receive and apply network state.</summary>
     void Update(float deltaTime);
     /// <summary>Late in the frame: publish state.</summary>

@@ -26,6 +26,8 @@ public sealed class HostArenaMode : IArenaMode
     public IMatchState Match => _context.Rules;
     public PlayerRoster Roster => _context.Roster;
     public bool CanRestartMatch => true;
+    // The host runs the rules, so its skip ends the replay for the joined player too.
+    public bool CanSkipReplay => true;
 
     public SessionStatus Status
     {
@@ -68,6 +70,8 @@ public sealed class HostArenaMode : IArenaMode
     }
 
     public void RestartMatch() => _context.Rules.Restart();
+
+    public void SkipReplay() => _context.Rules.SkipReplay();
 
     public void Update(float deltaTime) => _server?.Update(deltaTime);
 

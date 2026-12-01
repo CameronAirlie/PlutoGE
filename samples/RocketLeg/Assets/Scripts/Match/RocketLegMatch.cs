@@ -9,7 +9,9 @@ namespace RocketLeg.Scripts;
 /// Owns the rules of a timed match: kickoff countdowns, the clock (which waits
 /// for the first touch after each kickoff), goals, golden-goal overtime,
 /// demolition respawns and per-car stats, including shots on goal and saves
-/// (<see cref="GoalPrediction"/>). It has no UI or input; presenters
+/// (<see cref="GoalPrediction"/>). After each goal's celebration it holds play
+/// still for a <see cref="MatchPhase.Replay"/>, which presentation fills (see
+/// <see cref="Replay.GoalReplay"/>). It has no UI or input; presenters
 /// read it through <see cref="IMatchState"/>, and the session decides who may
 /// <see cref="Restart"/> it. It only runs where the match is simulated (local
 /// play and the server); network clients disable it.
@@ -22,6 +24,8 @@ public sealed class RocketLegMatch : ScriptBehaviour, IMatchState
     [SerializedField] private float matchSeconds = 300.0f;
     [SerializedField] private float countdownSeconds = 3.0f;
     [SerializedField] private float celebrationSeconds = 3.0f;
+    // How long play stays frozen for the goal replay after the celebration; 0 goes straight to the next kickoff.
+    [SerializedField] private float replaySeconds = 6.0f;
 
     private static readonly Vector3 BallParking = new(0.0f, 200.0f, 0.0f);
     // A touch is judged as a shot once the hit has played out: its hit assist lands on the step after the contact.
@@ -50,7 +54,8 @@ public sealed class RocketLegMatch : ScriptBehaviour, IMatchState
     public bool HasStarted => _ball is not null && !_resetPending;
 
     public MatchSnapshot Snapshot => new(_phase, _blueScore, _orangeScore, _clock, _overtime, _clockRunning,
-                                         _phase == MatchPhase.Countdown ? MathF.Max(_phaseTimer, 0.0f) : 0.0f, _winner);
+                                         _phase is MatchPhase.Countdown or MatchPhase.Replay ? MathF.Max(_phaseTimer, 0.0f) : 0.0f,
+                                         _winner);
 
     public event Action<MatchPhase>? PhaseChanged;
     public event Action<GoalEvent>? GoalScored;
@@ -67,6 +72,12 @@ public sealed class RocketLegMatch : ScriptBehaviour, IMatchState
 
     /// <summary>Starts a fresh match (scores, stats and clock reset) with a kickoff on the next update.</summary>
     public void Restart() => _resetPending = true;
+
+    /// <summary>Ends a goal replay early; the next kickoff (or overtime, or the result) follows on the next update.</summary>
+    public void SkipReplay()
+    {
+        if (_phase == MatchPhase.Replay) _phaseTimer = 0.0f;
+    }
 
     public override void OnCreate()
     {
@@ -120,6 +131,10 @@ public sealed class RocketLegMatch : ScriptBehaviour, IMatchState
                 if (_phase == MatchPhase.Playing) JudgeShot(deltaTime);
                 break;
             case MatchPhase.GoalScored:
+                _phaseTimer -= deltaTime;
+                if (_phaseTimer <= 0.0f) StartReplay();
+                break;
+            case MatchPhase.Replay:
                 _phaseTimer -= deltaTime;
                 if (_phaseTimer <= 0.0f) AfterGoal();
                 break;
@@ -179,6 +194,24 @@ public sealed class RocketLegMatch : ScriptBehaviour, IMatchState
         _phaseTimer = MathF.Max(celebrationSeconds, 0.0f);
         SetPhase(MatchPhase.GoalScored);
         GoalScored?.Invoke(new GoalEvent(team, scorer, speed, ownGoal, _overtime, position));
+    }
+
+    /// <summary>
+    /// Freezes play for the replay. A wreck waiting to respawn returns first, so nothing moves the cars while
+    /// presentation poses them; the kickoff that follows places everything again.
+    /// </summary>
+    private void StartReplay()
+    {
+        if (replaySeconds <= 0.0f)
+        {
+            AfterGoal();
+            return;
+        }
+        _blue!.CompleteRespawn();
+        _orange!.CompleteRespawn();
+        SetFrozen(true);
+        _phaseTimer = replaySeconds;
+        SetPhase(MatchPhase.Replay);
     }
 
     private void AfterGoal()

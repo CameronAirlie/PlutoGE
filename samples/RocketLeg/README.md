@@ -101,7 +101,11 @@ panel.
 
 The camera starts behind the blue car. Press **C** to toggle ball cam, and
 **Tab** to switch the chase camera between the blue and orange cars. The field
-of view widens while the followed car boosts or is supersonic.
+of view widens while the followed car boosts or is supersonic. When the followed
+car jumps across the arena (a kickoff, a respawn) the camera cuts to it.
+
+During a goal replay, press **jump** (Space, Enter or A on either pad) to skip
+it. Local players and the host can skip; a joined player watches it to the end.
 
 ## Match rules
 
@@ -114,7 +118,11 @@ of view widens while the followed car boosts or is supersonic.
   next goal wins.
 - The whole ball must cross the goal line. The last car to touch it gets the
   goal (or an own goal). The ball bursts in the scoring team's colour, and cars
-  can keep driving for three seconds before the next kickoff.
+  can keep driving for three seconds (`celebrationSeconds`).
+- Then play freezes for a **goal replay** (`replaySeconds`, 6 s; 0 turns replays
+  off): the run-up to the goal plays again from the scorer's ball cam, ending
+  just after the burst. A goal soon after a kickoff replays from the kickoff in
+  slow motion. The next kickoff (or overtime, or the result) follows.
 - Hitting an opponent nose-first at **supersonic** speed (33 m/s or more, shown by
   a white trail) demolishes it. The wreck respawns near its own goal after three
   seconds with a full tank.
@@ -224,7 +232,9 @@ entity's canvas. Its look comes from `Assets/UI/Themes/RocketLeg.plutotheme`,
 so colours, fonts and corner radii can be restyled in the UI Theme Editor
 without touching code. It shows:
 
-- the scoreboard and clock (with KICKOFF / OVERTIME / FINAL captions)
+- the scoreboard and clock (with KICKOFF / OVERTIME / REPLAY / FINAL captions)
+- a REPLAY badge under the scoreboard during goal replays, with the skip hint
+  where this machine may skip
 - a radial boost gauge per player, with a car status line
 - centre banners for the countdown, GO, goals and own goals
 - an event feed for goals, demolitions, shots and saves
@@ -360,7 +370,8 @@ Changes apply immediately and are saved when the settings screen closes.
 | `Ball` | `RocketBall` (limits, hit assist, last touch; replica mode; meshes under its `Visual Root`), `BallMarker`, `GoalExplosion` |
 | `Arena` | `BoostPad` |
 | `Match` | `RocketLegMatch` (rules, clock, shots and saves), `GoalPrediction` (is the ball going in?), `IMatchState` (what presenters read), `ReplicatedMatch` (a client's view of the host's match), `KickoffLayout` (mirrored spawns), shared match types |
-| `Camera` | `RocketChaseCamera` |
+| `Camera` | `RocketChaseCamera` (follows the player's car; a replay can direct it with `DirectView`) |
+| `Replay` | `GoalReplay` (records what is shown and plays the goal back during `MatchPhase.Replay`) and engine-free `ReplayRecording` (the ring buffer and interpolated sampling) |
 | `Session` | `ArenaSession`, the arena's composition root; one `IArenaMode` per kind of session (`LocalArenaMode`, `HostArenaMode`, `ClientArenaMode`); `ArenaWorld` (replicated objects in a stable order), `PlayerRoster`, `GameSession` (menu-to-arena hand-over) and `LaunchOptions` |
 | `Net` | The wire protocol (`NetProtocol`, `PacketCodec`, `WorldSnapshot`), `MatchServer`, `MatchClient`, `SnapshotTimeline` (interpolated playback without prediction), `RemoteCarInput`, and rollback prediction (`RollbackPrediction`, engine-free `RollbackHistory`, `ServerClock`, `BodyExtrapolation`) |
 | `Settings` | `GameSettings` (saved data), `SettingsService` (load, change, save), `SettingsApplier` (pushes to the engine) and `SettingsCatalog` (every option; the settings screen is generated from it) |
@@ -370,8 +381,13 @@ Changes apply immediately and are saved when the settings screen closes.
 
 Extending it:
 
-- **A new session kind** (bots, replays, more local players online) is a new
+- **A new session kind** (bots, more local players online) is a new
   `IArenaMode`; the HUD, cars and menus do not change.
+- **Goal replays** are presentation only. The rules hold play still for
+  `MatchPhase.Replay`, and `GoalReplay` poses the same cars and ball from its
+  own recording. `CarVisuals` draws a recorded `CarStatus` while that happens,
+  so each machine (local, host or client) replays what it showed, and nothing
+  crosses the network except the phase.
 - **A new setting** is a property on `GameSettings`, an entry in
   `SettingsCatalog` and, if the engine needs telling, a line in
   `SettingsApplier`.
@@ -390,8 +406,10 @@ corners, wall jumps, Rocket League dodges (impulse scaling, vertical damping, fl
 cancel, pitch lock, half flip, stall, window and its expiry), three-wheel floor/ball resets,
 front-wheel steering, powerslide, airborne gravity, boost limits, variable jump
 height, supersonic entry/exit, demolition respawn, carving at top speed without spin-out,
-air-control settling, shell containment, stadium gravity and
-turtle righting. Engine CCD sizing has a separate
+air-control settling, shell containment, stadium gravity, hard landings at
+the speed cap and turtle righting. It also checks that every car in
+`Main.plutoscene` uses the collider it models (a box enclosing the chassis
+origin, where the wheel rays start). Engine CCD sizing has a separate
 `PlutoGEColliderCcdTests` CTest target.
 
 The driving checks also cover rollback: they drive with steering, boost, a jump, a
@@ -407,7 +425,8 @@ message codec (round trips, truncation, malformed and non-finite data, name
 sanitising), snapshot playback (interpolation, late packets, resync), remote
 input expiry, rollback history (step stamps, window, nearest step), the server
 clock mapping (jitter, stalled echoes), extrapolation and divergence tolerances,
-ping reports, menu address
+ping reports, goal replay recording (interpolation, teleport snaps, ring
+wrap-around), menu address
 parsing, and `MatchClient` against a scripted host
 over real TCP (handshake, roster, snapshot acknowledgement, rejection, bad data,
 dropped connections).

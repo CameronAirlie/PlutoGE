@@ -35,7 +35,7 @@ public static class NetProtocol
     /// <summary>"RKLG": rejects connections from other games and stray tools.</summary>
     public const uint Magic = 0x474C4B52;
     /// <summary>Bump whenever any message layout changes; mismatched peers are turned away with a reason.</summary>
-    public const ushort Version = 4;
+    public const ushort Version = 5;
     public const ushort DefaultPort = 7777;
     public const int MaxNameLength = 16;
     /// <summary>Largest message either side accepts; snapshots are a few hundred bytes.</summary>

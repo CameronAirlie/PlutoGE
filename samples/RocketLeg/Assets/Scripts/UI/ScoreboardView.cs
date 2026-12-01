@@ -42,8 +42,8 @@ public sealed class ScoreboardView
         _clock.Text = (match.Overtime ? "+" : string.Empty) + FormatClock(match.ClockSeconds, match.Overtime);
         _clock.Styles = match.Overtime ? "Clock-Overtime" : "Clock";
         _caption.Styles = match.Overtime ? "Clock-Caption-Overtime" : "Clock-Caption";
-        _caption.Text = match.Phase == MatchPhase.MatchOver ? "FINAL" : match.Overtime ? "OVERTIME" :
-            match.Phase == MatchPhase.Playing && !match.ClockRunning ? "KICKOFF" : string.Empty;
+        _caption.Text = match.Phase == MatchPhase.MatchOver ? "FINAL" : match.Phase == MatchPhase.Replay ? "REPLAY" :
+            match.Overtime ? "OVERTIME" : match.Phase == MatchPhase.Playing && !match.ClockRunning ? "KICKOFF" : string.Empty;
 
         _bluePop = MathF.Max(0.0f, _bluePop - deltaTime);
         _orangePop = MathF.Max(0.0f, _orangePop - deltaTime);

@@ -57,6 +57,12 @@ public sealed class HeightFogComponent : RegisteredComponent
     /// <summary>Strength of the distant aerial haze, 0 to 4, independent of <see cref="Density"/>.</summary>
     public float HorizonHaze { get => GetFloat("Horizon Haze"); set => SetFloat("Horizon Haze", value); }
 
+    /// <summary>Angular height of the haze band above the horizon, in degrees (0.1 to 45).</summary>
+    public float HazeWidth { get => GetFloat("Haze Width"); set => SetFloat("Haze Width", value); }
+
+    /// <summary>Distance in metres over which the haze builds up.</summary>
+    public float HazeDistance { get => GetFloat("Haze Distance"); set => SetFloat("Haze Distance", value); }
+
     /// <summary>Patchiness of the fog, 0 to 1; the average density stays the same.</summary>
     public float NoiseStrength { get => GetFloat("Noise Strength"); set => SetFloat("Noise Strength", value); }
 

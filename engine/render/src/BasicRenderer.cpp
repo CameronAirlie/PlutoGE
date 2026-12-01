@@ -176,9 +176,10 @@ namespace PlutoGE::render
             ShaderGraphProgramData graph;
             FoliageWindParameters foliageWind; // DirectionalShadow.slang foliageWind
         };
-        // Fog density noise drifts with the shader-graph clock. Lane 6.xyz is
-        // the wind velocity and lane 4.z the noise frequency. Wrapping to the
-        // lattice period keeps the offset precise in long sessions without a seam.
+        // Fog density noise drifts with the shader-graph clock. Lanes 6.x and 6.z
+        // are the horizontal wind velocity (6.y is the local light contribution)
+        // and lane 4.z the noise frequency. Wrapping to the lattice period keeps
+        // the offset precise in long sessions without a seam.
         glm::vec3 FogNoiseWindOffset(const BasicPostProcessEffect &effect)
         {
             const float frequency = effect.parameters[4].z;
@@ -187,7 +188,7 @@ namespace PlutoGE::render
             const double period = CloudNoiseVolume::Size / static_cast<double>(frequency);
             const double time = ShaderGraphTimeSeconds();
             glm::vec3 offset{0.0f};
-            for (int axis = 0; axis < 3; ++axis)
+            for (const int axis : {0, 2})
                 offset[axis] = static_cast<float>(std::fmod(effect.parameters[6][axis] * time, period));
             return offset;
         }

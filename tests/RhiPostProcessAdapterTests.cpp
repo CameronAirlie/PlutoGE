@@ -402,8 +402,19 @@ int main()
     SSREffect ssr;
     VolumetricFogEffect fog;
     fog.SetParameters({PostProcessParameter{.name = "Max Distance", .value = "37"}});
-    if (!Near(fog.GetSettings().shadowDetailDistance, 37.f))
+    if (!Near(fog.GetSettings().volumetricDistance, 37.f))
         return 12;
+    // The legacy effect packs through PackHeightFogEffect without local light scattering (lane 6.y), and honours Half
+    // Resolution through the trace divisor.
+    {
+        const auto legacy = AdaptPostProcessEffect(fog);
+        if (!legacy || legacy->parameters[6].y != 0.0f || legacy->volumetricResolutionDivisor != 2u)
+            return 160;
+        VolumetricFogEffect full;
+        full.SetParameters({PostProcessParameter{.name = "Half Resolution", .value = "false"}});
+        if (AdaptPostProcessEffect(full)->volumetricResolutionDivisor != 1u)
+            return 161;
+    }
     fog.SetParameters({PostProcessParameter{.name = "Shadow Detail Distance", .value = "24"}});
     SceneCompositeEffect composite;
     const auto ssaoPacket = AdaptPostProcessEffect(ssao);

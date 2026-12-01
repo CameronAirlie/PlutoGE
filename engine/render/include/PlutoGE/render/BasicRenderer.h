@@ -1146,8 +1146,9 @@ namespace PlutoGE::render
         // the full-resolution reference used by GPU benchmarks.
         // VCT uses lane 2.z for trace divisor and lane 4.w for local injection.
         // Lane 5.x is local gain minus one; 5.y is secondary bounce (0 disables).
-        // VolumetricFog uses lanes 0-3 for its medium and haze, 4.y/4.z for
-        // noise strength/frequency and 6.xyz for wind velocity; the renderer
+        // VolumetricFog (PackHeightFogEffect, HeightFog.h) uses lanes 0-3 for
+        // its medium and haze, 4.y/4.z for noise strength/frequency, 6.xz for
+        // wind velocity and 6.y for the local light contribution; the renderer
         // writes 4.x (ocean depth), 5.xyz (wind offset) and the terrain sun
         // shadow's grid (4.w, 5.w origin, 7.w extent) per frame.
         // TAA: 0 = history weights + RCAS sharpness, 1 = rejection thresholds +

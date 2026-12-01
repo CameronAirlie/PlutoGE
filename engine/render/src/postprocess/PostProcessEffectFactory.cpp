@@ -45,7 +45,7 @@ namespace PlutoGE::render
             PostProcessEffectDescriptor{"SSAO", Stage::AmbientOcclusion, "Darkens creases and contact points where ambient light is blocked.", &Create<SSAOEffect>},
             PostProcessEffectDescriptor{"LSAO", Stage::AmbientOcclusion, "Ambient occlusion tuned for large-scale shapes; an alternative to SSAO.", &Create<LSAOEffect>},
             PostProcessEffectDescriptor{"SSR", Stage::ScreenSpaceAtmosphere, "Reflections of what is on screen on glossy and wet surfaces.", &Create<SSREffect>},
-            PostProcessEffectDescriptor{"VolumetricFog", Stage::FogComposite, "Height fog that scatters light and catches shafts from the sun and local lights.", &Create<VolumetricFogEffect>},
+            PostProcessEffectDescriptor{"VolumetricFog", Stage::FogComposite, "Legacy height fog on the camera. Prefer Environment > Height Fog on an entity, which overrides it and adds fog volumes and light glow.", &Create<VolumetricFogEffect>},
             PostProcessEffectDescriptor{"TAA", Stage::TemporalResolve, "Smooths jagged edges and shimmering by blending each frame with the previous ones.", &Create<TAAEffect>},
             PostProcessEffectDescriptor{"MotionBlur", Stage::CameraOptics, "Blurs fast-moving objects and camera turns, as a real shutter would.", &Create<MotionBlurEffect>},
             PostProcessEffectDescriptor{"DepthOfField", Stage::CameraOptics, "Blurs what is nearer or farther than the focus distance.", &Create<DepthOfFieldEffect>},

@@ -59,6 +59,7 @@ add_library(PlutoGERender
     src/RhiDetailGrass.cpp
     src/FogTerrainShadow.cpp
     src/RhiFogTerrainShadow.cpp
+    src/HeightFog.cpp
     src/SkinningLodLayout.cpp
     src/RhiSceneRenderer.cpp
     src/RhiTerrainLayerCache.cpp

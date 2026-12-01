@@ -246,22 +246,7 @@ namespace PlutoGE::render
         std::optional<BasicPostProcessEffect> AdaptVolumetricFog(const IPostProcessEffect &effect)
         {
             return AdaptTyped<VolumetricFogEffect>(effect, [](const VolumetricFogEffect &typed)
-            {
-                const auto settings = typed.GetSettings();
-                BasicPostProcessEffect result{BasicPostProcessEffectType::VolumetricFog};
-                result.quality = static_cast<std::uint32_t>(settings.stepCount);
-                result.parameters[0] = {settings.color, settings.density};
-                result.parameters[1] = {settings.heightFalloff, settings.heightOffset,
-                                        settings.shadowDetailDistance, settings.scattering};
-                result.parameters[2] = {settings.anisotropy, settings.ambientContribution,
-                                        settings.directionalContribution, settings.maxOpacity};
-                result.parameters[3] = {static_cast<float>(settings.shadowStepStride),
-                    settings.horizonHaze, settings.hazeWidth, settings.hazeDistance};
-                // Lane 4.x and lane 5 are written per frame by the renderer.
-                result.parameters[4] = {0.0f, settings.noiseStrength, 1.0f / settings.noiseScale, 0.0f};
-                result.parameters[6] = {settings.noiseWind.x, 0.0f, settings.noiseWind.y, 0.0f};
-                return result;
-            });
+            { return PackHeightFogEffect(typed.GetSettings()); });
         }
 
         std::optional<BasicPostProcessEffect> AdaptSceneComposite(const IPostProcessEffect &effect)

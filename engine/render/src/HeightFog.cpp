@@ -1,0 +1,73 @@
+#include "PlutoGE/render/HeightFog.h"
+
+#include "PlutoGE/render/BasicRenderer.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace PlutoGE::render
+{
+    namespace
+    {
+        float Finite(float value, float fallback) { return std::isfinite(value) ? value : fallback; }
+        float Clamp(float value, float fallback, float low, float high) { return std::clamp(Finite(value, fallback), low, high); }
+    }
+
+    HeightFogSettings HeightFogSettings::Sanitized() const
+    {
+        const HeightFogSettings defaults;
+        HeightFogSettings result = *this;
+        result.density = std::max(Finite(density, defaults.density), 0.0f);
+        result.heightFalloff = std::max(Finite(heightFalloff, defaults.heightFalloff), 0.0f);
+        result.baseHeight = Finite(baseHeight, defaults.baseHeight);
+        result.maxOpacity = Clamp(maxOpacity, defaults.maxOpacity, 0.0f, 1.0f);
+        for (int channel = 0; channel < 3; ++channel)
+            result.color[channel] = Clamp(color[channel], 1.0f, 0.0f, 1.0f);
+        result.scattering = Clamp(scattering, defaults.scattering, 0.0f, 2.0f);
+        result.anisotropy = Clamp(anisotropy, defaults.anisotropy, -0.85f, 0.85f);
+        result.ambientContribution = Clamp(ambientContribution, defaults.ambientContribution, 0.0f, 4.0f);
+        result.directionalContribution = Clamp(directionalContribution, defaults.directionalContribution, 0.0f, 32.0f);
+        result.localLightContribution = Clamp(localLightContribution, defaults.localLightContribution, 0.0f, 32.0f);
+        result.horizonHaze = Clamp(horizonHaze, defaults.horizonHaze, 0.0f, 4.0f);
+        result.hazeWidth = Clamp(hazeWidth, defaults.hazeWidth, 0.1f, 45.0f);
+        result.hazeDistance = Clamp(hazeDistance, defaults.hazeDistance, 1.0f, 1000000.0f);
+        result.noiseStrength = Clamp(noiseStrength, defaults.noiseStrength, 0.0f, 1.0f);
+        result.noiseScale = Clamp(noiseScale, defaults.noiseScale, 1.0f, 10000.0f);
+        result.noiseWind = {Clamp(noiseWind.x, defaults.noiseWind.x, -100.0f, 100.0f),
+                            Clamp(noiseWind.y, defaults.noiseWind.y, -100.0f, 100.0f)};
+        // The legacy effect accepted distances below 1 m; keep accepting them rather than moving its froxels.
+        result.volumetricDistance = Clamp(volumetricDistance, defaults.volumetricDistance, 0.1f, kMaxVolumetricDistance);
+        result.stepCount = std::clamp(stepCount, kMinStepCount, kMaxStepCount);
+        result.shadowStepStride = std::clamp(shadowStepStride, kMinShadowStepStride, kMaxShadowStepStride);
+        return result;
+    }
+
+    HeightFogSettings HeightFogSettings::MediaOnly()
+    {
+        HeightFogSettings settings;
+        settings.density = 0.0f;
+        settings.horizonHaze = 0.0f;
+        settings.noiseStrength = 0.0f;
+        return settings;
+    }
+
+    BasicPostProcessEffect PackHeightFogEffect(const HeightFogSettings &authored)
+    {
+        const auto settings = authored.Sanitized();
+        BasicPostProcessEffect result{BasicPostProcessEffectType::VolumetricFog};
+        result.quality = static_cast<std::uint32_t>(settings.stepCount);
+        result.volumetricResolutionDivisor = settings.halfResolution ? 2u : 1u;
+        result.parameters[0] = {settings.color, settings.density};
+        result.parameters[1] = {settings.heightFalloff, settings.baseHeight, settings.volumetricDistance, settings.scattering};
+        result.parameters[2] = {settings.anisotropy, settings.ambientContribution, settings.directionalContribution,
+                                settings.maxOpacity};
+        result.parameters[3] = {static_cast<float>(settings.shadowStepStride), settings.horizonHaze, settings.hazeWidth,
+                                settings.hazeDistance};
+        // Lane 4.x and lane 5 are written per frame by the renderer.
+        result.parameters[4] = {0.0f, settings.noiseStrength, 1.0f / settings.noiseScale, 0.0f};
+        // Lane 6 until the renderer replaces it with the froxel grid: the noise wind (x, z) and the local light
+        // contribution (y), which the renderer moves into the fog media block (FogMedia.slang).
+        result.parameters[6] = {settings.noiseWind.x, settings.localLightContribution, settings.noiseWind.y, 0.0f};
+        return result;
+    }
+}

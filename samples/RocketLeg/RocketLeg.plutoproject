@@ -58,8 +58,8 @@ ASSET	project://Managed/PlutoGE.ScriptCore.pdb	178984	Unknown
 ASSET	project://Managed/PlutoGE.ScriptCore.runtimeconfig.json	369	Unknown
 ASSET	project://Managed/PlutoGE.ScriptCore.xml	184090	Unknown
 ASSET	project://Managed/RocketLeg.Scripts.deps.json	862	Unknown
-ASSET	project://Managed/RocketLeg.Scripts.dll	242176	Assembly
-ASSET	project://Managed/RocketLeg.Scripts.pdb	87844	Unknown
+ASSET	project://Managed/RocketLeg.Scripts.dll	231936	Assembly
+ASSET	project://Managed/RocketLeg.Scripts.pdb	75336	Unknown
 ASSET	project://Materials/Arena.plutomaterial	649	Material
 ASSET	project://Materials/Ball.plutomaterial	645	Material
 ASSET	project://Materials/BallAccents.plutomaterial	200	Material
@@ -193,8 +193,8 @@ ASSET	project://Models/SetSeatsOrange.glb	190560	Model
 ASSET	project://Models/SetSkyline.glb	22920	Model
 ASSET	project://Models/SetSkylineWindows.glb	29044	Model
 ASSET	project://Models/SetStandsConcrete.glb	465988	Model
-ASSET	project://PostProcessing/main.plutopostprocess	6818	Post Process Preset
-ASSET	project://Scenes/Main.plutoscene	14818450	Scene
+ASSET	project://PostProcessing/main.plutopostprocess	5939	Post Process Preset
+ASSET	project://Scenes/Main.plutoscene	14818452	Scene
 ASSET	project://Scenes/MainMenu.plutoscene	5296	Scene
 ASSET	project://Scripts/Arena/BoostPad.cs	4839	Script
 ASSET	project://Scripts/Ball/BallMarker.cs	2122	Script

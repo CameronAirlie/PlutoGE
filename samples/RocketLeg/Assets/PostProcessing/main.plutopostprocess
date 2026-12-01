@@ -1,4 +1,4 @@
-PostProcessPresetVersion 1 12
+PostProcessPresetVersion 1 13
 Effect "SSR" 0 11
 Parameter 0 "Intensity" "0.800000" 0
 Parameter 0 "Max Ray Distance" "30.000000" 0
@@ -11,7 +11,7 @@ Parameter 3 "Adaptive Rays" "true" 0
 Parameter 0 "Edge Fade" "0.120000" 0
 Parameter 0 "Max Roughness" "0.600000" 0
 Parameter 4 "Technique" "0" 2 "Stochastic" "Reference"
-Effect "SSAO" 1 12
+Effect "SSAO" 0 12
 Parameter 0 "Radius" "0.850000" 0
 Parameter 0 "Bias" "0.080000" 0
 Parameter 0 "Intensity" "1.250000" 0
@@ -74,11 +74,11 @@ Parameter 0 "Threshold" "2.000000" 0
 Parameter 0 "Soft Knee" "0.500000" 0
 Parameter 0 "Radius" "0.850000" 0
 Parameter 1 "Iterations" "6" 0
-Effect "DepthOfField" 0 13
+Effect "DepthOfField" 1 13
 Parameter 4 "Quality" "1" 3 "Balanced" "High" "Cinematic"
 Parameter 3 "Auto Focus" "true" 0
 Parameter 0 "Focus Distance" "8.000000" 0
-Parameter 0 "Focal Length (mm)" "50.000000" 0
+Parameter 0 "Focal Length (mm)" "35.977001" 0
 Parameter 0 "F-Stop" "2.800000" 0
 Parameter 0 "Sensor Width (mm)" "36.000000" 0
 Parameter 0 "Max Blur Radius" "5.000000" 0
@@ -105,7 +105,7 @@ Parameter 0 "Low Light Darkening" "0.000000" 0
 Effect "ToneMapping" 1 3
 Parameter 0 "Exposure" "1.000000" 0
 Parameter 0 "Gamma" "2.200000" 0
-Parameter 4 "Curve" "0" 3 "ACES" "AgX" "PBR Neutral"
+Parameter 4 "Curve" "1" 3 "ACES" "AgX" "PBR Neutral"
 Effect "TAA" 0 11
 Parameter 4 "Quality" "0" 2 "Balanced" "High"
 Parameter 0 "History Weight" "0.900000" 0
@@ -118,20 +118,20 @@ Parameter 0 "Velocity Rejection Scale" "80.000000" 0
 Parameter 0 "Jitter Strength" "0.800000" 0
 Parameter 3 "Jitter Enabled" "true" 0
 Parameter 3 "Jitter Debug" "false" 0
-Effect "ColorGrading" 0 18
-Parameter 4 "Preset" "1" 9 "Custom" "Neutral" "Filmic" "Cinematic" "Teal & Orange" "Vintage" "Bleach Bypass" "Noir" "Dreamy"
-Parameter 0 "Brightness" "0.000000" 0
-Parameter 0 "Contrast" "1.000000" 0
-Parameter 0 "Saturation" "1.000000" 0
-Parameter 0 "Temperature" "0.000000" 0
-Parameter 0 "Tint" "0.000000" 0
-Parameter 0 "Vibrance" "0.000000" 0
-Parameter 0 "Lift" "0.000000" 0
-Parameter 0 "Gamma" "1.000000" 0
-Parameter 0 "Gain" "1.000000" 0
-Parameter 0 "Fade" "0.000000" 0
-Parameter 0 "Vignette" "0.000000" 0
-Parameter 0 "Film Grain" "0.000000" 0
+Effect "ColorGrading" 1 18
+Parameter 4 "Preset" "2" 9 "Custom" "Neutral" "Filmic" "Cinematic" "Teal & Orange" "Vintage" "Bleach Bypass" "Noir" "Dreamy"
+Parameter 0 "Brightness" "-0.010000" 0
+Parameter 0 "Contrast" "1.120000" 0
+Parameter 0 "Saturation" "0.960000" 0
+Parameter 0 "Temperature" "0.060000" 0
+Parameter 0 "Tint" "0.020000" 0
+Parameter 0 "Vibrance" "0.080000" 0
+Parameter 0 "Lift" "-0.010000" 0
+Parameter 0 "Gamma" "0.960000" 0
+Parameter 0 "Gain" "1.040000" 0
+Parameter 0 "Fade" "0.030000" 0
+Parameter 0 "Vignette" "0.200000" 0
+Parameter 0 "Film Grain" "0.035000" 0
 Parameter 5 "Shadow Color" "0.000000,0.550000,0.480000,1.0" 0
 Parameter 0 "Shadow Color Strength" "0.000000" 0
 Parameter 5 "Highlight Color" "1.000000,0.360000,0.080000,1.0" 0
@@ -140,3 +140,5 @@ Parameter 0 "Split Balance" "0.500000" 0
 Effect "SceneComposite" 1 2
 Parameter 3 "Enable SSGI" "false" 0
 Parameter 4 "Indirect Debug View" "0" 3 "None" "SSGI Only" "Combined Indirect"
+Effect "FXAA" 1 1
+Parameter 4 "Quality" "0" 2 "2x" "4x"

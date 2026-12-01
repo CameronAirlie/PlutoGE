@@ -28,7 +28,7 @@ namespace PlutoGE::ui
             static const bool registered =
                 (RegisterUIComponentInspectors(), RegisterUIStyleInspectors(), RegisterWindInspectors(), RegisterFoliageInspectors(),
                  RegisterDetailGrassInspectors(), RegisterOutfitInspectors(), RegisterProceduralTerrainInspectors(), RegisterTerrainInspectors(),
-                 RegisterTerrainWorldInspectors(), RegisterWaterInspectors(), true);
+                 RegisterTerrainWorldInspectors(), RegisterWaterInspectors(), RegisterFogInspectors(), true);
             (void)registered;
         }
     }

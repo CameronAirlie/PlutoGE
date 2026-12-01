@@ -11,6 +11,7 @@
 #include "PlutoGE/scene/components/VolumetricCloudComponent.h"
 #include "PlutoGE/scene/components/WindComponent.h"
 #include "PlutoGE/scene/components/WeatherComponent.h"
+#include "PlutoGE/scene/components/HeightFogComponent.h"
 
 #include <algorithm>
 #include <cmath>
@@ -69,6 +70,8 @@ namespace PlutoGE::render
                 effects.push_back(effect);
                 skyAmbient = render::MeanPhysicalSkyRadiance(settings, celestial);
             }
+            if (const auto fog = BuildSceneHeightFog(scene, filter))
+                effects.push_back(PackHeightFogEffect(*fog));
             const auto luminance = [](const glm::vec3 &color) {
                 return glm::dot(glm::max(color, glm::vec3(0.0f)), glm::vec3(0.2126f, 0.7152f, 0.0722f));
             };
@@ -239,6 +242,16 @@ namespace PlutoGE::render
                 if (weather->IsEnabled() && weather->GetOwner() && weather->GetOwner()->IsActiveInHierarchy())
                     return weather->GetSettings();
         return {};
+    }
+
+    std::optional<HeightFogSettings> BuildSceneHeightFog(const scene::Scene *scene, const scene::CameraTagFilter *filter)
+    {
+        if (scene)
+            for (const auto *fog : scene->GetHeightFogComponents())
+                if (fog->IsEnabled() && fog->GetOwner() && fog->GetOwner()->IsActiveInHierarchy() &&
+                    (!filter || filter->Accepts(fog->GetOwner())))
+                    return fog->GetSettings();
+        return std::nullopt;
     }
 
     std::vector<BasicPostProcessEffect> BuildSceneAtmosphere(const scene::Scene *scene, const BasicLighting &lighting,

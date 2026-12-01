@@ -70,4 +70,27 @@ namespace PlutoGE::render
         result.parameters[6] = {settings.noiseWind.x, settings.localLightContribution, settings.noiseWind.y, 0.0f};
         return result;
     }
+
+    void ResolveFogEffects(std::vector<BasicPostProcessEffect> &effects, bool fogMedia)
+    {
+        const auto isFog = [](const BasicPostProcessEffect &effect)
+        { return effect.type == BasicPostProcessEffectType::VolumetricFog; };
+        // The scene's packets come first, so the first fog packet is the scene's when it has one.
+        std::vector<BasicPostProcessEffect> resolved;
+        resolved.reserve(effects.size() + 1);
+        bool haveFog = false;
+        for (auto &effect : effects)
+        {
+            if (isFog(effect))
+            {
+                if (haveFog)
+                    continue;
+                haveFog = true;
+            }
+            resolved.push_back(std::move(effect));
+        }
+        if (!haveFog && fogMedia)
+            resolved.push_back(PackHeightFogEffect(HeightFogSettings::MediaOnly()));
+        effects = std::move(resolved);
+    }
 }

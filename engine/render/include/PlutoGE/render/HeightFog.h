@@ -2,6 +2,9 @@
 
 #include <glm/glm.hpp>
 
+#include <cstddef>
+#include <vector>
+
 namespace PlutoGE::render
 {
     struct BasicPostProcessEffect;
@@ -61,4 +64,10 @@ namespace PlutoGE::render
     // The renderer's VolumetricFog packet for `settings` (sanitized first). Lane layout in VolumetricFog.slang; the
     // renderer fills lanes 4.x, 4.w, 5 and 7 per frame, and lane 6 carries the noise wind until it does.
     [[nodiscard]] BasicPostProcessEffect PackHeightFogEffect(const HeightFogSettings &settings);
+
+    // One fog medium per view. `effects` holds the scene's packets followed by the camera's. Keeps the first
+    // VolumetricFog packet, so the scene's wins (a HeightFogComponent overrides camera fog), and removes the rest. When
+    // none remains and `fogMedia` (the view has fog volumes to draw), appends a HeightFogSettings::MediaOnly packet so
+    // the fog pass runs for them.
+    void ResolveFogEffects(std::vector<BasicPostProcessEffect> &effects, bool fogMedia);
 }

@@ -5,6 +5,7 @@
 #include "PlutoGE/scene/components/AmbientLightVolumeComponent.h"
 #include "PlutoGE/scene/components/AudioEnvironmentVolumeComponent.h"
 #include "PlutoGE/scene/components/CameraComponent.h"
+#include "PlutoGE/scene/components/HeightFogComponent.h"
 #include "PlutoGE/scene/components/ClothComponent.h"
 #include "PlutoGE/scene/components/DecalComponent.h"
 #include "PlutoGE/scene/components/FoliageComponent.h"
@@ -75,6 +76,7 @@ namespace PlutoGE::ui
             IconRule{&Has<scene::LightComponent>, icons::EntityPointLight},
             IconRule{&Has<scene::PhysicalSkyComponent>, icons::EntitySky},
             IconRule{&Has<scene::VolumetricCloudComponent>, icons::EntitySky},
+            IconRule{&Has<scene::HeightFogComponent>, icons::EntitySky},
             IconRule{&Has<scene::OceanComponent>, icons::EntityOcean},
             IconRule{&Has<scene::TerrainComponent>, icons::EntityTerrain},
             IconRule{&Has<scene::FoliageComponent>, icons::EntityFoliage},
@@ -110,7 +112,7 @@ namespace PlutoGE::ui
         // Components with nothing of their own to see or click in the viewport.
         constexpr std::array kViewportIconComponents{
             &Has<scene::CameraComponent>, &Has<scene::LightComponent>, &Has<scene::PhysicalSkyComponent>,
-            &Has<scene::VolumetricCloudComponent>, &Has<scene::IblCaptureComponent>,
+            &Has<scene::VolumetricCloudComponent>, &Has<scene::HeightFogComponent>, &Has<scene::IblCaptureComponent>,
             &Has<scene::AmbientLightVolumeComponent>, &Has<scene::AudioEnvironmentVolumeComponent>,
             &Has<scene::SoundEmitterComponent>, &Has<scene::SoundListenerComponent>,
             &Has<scene::ParticleSystemComponent>, &Has<scene::DecalComponent>, &Has<scene::SplineComponent>,

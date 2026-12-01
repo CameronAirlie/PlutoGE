@@ -3,6 +3,7 @@
 #include "PlutoGE/core/TaskPool.h"
 #include "PlutoGE/render/RhiSceneRenderer.h"
 #include "PlutoGE/render/TextureSourceIndex.h"
+#include "PlutoGE/render/HeightFog.h"
 
 #include "BasicDrawBatching.h"
 #include "CanonicalGeometry.h"
@@ -2122,6 +2123,8 @@ namespace PlutoGE::render
                 basicEffects.push_back(std::move(*adapted));
             }
         }
+        // The scene's height fog overrides the camera's post-process fog (docs/FOG.md).
+        ResolveFogEffects(basicEffects, false);
         std::erase_if(basicEffects, [&](const auto &effect) { return !m_graphicsQuality.Allows(effect.type); });
         // Whether static casters can leave the sun's realtime shadow maps depends on what else reads them.
         PlanShadowmask(effectiveLighting, basicEffects);

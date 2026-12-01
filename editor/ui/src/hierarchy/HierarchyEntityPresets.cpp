@@ -7,6 +7,7 @@
 #include "PlutoGE/scene/Scene.h"
 #include "PlutoGE/scene/components/AmbientLightVolumeComponent.h"
 #include "PlutoGE/scene/components/CameraComponent.h"
+#include "PlutoGE/scene/components/HeightFogComponent.h"
 #include "PlutoGE/scene/components/ClothComponent.h"
 #include "PlutoGE/scene/components/IblCaptureComponent.h"
 #include "PlutoGE/scene/components/LightComponent.h"
@@ -190,6 +191,8 @@ namespace PlutoGE::ui
             EntityPresetDefinition{"Point Light", "Create Point Light", false, &CreatePointLight},
             EntityPresetDefinition{"Rect Light", "Create Rect Light", false, &CreateRectLight},
             EntityPresetDefinition{"Sky", "Create Sky", true, &CreateSky, false},
+            EntityPresetDefinition{"Height Fog", "Create Height Fog", false,
+                                   [](const EntityPresetContext &c) { return AddEntityWith<scene::HeightFogComponent>(c, "Height Fog"); }, false},
             EntityPresetDefinition{"Ocean", "Create Ocean", false,
                                    [](const EntityPresetContext &c) { return AddEntityWith<scene::OceanComponent>(c, "Ocean"); }, false},
             EntityPresetDefinition{"Terrain", "Create Terrain", false, &CreateTerrain, false},

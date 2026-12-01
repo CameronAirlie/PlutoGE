@@ -140,6 +140,7 @@ add_library(PlutoGEEditorUI
     src/panels/TerrainEditorPanel.cpp
     src/inspectors/TerrainWorldInspector.cpp
     src/inspectors/WaterInspectors.cpp
+    src/inspectors/FogInspectors.cpp
     src/inspectors/OutfitInspectors.cpp
     src/inspectors/FoliageInspector.cpp
     src/inspectors/WindInspectors.cpp

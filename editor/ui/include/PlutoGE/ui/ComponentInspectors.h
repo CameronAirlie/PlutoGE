@@ -76,4 +76,5 @@ namespace PlutoGE::ui
     void RegisterTerrainInspectors();
     void RegisterTerrainWorldInspectors();
     void RegisterWaterInspectors();
+    void RegisterFogInspectors();
 }

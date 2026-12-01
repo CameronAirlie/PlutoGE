@@ -2,6 +2,9 @@
 
 #include "PlutoGE/render/BasicRenderer.h"
 #include "PlutoGE/render/Camera.h"
+#include "PlutoGE/render/HeightFog.h"
+
+#include <optional>
 
 #include <span>
 #include <vector>
@@ -30,6 +33,10 @@ namespace PlutoGE::render
     // The scene's weather: the first enabled WeatherComponent on an active entity, or dry. BuildSceneLighting carries
     // it in BasicLighting::weather.
     SceneWeatherSettings BuildSceneWeather(const scene::Scene *scene);
+    // The scene's height fog: the first enabled HeightFogComponent on an active entity the filter accepts, or none.
+    // BuildSceneAtmosphere packs it (PackHeightFogEffect) ahead of any camera fog, which it overrides.
+    std::optional<HeightFogSettings> BuildSceneHeightFog(const scene::Scene *scene,
+                                                         const scene::CameraTagFilter *filter = nullptr);
     std::vector<BasicPostProcessEffect> BuildSceneAtmosphere(const scene::Scene *scene,
                                                            const BasicLighting &lighting,
                                                            const scene::CameraTagFilter *filter = nullptr);

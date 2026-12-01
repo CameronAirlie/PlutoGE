@@ -50,6 +50,7 @@
 #include "PlutoGE/scene/components/OutfitComponent.h"
 #include "PlutoGE/scene/components/WearableComponent.h"
 #include "PlutoGE/scene/components/WeatherComponent.h"
+#include "PlutoGE/scene/components/HeightFogComponent.h"
 
 namespace PlutoGE::scene
 {
@@ -288,6 +289,7 @@ namespace PlutoGE::scene
             registry.Register<VolumetricCloudComponent>("VolumetricCloudComponent", "Volumetric Cloud Component");
             registry.Register<WindComponent>("WindComponent", "Wind Component");
             registry.Register<WeatherComponent>("WeatherComponent", "Weather Component");
+            registry.Register<HeightFogComponent>("HeightFogComponent", "Height Fog Component");
 
             registry.AddMenuItem<AmbientLightVolumeComponent>("Environment/Ambient Light Volume");
             registry.AddMenuItem<BakedLightingComponent>("Environment/Baked Lighting");
@@ -296,6 +298,7 @@ namespace PlutoGE::scene
             registry.AddMenuItem<VolumetricCloudComponent>("Environment/Volumetric Cloud");
             registry.AddMenuItem<WindComponent>("Environment/Wind");
             registry.AddMenuItem<WeatherComponent>("Environment/Weather");
+            registry.AddMenuItem<HeightFogComponent>("Environment/Height Fog");
         }
 
         void RegisterScriptingAndAudio(ComponentRegistry &registry)

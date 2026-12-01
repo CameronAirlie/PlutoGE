@@ -53,6 +53,7 @@ namespace PlutoGE::scene
     class VolumetricCloudComponent;
     class WindComponent;
     class WeatherComponent;
+    class HeightFogComponent;
     class OutlineComponent;
     class DetailGrassComponent;
     class CanvasComponent;
@@ -362,6 +363,8 @@ namespace PlutoGE::scene
         const std::vector<WindComponent *> &GetWindComponents() const;
         // Every WeatherComponent in hierarchy order; the renderer takes the first enabled one on an active entity.
         const std::vector<WeatherComponent *> &GetWeatherComponents() const;
+        // Every HeightFogComponent in hierarchy order; the renderer takes the first enabled one on an active entity.
+        const std::vector<HeightFogComponent *> &GetHeightFogComponents() const;
         // Every OutlineComponent in hierarchy order (render::BuildSceneOutline skips disabled ones and inactive entities).
         const std::vector<OutlineComponent *> &GetOutlineComponents() const;
         // Every DetailGrassComponent in hierarchy order (the renderer draws those enabled on active entities).
@@ -415,6 +418,7 @@ namespace PlutoGE::scene
         mutable std::vector<VolumetricCloudComponent *> m_volumetricClouds;
         mutable std::vector<WindComponent *> m_winds;
         mutable std::vector<WeatherComponent *> m_weathers;
+        mutable std::vector<HeightFogComponent *> m_heightFogs;
         mutable std::vector<OutlineComponent *> m_outlines;
         mutable std::vector<DetailGrassComponent *> m_detailGrass;
         void AddLight(Light *light) { m_lights.push_back(light); }

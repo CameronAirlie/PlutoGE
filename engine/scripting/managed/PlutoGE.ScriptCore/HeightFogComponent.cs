@@ -1,0 +1,71 @@
+using System.Numerics;
+
+namespace PlutoGE.ScriptCore;
+
+/// <summary>
+/// The scene's global height fog (docs/FOG.md). The first enabled height fog on an active entity draws the fog, and it
+/// overrides fog on the camera's post-process preset. The entity's world height is the fog's base: move the entity to
+/// raise or lower the fog, and change <see cref="Density"/> to thicken or clear it, for example from a day cycle or a
+/// weather script. Changes reach the next frame.
+/// </summary>
+[NativeComponent("HeightFogComponent")]
+public sealed class HeightFogComponent : RegisteredComponent
+{
+    internal HeightFogComponent(uint entityId) : base(entityId)
+    {
+    }
+
+    /// <summary>Fog per metre at and below the entity's height (extinction). 0 leaves only the horizon haze.</summary>
+    public float Density { get => GetFloat("Density"); set => SetFloat("Density", value); }
+
+    /// <summary>How fast the fog thins with height: density divides by e every 1/falloff metres. 0 is even fog.</summary>
+    public float HeightFalloff { get => GetFloat("Height Falloff"); set => SetFloat("Height Falloff", value); }
+
+    /// <summary>Scales how much the fog hides the scene, 0 to 1. 1 is physical.</summary>
+    public float MaxOpacity { get => GetFloat("Max Opacity"); set => SetFloat("Max Opacity", value); }
+
+    /// <summary>Tint of the light the fog scatters, and of the horizon haze (RGB, 0 to 1).</summary>
+    public Vector3 Color
+    {
+        get { var color = GetVector4("Color"); return new Vector3(color.X, color.Y, color.Z); }
+        set => SetVector4("Color", new Vector4(value, 1.0f));
+    }
+
+    /// <summary>The fog's albedo: 0 is dark, absorbing smoke; 1 is bright mist.</summary>
+    public float Scattering { get => GetFloat("Scattering"); set => SetFloat("Scattering", value); }
+
+    /// <summary>Forward scattering, -0.85 to 0.85: above 0 the fog glows looking toward lights.</summary>
+    public float Anisotropy { get => GetFloat("Anisotropy"); set => SetFloat("Anisotropy", value); }
+
+    /// <summary>Sky light the fog scatters.</summary>
+    public float AmbientContribution { get => GetFloat("Ambient Contribution"); set => SetFloat("Ambient Contribution", value); }
+
+    /// <summary>Sunlight the fog scatters, light shafts included.</summary>
+    public float DirectionalContribution
+    {
+        get => GetFloat("Directional Contribution");
+        set => SetFloat("Directional Contribution", value);
+    }
+
+    /// <summary>Light from point, spot and area lights the fog scatters (each light's Volumetric Scattering scales its own).</summary>
+    public float LocalLightContribution
+    {
+        get => GetFloat("Local Light Contribution");
+        set => SetFloat("Local Light Contribution", value);
+    }
+
+    /// <summary>Strength of the distant aerial haze, 0 to 4, independent of <see cref="Density"/>.</summary>
+    public float HorizonHaze { get => GetFloat("Horizon Haze"); set => SetFloat("Horizon Haze", value); }
+
+    /// <summary>Patchiness of the fog, 0 to 1; the average density stays the same.</summary>
+    public float NoiseStrength { get => GetFloat("Noise Strength"); set => SetFloat("Noise Strength", value); }
+
+    /// <summary>Size of the fog's patches, in metres.</summary>
+    public float NoiseScale { get => GetFloat("Noise Scale"); set => SetFloat("Noise Scale", value); }
+
+    /// <summary>Drift of the patches along X and Z, in metres per second.</summary>
+    public Vector2 NoiseWind { get => GetVector2("Noise Wind"); set => SetVector2("Noise Wind", value); }
+
+    /// <summary>Metres from the camera within which shadows, noise, fog volumes and light glow shape the fog.</summary>
+    public float VolumetricDistance { get => GetFloat("Volumetric Distance"); set => SetFloat("Volumetric Distance", value); }
+}

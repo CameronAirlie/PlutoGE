@@ -70,6 +70,9 @@ public sealed class PlayerRoster : IPlayerNames
 
     public PlayerSlot? SlotOf(ArcadeCarController car) => _slots.FirstOrDefault(slot => slot.Car.EntityId == car.EntityId);
 
+    /// <summary>A player on this machine drives <paramref name="car"/>.</summary>
+    public bool IsLocal(ArcadeCarController car) => SlotOf(car)?.Occupant == SlotOccupant.Local;
+
     public void Assign(PlayerSlot slot, SlotOccupant occupant, string name, int peerId = 0)
     {
         slot.Occupant = occupant;

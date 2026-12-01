@@ -260,7 +260,8 @@ so colours, fonts and corner radii can be restyled in the UI Theme Editor
 without touching code. It shows:
 
 - the scoreboard and clock (with KICKOFF / OVERTIME / FINAL captions)
-- a radial boost gauge per player, with a car status line
+- a radial boost gauge for each player on this machine, with a car status line
+  (online, nobody sees the opponent's boost)
 - centre banners for the countdown, GO, goals and own goals
 - the goal replay overlay: REPLAY tag, slow-motion note and skip prompt with votes
 - an event feed for goals, demolitions, shots and saves
@@ -269,7 +270,7 @@ without touching code. It shows:
 
 Online, a session line in the top-left corner shows hosting or connection
 state, the live ping (see [Ping](#ping)), and whether the match is waiting for an
-opponent, and the boost gauges carry the players' names.
+opponent, and the boost gauge carries the player's name.
 
 `RocketLegHud` only presents state. It reads the session's `IMatchState`
 (`Snapshot`, `PhaseChanged`, `GoalScored`, `Demolition`), so it works unchanged

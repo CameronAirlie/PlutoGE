@@ -429,6 +429,18 @@ namespace PlutoGE::platform
             destination.buttons.fill(false);
             destination.axes.fill(0.0f);
         }
+        // Controllers are polled whether or not this window has focus, unlike the keyboard and mouse, which only
+        // report to the focused window. A window in the background must not act on a pad being used elsewhere, so
+        // there they read as released and centred; they stay connected in their slots, and a press held across
+        // regaining focus starts as a new press.
+        if (!m_window || !glfwGetWindowAttrib(m_window, GLFW_FOCUSED))
+        {
+            for (auto &gamepad : m_inputState.gamepads)
+            {
+                gamepad.buttons.fill(false);
+                gamepad.axes.fill(0.0f);
+            }
+        }
         if (previousJoysticks != m_gamepadJoysticks) StopGamepadVibration();
         for (int jid = 0; jid < static_cast<int>(m_rumbleUntil.size()); ++jid)
             if (m_rumbleUntil[jid] > 0 && (glfwGetTime() >= m_rumbleUntil[jid] ||

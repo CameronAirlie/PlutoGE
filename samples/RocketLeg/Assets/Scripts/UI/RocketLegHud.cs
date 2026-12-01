@@ -7,7 +7,7 @@ namespace RocketLeg.Scripts.UI;
 
 /// <summary>
 /// The match HUD, built in the native UI on this entity's canvas: scoreboard
-/// and clock, both players' boost meters, centre banners, the event feed, the
+/// and clock, the boost meters of this machine's players, centre banners, the event feed, the
 /// session line, the controls panel, the goal replay overlay and the
 /// end-of-match card. It presents the
 /// <see cref="ArenaSession"/>'s <see cref="IMatchState"/> and roster, whether
@@ -23,6 +23,7 @@ public sealed class RocketLegHud : ScriptBehaviour
     private ArenaSession? _session;
     private IMatchState? _match;
     private IPlayerNames? _names;
+    private PlayerRoster? _roster;
     private InputActionMap? _inputActions;
     private HudNode? _root;
     private ScoreboardView? _scoreboard;
@@ -66,11 +67,18 @@ public sealed class RocketLegHud : ScriptBehaviour
         _replay?.Update(snapshot, _session!.Replay, deltaTime);
         // A replay's cars are recordings: their live gauges would be misleading.
         var replaying = _replay?.IsVisible == true;
-        _blueBoost?.Update(replaying ? null : match.Car(Team.Blue), _names!);
-        _orangeBoost?.Update(replaying ? null : match.Car(Team.Orange), _names!);
+        _blueBoost?.Update(replaying ? null : GaugeCar(Team.Blue), _names!);
+        _orangeBoost?.Update(replaying ? null : GaugeCar(Team.Orange), _names!);
         _banner?.Update(deltaTime);
         _feed?.Update(deltaTime);
     }
+
+    /// <summary>
+    /// The team's car when a player on this machine drives it: online, each player sees only their own boost; two
+    /// players sharing a screen see both.
+    /// </summary>
+    private ArcadeCarController? GaugeCar(Team team) =>
+        _match!.Car(team) is { } car && _roster!.IsLocal(car) ? car : null;
 
     private bool TryBind()
     {
@@ -80,6 +88,7 @@ public sealed class RocketLegHud : ScriptBehaviour
 
         _match = match;
         _names = roster;
+        _roster = roster;
         var local = _session.Mode?.Mode == SessionMode.Local;
         _scoreboard = new ScoreboardView(_root);
         _blueBoost = new BoostMeterView(_root, Team.Blue, Anchors.BottomLeft);

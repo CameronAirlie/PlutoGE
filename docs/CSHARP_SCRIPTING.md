@@ -857,7 +857,8 @@ bool Input.CursorLocked { get; set; }
 `MouseButton` values: `Left`, `Right`, `Middle`, `Button4` through `Button8`.
 
 Gamepad input is also available through `Input` using `GamepadButton` and
-`GamepadAxis`. `InputActionMap` maps named actions to keyboard, mouse, and controller bindings:
+`GamepadAxis`. Like the keyboard and mouse, it only reaches the focused window: while the game window is in the
+background, connected pads stay connected but read as released and centred. `InputActionMap` maps named actions to keyboard, mouse, and controller bindings:
 
 | Query | Use |
 |---|---|

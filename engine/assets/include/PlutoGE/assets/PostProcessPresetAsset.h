@@ -1,8 +1,10 @@
 #pragma once
 
+#include "PlutoGE/render/HeightFog.h"
 #include "PlutoGE/render/postprocess/IPostProcessEffect.h"
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -48,4 +50,8 @@ namespace PlutoGE::assets
     // resources and temporal history survive an edit, and only settings that differ are applied. Effects of
     // unregistered types are skipped. Returns true when anything changed.
     bool SyncPostProcessEffects(const PostProcessPresetAsset &asset, std::vector<std::unique_ptr<render::IPostProcessEffect>> &effects);
+
+    // The height fog an effect list saved before fog became a scene component carries: its first enabled legacy
+    // "VolumetricFog" entry (render::LegacyHeightFogEffectType), read as that effect did. None without one.
+    std::optional<render::HeightFogSettings> LegacyHeightFog(const std::vector<PostProcessEffectAsset> &effects);
 }

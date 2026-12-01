@@ -18,7 +18,7 @@
 #include "PlutoGE/render/postprocess/SSAOEffect.h"
 #include "PlutoGE/render/postprocess/SSGIEffect.h"
 #include "PlutoGE/render/postprocess/SSREffect.h"
-#include "PlutoGE/render/postprocess/VolumetricFogEffect.h"
+#include "PlutoGE/render/HeightFog.h"
 #include "PlutoGE/render/postprocess/SceneCompositeEffect.h"
 #include "../engine/render/src/TemporalSampling.h"
 
@@ -400,22 +400,24 @@ int main()
     }
     SSGIEffect ssgi;
     SSREffect ssr;
-    VolumetricFogEffect fog;
-    fog.SetParameters({PostProcessParameter{.name = "Max Distance", .value = "37"}});
-    if (!Near(fog.GetSettings().volumetricDistance, 37.f))
-        return 12;
-    // The legacy effect packs through PackHeightFogEffect without local light scattering (lane 6.y), and honours Half
-    // Resolution through the trace divisor.
+    // Height fog saved as the old VolumetricFog post-process effect reads as that effect did: the older Max Distance is
+    // the volumetric distance, it packs without local light scattering (lane 6.y), and Half Resolution reaches the
+    // trace divisor. The effect itself is gone from the factory: fog is a scene component now.
+    if (CreatePostProcessEffect(LegacyHeightFogEffectType) || GetPostProcessEffectDefaults(LegacyHeightFogEffectType))
+        return 162;
+    const auto legacyFog = [](std::vector<PostProcessParameter> parameters)
+    { return PackHeightFogEffect(LegacyHeightFog(parameters)); };
     {
-        const auto legacy = AdaptPostProcessEffect(fog);
-        if (!legacy || legacy->parameters[6].y != 0.0f || legacy->volumetricResolutionDivisor != 2u)
+        const PostProcessParameter maxDistance{.name = "Max Distance", .value = "37"};
+        if (!Near(LegacyHeightFog({&maxDistance, 1}).volumetricDistance, 37.f))
+            return 12;
+        const auto legacy = legacyFog({});
+        if (legacy.parameters[6].y != 0.0f || legacy.volumetricResolutionDivisor != 2u)
             return 160;
-        VolumetricFogEffect full;
-        full.SetParameters({PostProcessParameter{.name = "Half Resolution", .value = "false"}});
-        if (AdaptPostProcessEffect(full)->volumetricResolutionDivisor != 1u)
+        if (legacyFog({PostProcessParameter{.name = "Half Resolution", .value = "false"}}).volumetricResolutionDivisor != 1u)
             return 161;
     }
-    fog.SetParameters({PostProcessParameter{.name = "Shadow Detail Distance", .value = "24"}});
+    const auto fogPacket = legacyFog({PostProcessParameter{.name = "Shadow Detail Distance", .value = "24"}});
     SceneCompositeEffect composite;
     const auto ssaoPacket = AdaptPostProcessEffect(ssao);
     const auto ssgiPacket = AdaptPostProcessEffect(ssgi);
@@ -436,9 +438,8 @@ int main()
     ssrRays.SetParameters({PostProcessParameter{.name = "Rays per Pixel", .value = "99"}});
     if (ssrRays.GetSettings().rayCount != 16)
         return 147;
-    const auto fogPacket = AdaptPostProcessEffect(fog);
     const auto compositePacket = AdaptPostProcessEffect(composite);
-    if (!ssaoPacket || !ssgiPacket || !ssrPacket || !fogPacket || !compositePacket ||
+    if (!ssaoPacket || !ssgiPacket || !ssrPacket || !compositePacket ||
         ssaoPacket->type != BasicPostProcessEffectType::SSAO ||
         !Near(ssaoPacket->parameters[1].z, 0.9f) ||
         !Near(ssaoPacket->parameters[1].w, 1.0f) ||
@@ -447,24 +448,23 @@ int main()
         ssgiPacket->type != BasicPostProcessEffectType::SSGI ||
         ssrPacket->type != BasicPostProcessEffectType::SSR ||
         !Near(ssrPacket->parameters[2].x, 0.6f) ||
-        fogPacket->type != BasicPostProcessEffectType::VolumetricFog ||
-        !Near(fogPacket->parameters[3].x, 2.0f) ||
-        !Near(fogPacket->parameters[3].y, 1.0f) ||
-        !Near(fogPacket->parameters[3].z, 4.0f) ||
-        !Near(fogPacket->parameters[3].w, 2000.0f) ||
-        !Near(fogPacket->parameters[1].z, 24.0f) ||
-        !Near(fogPacket->parameters[2].w, 1.0f) ||
+        fogPacket.type != BasicPostProcessEffectType::VolumetricFog ||
+        !Near(fogPacket.parameters[3].x, 2.0f) ||
+        !Near(fogPacket.parameters[3].y, 1.0f) ||
+        !Near(fogPacket.parameters[3].z, 4.0f) ||
+        !Near(fogPacket.parameters[3].w, 2000.0f) ||
+        !Near(fogPacket.parameters[1].z, 24.0f) ||
+        !Near(fogPacket.parameters[2].w, 1.0f) ||
         compositePacket->type != BasicPostProcessEffectType::SceneComposite)
         return 12;
 
     // Fog density noise: strength and frequency in lane 4, wind velocity in lane 6.
-    fog.SetParameters({PostProcessParameter{.name = "Noise Strength", .value = "0.25"},
-                       PostProcessParameter{.name = "Noise Scale", .value = "50"},
-                       PostProcessParameter{.name = "Noise Wind X", .value = "3"},
-                       PostProcessParameter{.name = "Noise Wind Z", .value = "-2"}});
-    const auto noisyFog = AdaptPostProcessEffect(fog);
-    if (!noisyFog || !Near(noisyFog->parameters[4].y, 0.25f) || !Near(noisyFog->parameters[4].z, 0.02f) ||
-        !Near(noisyFog->parameters[6].x, 3.0f) || !Near(noisyFog->parameters[6].z, -2.0f))
+    const auto noisyFog = legacyFog({PostProcessParameter{.name = "Noise Strength", .value = "0.25"},
+                                     PostProcessParameter{.name = "Noise Scale", .value = "50"},
+                                     PostProcessParameter{.name = "Noise Wind X", .value = "3"},
+                                     PostProcessParameter{.name = "Noise Wind Z", .value = "-2"}});
+    if (!Near(noisyFog.parameters[4].y, 0.25f) || !Near(noisyFog.parameters[4].z, 0.02f) ||
+        !Near(noisyFog.parameters[6].x, 3.0f) || !Near(noisyFog.parameters[6].z, -2.0f))
         return 150;
 
     // The CPU mean of the cloud noise density matches an independent 40k-sample

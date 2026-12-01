@@ -3,15 +3,18 @@
 #include <glm/glm.hpp>
 
 #include <cstddef>
+#include <optional>
+#include <span>
+#include <string_view>
 #include <vector>
 
 namespace PlutoGE::render
 {
     struct BasicPostProcessEffect;
+    struct PostProcessParameter;
 
     // The scene's global height fog (docs/FOG.md): an exponential medium over the whole world, plus the distant horizon
-    // haze. Authored on a HeightFogComponent, or on the legacy Volumetric Fog post-process effect; both pack it with
-    // PackHeightFogEffect, so the renderer sees one representation whichever authored it. Local fog volumes
+    // haze. Authored on a HeightFogComponent and packed for the renderer with PackHeightFogEffect. Local fog volumes
     // (FogVolume.h) add to this medium or carve it away.
     struct HeightFogSettings
     {
@@ -65,9 +68,17 @@ namespace PlutoGE::render
     // renderer fills lanes 4.x, 4.w, 5 and 7 per frame, and lane 6 carries the noise wind until it does.
     [[nodiscard]] BasicPostProcessEffect PackHeightFogEffect(const HeightFogSettings &settings);
 
-    // One fog medium per view. `effects` holds the scene's packets followed by the camera's. Keeps the first
-    // VolumetricFog packet, so the scene's wins (a HeightFogComponent overrides camera fog), and removes the rest. When
-    // none remains and `fogMedia` (the view has fog volumes to draw), appends a HeightFogSettings::MediaOnly packet so
-    // the fog pass runs for them.
+    // One fog medium per view: keeps the first VolumetricFog packet and removes the rest. When none remains and
+    // `fogMedia` (the view has fog volumes to draw), appends a HeightFogSettings::MediaOnly packet so the fog pass runs
+    // for them.
     void ResolveFogEffects(std::vector<BasicPostProcessEffect> &effects, bool fogMedia);
+
+    // The post-process effect type that held height fog before it became a scene component. Presets and cameras saved
+    // then still carry it; the engine no longer has the effect, but reads its settings (LegacyHeightFog) so such scenes
+    // keep their fog until the editor moves it onto a Height Fog component.
+    inline constexpr std::string_view LegacyHeightFogEffectType = "VolumetricFog";
+    // The height fog a legacy "VolumetricFog" effect's parameters describe, as that effect read them: its Height Offset
+    // is the base height, Shadow Detail Distance (or the older Max Distance) the volumetric distance, and it has no
+    // light glow (local light contribution 0).
+    [[nodiscard]] HeightFogSettings LegacyHeightFog(std::span<const PostProcessParameter> parameters);
 }

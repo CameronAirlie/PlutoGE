@@ -137,6 +137,7 @@ add_library(PlutoGEScene
     src/components/WeatherComponent.cpp
     src/components/HeightFogComponent.cpp
     src/components/FogVolumeComponent.cpp
+    src/LegacyFogMigration.cpp
     src/components/OutlineComponent.cpp
 )
 

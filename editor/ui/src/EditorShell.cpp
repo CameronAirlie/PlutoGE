@@ -74,6 +74,9 @@
 #include "PlutoGE/ui/DebugDrawUI.h"
 #include "PlutoGE/render/DebugDraw.h"
 #include "PlutoGE/scene/Prefab.h"
+#include "PlutoGE/scene/LegacyFogMigration.h"
+#include "PlutoGE/scene/components/HeightFogComponent.h"
+#include "PlutoGE/scene/components/CameraComponent.h"
 #include "PlutoGE/scene/components/MeshComponent.h"
 #include "PlutoGE/scene/CameraStack.h"
 #include "PlutoGE/scene/components/CameraComponent.h"
@@ -250,6 +253,24 @@ namespace PlutoGE::ui
 
     namespace
     {
+        // Fog saved on a camera's post-process preset before it became a scene component moves onto a Height Fog
+        // entity as the scene opens (an undoable edit that leaves the scene to be saved).
+        void MoveLegacyCameraFogToScene(EditorShell &shell)
+        {
+            auto *scene = shell.GetScene();
+            if (!scene || !scene->GetHeightFogComponents().empty())
+                return;
+            const auto &cameras = scene->GetCameraComponents();
+            if (std::none_of(cameras.begin(), cameras.end(), [](const auto *camera) { return camera->GetLegacyHeightFog(); }))
+                return;
+            scene::Entity *moved = nullptr;
+            shell.ExecuteSceneEdit("Move Camera Fog To Height Fog", [&] { moved = scene::MigrateLegacyCameraFog(*scene); });
+            if (moved)
+                shell.Log(EditorShell::ConsoleSeverity::Info,
+                          "Volumetric Fog is now a scene component: the camera's post-process fog moved onto a new "
+                          "'Height Fog' entity. Save the scene to keep it.");
+        }
+
         class ProjectOperationTiming
         {
         public:
@@ -2671,7 +2692,10 @@ namespace PlutoGE::ui
             Log(ConsoleSeverity::Warning, errorMessage);
         }
         if (!IsPrefabEditingPath(scenePath))
+        {
             UpdateOutdatedPrefabInstances();
+            MoveLegacyCameraFogToScene(*this);
+        }
         return true;
     }
 

@@ -423,7 +423,7 @@ int main(int argc, char **argv)
                     !run(fullStack, frames, "preset-on-warm") || !stability(fullStack, "preset on")) return 32;
                 if (ablations)
                 {
-                    for (const auto type : {"SSGI", "VolumetricFog", "AutoExposure", "SSAO"})
+                    for (const auto type : {"SSGI", "AutoExposure", "SSAO"})
                     {
                         auto isolated = fullStack;
                         std::erase_if(isolated, [&](auto *effect) { return effect->GetTypeName() == type; });

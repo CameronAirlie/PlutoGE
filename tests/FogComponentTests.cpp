@@ -3,7 +3,9 @@
 #include "PlutoGE/render/HeightFog.h"
 #include "PlutoGE/render/SceneEnvironment.h"
 #include "PlutoGE/scene/Entity.h"
+#include "PlutoGE/scene/LegacyFogMigration.h"
 #include "PlutoGE/scene/Scene.h"
+#include "PlutoGE/scene/components/CameraComponent.h"
 #include "PlutoGE/scene/components/HeightFogComponent.h"
 #include "PlutoGE/scene/components/FogVolumeComponent.h"
 
@@ -86,6 +88,36 @@ namespace
         Check(CountFog(atmosphere) == 1, "The scene's atmosphere carries its fog packet");
     }
 
+    // A camera saved with the old Volumetric Fog post-process effect: its fog draws while the scene has no Height Fog,
+    // and the migration moves it onto one.
+    void LegacyCameraFog()
+    {
+        scene::Scene scene;
+        auto *cameraEntity = scene.AddEntity(std::make_unique<scene::Entity>());
+        auto *camera = cameraEntity->CreateComponent<scene::CameraComponent>();
+        camera->SetMainCamera(true);
+        camera->Deserialize({{"PostProcessEffects.0.Type", scene::PropertyType::String, "VolumetricFog"},
+                             {"PostProcessEffects.0.Enabled", scene::PropertyType::Bool, "true"},
+                             {"PostProcessEffects.0.Params.Density", scene::PropertyType::Float, "0.07"},
+                             {"PostProcessEffects.0.Params.Height Offset", scene::PropertyType::Float, "-4"}});
+        Check(camera->GetPostProcessEffects().empty(), "The old effect is not a post-process effect any more");
+        Check(camera->GetLegacyHeightFog() && Near(camera->GetLegacyHeightFog()->density, 0.07f),
+              "The camera keeps its old fog's settings");
+
+        const auto legacy = render::BuildSceneHeightFog(&scene);
+        Check(legacy && Near(legacy->density, 0.07f) && Near(legacy->baseHeight, -4.0f) &&
+                  legacy->localLightContribution == 0.0f,
+              "An unmigrated scene draws its camera's old fog, without light glow");
+
+        auto *migrated = scene::MigrateLegacyCameraFog(scene);
+        Check(migrated && Near(migrated->GetWorldPosition().y, -4.0f), "The migration adds a Height Fog at the old base");
+        const auto moved = render::BuildSceneHeightFog(&scene);
+        Check(moved && Near(moved->density, 0.07f) && Near(moved->baseHeight, -4.0f), "The migrated fog looks the same");
+        Check(!scene::MigrateLegacyCameraFog(scene), "A scene with a Height Fog is not migrated again");
+
+        migrated->GetComponent<scene::HeightFogComponent>()->SetAuthoredSettings(render::HeightFogSettings::MediaOnly());
+        Check(Near(render::BuildSceneHeightFog(&scene)->density, 0.0f), "The scene's Height Fog wins over the camera's");
+    }
 }
 
 namespace
@@ -140,6 +172,7 @@ try
     FogVolumeComponents();
     HeightFogComponentSerialization();
     SceneHeightFog();
+    LegacyCameraFog();
     std::cout << "FogComponentTests passed\n";
     return 0;
 }

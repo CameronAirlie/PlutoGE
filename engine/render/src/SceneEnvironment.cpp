@@ -13,6 +13,7 @@
 #include "PlutoGE/scene/components/WeatherComponent.h"
 #include "PlutoGE/scene/components/HeightFogComponent.h"
 #include "PlutoGE/scene/components/FogVolumeComponent.h"
+#include "PlutoGE/scene/components/CameraComponent.h"
 
 #include <algorithm>
 #include <cmath>
@@ -253,6 +254,23 @@ namespace PlutoGE::render
                 if (fog->IsEnabled() && fog->GetOwner() && fog->GetOwner()->IsActiveInHierarchy() &&
                     (!filter || filter->Accepts(fog->GetOwner())))
                     return fog->GetSettings();
+        // Scenes saved before fog became a scene component keep it on a camera's preset (the legacy Volumetric Fog
+        // effect): draw the main camera's, else any active camera's, until the editor moves it onto a component.
+        if (scene)
+        {
+            const scene::CameraComponent *fallback = nullptr;
+            for (const auto *camera : scene->GetCameraComponents())
+                if (camera->IsEnabled() && camera->GetOwner() && camera->GetOwner()->IsActiveInHierarchy() &&
+                    camera->GetLegacyHeightFog())
+                {
+                    if (camera->IsMainCamera())
+                        return camera->GetLegacyHeightFog();
+                    if (!fallback)
+                        fallback = camera;
+                }
+            if (fallback)
+                return fallback->GetLegacyHeightFog();
+        }
         return std::nullopt;
     }
 

@@ -48,6 +48,7 @@
 #include "PlutoGE/scene/components/WeatherComponent.h"
 #include "PlutoGE/scene/components/HeightFogComponent.h"
 #include "PlutoGE/scene/components/FogVolumeComponent.h"
+#include "PlutoGE/scene/components/CameraComponent.h"
 #include "PlutoGE/scene/components/OutlineComponent.h"
 #include "PlutoGE/scripting/ScriptLogging.h"
 
@@ -2699,6 +2700,7 @@ namespace PlutoGE::scene
         m_weathers.clear();
         m_heightFogs.clear();
         m_fogVolumes.clear();
+        m_cameras.clear();
         m_outlines.clear();
         m_detailGrass.clear();
         const auto collect = [&](auto &&self, Entity *entity) -> void
@@ -2721,6 +2723,8 @@ namespace PlutoGE::scene
                 m_heightFogs.push_back(fog);
             for (auto *volume : entity->GetComponents<FogVolumeComponent>())
                 m_fogVolumes.push_back(volume);
+            for (auto *camera : entity->GetComponents<CameraComponent>())
+                m_cameras.push_back(camera);
             for (auto *outline : entity->GetComponents<OutlineComponent>())
                 m_outlines.push_back(outline);
             for (auto *grass : entity->GetComponents<DetailGrassComponent>())
@@ -2776,6 +2780,12 @@ namespace PlutoGE::scene
     {
         RefreshEnvironmentComponents();
         return m_fogVolumes;
+    }
+
+    const std::vector<CameraComponent *> &Scene::GetCameraComponents() const
+    {
+        RefreshEnvironmentComponents();
+        return m_cameras;
     }
 
     const std::vector<OutlineComponent *> &Scene::GetOutlineComponents() const

@@ -472,6 +472,11 @@ namespace PlutoGE::scene
         }
 
         ClearPostProcessEffects();
+        // Fog saved on the camera before it became a scene component (the legacy Volumetric Fog effect).
+        std::vector<assets::PostProcessEffectAsset> legacy;
+        for (const auto &[index, serializedEffect] : serializedEffects)
+            legacy.push_back({serializedEffect.typeName, serializedEffect.enabled, serializedEffect.parameters});
+        m_postProcess.SetLegacyHeightFog(assets::LegacyHeightFog(legacy));
         for (auto &[index, serializedEffect] : serializedEffects)
         {
             auto effect = render::CreatePostProcessEffect(serializedEffect.typeName);

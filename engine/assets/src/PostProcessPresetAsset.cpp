@@ -23,7 +23,7 @@ namespace PlutoGE::assets
     {
         PostProcessPresetAsset asset;
         const struct DefaultEffect { const char *type; bool enabled; } defaults[] = {
-            {"VolumetricFog", true}, {"SSAO", true}, {"LSAO", true}, {"SSR", true}, {"TAA", true},
+            {"SSAO", true}, {"LSAO", true}, {"SSR", true}, {"TAA", true},
             {"MotionBlur", false}, {"DepthOfField", false}, {"LensFlare", false},
             {"ToneMapping", true}, {"ColorGrading", true}, {"SceneComposite", true},
         };
@@ -103,6 +103,14 @@ namespace PlutoGE::assets
     {
         for (auto &effect : preset.effects)
             effect.parameters = ResolvePostProcessParameters(effect.typeName, nullptr, effect.parameters);
+    }
+
+    std::optional<render::HeightFogSettings> LegacyHeightFog(const std::vector<PostProcessEffectAsset> &effects)
+    {
+        for (const auto &effect : effects)
+            if (effect.enabled && effect.typeName == render::LegacyHeightFogEffectType)
+                return render::LegacyHeightFog(effect.parameters);
+        return std::nullopt;
     }
 
     bool SyncPostProcessEffects(const PostProcessPresetAsset &asset, std::vector<std::unique_ptr<render::IPostProcessEffect>> &effects)

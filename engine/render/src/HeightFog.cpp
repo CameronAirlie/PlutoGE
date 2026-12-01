@@ -1,9 +1,11 @@
 #include "PlutoGE/render/HeightFog.h"
 
 #include "PlutoGE/render/BasicRenderer.h"
+#include "PlutoGE/render/postprocess/IPostProcessEffect.h"
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 
 namespace PlutoGE::render
 {
@@ -69,6 +71,49 @@ namespace PlutoGE::render
         // contribution (y), which the renderer moves into the fog media block (FogMedia.slang).
         result.parameters[6] = {settings.noiseWind.x, settings.localLightContribution, settings.noiseWind.y, 0.0f};
         return result;
+    }
+
+    HeightFogSettings LegacyHeightFog(std::span<const PostProcessParameter> parameters)
+    {
+        HeightFogSettings settings;
+        settings.localLightContribution = 0.0f;
+        const auto number = [](const std::string &text, float fallback)
+        {
+            try { return std::stof(text); }
+            catch (const std::exception &) { return fallback; }
+        };
+        for (const auto &parameter : parameters)
+        {
+            const auto &name = parameter.name;
+            const auto &value = parameter.value;
+            if (name == "Density") settings.density = number(value, settings.density);
+            else if (name == "Height Falloff") settings.heightFalloff = number(value, settings.heightFalloff);
+            else if (name == "Height Offset") settings.baseHeight = number(value, settings.baseHeight);
+            else if (name == "Shadow Detail Distance" || name == "Max Distance")
+                settings.volumetricDistance = number(value, settings.volumetricDistance);
+            else if (name == "Max Opacity") settings.maxOpacity = number(value, settings.maxOpacity);
+            else if (name == "Color R") settings.color.r = number(value, settings.color.r);
+            else if (name == "Color G") settings.color.g = number(value, settings.color.g);
+            else if (name == "Color B") settings.color.b = number(value, settings.color.b);
+            else if (name == "Scattering") settings.scattering = number(value, settings.scattering);
+            else if (name == "Anisotropy") settings.anisotropy = number(value, settings.anisotropy);
+            else if (name == "Ambient Contribution") settings.ambientContribution = number(value, settings.ambientContribution);
+            else if (name == "Directional Contribution")
+                settings.directionalContribution = number(value, settings.directionalContribution);
+            else if (name == "Horizon Haze") settings.horizonHaze = number(value, settings.horizonHaze);
+            else if (name == "Haze Width") settings.hazeWidth = number(value, settings.hazeWidth);
+            else if (name == "Haze Distance") settings.hazeDistance = number(value, settings.hazeDistance);
+            else if (name == "Noise Strength") settings.noiseStrength = number(value, settings.noiseStrength);
+            else if (name == "Noise Scale") settings.noiseScale = number(value, settings.noiseScale);
+            else if (name == "Noise Wind X") settings.noiseWind.x = number(value, settings.noiseWind.x);
+            else if (name == "Noise Wind Z") settings.noiseWind.y = number(value, settings.noiseWind.y);
+            else if (name == "Step Count")
+                settings.stepCount = static_cast<int>(number(value, static_cast<float>(settings.stepCount)));
+            else if (name == "Shadow Step Stride")
+                settings.shadowStepStride = static_cast<int>(number(value, static_cast<float>(settings.shadowStepStride)));
+            else if (name == "Half Resolution") settings.halfResolution = value == "true" || value == "1";
+        }
+        return settings.Sanitized();
     }
 
     void ResolveFogEffects(std::vector<BasicPostProcessEffect> &effects, bool fogMedia)

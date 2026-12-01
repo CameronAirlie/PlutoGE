@@ -19,6 +19,7 @@
 #include "PlutoGE/scene/components/WeatherComponent.h"
 #include "PlutoGE/scene/components/HeightFogComponent.h"
 #include "PlutoGE/scene/components/FogVolumeComponent.h"
+#include "PlutoGE/scene/components/CameraComponent.h"
 #include "PlutoGE/scene/components/OutlineComponent.h"
 #include "PlutoGE/scene/components/DetailGrassComponent.h"
 #include "PlutoGE/scripting/ScriptRuntime.h"
@@ -45,6 +46,7 @@ namespace PlutoGE::scene
                    typeID == GetComponentTypeID<VolumetricCloudComponent>() ||
                    typeID == GetComponentTypeID<WindComponent>() || typeID == GetComponentTypeID<WeatherComponent>() ||
                    typeID == GetComponentTypeID<HeightFogComponent>() || typeID == GetComponentTypeID<FogVolumeComponent>() ||
+                   typeID == GetComponentTypeID<CameraComponent>() ||
                    typeID == GetComponentTypeID<OutlineComponent>() || typeID == GetComponentTypeID<DetailGrassComponent>();
         }
 

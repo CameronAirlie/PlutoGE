@@ -91,6 +91,12 @@ namespace PlutoGE::scene
         // Re-applies the preset if it was saved or previewed since. Update calls this; editors call
         // RefreshCameraPostProcessPresets for scenes that are not updating.
         bool RefreshPostProcessPreset();
+        // Height fog this camera's preset or saved effects carried as the legacy Volumetric Fog post-process effect
+        // (PostProcessStack::GetLegacyHeightFog); none for cameras made since fog became a scene component.
+        [[nodiscard]] const std::optional<render::HeightFogSettings> &GetLegacyHeightFog() const
+        {
+            return m_postProcess.GetLegacyHeightFog();
+        }
 
         template <typename TEffect, typename... TArgs>
         TEffect &EmplacePostProcessEffect(TArgs &&...args)

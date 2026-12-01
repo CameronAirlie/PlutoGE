@@ -6,7 +6,7 @@
 namespace PlutoGE::scene
 {
     // The scene's global height fog (docs/FOG.md). The first enabled HeightFogComponent on an active entity draws the
-    // fog; it overrides a Volumetric Fog effect on the camera's post-process preset. The owning entity's world Y is the
+    // fog (fog is not a post-process effect; see LegacyFogMigration.h for older scenes). The owning entity's world Y is the
     // fog's base height, the height at and below which it has its full Density: move the entity to raise or lower the
     // fog. Its other transform is ignored. Fog Volume components shape the fog locally.
     class HeightFogComponent : public TypedComponent<HeightFogComponent>

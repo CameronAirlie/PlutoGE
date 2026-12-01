@@ -1,7 +1,6 @@
 // Inspectors for the scene's fog (docs/FOG.md): the Height Fog component's sectioned controls, presets and its link to
-// the legacy camera fog it overrides, and the Fog Volume component's.
+// the legacy camera fog it replaces, and the Fog Volume component's.
 #include "PlutoGE/render/SceneEnvironment.h"
-#include "PlutoGE/render/postprocess/VolumetricFogEffect.h"
 #include "PlutoGE/scene/Entity.h"
 #include "PlutoGE/scene/Scene.h"
 #include "PlutoGE/scene/components/CameraComponent.h"
@@ -96,29 +95,20 @@ namespace PlutoGE::ui
             HeightFogPreset{"Smoke", "Dark, absorbing haze for fires and ruins.", 0.03f, 0.08f, 0.15f, 0.05f, 0.7f, 0.5f},
         };
 
-        // The camera whose post-process fog the scene's height fog overrides: the main camera's, else any camera's.
+        // A camera whose preset still carries the old Volumetric Fog post-process effect (now a scene component): the
+        // main camera's, else any camera's.
         struct CameraFog
         {
             const scene::Entity *camera = nullptr;
-            const render::VolumetricFogEffect *effect = nullptr;
+            const render::HeightFogSettings *settings = nullptr;
         };
 
         CameraFog FindCameraFog(const scene::Scene &scene)
         {
             CameraFog found;
-            const auto visit = [&](auto &&self, const scene::Entity *entity) -> void
-            {
-                if (!entity) return;
-                if (const auto *camera = entity->GetComponent<scene::CameraComponent>())
-                    for (const auto &effect : camera->GetPostProcessEffects())
-                        if (const auto *fog = dynamic_cast<const render::VolumetricFogEffect *>(effect.get());
-                            fog && fog->IsEnabled() && (!found.effect || camera->IsMainCamera()))
-                            found = {entity, fog};
-                for (const auto *child : entity->GetChildren())
-                    self(self, child);
-            };
-            for (const auto *root : scene.GetRootEntities())
-                visit(visit, root);
+            for (const auto *camera : scene.GetCameraComponents())
+                if (const auto &legacy = camera->GetLegacyHeightFog(); legacy && (!found.settings || camera->IsMainCamera()))
+                    found = {camera->GetOwner(), &*legacy};
             return found;
         }
 
@@ -133,13 +123,14 @@ namespace PlutoGE::ui
         {
             const auto *scene = context.entity.GetScene();
             const auto cameraFog = scene ? FindCameraFog(*scene) : CameraFog{};
-            if (!cameraFog.effect)
+            if (!cameraFog.settings || !cameraFog.camera)
                 return;
-            ImGui::TextDisabled("Overrides the Volumetric Fog effect on camera '%s'.", cameraFog.camera->GetName().c_str());
+            ImGui::TextDisabled("Camera '%s''s preset still has the old Volumetric Fog; this component replaces it.",
+                                cameraFog.camera->GetName().c_str());
             ImGui::SameLine();
             if (ImGui::SmallButton("Copy Its Settings"))
             {
-                const auto &legacy = cameraFog.effect->GetSettings();
+                const auto &legacy = *cameraFog.settings;
                 settings = legacy;
                 settings.localLightContribution = component.GetAuthoredSettings().localLightContribution;
                 // The legacy Height Offset becomes this entity's height.
@@ -150,8 +141,8 @@ namespace PlutoGE::ui
                 context.entity.AddPrefabOverride("Transform.Position");
                 controls.changed = true;
             }
-            ImGui::SetItemTooltip("Take the camera fog's look and quality, and move this entity to its Height Offset.\n"
-                                  "Remove the effect from the camera's preset afterwards: the scene's fog wins while both exist.");
+            ImGui::SetItemTooltip("Take the old camera fog's look and quality, and move this entity to its Height Offset.\n"
+                                  "The preset's fog is ignored while the scene has this component; remove it from the preset.");
         }
 
         void InspectHeightFog(scene::Component &component, ComponentInspectorContext &context,

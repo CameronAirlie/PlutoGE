@@ -34,12 +34,17 @@ The inspector has presets (Clear Air, Valley Mist, Thick Fog, Smoke) and these s
 C#: `HeightFogComponent` exposes these settings. Move the entity to change the base height. Ease `Density` from a day
 cycle or weather script to roll fog in. Small changes from frame to frame keep the fog's temporal smoothing.
 
-### Camera fog (legacy)
+### Older scenes: camera fog
 
-The **Volumetric Fog** post-process effect on a camera's preset still works, and draws exactly as before. A scene's
-Height Fog overrides it, so a view only ever draws one height fog. When a camera preset has fog, the Height Fog
-inspector says so and offers **Copy Its Settings**: it takes the effect's look and quality and moves the entity to the
-effect's Height Offset. Remove the effect from the preset afterwards. Camera fog has no light glow.
+Fog used to be a **Volumetric Fog** post-process effect on a camera's preset. That effect is gone: it is no longer in
+the post-process stack's effect list, and fog is only ever the scene's Height Fog. Content saved with it still works:
+
+- **At runtime**, a scene without a Height Fog draws the fog its main camera's preset (or inline effects) still carry,
+  read as that effect read it, without light glow. A scene with a Height Fog ignores it.
+- **In the editor**, opening such a scene moves that fog onto a new "Height Fog" entity at the effect's old Height
+  Offset (one undo step, logged); save the scene to keep it. A Height Fog added by hand shows **Copy Its Settings**
+  while a camera still has old fog.
+- **The Post-Process Editor** flags the old effect in a preset and asks for it to be removed.
 
 ## Fog Volumes
 

@@ -2124,8 +2124,8 @@ namespace PlutoGE::render
                 basicEffects.push_back(std::move(*adapted));
             }
         }
-        // The scene's height fog overrides the camera's post-process fog (docs/FOG.md); fog volumes in reach of the
-        // camera get a fog pass even without height fog.
+        // One fog medium per view: the scene's height fog (docs/FOG.md). Fog volumes in reach of the camera get a fog
+        // pass even without height fog.
         const bool fogVolumesInView = !effectiveLighting.fogVolumes.empty() &&
             !SelectFogVolumes(effectiveLighting.fogVolumes, effectiveLighting.cameraPosition,
                               cameraData.projection * cameraData.view, HeightFogSettings::kMaxVolumetricDistance, 1).empty();

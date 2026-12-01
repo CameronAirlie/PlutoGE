@@ -113,7 +113,6 @@ add_library(PlutoGERender
     src/postprocess/DDGIEffect.cpp
     src/postprocess/SSREffect.cpp
     src/postprocess/VoxelConeTracingEffect.cpp
-    src/postprocess/VolumetricFogEffect.cpp
     src/postprocess/TAAEffect.cpp
     src/postprocess/MotionBlurEffect.cpp
     src/postprocess/DepthOfFieldEffect.cpp

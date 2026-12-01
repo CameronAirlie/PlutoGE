@@ -1,8 +1,10 @@
 #pragma once
 
+#include "PlutoGE/render/HeightFog.h"
 #include "PlutoGE/render/postprocess/IPostProcessEffect.h"
 
 #include <cstdint>
+#include <optional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -38,9 +40,16 @@ namespace PlutoGE::assets
         // Replaces the effects with an inline stack and forgets the preset.
         void SetInlineEffects(EffectList effects);
 
+        // Height fog the preset (or, for an inline stack, its owner's saved effects) carried as the legacy Volumetric
+        // Fog effect, which the engine no longer has: the scene draws it until it has a Height Fog component
+        // (render::BuildSceneHeightFog), and the editor moves it onto one.
+        [[nodiscard]] const std::optional<render::HeightFogSettings> &GetLegacyHeightFog() const { return m_legacyFog; }
+        void SetLegacyHeightFog(std::optional<render::HeightFogSettings> fog) { m_legacyFog = std::move(fog); }
+
     private:
         std::string m_presetReference;
         std::uint64_t m_appliedRevision = 0;
         EffectList m_effects;
+        std::optional<render::HeightFogSettings> m_legacyFog;
     };
 }

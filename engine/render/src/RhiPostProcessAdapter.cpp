@@ -17,7 +17,6 @@
 #include "PlutoGE/render/postprocess/SSAOEffect.h"
 #include "PlutoGE/render/postprocess/SSGIEffect.h"
 #include "PlutoGE/render/postprocess/SSREffect.h"
-#include "PlutoGE/render/postprocess/VolumetricFogEffect.h"
 #include "PlutoGE/render/postprocess/SceneCompositeEffect.h"
 #include "PlutoGE/render/postprocess/VoxelConeTracingEffect.h"
 
@@ -243,12 +242,6 @@ namespace PlutoGE::render
             });
         }
 
-        std::optional<BasicPostProcessEffect> AdaptVolumetricFog(const IPostProcessEffect &effect)
-        {
-            return AdaptTyped<VolumetricFogEffect>(effect, [](const VolumetricFogEffect &typed)
-            { return PackHeightFogEffect(typed.GetSettings()); });
-        }
-
         std::optional<BasicPostProcessEffect> AdaptSceneComposite(const IPostProcessEffect &effect)
         {
             return AdaptTyped<SceneCompositeEffect>(effect, [](const SceneCompositeEffect &typed)
@@ -309,7 +302,6 @@ namespace PlutoGE::render
             AdapterRegistration{"LSAO", AdaptSsao},
             AdapterRegistration{"SSGI", AdaptSsgi},
             AdapterRegistration{"SSR", AdaptSsr},
-            AdapterRegistration{"VolumetricFog", AdaptVolumetricFog},
             AdapterRegistration{"SceneComposite", AdaptSceneComposite},
             AdapterRegistration{"VCTGI", AdaptVctgi},
             AdapterRegistration{"DDGI", AdaptDdgi},

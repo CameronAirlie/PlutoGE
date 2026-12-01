@@ -61,6 +61,7 @@ namespace PlutoGE::render
     class UpscalerSharpening;
     class CloudTemporalFilter;
     class FogFroxelVolume;
+    struct FogMediaFootprint;
     class InstanceStorage;
     class InstanceBinning;
     class CloudNoiseVolume;
@@ -448,6 +449,14 @@ namespace PlutoGE::render
         // full resolution and as the reduced-resolution trace. Without them fog evaluates its lighting per step.
         BasicPostProcessShaderPackage fogFroxels;
         std::array<BasicPostProcessShaderPackage, 2> fogFroxelMarch; // full resolution, trace
+        // Optional: the same fog passes for views with local fog media (FogMedia.slang: fog volumes, light glow). The
+        // passes above compile the media away; without these, fog media do not draw.
+        struct FogMediaShaders
+        {
+            std::array<BasicPostProcessShaderPackage, 2> march; // full resolution, trace (per step)
+            BasicPostProcessShaderPackage froxels;              // injection writing the lighting and the medium
+            std::array<BasicPostProcessShaderPackage, 2> froxelMarch; // full resolution, trace
+        } fogMedia;
         BasicPostProcessShaderPackage fusedColor;
         rhi::GraphicsPipelineDescriptor vctVoxelization;
         std::array<BasicPostProcessShaderPackage, 2> vctPostProcess; // cone trace, temporal resolve
@@ -1004,7 +1013,7 @@ namespace PlutoGE::render
         // The scene's weather (WeatherComponent, SceneEnvironment.cpp). Dry by default: wetness 0 shades as before.
         SceneWeatherSettings weather{};
         // The scene's fog volumes (FogVolumeComponent, SceneEnvironment.cpp). The fog pass selects those within its
-        // Volumetric Distance in view (SelectFogVolumes); without a fog pass they draw nothing, which
+        // draw limit in view (SelectFogVolumes, FogVolumeDrawDistance); without a fog pass they draw nothing, which
         // ResolveFogEffects prevents by adding one.
         std::vector<FogVolume> fogVolumes;
         std::vector<BasicPointLight> pointLights;
@@ -1726,6 +1735,10 @@ namespace PlutoGE::render
         // The froxel injection writing the lighting alone, and the lighting and the local medium (views with fog media).
         rhi::GraphicsPipeline m_fogFroxelPipeline;
         rhi::GraphicsPipeline m_fogFroxelMediumPipeline;
+        // The fog's passes for views with local fog media (BasicRendererShaderPackage::fogMedia): per step (full
+        // resolution, trace) and through the froxels (full resolution, trace).
+        std::array<rhi::GraphicsPipeline, 2> m_fogMediaMarchPipelines;
+        std::array<rhi::GraphicsPipeline, 2> m_fogFroxelMediaMarchPipelines;
         std::array<rhi::GraphicsPipeline, 2> m_fogFroxelMarchPipelines; // full resolution, trace
         // Whether this frame's prepassed shading pipelines read m_shadowMask (BasicRenderer::Render).
         bool m_shadowMaskActive = false;
@@ -1856,6 +1869,16 @@ namespace PlutoGE::render
         // Each fog pass's media (FogMediaParameters, PLUTO_FOG_MEDIA_SLOT), stable until submission like the above.
         std::vector<rhi::Buffer> m_fogMediaBuffers;
         std::size_t m_fogMediaBufferCursor = 0;
+        // The frame's first fog pass's media, which glass and particles read after it; without a fog pass, an empty
+        // block (no media).
+        rhi::BufferHandle m_frameFogMediaBuffer{};
+        rhi::Buffer m_emptyFogMediaBuffer;
+        [[nodiscard]] rhi::BufferHandle FrameFogMediaBuffer() const
+        {
+            return m_frameFogMediaBuffer ? m_frameFogMediaBuffer : m_emptyFogMediaBuffer.Get();
+        }
+        // The media the froxel volume last drew (FogMediaFootprints), to find those that moved.
+        std::vector<FogMediaFootprint> m_fogMediaFootprints;
         // Vulkan records the complete frame before execution, so every draw
         // needs stable object data until submission completes.
         std::unique_ptr<PersistentParameterCache> m_geometryParameters;

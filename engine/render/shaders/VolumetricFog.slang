@@ -33,7 +33,8 @@ static const float PI = 3.14159265359;
 
 #define PLUTO_CLOUD_NOISE_VOLUME 1
 #include "CloudNoise.slang"
-// Fog volumes and local light glow (slot 18).
+// Local lights' shadow maps in the fog (slot 21), then fog volumes and local light glow (slot 18).
+#include "FogLightShadows.slang"
 #include "FogMedia.slang"
 
 static const float FOUR_PI = 12.566370614359172;
@@ -134,19 +135,24 @@ FogRayLighting fogRayLighting(float3 rayDirection)
 }
 
 // Distance from the camera within which the fog has detail: shadows, noise, fog volumes and light glow (the height
-// fog's Volumetric Distance, lane 1.z). Fog volumes fade out over its last fifth.
+// fog's Volumetric Distance, lane 1.z).
+//
+// `media` parameters below are compile-time constants at each entry point: the media entry points (fragmentMediaMain
+// and the rest) draw fog volumes and light glow, the others compile every trace of them away, so views without local
+// media pay nothing for them.
 float fogVolumetricRange() { return max(pass.parameters[1].z, 0.001); }
-// How much local medium there is at a ray distance: none without media or outside the span of distances they reach
-// (fogMediaFroxels.yz, widened for the froxels' filtering and jitter), and fading out over the volumetric range's last
-// fifth. Cells it gives 0 skip the medium entirely.
-float fogMediaWeight(float distance)
+// Whether there is local medium at a ray distance within the volumetric range: none without media or outside the
+// span of distances they reach near the camera (fogMediaFroxels.yz, widened for the froxels' filtering and jitter).
+// Cells it gives 0 skip the medium entirely. Beyond the range the analytic tail carries the media on
+// (fogSegmentVolumes and the rest), so they do not fade out at its end.
+float fogMediaWeight(float distance, bool media)
 {
-    if (!fogMediaActive())
+    if (!media || !fogMediaActive() || fogMediaFroxels.y > fogMediaFroxels.z)
         return 0.0;
     const float margin = 1.0 + 0.1 * distance;
     if (distance < fogMediaFroxels.y - margin || distance > fogMediaFroxels.z + margin)
         return 0.0;
-    return fogShadowWeight(distance, fogVolumetricRange());
+    return 1.0;
 }
 
 // One cell of the march: the light the height fog scatters toward the camera per unit opacity and its density
@@ -178,10 +184,29 @@ FogCellLight fogCellLight(FogRayLighting ray, float3 position, float detailWeigh
     return light;
 }
 
+// The light reaching a point as the local media take it (FogMedia.slang), from the light the height fog sees there.
+FogMediaIncident fogMediaIncident(FogRayLighting ray, FogIncident incident)
+{
+    FogMediaIncident result;
+    result.ambient = ray.ambientContribution * incident.sky;
+    result.sun = ray.sunIncident * incident.sun;
+    result.sunDirection = ray.lightDirection;
+    return result;
+}
+
+FogMediaHeightFog fogMediaHeightFog(FogRayLighting ray, float3 position, float densityScale)
+{
+    FogMediaHeightFog heightFog;
+    heightFog.extinction = heightFogDensityAt(ray.medium, position.y) * densityScale;
+    heightFog.albedo = ray.albedo;
+    heightFog.anisotropy = ray.anisotropy;
+    return heightFog;
+}
+
 // `lit`: evaluate the height fog's lighting at this cell; otherwise its radiance is 0 (the march reuses the last lit
 // cell's) and the local medium is lit with `light`, the last lit cell's light.
 FogCell evaluateFogCell(FogRayLighting ray, float3 position, float detailWeight, float mediaWeight, bool lit,
-                        FogCellLight light)
+                        FogCellLight light, bool mediaVariant)
 {
     FogCell cell;
     cell.radiance = 0.0;
@@ -190,7 +215,7 @@ FogCell evaluateFogCell(FogRayLighting ray, float3 position, float detailWeight,
     FogIncident incident;
     incident.sky = 0.0;
     incident.sun = 0.0;
-    const bool media = fogMediaActive() && mediaWeight > 0.0;
+    const bool media = mediaVariant && fogMediaActive() && mediaWeight > 0.0;
     if (lit || media)
         incident = fogIncident(environment, ray.medium, fogCloudOcclusion, position, ray.lightDirection, light.sun);
     if (lit)
@@ -199,23 +224,11 @@ FogCell evaluateFogCell(FogRayLighting ray, float3 position, float detailWeight,
     if (!media)
         return cell;
 
-    const FogLocalMaterial material = sampleFogLocalMaterial(position, pass.parameters[5].xyz);
-    cell.densityScale *= lerp(1.0, material.multiplier, mediaWeight);
-    float3 source = 0.0;
-    // The height fog's own glow around local lights: its scattering here times their light.
-    const float heightFogScattering = heightFogDensityAt(ray.medium, position.y) * cell.densityScale;
-    if (heightFogScattering > 0.0 && fogMediaHeader.y > 0.0)
-        source += heightFogScattering * ray.albedo * fogLocalLightRadiance(position, ray.rayDirection, ray.anisotropy);
-    if (material.extinction > 0.0)
-    {
-        // Volumes take the height fog's sky, sun and local light, with their own albedo and phase.
-        const float sunPhase = fogPhase(material.anisotropy, dot(ray.rayDirection, ray.lightDirection));
-        const float3 incoming = ray.ambientContribution * incident.sky + ray.sunIncident * sunPhase * incident.sun +
-                                fogLocalLightRadiance(position, ray.rayDirection, material.anisotropy);
-        source += material.scattering * incoming;
-    }
-    source += material.emission;
-    cell.medium = float4(source, material.extinction) * mediaWeight;
+    float multiplier;
+    cell.medium = evaluateFogLocalMedium(position, ray.rayDirection, pass.parameters[5].xyz,
+                                         fogMediaIncident(ray, incident), fogMediaHeightFog(ray, position, cell.densityScale),
+                                         mediaWeight, multiplier);
+    cell.densityScale *= multiplier;
     return cell;
 }
 
@@ -223,7 +236,7 @@ FogCell evaluateFogCell(FogRayLighting ray, float3 position, float detailWeight,
 
 // `froxels`: read each cell's lighting and density from the froxel volume (FogFroxels.slang) rather than evaluating
 // shadows and noise per step. A compile-time constant at each entry point.
-float4 integrateFog(FullscreenVertexOutput input, bool froxels)
+float4 integrateFog(FullscreenVertexOutput input, bool froxels, bool mediaVariant)
 {
     // Depth is fetched with nearest filtering at full resolution. Reconstruct
     // its ray from that texel's centre, not the half-resolution sample location.
@@ -251,7 +264,7 @@ float4 integrateFog(FullscreenVertexOutput input, bool froxels)
     }
     const float detailDistance = fogDetailDistance(rayDirection);
     // Local media reach the whole volumetric distance even where cascaded shadows end sooner.
-    const bool media = fogMediaActive();
+    const bool media = mediaVariant && fogMediaActive();
     const float marchRange = media ? max(detailDistance, fogVolumetricRange()) : detailDistance;
     const float marchDistance = sky ? marchRange : min(surfaceDistance, marchRange);
     if ((!sky && surfaceDistance <= 0.0001) ||
@@ -291,12 +304,13 @@ float4 integrateFog(FullscreenVertexOutput input, bool froxels)
         FogCell cell;
         const bool lit = froxels || (stepIndex % shadowStepStride) == 0;
         if (froxels)
-            cell = sampleFogFroxels(fogFroxels, uv, cellDistance);
+            cell = sampleFogFroxels(fogFroxels, uv, cellDistance, mediaVariant);
         else
         {
             if (lit)
                 cellLight = fogCellLight(ray, cellPosition, detailWeight);
-            cell = evaluateFogCell(ray, cellPosition, detailWeight, fogMediaWeight(cellDistance), lit, cellLight);
+            cell = evaluateFogCell(ray, cellPosition, detailWeight, fogMediaWeight(cellDistance, mediaVariant), lit,
+                                   cellLight, mediaVariant);
         }
         if (lit)
             pointRadiance = cell.radiance;
@@ -328,9 +342,26 @@ float4 integrateFog(FullscreenVertexOutput input, bool froxels)
     // tail is lit at its scattering midpoint, beyond shadow coverage.
     const float tailHeight = pass.cameraPosition.y + rayDirection.y * marchDistance;
     const float tailLength = sky ? 1e30 : max(surfaceDistance - marchDistance, 0.0);
-    const float tailDepth = sky
+    float tailDepth = sky
         ? infiniteHeightFogOpticalDepth(medium.density, medium.falloff, medium.heightOffset, tailHeight, rayDirection.y)
         : heightFogOpticalDepth(medium.density, medium.falloff, medium.heightOffset, tailHeight, rayDirection.y, tailLength);
+    // Local media beyond the march (FogMedia.slang's analytic segments): Multiply volumes clear their share of the
+    // height fog's tail; Add volumes and local lights' glow lie in front of it, lit at the tail's start.
+    if (media && transmittance > 0.0 && tailLength > 0.001 && fogMediaBeyond(marchDistance))
+    {
+        const float tailEnd = marchDistance + min(tailLength, 100000.0);
+        tailDepth = max(tailDepth - fogSegmentClearing(pass.cameraPosition.xyz, rayDirection, marchDistance, tailEnd,
+                                                       medium), 0.0);
+        const float3 tailStart = pass.cameraPosition.xyz + rayDirection * marchDistance;
+        const FogIncident distantIncident = fogIncident(lighting.environment, medium, fogCloudOcclusion, tailStart,
+            lightDirection, ray.hasDirectionalLight ? fogTerrainSunVisibility(tailStart) : 1.0);
+        const float4 distantVolumes = fogSegmentVolumes(pass.cameraPosition.xyz, rayDirection, marchDistance, tailEnd,
+                                                        fogMediaIncident(ray, distantIncident), true);
+        accumulatedLight += transmittance * (distantVolumes.rgb +
+            fogSegmentLightGlow(pass.cameraPosition.xyz, rayDirection, marchDistance, tailEnd, medium, ray.albedo,
+                                ray.anisotropy));
+        transmittance *= distantVolumes.a;
+    }
     const float tailTransmittance = exp(-tailDepth);
     if (transmittance > 0.0 && tailTransmittance < 1.0)
     {
@@ -367,25 +398,41 @@ float4 integrateFog(FullscreenVertexOutput input, bool froxels)
     return fog;
 }
 
+// Entry points without and with local fog media (FogMedia.slang); BasicRenderer picks the media ones only for views
+// that have fog volumes or glowing lights.
 [shader("fragment")]
-float4 traceMain(FullscreenVertexOutput input) : SV_Target { return integrateFog(input, false); }
+float4 traceMain(FullscreenVertexOutput input) : SV_Target { return integrateFog(input, false, false); }
+[shader("fragment")]
+float4 traceMediaMain(FullscreenVertexOutput input) : SV_Target { return integrateFog(input, false, true); }
 
 [shader("fragment")]
-float4 traceFroxelMain(FullscreenVertexOutput input) : SV_Target { return integrateFog(input, true); }
+float4 traceFroxelMain(FullscreenVertexOutput input) : SV_Target { return integrateFog(input, true, false); }
+[shader("fragment")]
+float4 traceFroxelMediaMain(FullscreenVertexOutput input) : SV_Target { return integrateFog(input, true, true); }
 
-float4 composeFog(FullscreenVertexOutput input, bool froxels)
+float4 composeFog(FullscreenVertexOutput input, bool froxels, bool media)
 {
     const float4 scene = sceneTexture.Sample(orientFullscreenUv(input.uv, pass.flipY));
-    const float4 volume = integrateFog(input, froxels);
+    const float4 volume = integrateFog(input, froxels, media);
     return float4(scene.rgb * volume.a + volume.rgb, scene.a);
 }
 
 [shader("fragment")]
-float4 fragmentMain(FullscreenVertexOutput input) : SV_Target { return composeFog(input, false); }
+float4 fragmentMain(FullscreenVertexOutput input) : SV_Target { return composeFog(input, false, false); }
+[shader("fragment")]
+float4 fragmentMediaMain(FullscreenVertexOutput input) : SV_Target { return composeFog(input, false, true); }
 
 [shader("fragment")]
-float4 fragmentFroxelMain(FullscreenVertexOutput input) : SV_Target { return composeFog(input, true); }
-
-// Lights one froxel of this frame's volume (FogFroxels.slang) and blends it with the previous frame's.
+float4 fragmentFroxelMain(FullscreenVertexOutput input) : SV_Target { return composeFog(input, true, false); }
 [shader("fragment")]
-FogFroxelTexels froxelMain(FullscreenVertexOutput input) { return injectFogFroxel(int2(input.position.xy)); }
+float4 fragmentFroxelMediaMain(FullscreenVertexOutput input) : SV_Target { return composeFog(input, true, true); }
+
+// Lights one froxel of this frame's volume (FogFroxels.slang) and blends it with the previous frame's: the lighting
+// alone, or the lighting and the local medium.
+[shader("fragment")]
+float4 froxelMain(FullscreenVertexOutput input) : SV_Target
+{
+    return injectFogFroxel(int2(input.position.xy), false).lighting;
+}
+[shader("fragment")]
+FogFroxelTexels froxelMediaMain(FullscreenVertexOutput input) { return injectFogFroxel(int2(input.position.xy), true); }

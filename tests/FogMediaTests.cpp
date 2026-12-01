@@ -174,9 +174,9 @@ namespace
         lighting.pointLights[1].position = {0, 0, -100}; // does not glow: no reach
         lighting.spotLights[0].light.position = {0, 0, -8};
         lighting.spotLights[0].light.range = 2.0f;
-        auto media = render::PackFogMedia({}, lighting, 0.0f, {});
+        auto media = render::PackFogMedia({}, lighting, 0.0f, {}, 1000.0f);
         Check(!media.Active() && media.lightScattering[0].x == 0.0f, "Without a light contribution nothing glows");
-        media = render::PackFogMedia({}, lighting, 1.5f, {});
+        media = render::PackFogMedia({}, lighting, 1.5f, {}, 1000.0f);
         Check(media.Active() && media.LightCount() == 3 && Near(media.header.y, 1.5f), "Glowing lights make the media active");
         Check(Near(media.froxels.y, 6.0f) && Near(media.froxels.z, 25.0f),
               "The media span the distances their glowing lights reach");
@@ -188,7 +188,7 @@ namespace
         clearing.density = 0.0f;
         clearing.shape = render::FogVolumeShape::Ellipsoid;
         const std::vector<render::FogVolume> volumes{BoxAt({1, 2, 3}, {2, 4, 6}, clearing)};
-        media = render::PackFogMedia(volumes, render::BasicLighting{}, 1.0f, {1, 2, 3});
+        media = render::PackFogMedia(volumes, render::BasicLighting{}, 1.0f, {1, 2, 3}, 1000.0f);
         Check(media.froxels.y == 0.0f && Near(media.froxels.z, glm::length(glm::vec3(1, 2, 3))),
               "A volume around the camera spans from it");
         Check(media.Active() && media.VolumeCount() == 1, "A volume makes the media active");
@@ -197,6 +197,47 @@ namespace
         const glm::vec4 world(1, 4, 3, 1); // the top face's centre
         Check(Near(glm::dot(packed.worldToVolume[1], world), 0.5f) && Near(packed.noise.z, 4.0f),
               "The world-to-volume rows and the volume's height pack");
+
+        // Media beyond the volumetric distance draw through the analytic tail only: the froxels' span is empty.
+        const std::vector<render::FogVolume> far{BoxAt({0, 0, -500}, glm::vec3(4.0f))};
+        media = render::PackFogMedia(far, render::BasicLighting{}, 1.0f, {}, 80.0f);
+        Check(media.Active() && media.froxels.y > media.froxels.z, "Distant media leave the froxels' span empty");
+        const std::vector<render::FogVolume> straddling{BoxAt({0, 0, -78}, glm::vec3(8.0f))};
+        media = render::PackFogMedia(straddling, render::BasicLighting{}, 1.0f, {}, 80.0f);
+        Check(media.froxels.z == 80.0f, "The froxels' span stops at the volumetric distance");
+    }
+
+    void FogMediaMotionTracking()
+    {
+        render::BasicLighting lighting;
+        render::BasicPointLight torch;
+        torch.position = {0, 1, 0};
+        torch.range = 6.0f;
+        lighting.pointLights = {torch};
+        const std::vector<render::FogVolume> volumes{BoxAt({10, 0, 0}, glm::vec3(4.0f))};
+        const auto before = render::FogMediaFootprints(volumes, lighting, 1.0f);
+        Check(before.size() == 2, "Each volume and glowing light leaves a footprint");
+        Check(render::FogMediaFootprints(volumes, lighting, 0.0f).size() == 1, "Lights that do not glow leave none");
+
+        auto still = render::CompareFogMediaFootprints(before, before);
+        Check(still.spheres.empty() && !still.overflow, "Unchanged media did not move");
+
+        lighting.pointLights[0].position = {1, 1, 0};
+        const auto after = render::FogMediaFootprints(volumes, lighting, 1.0f);
+        const auto moved = render::CompareFogMediaFootprints(before, after);
+        Check(moved.spheres.size() == 2 && !moved.overflow, "A carried torch marks where it is and where it was");
+        Check(Near(moved.spheres[0].x, 1.0f) && Near(moved.spheres[0].w, 6.0f) && Near(moved.spheres[1].x, 0.0f),
+              "Motion spheres are the light's range around both positions");
+
+        render::FogMediaParameters parameters;
+        render::ApplyFogMediaMotion(parameters, moved);
+        Check(parameters.froxels.w == 2.0f && parameters.motion[1] == moved.spheres[1], "Motion reaches the block");
+
+        std::vector<render::FogVolume> many;
+        for (int index = 0; index < 9; ++index)
+            many.push_back(BoxAt({float(index) * 10.0f, 0, 0}, glm::vec3(2.0f)));
+        const auto overflow = render::CompareFogMediaFootprints({}, render::FogMediaFootprints(many, {}, 1.0f));
+        Check(overflow.overflow && overflow.spheres.empty(), "Too many changes at once start the whole volume over");
     }
 }
 
@@ -208,6 +249,7 @@ try
     FogVolumeShapes();
     FogVolumeSelection();
     FogMediaPacking();
+    FogMediaMotionTracking();
     std::cout << "FogMediaTests passed\n";
     return 0;
 }

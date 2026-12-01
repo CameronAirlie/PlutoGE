@@ -87,6 +87,13 @@ namespace PlutoGE::render
         result.fogFroxels = {Load("VolumetricFogFroxels", "vertex"), Load("VolumetricFogFroxels", "fragment")};
         result.fogFroxelMarch[0] = {Load("VolumetricFogFroxelApply", "vertex"), Load("VolumetricFogFroxelApply", "fragment")};
         result.fogFroxelMarch[1] = {Load("VolumetricFogFroxelTrace", "vertex"), Load("VolumetricFogFroxelTrace", "fragment")};
+        result.fogMedia.march[0] = {Load("VolumetricFogMedia", "vertex"), Load("VolumetricFogMedia", "fragment")};
+        result.fogMedia.march[1] = {Load("VolumetricFogTraceMedia", "vertex"), Load("VolumetricFogTraceMedia", "fragment")};
+        result.fogMedia.froxels = {Load("VolumetricFogFroxelsMedia", "vertex"), Load("VolumetricFogFroxelsMedia", "fragment")};
+        result.fogMedia.froxelMarch[0] = {Load("VolumetricFogFroxelApplyMedia", "vertex"),
+                                          Load("VolumetricFogFroxelApplyMedia", "fragment")};
+        result.fogMedia.froxelMarch[1] = {Load("VolumetricFogFroxelTraceMedia", "vertex"),
+                                          Load("VolumetricFogFroxelTraceMedia", "fragment")};
         result.fusedColor = {Load("FusedColor", "vertex"), Load("FusedColor", "fragment")};
         result.skyQuadrature = {Load("SkyQuadrature", "vertex"), Load("SkyQuadrature", "fragment")};
         result.cloudShadow = {Load("CloudShadow", "vertex"), Load("CloudShadow", "fragment")};

@@ -217,6 +217,14 @@ int main(int argc, char **argv)
         shaders.fogFroxels = {{.spirv = ReadSpirv("VolumetricFogFroxels.vertex.spv")}, {.spirv = ReadSpirv("VolumetricFogFroxels.fragment.spv")}};
         shaders.fogFroxelMarch[0] = {{.spirv = ReadSpirv("VolumetricFogFroxelApply.vertex.spv")}, {.spirv = ReadSpirv("VolumetricFogFroxelApply.fragment.spv")}};
         shaders.fogFroxelMarch[1] = {{.spirv = ReadSpirv("VolumetricFogFroxelTrace.vertex.spv")}, {.spirv = ReadSpirv("VolumetricFogFroxelTrace.fragment.spv")}};
+        const auto spirvPass = [&](const char *name) -> BasicPostProcessShaderPackage
+        {
+            const std::string module(name);
+            return {{.spirv = ReadSpirv((module + ".vertex.spv").c_str())}, {.spirv = ReadSpirv((module + ".fragment.spv").c_str())}};
+        };
+        shaders.fogMedia.march = {spirvPass("VolumetricFogMedia"), spirvPass("VolumetricFogTraceMedia")};
+        shaders.fogMedia.froxels = spirvPass("VolumetricFogFroxelsMedia");
+        shaders.fogMedia.froxelMarch = {spirvPass("VolumetricFogFroxelApplyMedia"), spirvPass("VolumetricFogFroxelTraceMedia")};
         shaders.volumetricComposite.vertex.spirv = ReadSpirv("VolumetricComposite.vertex.spv");
         shaders.volumetricComposite.fragment.spirv = ReadSpirv("VolumetricComposite.fragment.spv");
         loadPostProcess(BasicPostProcessEffectType::ToneMapping, "ToneMapping");

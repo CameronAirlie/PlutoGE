@@ -20,7 +20,8 @@ public enum FogVolumeShape
 
 /// <summary>
 /// A local fog volume (docs/FOG.md): a box or ellipsoid of <see cref="Size"/>, placed by its entity, that adds fog or
-/// clears it. Every enabled volume within the height fog's <see cref="HeightFogComponent.VolumetricDistance"/> draws.
+/// clears it. Every enabled volume draws, with noise and light shadows within the height fog's
+/// <see cref="HeightFogComponent.VolumetricDistance"/> and smooth beyond it.
 /// A Multiply volume of density 0 on a torch's entity clears the murk around whoever carries it; ease
 /// <see cref="Density"/> to make a fog bank roll in or burn off.
 /// </summary>

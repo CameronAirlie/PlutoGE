@@ -71,6 +71,10 @@ namespace PlutoGE::render
         [[nodiscard]] bool Visible() const;
     };
 
+    // How far from the camera fog volumes draw at all: within the height fog's Volumetric Distance through the froxels,
+    // beyond it analytically along each ray.
+    inline constexpr float FogVolumeDrawDistance = 5000.0f;
+
     // The volume's shape weight at a world position: 1 at the core, fading to 0 at its surface over the edge fade
     // (FogMedia.slang fogVolumeShapeWeight). Height falloff and noise are not included.
     [[nodiscard]] float FogVolumeShapeWeight(const FogVolume &volume, const glm::vec3 &world);

@@ -9,7 +9,8 @@ namespace PlutoGE::scene
 {
     // A local fog volume (docs/FOG.md): a box or ellipsoid of Size, placed, turned and scaled by its entity, that adds
     // fog (a bank over a lake, smoke in a room, a glowing swamp) or scales the fog inside it (Multiply 0 clears the
-    // murk around a torch). Every enabled one on an active entity draws within the Height Fog's Volumetric Distance; a
+    // murk around a torch). Every enabled one on an active entity draws, up to render::FogVolumeDrawDistance away (with
+    // noise and light shadows within the Height Fog's Volumetric Distance); a
     // scene without height fog still draws its volumes. Lit like the height fog.
     class FogVolumeComponent : public TypedComponent<FogVolumeComponent>
     {

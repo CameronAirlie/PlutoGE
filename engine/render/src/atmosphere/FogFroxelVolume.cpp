@@ -34,17 +34,19 @@ namespace PlutoGE::render
         bool recreated = false;
         for (auto &target : m_atlases)
             recreated |= target.Ensure(device, atlas);
-        // The medium atlases exist only while the view has local media; their appearance or loss changes the media
-        // counts in `lighting`, which discards the history anyway.
-        for (auto &target : m_mediumAtlases)
-            if (medium)
-                recreated |= target.Ensure(device, mediumAtlas);
-            else
-                target.Reset();
+        // The medium atlases are made the first time a view has local media and kept after, so media coming and going
+        // (a torch lit and put out) never discards the lighting's history. Their own history is usable only when last
+        // frame wrote them.
+        bool mediumRecreated = false;
+        if (medium)
+            for (auto &target : m_mediumAtlases)
+                mediumRecreated |= target.Ensure(device, mediumAtlas);
         if (recreated) m_history.Invalidate();
         const bool observed = m_history.Observe(result.grid, appearance, lighting);
         const bool historyValid = observed && m_settings.historyWeight > 0.0f;
-        const bool mediumHistoryValid = medium && observed && m_settings.mediumHistoryWeight > 0.0f;
+        const bool mediumHistoryValid = medium && m_mediumWritten && !mediumRecreated && observed &&
+                                        m_settings.mediumHistoryWeight > 0.0f;
+        m_mediumWritten = medium;
 
         result.target = m_atlases[m_current].Get();
         result.history = historyValid ? m_atlases[1u - m_current].Get() : rhi::TextureHandle{};
@@ -69,6 +71,12 @@ namespace PlutoGE::render
         for (auto &target : m_mediumAtlases)
             target.Reset();
         m_history.Invalidate();
+        m_mediumWritten = false;
         m_lastFrame.reset();
+    }
+
+    void FogFroxelVolume::DiscardHistory() noexcept
+    {
+        m_history.Invalidate();
     }
 }

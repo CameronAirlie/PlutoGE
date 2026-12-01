@@ -39,13 +39,34 @@ medium (`S = σ = 0`) this reduces to the height fog's segment, `T * R * (1 - ex
 the same cell (`evaluateFogCell`), so it remains the reference.
 
 `FogMediaParameters` (`src/atmosphere/FogMedia.h`, slot 18) carries the view's selected volumes (`SelectFogVolumes`:
-in view, within the Volumetric Distance, nearest 16 first), the Local Light Contribution and each local light's
-volumetric scattering, by packed light id. When there is nothing local (`fogMediaHeader.w == 0`) the march skips the
-second atlas, and every fog pass renders as it did before.
+in view, within `FogVolumeDrawDistance`, nearest 16 first), the Local Light Contribution and each local light's
+volumetric scattering by packed light id, the span of distances the media cover within the Volumetric Distance (the
+march reads the medium atlas only there), how far they reach at all, and the media that moved.
 
-The medium keeps a shorter history (`FogFroxelSettings::mediumHistoryWeight`, 0.6) so that a carried torch's glow
-does not trail it. A volume or glowing light appearing or going away (`FogFroxelLighting::mediaVolumes`,
-`mediaLights`) discards both histories.
+**Variants.** Every fog entry point has a media twin (`fragmentMediaMain`, `traceMediaMain`, `froxelMediaMain`,
+`fragmentFroxelMediaMain`, `traceFroxelMediaMain`). A compile-time `media` flag threads through `integrateFog`,
+`evaluateFogCell`, `sampleFogFroxels` and `injectFogFroxel`, so the plain entry points compile the media away and views
+without media pay nothing for them (1080p, Vega 8: 4.2 ms with or without the feature). BasicRenderer picks the media
+pipelines, compiled on first use, only when the view has media.
+
+**Shadows.** The injection shadows each glowing light at the froxel (`FogLightShadows.slang`): a point light's cube
+map, read as a distance along the face axis and compared once; a spot light's virtual shadow map through
+`filterVirtualShadow`. The froxel averaging filters them.
+
+**Beyond the Volumetric Distance.** The march's tail adds the media analytically (`FogMedia.slang`: `fogSegmentVolumes`,
+`fogSegmentClearing`, `fogSegmentLightGlow`): each volume's span along the ray and its density at three points across
+it, the height fog depth that Multiply volumes remove, and the closed-form glow of an inverse-square light in an even
+medium. Volumes therefore no longer fade out at the froxels' end. The tail runs only for rays whose march ends short of
+the media's reach.
+
+**Glass and particles** use the same analytic segments over their whole camera-to-surface ray, so they see volumes,
+glow and clearings without a texture binding (glass already uses 32 samplers, OpenGL's limit on this driver).
+
+**History.** The medium keeps a shorter history (`FogFroxelSettings::mediumHistoryWeight`, 0.6). Media that moved,
+appeared or went away since the volume's last frame (`CompareFogMediaFootprints`: a footprint per volume and glowing
+light) are sent as bounding spheres. Froxels inside them are lit afresh at their centre, both atlases, without history,
+so nothing trails and the rest of the volume keeps its history. More than `PLUTO_FOG_MAX_MOTION` changes at once discard
+the whole history. The medium atlases are kept once made, and their history counts only when last frame wrote them.
 
 ## Layout
 
@@ -75,9 +96,10 @@ Gradual lighting changes, such as a moving sun or drifting clouds, converge thro
 | `src/atmosphere/FogFroxelVolume.*` | The two alternating atlases and frame-to-frame state; plans each frame's volume. |
 | `shaders/FogFroxels.slang` | Grid mapping, atlas sampling, reprojection and the injection. |
 | `shaders/VolumetricFog.slang` | `fogRayLighting` and `evaluateFogCell`, shared by the injection and the per-step march. Entry points `froxelMain` (injection), `traceFroxelMain` and `fragmentFroxelMain` (marches reading the volume). |
-| `shaders/FogMedia.slang` | Fog volumes' material at a point (`sampleFogLocalMaterial`) and local light in-scattering (`fogLocalLightRadiance`). |
+| `shaders/FogMedia.slang` | Fog volumes' material at a point (`sampleFogLocalMaterial`), local light in-scattering, and the analytic segments, shared by fog, glass and particles. |
+| `shaders/FogLightShadows.slang` | Local lights' shadows at a point of fog (the fog pass's FOG_MEDIA_LIGHT_SHADOW hook). |
 | `include/PlutoGE/render/FogVolume.h`, `HeightFog.h` | Pure policy: volume shapes and selection; height fog settings, packing and which fog a view draws (`ResolveFogEffects`). CPU-tested (`PlutoGEFogMediaTests`). |
-| `src/atmosphere/FogMedia.*` | Packs the view's fog media block. |
+| `src/atmosphere/FogMedia.*` | Packs the view's fog media block and finds the media that moved. |
 | `BasicRenderer` | Plans the volume, packs the fog media, records the injection with the fog's lighting bindings, and selects the froxel march. `SetFogFroxels` replaces the settings. |
 
 `PLUTO_FOG_FROXELS=0`, or `SetFogFroxels({.enabled = false})`, restores the per-step march. Without the froxel shaders, the renderer uses it too.

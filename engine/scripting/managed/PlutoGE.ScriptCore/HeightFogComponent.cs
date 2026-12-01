@@ -66,6 +66,7 @@ public sealed class HeightFogComponent : RegisteredComponent
     /// <summary>Drift of the patches along X and Z, in metres per second.</summary>
     public Vector2 NoiseWind { get => GetVector2("Noise Wind"); set => SetVector2("Noise Wind", value); }
 
-    /// <summary>Metres from the camera within which shadows, noise, fog volumes and light glow shape the fog.</summary>
+    /// <summary>Metres from the camera within which shadows, noise and shadowed light glow shape the fog; beyond it the fog,
+    /// fog volumes and light glow continue smooth.</summary>
     public float VolumetricDistance { get => GetFloat("Volumetric Distance"); set => SetFloat("Volumetric Distance", value); }
 }

@@ -122,9 +122,6 @@ namespace
         denser[0].w = .06f;
         Require(!history.Observe(grid, denser, toggled), "A fog parameter step discards history");
         Require(history.Observe(grid, denser, toggled), "History returns once the fog holds");
-        auto withVolume = toggled;
-        withVolume.mediaVolumes = 1;
-        Require(!history.Observe(grid, denser, withVolume), "A fog volume appearing discards history");
         Require(!history.Observe(FogFroxelGrid::For(1280, 720, {}), denser, toggled), "A new grid discards history");
         history.Invalidate();
         Require(!history.Observe(FogFroxelGrid::For(1280, 720, {}), denser, toggled), "Invalidate discards history");

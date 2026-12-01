@@ -285,6 +285,9 @@ void main() { outputColor = vec4(vertexColor, 1.0); auxiliaryColor = vec4(1.0 - 
         shaders.volumetricTrace[0].fragment.glsl = ReadText("VolumetricFogTrace.fragment.glsl");
         shaders.fogFroxels = fullscreen("VolumetricFogFroxels");
         shaders.fogFroxelMarch = {fullscreen("VolumetricFogFroxelApply"), fullscreen("VolumetricFogFroxelTrace")};
+        shaders.fogMedia.march = {fullscreen("VolumetricFogMedia"), fullscreen("VolumetricFogTraceMedia")};
+        shaders.fogMedia.froxels = fullscreen("VolumetricFogFroxelsMedia");
+        shaders.fogMedia.froxelMarch = {fullscreen("VolumetricFogFroxelApplyMedia"), fullscreen("VolumetricFogFroxelTraceMedia")};
         shaders.volumetricComposite.vertex.glsl = ReadText("VolumetricComposite.vertex.glsl");
         shaders.volumetricComposite.fragment.glsl = ReadText("VolumetricComposite.fragment.glsl");
         loadPostProcess(render::BasicPostProcessEffectType::ToneMapping, "ToneMapping");

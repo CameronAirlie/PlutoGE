@@ -241,8 +241,8 @@ namespace PlutoGE::ui
                 controls.Drag("Volumetric Distance", settings.volumetricDistance, 1.0f,
                               render::HeightFogSettings::kMinVolumetricDistance,
                               render::HeightFogSettings::kMaxVolumetricDistance, "%.0f m",
-                              "Within this distance shadows, noise, fog volumes and light glow shape the fog; beyond it the\n"
-                              "height fog is smooth. Longer distances spread the same detail thinner.");
+                              "Within this distance shadows, noise and shadowed light glow shape the fog; beyond it the fog,\n"
+                              "fog volumes and light glow continue smooth. Longer distances spread the same detail thinner.");
                 controls.Int("Step Count", settings.stepCount, render::HeightFogSettings::kMinStepCount,
                              render::HeightFogSettings::kMaxStepCount,
                              "Samples along each ray within the volumetric distance. More is smoother and costlier.");
@@ -324,8 +324,9 @@ namespace PlutoGE::ui
             if (!heightFog)
                 ImGui::TextDisabled("No Height Fog in the scene: the volume is lit with its default contributions.");
             else
-                ImGui::TextDisabled("Draws within %.0f m of the camera (the Height Fog's Volumetric Distance).",
-                                    heightFog->volumetricDistance);
+                ImGui::TextDisabled("Noise and light shadows within %.0f m of the camera (the Height Fog's Volumetric\n"
+                                    "Distance); smooth beyond it, up to %.0f m.",
+                                    heightFog->volumetricDistance, render::FogVolumeDrawDistance);
 
             ImGui::TextUnformatted("Preset");
             for (const auto &preset : FogVolumePresets())

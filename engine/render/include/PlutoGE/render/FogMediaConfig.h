@@ -6,3 +6,9 @@
 #define PLUTO_FOG_LIGHT_SCATTERING_ROWS 8
 // The fog pass's uniform block with the view's fog media (FogMedia.slang).
 #define PLUTO_FOG_MEDIA_SLOT 18
+// Moved media (bounding spheres) the froxel injection re-evaluates without history; more drop the medium's history.
+#define PLUTO_FOG_MAX_MOTION 8
+// The glass pipeline's binding for the same block (its slot 18 is taken).
+#define PLUTO_FOG_MEDIA_GLASS_SLOT 6
+// The fog pass's binding for the point light shadow atlas (FogLightShadows.slang).
+#define PLUTO_FOG_POINT_SHADOW_SLOT 21

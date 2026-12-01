@@ -64,14 +64,14 @@ float4 sampleFogFroxelAtlas(Sampler2D atlas, float2 uv, float distance, FogFroxe
 
 // A cell read back from the volume: the height fog's lighting and density from `atlas`, and the local medium from the
 // medium atlas (fogFroxelMedium) when the view has fog media.
-FogCell sampleFogFroxels(Sampler2D atlas, float2 uv, float distance)
+FogCell sampleFogFroxels(Sampler2D atlas, float2 uv, float distance, bool media)
 {
     const FogFroxelGrid grid = fogFroxelGrid();
     const float4 texel = sampleFogFroxelAtlas(atlas, uv, distance, grid);
     FogCell cell;
     cell.radiance = texel.rgb;
     cell.densityScale = texel.a;
-    cell.medium = fogMediaWeight(distance) > 0.0 && distance < fogFroxelRange()
+    cell.medium = fogMediaWeight(distance, media) > 0.0 && distance < fogFroxelRange()
         ? max(sampleFogFroxelAtlas(fogFroxelMedium, uv, distance, grid), 0.0)
         : float4(0.0);
     return cell;
@@ -100,7 +100,7 @@ struct FogFroxelTexels
     float4 medium : SV_Target1;
 };
 
-FogFroxelTexels injectFogFroxel(int2 texel)
+FogFroxelTexels injectFogFroxel(int2 texel, bool media)
 {
     const FogFroxelGrid grid = fogFroxelGrid();
     const float width = grid.size.x;
@@ -115,21 +115,36 @@ FogFroxelTexels injectFogFroxel(int2 texel)
     const float3 position = pass.cameraPosition.xyz + rayDirection * distance;
     const FogRayLighting ray = fogRayLighting(rayDirection);
     const float detailWeight = fogShadowWeight(distance, fogDetailDistance(rayDirection));
-    const FogCell current = evaluateFogCell(ray, position, detailWeight, fogMediaWeight(distance), true,
-                                            fogCellLight(ray, position, detailWeight));
+    const FogCell current = evaluateFogCell(ray, position, detailWeight, fogMediaWeight(distance, media), true,
+                                            fogCellLight(ray, position, detailWeight), media);
     FogFroxelTexels result;
     result.lighting = float4(current.radiance, current.densityScale);
     result.medium = current.medium;
 
+    const float2 centreUv = (cell + 0.5) / grid.size.xy;
+    const float3 centreDirection = reconstructWorldRay(centreUv, pass.view, pass.projection, pass.flipY);
+    const float centreDistance = fogFroxelDistance(slice + 0.5, grid);
+    const float3 centre = pass.cameraPosition.xyz + centreDirection * centreDistance;
+    // Inside media that moved since the previous frame (a carried torch, a drifting bank), the history describes where
+    // they were: light the froxel's centre afresh, without history, so nothing trails. Multiply volumes scale the
+    // height fog's density, so both targets start over there.
+    if (media && fogMediaActive() && fogMediaMoved(centre))
+    {
+        const FogRayLighting centreRay = fogRayLighting(centreDirection);
+        const float centreDetail = fogShadowWeight(centreDistance, fogDetailDistance(centreDirection));
+        const FogCell fresh = evaluateFogCell(centreRay, centre, centreDetail, fogMediaWeight(centreDistance, media), true,
+                                              fogCellLight(centreRay, centre, centreDetail), media);
+        result.lighting = float4(fresh.radiance, fresh.densityScale);
+        result.medium = fresh.medium;
+        return result;
+    }
+
     // The previous frame's average over the froxel, at the froxel centre's position then. The local medium keeps a
     // shorter history (lights and volumes move), which the renderer sets in fogMediaFroxels.x.
     const float historyWeight = saturate(pass.parameters[6].w);
-    const float mediumHistoryWeight = fogMediaActive() ? saturate(fogMediaFroxels.x) : 0.0;
+    const float mediumHistoryWeight = media && fogMediaActive() ? saturate(fogMediaFroxels.x) : 0.0;
     if (historyWeight > 0.0 || mediumHistoryWeight > 0.0)
     {
-        const float2 centreUv = (cell + 0.5) / grid.size.xy;
-        const float3 centre = pass.cameraPosition.xyz +
-            reconstructWorldRay(centreUv, pass.view, pass.projection, pass.flipY) * fogFroxelDistance(slice + 0.5, grid);
         float2 previousUv;
         float previousDistance;
         if (previousFroxelCoordinate(centre, previousUv, previousDistance))

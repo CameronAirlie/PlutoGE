@@ -44,6 +44,8 @@ namespace PlutoGE::render
                                                  const FogFroxelHistory::Appearance &appearance,
                                                  const FogFroxelLighting &lighting, std::uint64_t frame, bool medium);
         void Reset() noexcept;
+        // The next Begin starts without history (too many media moved to start over locally, FogMediaMotion).
+        void DiscardHistory() noexcept;
 
     private:
         FogFroxelSettings m_settings;
@@ -51,6 +53,8 @@ namespace PlutoGE::render
         std::array<ScreenSpaceTarget, 2> m_atlases;
         std::array<ScreenSpaceTarget, 2> m_mediumAtlases;
         std::uint32_t m_current = 0;
+        // Whether the last planned volume wrote the medium atlases.
+        bool m_mediumWritten = false;
         glm::mat4 m_previousView{1.0f};
         std::optional<std::uint64_t> m_lastFrame;
     };

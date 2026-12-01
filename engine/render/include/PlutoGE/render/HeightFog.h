@@ -42,8 +42,8 @@ namespace PlutoGE::render
         float noiseScale = 40.0f;    // feature size in metres
         glm::vec2 noiseWind{1.5f, 0.5f}; // metres per second along X and Z
 
-        // Quality. Shadows, noise, fog volumes and local lights shape the fog within Volumetric Distance of the camera;
-        // beyond it the height fog continues analytically.
+        // Quality. Within Volumetric Distance of the camera the fog takes shadows, noise and shadowed light glow (its
+        // froxel volume); beyond it the height fog, fog volumes and light glow continue analytically.
         float volumetricDistance = 80.0f;
         int stepCount = 16;
         int shadowStepStride = 2;

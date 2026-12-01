@@ -39,6 +39,8 @@ struct VertexOutput
 static const float PI = 3.14159265359;
 #include "PhysicalSkyEnvironment.slang"
 #include "FogEnvironment.slang"
+// Fog volumes and local light glow between the camera and the particle (slot 18), analytically.
+#include "FogMedia.slang"
 
 // Particles composite after the fog pass, over a background that already
 // carries fog. Attenuating a particle by the fog in front of it and adding that
@@ -47,11 +49,14 @@ static const float PI = 3.14159265359;
 // density, lit at the segment's scattering midpoint like the fog pass's
 // distant term. values[24-27] mirror the VolumetricFog effect parameters;
 // zero density and haze disable it.
+// Fog volumes and local lights' glow (FogMedia.slang) take the same single-segment model: each volume's span and the
+// lights' closed-form glow, unshadowed, and Multiply volumes clear their share of the height fog's depth.
 float4 particleFog(float3 worldPosition)
 {
     const float4 colorDensity = values[24], heightDetailScattering = values[25];
     const float4 phaseAmbientSunOpacity = values[26], haze = values[27];
-    if (colorDensity.w <= 0.0 && haze.y <= 0.0) return float4(0, 0, 0, 1);
+    const bool media = fogMediaActive();
+    if (colorDensity.w <= 0.0 && haze.y <= 0.0 && !media) return float4(0, 0, 0, 1);
     const float3 ray = worldPosition - fogCameraPositionAmbient.xyz;
     const float distance = length(ray);
     const float3 direction = ray / max(distance, 0.0001);
@@ -60,19 +65,38 @@ float4 particleFog(float3 worldPosition)
     const float cosine = dot(direction, sunDirection);
     const float phase = (1.0 - g * g) / (4.0 * PI * pow(max(1.0 + g * g - 2.0 * g * cosine, 0.0001), 1.5));
     const float3 albedo = max(colorDensity.rgb, 0.0) * max(heightDetailScattering.w, 0.0);
-    const FogMedium medium = makeFogMedium(colorDensity.w, heightDetailScattering.x, heightDetailScattering.y);
+    const FogMedium medium = makeFogMedium(max(colorDensity.w, 0.0), heightDetailScattering.x, heightDetailScattering.y);
     FogLighting lighting;
     lighting.ambientAlbedo = albedo * max(phaseAmbientSunOpacity.y, 0.0);
     lighting.environment = fogEnvironmentLighting(fogCameraPositionAmbient.w);
     lighting.sunRadiance = albedo * max(phaseAmbientSunOpacity.z, 0.0) * max(fogDirectionalColor.rgb, 0.0) *
         max(fogDirectionalDirectionIntensity.w, 0.0) * phase;
-    const float opticalDepth = heightFogOpticalDepth(medium.density, medium.falloff, medium.heightOffset,
+    float opticalDepth = heightFogOpticalDepth(medium.density, medium.falloff, medium.heightOffset,
         fogCameraPositionAmbient.y, direction.y, distance);
+    if (media)
+        opticalDepth = max(opticalDepth - fogSegmentClearing(fogCameraPositionAmbient.xyz, direction, 0.0, distance,
+                                                             medium), 0.0);
     const float midpoint = heightFogScatteringMidpoint(medium.density, medium.falloff, medium.heightOffset,
         fogCameraPositionAmbient.y, direction.y, opticalDepth, distance);
-    const float opacity = saturate(phaseAmbientSunOpacity.w) * (1.0 - exp(-opticalDepth));
+    const float opacityScale = saturate(phaseAmbientSunOpacity.w);
+    const float opacity = opacityScale * (1.0 - exp(-opticalDepth));
     float4 fog = float4(opacity * fogPointRadiance(lighting, medium, fogCloudOcclusion,
         fogCameraPositionAmbient.xyz + direction * midpoint, sunDirection, 1.0), 1.0 - opacity);
+    if (media)
+    {
+        const FogIncident incident = fogIncident(lighting.environment, medium, fogCloudOcclusion,
+                                                 fogCameraPositionAmbient.xyz + direction * (0.5 * distance), sunDirection, 1.0);
+        FogMediaIncident mediaIncident;
+        mediaIncident.ambient = max(phaseAmbientSunOpacity.y, 0.0) * incident.sky;
+        mediaIncident.sun = max(phaseAmbientSunOpacity.z, 0.0) * max(fogDirectionalColor.rgb, 0.0) *
+                            max(fogDirectionalDirectionIntensity.w, 0.0) * incident.sun;
+        mediaIncident.sunDirection = sunDirection;
+        const float4 local = fogSegmentVolumes(fogCameraPositionAmbient.xyz, direction, 0.0, distance, mediaIncident, true);
+        const float3 glow = fogSegmentLightGlow(fogCameraPositionAmbient.xyz, direction, 0.0, distance, medium, albedo, g);
+        // Max Opacity scales the media as it scales the fog pass's.
+        fog.rgb += opacityScale * (local.rgb + glow);
+        fog.a *= 1.0 - opacityScale * (1.0 - local.a);
+    }
     if (haze.y > 0.0)
     {
         const float3 hazeLighting = horizonHazeLighting(direction, fogCameraPositionAmbient.w,

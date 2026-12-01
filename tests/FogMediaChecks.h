@@ -1,6 +1,7 @@
 #pragma once
 // Local fog media (docs/FOG.md, FogMedia.slang): fog volumes that add or clear fog, and local lights glowing in it,
-// through the froxel volume and through the per-step march.
+// through the froxel volume and through the per-step march; beyond the volumetric distance; in glass and particles;
+// moving without a trail; and shadowed light glow.
 #include "PlutoGE/render/BasicRenderer.h"
 #include "PlutoGE/render/HeightFog.h"
 
@@ -9,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <utility>
 #include <iostream>
 #include <span>
 #include <stdexcept>
@@ -163,6 +165,137 @@ void CheckFogMedia(PlutoGE::render::BasicRenderer &renderer, ReadPixels readPixe
         expect(pixel(pixels, 16, 16), 0.0f, 0.01f, "A light with no volumetric scattering must not glow" + mode);
         lighting.pointLights.clear();
         lighting.fogVolumes.clear();
+
+        // Beyond the Volumetric Distance (40 m) a volume still draws, analytically: a 4 m smoke box 60 m away in
+        // front of a wall at 80 m.
+        auto farWall = wall;
+        farWall.emission = {1, 1, 1};
+        farWall.model = glm::translate(glm::mat4(1), glm::vec3(0, 0, -80)) * glm::scale(glm::mat4(1), glm::vec3(120, 120, 1));
+        lighting.fogVolumes = {FogVolume::Placed(smoke, glm::translate(glm::mat4(1), glm::vec3(0, 0, -60)) *
+                                                            glm::scale(glm::mat4(1), glm::vec3(16, 16, 4)))};
+        {
+            auto fog = PackHeightFogEffect(fogSettings);
+            decltype(readPixels(renderer.GetColorTexture())) far;
+            for (int frame = 0; frame < frames; ++frame)
+            {
+                renderer.Render(projection * lighting.view, lighting, std::span(&farWall, 1), std::span(&fog, 1));
+                far = readPixels(renderer.GetColorTexture());
+            }
+            expect(pixel(far, 16, 16), std::exp(-1.0f), 0.04f, "A fog volume beyond the volumetric distance must draw" + mode);
+        }
+        lighting.fogVolumes.clear();
+    }
+
+    // Phase 5: glass and particles take the fog volumes between them and the camera. A glowing red box from 4 to 8 m
+    // in front of a black, opaque-looking glass pane at 10 m and of a black particle at 15 m adds 0.4 red to each.
+    {
+        renderer.SetFogFroxels(defaults);
+        FogVolumeSettings glow;
+        glow.density = 0.0f;
+        glow.emission = {0.1f, 0.0f, 0.0f};
+        glow.edgeFade = 0.0f;
+        lighting.fogVolumes = {FogVolume::Placed(glow, glm::translate(glm::mat4(1), glm::vec3(0, 0, -6)) *
+                                                           glm::scale(glm::mat4(1), glm::vec3(20, 20, 4)))};
+        wall.emission = {0, 0, 0};
+        wall.baseColor = {0, 0, 0, 1};
+        auto fog = PackHeightFogEffect(fogSettings);
+
+        BasicDraw pane;
+        pane.mesh = &mesh;
+        pane.model = glm::translate(glm::mat4(1), glm::vec3(0, 0, -10)) * glm::scale(glm::mat4(1), glm::vec3(5, 5, 1));
+        pane.surfaceType = 1;
+        pane.transmission = 0;
+        pane.baseColor = {0, 0, 0, 1};
+        pane.twoSided = true;
+        const std::array glassDraws{pane, wall};
+        renderer.Render(projection * lighting.view, lighting, glassDraws, std::span(&fog, 1));
+        auto pixels = readPixels(renderer.GetColorTexture());
+        expect(pixel(pixels, 16, 16, 0), 0.4f, 0.05f, "Glass must take the fog volumes in front of it");
+        expect(pixel(pixels, 16, 16, 1), 0.0f, 0.02f, "Glass fog from a red glow must stay red");
+
+        BasicParticleDraw particle;
+        particle.parameters.viewProjection = projection * lighting.view;
+        particle.parameters.inverseProjection = glm::inverse(projection);
+        particle.parameters.view = lighting.view;
+        particle.parameters.values[0] = glm::vec4(1);
+        particle.parameters.values[2].x = 1;
+        particle.parameters.values[3] = {1, 1, 0, 0};
+        BasicParticleInstance instance;
+        instance.centerRotation = {0, 0, -15, 0};
+        instance.color = {0, 0, 0, 1};
+        instance.ageDensityRandomSize = {0, 1, 0, 100};
+        particle.instances.push_back(instance);
+        renderer.Render(projection * lighting.view, lighting, std::span(&wall, 1), std::span(&fog, 1), {},
+                        PostProcessDebugView::None, nullptr, nullptr, true, {}, std::span(&particle, 1));
+        pixels = readPixels(renderer.GetColorTexture());
+        expect(pixel(pixels, 16, 16, 0), 0.4f, 0.05f, "Particles must take the fog volumes in front of them");
+        lighting.fogVolumes.clear();
+    }
+
+    // A volume that moves leaves no trail: after converging on the left, it moves right and the left is clear at once.
+    {
+        renderer.SetFogFroxels(fine);
+        wall.emission = {1, 1, 1};
+        FogVolumeSettings bank;
+        bank.density = 0.25f;
+        bank.albedo = glm::vec3(0.0f);
+        bank.edgeFade = 0.0f;
+        const auto placeAt = [&](float x)
+        {
+            lighting.fogVolumes = {FogVolume::Placed(bank, glm::translate(glm::mat4(1), glm::vec3(x, 0, -10)) *
+                                                               glm::scale(glm::mat4(1), glm::vec3(4, 20, 4)))};
+        };
+        placeAt(-6.0f);
+        render(fogSettings, 16);
+        placeAt(6.0f);
+        const auto moved = render(fogSettings, 1);
+        expect(pixel(moved, 6, 16), 1.0f, 0.03f, "A moved fog volume must not trail where it was");
+        expect(pixel(moved, 26, 16), std::exp(-1.0f), 0.06f, "A moved fog volume must draw where it is at once");
+        lighting.fogVolumes.clear();
+    }
+
+    // A point light's glow is shadowed: a panel at x = 1 beside the light shades the fog on its far side (the right of
+    // the view) and not the near side, while an unshadowed light glows evenly on both.
+    {
+        renderer.SetFogFroxels(fine);
+        wall.emission = {0, 0, 0};
+        auto heightFog = fogSettings;
+        heightFog.density = 0.05f;
+        heightFog.ambientContribution = 0.0f;
+        heightFog.localLightContribution = 1.0f;
+        BasicDraw panel;
+        panel.mesh = &mesh;
+        panel.baseColor = {0, 0, 0, 1};
+        panel.model = glm::translate(glm::mat4(1), glm::vec3(1, 0, -10)) *
+                      glm::rotate(glm::mat4(1), glm::radians(90.0f), glm::vec3(0, 1, 0)) * glm::scale(glm::mat4(1), glm::vec3(4, 4, 1));
+        const std::array draws{wall, panel};
+        BasicPointLight lamp;
+        lamp.position = {0, 0, -10};
+        lamp.range = 8.0f;
+        lamp.intensity = 100.0f;
+        // Columns mirrored about the centre (16): their rays pass the light at the same distance on either side.
+        const auto sides = [&](bool shadows)
+        {
+            lamp.castsShadows = shadows;
+            lighting.pointLights = {lamp};
+            auto fog = PackHeightFogEffect(heightFog);
+            decltype(readPixels(renderer.GetColorTexture())) pixels;
+            for (int frame = 0; frame < 16; ++frame)
+            {
+                renderer.Render(projection * lighting.view, lighting, draws, std::span(&fog, 1));
+                pixels = readPixels(renderer.GetColorTexture());
+            }
+            return std::pair{pixel(pixels, 6, 16), pixel(pixels, 26, 16)};
+        };
+        const auto [openLeft, openRight] = sides(false);
+        const auto [shadowLeft, shadowRight] = sides(true);
+        std::cout << "Fog light shadow: unshadowed " << openLeft << " / " << openRight << ", shadowed " << shadowLeft
+                  << " / " << shadowRight << '\n';
+        if (!(openLeft > 0.05f) || std::abs(openLeft - openRight) > 0.3f * openLeft)
+            throw std::runtime_error("An unshadowed light must glow alike on both sides");
+        if (!(shadowRight < 0.6f * shadowLeft))
+            throw std::runtime_error("A shadowed light's glow must be shaded behind the panel");
+        lighting.pointLights.clear();
     }
     renderer.SetFogFroxels(defaults);
     std::cout << "Fog media checks passed\n";

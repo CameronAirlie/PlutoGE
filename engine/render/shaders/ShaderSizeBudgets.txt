@@ -16,7 +16,9 @@ BasicLitTerrainIndirect.fragment.spv 655360
 BasicLitBindless.fragment.spv 512000
 BasicLitGrass.fragment.spv 512000
 BasicLitImpostor.fragment.spv 512000
-Glass.fragment.spv 716800
+# Glass grew 11% on 2026-12-01 (fog volumes and light glow on the camera-to-pane fog, FogMedia.slang's analytic
+# segments). Its pipelines compile on first use, only in scenes with glass; cold start not measured.
+Glass.fragment.spv 798720
 DirectionalShadowMask.fragment.spv 147456
 DeferredSurfaceLighting.fragment.spv 155648
 DeferredSurfaceLightingReflections.fragment.spv 155648

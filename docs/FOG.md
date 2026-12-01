@@ -27,8 +27,8 @@ The inspector has presets (Clear Air, Valley Mist, Thick Fog, Smoke) and these s
   lights. Local Light Contribution at 0 turns light glow off. Fog volumes use these contributions too.
 - **Horizon Haze.** Distant aerial haze, independent of Density.
 - **Density Noise.** Drifting patchiness that keeps the average density.
-- **Quality.** Volumetric Distance is how far from the camera shadows, noise, fog volumes and light glow shape the fog.
-  Beyond it the height fog continues smoothly to the horizon. Step Count, Shadow Step Stride and Half Resolution trade
+- **Quality.** Volumetric Distance is how far from the camera shadows, noise and shadowed light glow shape the fog.
+  Beyond it the height fog, fog volumes and light glow continue smoothly. Step Count, Shadow Step Stride and Half Resolution trade
   quality for speed.
 
 C#: `HeightFogComponent` exposes these settings. Move the entity to change the base height. Ease `Density` from a day
@@ -59,9 +59,10 @@ the viewport to resize it. Add volumes are drawn blue in the viewport, Multiply 
 
 Presets: Fog Bank, Smoke, Swamp Glow, Clearing.
 
-Volumes draw only within the Height Fog's Volumetric Distance (80 m by default), and fade out over the last fifth of
-it. A scene without a Height Fog still draws its volumes, lit with the default contributions. At most 16 volumes draw
-in one view: the nearest ones in view.
+Within the Height Fog's Volumetric Distance (80 m by default) volumes take noise and their lights' shadows. Beyond it
+they continue smooth, out to 5 km: each ray adds up the volumes it crosses in closed form. A scene without a Height Fog
+still draws its volumes, lit with the default contributions. At most 16 volumes draw in one view: the nearest ones in
+view.
 
 C#: `FogVolumeComponent` (`Shape`, `Blend`, `Size`, `Density`, `Albedo`, `Anisotropy`, `Emission`, `EdgeFade`,
 `HeightFalloff`, `NoiseStrength`, `NoiseScale`).
@@ -72,15 +73,25 @@ Point, spot and rect lights scatter light in the fog around them, in both height
 fog's **Local Light Contribution** and each light's **Volumetric Scattering** (0 to 16, default 1). Spots glow in
 their cone, and rect lights in front of them. C#: `LightComponent.VolumetricScattering`.
 
+Lights with a shadow map (points casting shadows, and spots with virtual shadow maps) are shadowed in the fog: a lamp
+behind a wall does not glow on this side of it. Beyond the Volumetric Distance their glow continues unshadowed.
+
+## Glass and particles
+
+Glass and particles take all of it between them and the camera: the height fog, fog volumes, light glow and Multiply
+clearings. They take the local media in the closed form used beyond the Volumetric Distance, so the media they see
+have no noise and their glow has no shadows.
+
+## Moving media
+
+Volumes and lights that move, appear or go away are redrawn where they are and where they were in the very frame they
+move, without the fog's temporal smoothing there, so a carried torch's glow and clearing never trail. Elsewhere the
+fog keeps its history. When more than 8 move at once, the whole fog starts over for a frame.
+
 ## Limits
 
-- **Light glow is not shadowed.** A lamp behind a wall still glows in the fog on this side of the wall, within the
-  lamp's range. Sunlight in the fog is shadowed.
-- **Transparent surfaces and particles see only the height fog.** Glass and particles take the height fog between
-  them and the camera, but not fog volumes, light glow or Multiply clearings.
-- **Within the Volumetric Distance only.** Fog volumes and light glow live in the fog's froxel volume, which covers
-  that distance. A longer distance spreads the same detail more thinly.
-- **Moving lights and volumes lag slightly.** Fog volumes and light glow keep a short temporal history, enough to smooth
-  their sampling noise but not enough to trail.
+- **Lights without a shadow map glow through walls**, within their range, as they light surfaces through them.
+- **Glass and particles see local media without noise or light shadows.**
+- **Volumes beyond the Volumetric Distance are smooth and their glow unshadowed.**
 
 How it works: [dev/fog-froxels.md](dev/fog-froxels.md).

@@ -86,10 +86,9 @@ namespace PlutoGE::render
         glm::vec4 cloudExtinction{0.0f};
         bool shadows = false, cloudShadows = false, physicalSky = false;
         // Terrain sun occlusion on (FogTerrainShadow.h). Its gradual changes with the sun converge like the rest.
+        // Fog volumes and glowing lights are not here: froxels inside those that moved, appeared or went away start
+        // over by themselves (FogMediaMotion), so the rest of the volume keeps its history.
         bool terrainShadow = false;
-        // Fog volumes drawn and local lights glowing (FogMediaParameters): one appearing or going away discards the
-        // history; their movement converges through the medium's shorter history.
-        std::uint32_t mediaVolumes = 0, mediaLights = 0;
 
         static constexpr float kTolerance = 0.05f;
         // Two degrees.
@@ -109,7 +108,6 @@ namespace PlutoGE::render
                 ? glm::dot(other.sunDirection, other.sunDirection) == 0.0f
                 : glm::dot(glm::normalize(sunDirection), glm::normalize(other.sunDirection)) >= kDirectionCosine;
             return shadows == other.shadows && cloudShadows == other.cloudShadows && terrainShadow == other.terrainShadow &&
-                   mediaVolumes == other.mediaVolumes && mediaLights == other.mediaLights &&
                    physicalSky == other.physicalSky && sameDirection && closeVector(sunRadiance, other.sunRadiance) &&
                    close(ambient, other.ambient) && closeVector(cloudExtinction, other.cloudExtinction);
         }

@@ -23,6 +23,9 @@ namespace PlutoGE::render
         std::uint32_t slices = 64;
         // Share of the reprojected previous volume in each froxel, once that volume is valid; 0 disables reuse.
         float historyWeight = 0.9f;
+        // The same for the local medium (fog volumes and light glow), whose lights and volumes move: a shorter history
+        // so a carried torch's glow does not trail it.
+        float mediumHistoryWeight = 0.6f;
     };
 
     struct FogFroxelGrid
@@ -84,6 +87,9 @@ namespace PlutoGE::render
         bool shadows = false, cloudShadows = false, physicalSky = false;
         // Terrain sun occlusion on (FogTerrainShadow.h). Its gradual changes with the sun converge like the rest.
         bool terrainShadow = false;
+        // Fog volumes drawn and local lights glowing (FogMediaParameters): one appearing or going away discards the
+        // history; their movement converges through the medium's shorter history.
+        std::uint32_t mediaVolumes = 0, mediaLights = 0;
 
         static constexpr float kTolerance = 0.05f;
         // Two degrees.
@@ -103,13 +109,14 @@ namespace PlutoGE::render
                 ? glm::dot(other.sunDirection, other.sunDirection) == 0.0f
                 : glm::dot(glm::normalize(sunDirection), glm::normalize(other.sunDirection)) >= kDirectionCosine;
             return shadows == other.shadows && cloudShadows == other.cloudShadows && terrainShadow == other.terrainShadow &&
+                   mediaVolumes == other.mediaVolumes && mediaLights == other.mediaLights &&
                    physicalSky == other.physicalSky && sameDirection && closeVector(sunRadiance, other.sunRadiance) &&
                    close(ambient, other.ambient) && closeVector(cloudExtinction, other.cloudExtinction);
         }
     };
 
-    // Whether the previous frame's volume describes this frame's medium: the same grid, the same fog appearance (the
-    // fog effect's parameter lanes, excluding the noise's wind drift, which moves slowly enough to converge through)
+    // Whether the previous frame's volume describes this frame's medium: the same grid, a similar fog appearance (the
+    // fog packet's parameter lanes, excluding the noise's wind drift, which moves slowly enough to converge through)
     // and similar lighting (FogFroxelLighting).
     class FogFroxelHistory
     {
@@ -117,10 +124,26 @@ namespace PlutoGE::render
         static constexpr std::size_t kAppearanceLanes = 5;
         using Appearance = std::array<glm::vec4, kAppearanceLanes>;
 
+        // Appearances within this relative step of each other converge through the history, so a script easing the
+        // fog's density or colour keeps temporal reuse; larger steps (an edited setting, a toggled switch) discard it.
+        static constexpr float kAppearanceTolerance = 0.02f;
+        [[nodiscard]] static bool SimilarAppearance(const Appearance &a, const Appearance &b) noexcept
+        {
+            for (std::size_t lane = 0; lane < kAppearanceLanes; ++lane)
+                for (int component = 0; component < 4; ++component)
+                {
+                    const float x = a[lane][component], y = b[lane][component];
+                    if (std::abs(x - y) > kAppearanceTolerance * (std::max)(std::abs(x), std::abs(y)) + 1.0e-6f)
+                        return false;
+                }
+            return true;
+        }
+
         // Records this frame's volume; true when the previous one may be reprojected into it.
         bool Observe(const FogFroxelGrid &grid, const Appearance &appearance, const FogFroxelLighting &lighting) noexcept
         {
-            const bool valid = m_valid && grid == m_grid && appearance == m_appearance && lighting.Similar(m_lighting);
+            const bool valid = m_valid && grid == m_grid && SimilarAppearance(appearance, m_appearance) &&
+                               lighting.Similar(m_lighting);
             m_grid = grid;
             m_appearance = appearance;
             m_lighting = lighting;

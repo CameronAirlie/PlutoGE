@@ -9,6 +9,10 @@
 // The volume is a 2D atlas, the slices side by side (x = slice * width + column), so it is written by an ordinary
 // fragment pass and sampled with derivative-free fetches on every backend.
 //
+// A second atlas of the same layout holds the local medium (fog volumes and light glow, FogMedia.slang): rgb the light
+// it adds per metre, alpha its extinction per metre. It is written in the same injection and kept with a shorter
+// history, since lights and volumes move.
+//
 // Each frame lights every froxel at one jittered point (lane 7.xyz, a low-discrepancy sequence over the froxel) and
 // blends it with the previous frame's volume reprojected to the froxel's centre, which converges to the froxel's
 // average and removes the jitter's noise. Lanes, set by FogFroxelVolume:
@@ -58,12 +62,18 @@ float4 sampleFogFroxelAtlas(Sampler2D atlas, float2 uv, float distance, FogFroxe
     return lerp(a, b, slice - first);
 }
 
+// A cell read back from the volume: the height fog's lighting and density from `atlas`, and the local medium from the
+// medium atlas (fogFroxelMedium) when the view has fog media.
 FogCell sampleFogFroxels(Sampler2D atlas, float2 uv, float distance)
 {
-    const float4 texel = sampleFogFroxelAtlas(atlas, uv, distance, fogFroxelGrid());
+    const FogFroxelGrid grid = fogFroxelGrid();
+    const float4 texel = sampleFogFroxelAtlas(atlas, uv, distance, grid);
     FogCell cell;
     cell.radiance = texel.rgb;
     cell.densityScale = texel.a;
+    cell.medium = fogMediaWeight(distance) > 0.0 && distance < fogFroxelRange()
+        ? max(sampleFogFroxelAtlas(fogFroxelMedium, uv, distance, grid), 0.0)
+        : float4(0.0);
     return cell;
 }
 
@@ -83,7 +93,14 @@ bool previousFroxelCoordinate(float3 world, out float2 uv, out float distance)
     return all(uv >= 0.0) && all(uv <= 1.0) && distance <= fogFroxelRange();
 }
 
-float4 injectFogFroxel(int2 texel)
+// The injection's two targets: the height fog's lighting and density scale, and the local medium (FogCell.medium).
+struct FogFroxelTexels
+{
+    float4 lighting : SV_Target0;
+    float4 medium : SV_Target1;
+};
+
+FogFroxelTexels injectFogFroxel(int2 texel)
 {
     const FogFroxelGrid grid = fogFroxelGrid();
     const float width = grid.size.x;
@@ -97,12 +114,18 @@ float4 injectFogFroxel(int2 texel)
     const float distance = fogFroxelDistance(slice + jitter.z, grid);
     const float3 position = pass.cameraPosition.xyz + rayDirection * distance;
     const FogRayLighting ray = fogRayLighting(rayDirection);
-    const FogCell current = evaluateFogCell(ray, position, fogShadowWeight(distance, fogDetailDistance(rayDirection)), true);
-    float4 result = float4(current.radiance, current.densityScale);
+    const float detailWeight = fogShadowWeight(distance, fogDetailDistance(rayDirection));
+    const FogCell current = evaluateFogCell(ray, position, detailWeight, fogMediaWeight(distance), true,
+                                            fogCellLight(ray, position, detailWeight));
+    FogFroxelTexels result;
+    result.lighting = float4(current.radiance, current.densityScale);
+    result.medium = current.medium;
 
-    // The previous frame's average over the froxel, at the froxel centre's position then.
+    // The previous frame's average over the froxel, at the froxel centre's position then. The local medium keeps a
+    // shorter history (lights and volumes move), which the renderer sets in fogMediaFroxels.x.
     const float historyWeight = saturate(pass.parameters[6].w);
-    if (historyWeight > 0.0)
+    const float mediumHistoryWeight = fogMediaActive() ? saturate(fogMediaFroxels.x) : 0.0;
+    if (historyWeight > 0.0 || mediumHistoryWeight > 0.0)
     {
         const float2 centreUv = (cell + 0.5) / grid.size.xy;
         const float3 centre = pass.cameraPosition.xyz +
@@ -110,8 +133,16 @@ float4 injectFogFroxel(int2 texel)
         float2 previousUv;
         float previousDistance;
         if (previousFroxelCoordinate(centre, previousUv, previousDistance))
-            result = lerp(result, sampleFogFroxelAtlas(fogFroxelHistory, previousUv, previousDistance, grid),
-                          historyWeight);
+        {
+            if (historyWeight > 0.0)
+                result.lighting = lerp(result.lighting,
+                                       sampleFogFroxelAtlas(fogFroxelHistory, previousUv, previousDistance, grid),
+                                       historyWeight);
+            if (mediumHistoryWeight > 0.0)
+                result.medium = lerp(result.medium,
+                                     sampleFogFroxelAtlas(fogFroxelMediumHistory, previousUv, previousDistance, grid),
+                                     mediumHistoryWeight);
+        }
     }
     return result;
 }

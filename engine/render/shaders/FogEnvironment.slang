@@ -48,17 +48,40 @@ struct FogLighting
     float3 sunRadiance;
 };
 
+// The light arriving at one fog point, before any medium's albedo or phase: the sky radiance (clouds replace part
+// of it with their own base radiance) and the share of the sun that reaches the point (dimmed by clouds and by the
+// height fog above it). Every medium at the point (the height fog, fog volumes) shares it.
+struct FogIncident
+{
+    float3 sky;
+    float sun;
+};
+
+FogIncident fogIncident(float3 environment, FogMedium medium, CloudOcclusionParameters clouds, float3 position,
+                        float3 sunDirection, float shadowVisibility)
+{
+    const CloudLighting cloud = evaluateCloudLighting(clouds, position, sunDirection);
+    FogIncident incident;
+    incident.sky = environment * cloud.sky + cloud.overcast * (1.0 - cloud.sky);
+    incident.sun = shadowVisibility * cloud.sun *
+        heightFogSunTransmittance(medium.density, medium.falloff, medium.heightOffset, position.y, sunDirection.y);
+    return incident;
+}
+
 // Radiance scattered toward the viewer per unit opacity at one fog point.
-// Clouds replace part of the sky light with their own base radiance and dim
-// the sun; the fog above the point attenuates the sun again before it arrives.
 float3 fogPointRadiance(FogLighting lighting, FogMedium medium, CloudOcclusionParameters clouds,
                         float3 position, float3 sunDirection, float shadowVisibility)
 {
-    const CloudLighting cloud = evaluateCloudLighting(clouds, position, sunDirection);
-    const float3 sky = lighting.environment * cloud.sky + cloud.overcast * (1.0 - cloud.sky);
-    const float sun = shadowVisibility * cloud.sun *
-        heightFogSunTransmittance(medium.density, medium.falloff, medium.heightOffset, position.y, sunDirection.y);
-    return lighting.ambientAlbedo * sky + lighting.sunRadiance * sun;
+    const FogIncident incident = fogIncident(lighting.environment, medium, clouds, position, sunDirection,
+                                             shadowVisibility);
+    return lighting.ambientAlbedo * incident.sky + lighting.sunRadiance * incident.sun;
+}
+
+// Extinction per metre of the height fog at a world height.
+float heightFogDensityAt(FogMedium medium, float height)
+{
+    if (medium.density <= 0.0) return 0.0;
+    return medium.density * exp(clamp(-max(medium.falloff, 0.0) * (height - medium.heightOffset), -80.0, 80.0));
 }
 
 // Haze accumulates with distance from the camera (the onset in

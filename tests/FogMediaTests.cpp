@@ -1,7 +1,11 @@
-// The renderer's fog policy (docs/FOG.md), render-only: height fog settings and packing, and which fog a view draws
-// when the scene and the camera both have one.
+// The renderer's fog policy (docs/FOG.md), render-only: height fog settings and packing, which fog a view draws when
+// the scene and the camera both have one, fog volume shapes and selection, and the fog media block.
 #include "PlutoGE/render/BasicRenderer.h"
+#include "PlutoGE/render/FogVolume.h"
 #include "PlutoGE/render/HeightFog.h"
+#include "../engine/render/src/atmosphere/FogMedia.h"
+
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -88,11 +92,122 @@ namespace
     }
 }
 
+namespace
+{
+    render::FogVolume BoxAt(glm::vec3 centre, glm::vec3 size, render::FogVolumeSettings settings = {})
+    {
+        return render::FogVolume::Placed(settings, glm::translate(glm::mat4(1.0f), centre) * glm::scale(glm::mat4(1.0f), size));
+    }
+
+    void FogVolumeShapes()
+    {
+        render::FogVolumeSettings wild;
+        wild.density = 1000.0f;
+        wild.albedo = {2.0f, -1.0f, NAN};
+        wild.edgeFade = 3.0f;
+        const auto sane = wild.Sanitized();
+        Check(sane.density == render::FogVolumeSettings::kMaxDensity && sane.albedo == glm::vec3(1.0f, 0.0f, 1.0f) &&
+                  sane.edgeFade == 1.0f, "Fog volume settings clamp");
+        auto multiply = wild;
+        multiply.blend = render::FogVolumeBlend::Multiply;
+        Check(multiply.Sanitized().density == render::FogVolumeSettings::kMaxMultiplier, "Multipliers clamp lower");
+
+        render::FogVolumeSettings hard;
+        hard.edgeFade = 0.0f;
+        const auto box = BoxAt({0, 0, 0}, {4, 2, 4}, hard);
+        Check(Near(render::FogVolumeShapeWeight(box, {1.9f, 0.9f, -1.9f}), 1.0f), "A hard box is full up to its faces");
+        Check(render::FogVolumeShapeWeight(box, {2.1f, 0, 0}) == 0.0f, "Outside a box is empty");
+        render::FogVolumeSettings soft;
+        soft.edgeFade = 0.5f;
+        soft.shape = render::FogVolumeShape::Ellipsoid;
+        const auto ellipsoid = BoxAt({0, 0, 0}, {4, 4, 4}, soft);
+        Check(Near(render::FogVolumeShapeWeight(ellipsoid, {0, 0, 0}), 1.0f), "An ellipsoid's core is full");
+        Check(Near(render::FogVolumeShapeWeight(ellipsoid, {1.5f, 0, 0}), 0.5f), "An ellipsoid fades over its edge fade");
+        Check(render::FogVolumeShapeWeight(ellipsoid, {1.9f, 1.9f, 0}) == 0.0f, "An ellipsoid's box corners are empty");
+        Check(Near(ellipsoid.BoundingRadius(), std::sqrt(12.0f)) && Near(box.Height(), 2.0f), "Volume bounds");
+
+        Check(!render::FogVolume::Placed({}, glm::scale(glm::mat4(1.0f), glm::vec3(0.0f))).Visible(),
+              "A zero-sized volume draws nothing");
+        render::FogVolumeSettings neutral;
+        neutral.blend = render::FogVolumeBlend::Multiply;
+        neutral.density = 1.0f;
+        Check(!BoxAt({}, glm::vec3(1.0f), neutral).Visible(), "A Multiply 1 volume changes nothing");
+        render::FogVolumeSettings glow;
+        glow.density = 0.0f;
+        glow.emission = {0.1f, 0, 0};
+        Check(BoxAt({}, glm::vec3(1.0f), glow).Visible(), "A glowing volume of no density still draws");
+    }
+
+    void FogVolumeSelection()
+    {
+        // Looking down -Z from the origin with a 90 degree field of view.
+        const glm::mat4 viewProjection = glm::perspective(glm::radians(90.0f), 1.0f, 0.1f, 1000.0f);
+        const std::vector<render::FogVolume> volumes{
+            BoxAt({0, 0, -50}, glm::vec3(4.0f)),  // ahead, 48 m
+            BoxAt({0, 0, -10}, glm::vec3(4.0f)),  // ahead, 8 m
+            BoxAt({0, 0, 30}, glm::vec3(4.0f)),   // behind
+            BoxAt({0, 0, -500}, glm::vec3(4.0f)), // beyond the range
+            BoxAt({0, 0, 1}, glm::vec3(4.0f)),    // around the camera
+        };
+        const auto selected = render::SelectFogVolumes(volumes, {0, 0, 0}, viewProjection, 100.0f, 16);
+        Check(selected.size() == 3, "Volumes behind the view or beyond the range are skipped");
+        Check(Near(selected[0].Centre().z, 1.0f) && Near(selected[1].Centre().z, -10.0f) && Near(selected[2].Centre().z, -50.0f),
+              "Volumes are nearest first, a volume around the camera first of all");
+        Check(render::SelectFogVolumes(volumes, {0, 0, 0}, viewProjection, 100.0f, 2).size() == 2, "Selection keeps at most the cap");
+    }
+
+    void FogMediaPacking()
+    {
+        render::BasicLighting lighting;
+        render::BasicPointLight lamp;
+        lamp.intensity = 10.0f;
+        lamp.volumetricScattering = 2.0f;
+        lighting.pointLights = {lamp, lamp};
+        lighting.pointLights[1].volumetricScattering = 0.0f;
+        render::BasicLighting::SpotLight spot;
+        spot.light = lamp;
+        spot.light.volumetricScattering = 0.5f;
+        lighting.spotLights = {spot};
+
+        lighting.pointLights[0].position = {0, 0, -20};
+        lighting.pointLights[0].range = 5.0f;
+        lighting.pointLights[1].position = {0, 0, -100}; // does not glow: no reach
+        lighting.spotLights[0].light.position = {0, 0, -8};
+        lighting.spotLights[0].light.range = 2.0f;
+        auto media = render::PackFogMedia({}, lighting, 0.0f, {});
+        Check(!media.Active() && media.lightScattering[0].x == 0.0f, "Without a light contribution nothing glows");
+        media = render::PackFogMedia({}, lighting, 1.5f, {});
+        Check(media.Active() && media.LightCount() == 3 && Near(media.header.y, 1.5f), "Glowing lights make the media active");
+        Check(Near(media.froxels.y, 6.0f) && Near(media.froxels.z, 25.0f),
+              "The media span the distances their glowing lights reach");
+        Check(media.lightScattering[0].x == 2.0f && media.lightScattering[0].y == 0.0f && media.lightScattering[0].z == 0.5f,
+              "Each light's scattering sits at its packed id: points, then spots");
+
+        render::FogVolumeSettings clearing;
+        clearing.blend = render::FogVolumeBlend::Multiply;
+        clearing.density = 0.0f;
+        clearing.shape = render::FogVolumeShape::Ellipsoid;
+        const std::vector<render::FogVolume> volumes{BoxAt({1, 2, 3}, {2, 4, 6}, clearing)};
+        media = render::PackFogMedia(volumes, render::BasicLighting{}, 1.0f, {1, 2, 3});
+        Check(media.froxels.y == 0.0f && Near(media.froxels.z, glm::length(glm::vec3(1, 2, 3))),
+              "A volume around the camera spans from it");
+        Check(media.Active() && media.VolumeCount() == 1, "A volume makes the media active");
+        const auto &packed = media.volumes[0];
+        Check(packed.shape.x == 1.0f && packed.shape.y == 1.0f && packed.shape.w == 0.0f, "Shape, blend and multiplier pack");
+        const glm::vec4 world(1, 4, 3, 1); // the top face's centre
+        Check(Near(glm::dot(packed.worldToVolume[1], world), 0.5f) && Near(packed.noise.z, 4.0f),
+              "The world-to-volume rows and the volume's height pack");
+    }
+}
+
 int main()
 try
 {
     HeightFogSettingsAndPacking();
     FogPrecedence();
+    FogVolumeShapes();
+    FogVolumeSelection();
+    FogMediaPacking();
     std::cout << "FogMediaTests passed\n";
     return 0;
 }

@@ -9,6 +9,7 @@ changes over time:
 | `VolumetricCloudComponent` | Cloud coverage and density: coverage near 1 is an overcast sky ([CLOUD_SHADOWS.md](CLOUD_SHADOWS.md)). |
 | `WindComponent` | The wind field foliage bends in, and particles can drift in ([FOLIAGE_WIND.md](FOLIAGE_WIND.md)). |
 | `ParticleSystemComponent` | Rain or snow: a world-space emitter the script keeps above the camera. |
+| `HeightFogComponent`, `FogVolumeComponent` | Fog that rolls in and lifts: ease the height fog's density and move its entity ([FOG.md](FOG.md)). |
 
 Airborne dust and pollen thin out in wet weather by themselves: a particle asset's **Wet Weather Fade** reads
 `Wetness` and `Precipitation` ([AIRBORNE_PARTICLES.md](AIRBORNE_PARTICLES.md)).

@@ -59,7 +59,7 @@ Inspector. Other code blocks are explicitly identified as fragments.
 | Surface marks | [Decals](decals.md) |
 | Highlighting what the player can interact with | [Outlines](OUTLINES.md) |
 | Directional shadows | [Virtual shadow maps](virtual-shadow-maps.md), [defaults and compatibility](VSM_DEFAULT.md), [cascade caching and caster culling](cascaded-shadow-caching.md) |
-| Clouds and weather | [Cloud shadows, overcast light and cloud rendering](CLOUD_SHADOWS.md), [weather state and rain](WEATHER.md) |
+| Clouds and weather | [Cloud shadows, overcast light and cloud rendering](CLOUD_SHADOWS.md), [weather state and rain](WEATHER.md), [height fog, fog volumes and light glow](FOG.md) |
 | Dust motes, pollen and other specks in the air around the camera | [Airborne particles](AIRBORNE_PARTICLES.md) |
 | Local lights and shadows | [Physical lights](physical-local-lights.md), [point shadow filtering](point-shadow-filtering.md), [light occlusion: light selection, traced and contact shadows](LIGHT_OCCLUSION.md) |
 | Surface lighting | [BRDF, area lights, specular occlusion, contact shadows, tone mapping](SURFACE_LIGHTING.md) |

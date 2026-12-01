@@ -14,6 +14,7 @@
 #include "RenderTextureRenderingChecks.h"
 #include "FogRenderingChecks.h"
 #include "FogAmbientVolumeChecks.h"
+#include "FogMediaChecks.h"
 #include "CloudShadowChecks.h"
 #include "CloudTemporalChecks.h"
 #include "InstanceLodChecks.h"
@@ -688,6 +689,16 @@ int main(int argc, char **argv)
         if (argc > 1 && std::string_view(argv[1]) == "--fog-only")
         {
             CheckFogRendering(renderer, [&](rhi::TextureHandle texture) { return device.ReadTextureRgba8(texture); });
+            return 0;
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "--fog-media-bench")
+        {
+            BenchmarkFogMedia(renderer, device);
+            return 0;
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "--fog-media")
+        {
+            CheckFogMedia(renderer, [&](rhi::TextureHandle texture) { return device.ReadTextureRgba8(texture); });
             return 0;
         }
         if (argc > 1 && std::string_view(argv[1]) == "--cloud-transforms")

@@ -56,6 +56,7 @@
 #include "PlutoGE/render/CloudShadowMap.h"
 #include "atmosphere/CloudTemporalFilter.h"
 #include "atmosphere/FogFroxelVolume.h"
+#include "atmosphere/FogMedia.h"
 #include "InstanceStorage.h"
 #include "PostProcessParameterBlock.h"
 
@@ -1221,7 +1222,8 @@ namespace PlutoGE::render
             const auto createPostProcessPipeline = [&](const auto &vertex, const auto &fragment,
                                                        const char *debugName, BasicPostProcessEffectType type,
                                                        rhi::Format outputFormat = rhi::Format::R16G16B16A16Float,
-                                                       std::initializer_list<std::uint32_t> extraTextures = {})
+                                                       std::initializer_list<std::uint32_t> extraTextures = {},
+                                                       std::initializer_list<rhi::Format> colorTargets = {})
             {
                 rhi::GraphicsPipelineDescriptor postDescriptor;
                 postDescriptor.vertexShader = vertex;
@@ -1299,10 +1301,16 @@ namespace PlutoGE::render
                     postDescriptor.resourceBindings.push_back(
                         {FogTerrainShadowSlot, 0, FogTerrainShadowSlot, rhi::ResourceBindingType::SampledTexture,
                          rhi::ShaderStageMask::Fragment});
+                    // Fog volumes and light glow (FogMedia.slang).
+                    postDescriptor.resourceBindings.push_back(
+                        {PLUTO_FOG_MEDIA_SLOT, 0, PLUTO_FOG_MEDIA_SLOT, rhi::ResourceBindingType::UniformBuffer,
+                         rhi::ShaderStageMask::Fragment});
                 }
                 for (const auto slot : extraTextures)
                     postDescriptor.resourceBindings.push_back(
                         {slot, 0, slot, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment});
+                if (colorTargets.size() > 0)
+                    postDescriptor.colorFormats.assign(colorTargets.begin(), colorTargets.end());
                 postDescriptor.cullMode = rhi::CullMode::None;
                 postDescriptor.depthTest = false;
                 postDescriptor.depthWrite = false;
@@ -1349,17 +1357,24 @@ namespace PlutoGE::render
                         index == 0 ? "Fog trace" : "Cloud trace", index == 0 ?
                         BasicPostProcessEffectType::VolumetricFog : BasicPostProcessEffectType::VolumetricCloud);
             }
-            // The fog's froxel volume: the injection reads last frame's volume (slot 4), the marches this frame's (3).
+            // The fog's froxel volume: the injection writes the lighting and the local medium and reads last frame's
+            // (slots 4 and 6), the marches read this frame's (3 and 5).
             if (hasShader(shaders.fogFroxels) && hasShader(shaders.fogFroxelMarch[0]) && hasShader(shaders.fogFroxelMarch[1]))
             {
+                // One shader for both: without the medium's target its second output is discarded.
                 m_fogFroxelPipeline = createPostProcessPipeline(shaders.fogFroxels.vertex, shaders.fogFroxels.fragment,
                     "Fog froxel injection", BasicPostProcessEffectType::VolumetricFog, rhi::Format::R16G16B16A16Float,
-                    {FogFroxelHistorySlot});
+                    {FogFroxelHistorySlot, FogFroxelMediumHistorySlot});
+                m_fogFroxelMediumPipeline = createPostProcessPipeline(shaders.fogFroxels.vertex, shaders.fogFroxels.fragment,
+                    "Fog froxel injection (media)", BasicPostProcessEffectType::VolumetricFog, rhi::Format::R16G16B16A16Float,
+                    {FogFroxelHistorySlot, FogFroxelMediumHistorySlot},
+                    {rhi::Format::R16G16B16A16Float, rhi::Format::R16G16B16A16Float});
                 for (std::size_t index = 0; index < m_fogFroxelMarchPipelines.size(); ++index)
                     m_fogFroxelMarchPipelines[index] = createPostProcessPipeline(
                         shaders.fogFroxelMarch[index].vertex, shaders.fogFroxelMarch[index].fragment,
                         index == 0 ? "Volumetric fog (froxels)" : "Fog trace (froxels)",
-                        BasicPostProcessEffectType::VolumetricFog, rhi::Format::R16G16B16A16Float, {FogFroxelSlot});
+                        BasicPostProcessEffectType::VolumetricFog, rhi::Format::R16G16B16A16Float,
+                        {FogFroxelSlot, FogFroxelMediumSlot});
                 m_fogFroxels = std::make_unique<FogFroxelVolume>();
                 m_fogFroxels->SetSettings(m_fogFroxelSettings);
             }
@@ -1803,6 +1818,7 @@ namespace PlutoGE::render
         m_volumetricCompositePipeline.Reset();
         m_oceanVolumeDepthPipeline.Reset();
         m_fogFroxelPipeline.Reset();
+        m_fogFroxelMediumPipeline.Reset();
         for (auto &pipeline : m_fogFroxelMarchPipelines)
             pipeline.Reset();
         m_fogFroxels.reset();
@@ -1902,6 +1918,7 @@ namespace PlutoGE::render
         m_shadowInstanceBuffers.clear();
         m_postProcessBuffers.clear();
         m_oceanBuffers.clear();
+        m_fogMediaBuffers.clear();
         m_postProcessResourcePool.reset();
         for (auto &pipeline : m_bloomPipelines)
             pipeline.Reset();
@@ -1961,6 +1978,7 @@ namespace PlutoGE::render
         m_outputColor = {};
         m_postProcessBufferCursor = 0;
         m_oceanBufferCursor = 0;
+        m_fogMediaBufferCursor = 0;
         m_taaHistoryIndex = 0;
         m_taaHistoryValid = false;
         m_exposureHistoryIndex = 0;
@@ -4907,6 +4925,7 @@ namespace PlutoGE::render
         commands.BeginGpuScope("RHI Post Process");
         m_postProcessBufferCursor = 0;
         m_oceanBufferCursor = 0;
+        m_fogMediaBufferCursor = 0;
         m_postProcessWidth = m_width;
         m_postProcessHeight = m_height;
         std::size_t targetIndex = 0;
@@ -5481,10 +5500,21 @@ namespace PlutoGE::render
             const auto passHeight = (m_postProcessHeight + divisor - 1u) / divisor;
             if (reducedVolume)
                 pipeline = m_volumetricTracePipelines[volumeIndex].Get();
+            // The view's fog volumes and light glow (FogMedia.slang): the volumes within the fog's Volumetric Distance
+            // (lane 1.z) in view, and the packet's Local Light Contribution (lane 6.y, before the froxel grid
+            // replaces lane 6).
+            FogMediaParameters fogMedia;
+            if (effect.type == BasicPostProcessEffectType::VolumetricFog)
+            {
+                const auto volumes = SelectFogVolumes(lighting.fogVolumes, glm::vec3(m_postProcessCameraPosition),
+                                                      m_postProcessProjection * m_postProcessView,
+                                                      effect.parameters[1].z, PLUTO_FOG_MAX_VOLUMES);
+                fogMedia = PackFogMedia(volumes, lighting, effect.parameters[6].y, glm::vec3(m_postProcessCameraPosition));
+            }
             // Fog lighting through the froxel volume: light it, then march reading it (FogFroxels.slang).
             std::optional<FogFroxelVolume::Frame> fogFroxels;
             if (effect.type == BasicPostProcessEffectType::VolumetricFog && m_fogFroxels && m_fogFroxelPipeline &&
-                m_fogFroxelMarchPipelines[reducedVolume ? 1 : 0])
+                m_fogFroxelMediumPipeline && m_fogFroxelMarchPipelines[reducedVolume ? 1 : 0])
             {
                 FogFroxelHistory::Appearance appearance;
                 std::copy_n(effect.parameters.begin(), appearance.size(), appearance.begin());
@@ -5495,12 +5525,27 @@ namespace PlutoGE::render
                     .shadows = lighting.shadowsEnabled,
                     .cloudShadows = m_frameCloudOcclusion.shadowLight.w > 0.0f,
                     .physicalSky = lighting.physicalSkyEnabled,
-                    .terrainShadow = static_cast<bool>(m_fogTerrainShadowTexture)};
+                    .terrainShadow = static_cast<bool>(m_fogTerrainShadowTexture),
+                    .mediaVolumes = fogMedia.VolumeCount(),
+                    .mediaLights = fogMedia.header.y > 0.0f ? fogMedia.LightCount() : 0u};
                 for (int volume = 0; volume < 4 && volume < PLUTO_CLOUD_OCCLUSION_VOLUMES; ++volume)
                     froxelLighting.cloudExtinction[volume] = m_frameCloudOcclusion.volumes[volume].w;
                 fogFroxels = m_fogFroxels->Begin(*m_device, m_postProcessWidth, m_postProcessHeight, m_postProcessView,
-                                                 appearance, froxelLighting, m_frameIndex);
-                if (fogFroxels) pipeline = m_fogFroxelMarchPipelines[reducedVolume ? 1 : 0].Get();
+                                                 appearance, froxelLighting, m_frameIndex, fogMedia.Active());
+                if (fogFroxels)
+                {
+                    pipeline = m_fogFroxelMarchPipelines[reducedVolume ? 1 : 0].Get();
+                    fogMedia.froxels.x = fogFroxels->mediumHistoryWeight;
+                }
+            }
+            rhi::BufferHandle fogMediaBuffer{};
+            if (effect.type == BasicPostProcessEffectType::VolumetricFog)
+            {
+                if (m_fogMediaBufferCursor == m_fogMediaBuffers.size())
+                    m_fogMediaBuffers.emplace_back(*m_device, m_device->CreateBuffer(
+                        {sizeof(FogMediaParameters), rhi::BufferUsage::Uniform, "Fog media parameters"}));
+                fogMediaBuffer = m_fogMediaBuffers[m_fogMediaBufferCursor++].Get();
+                m_device->UpdateBuffer(fogMediaBuffer, 0, Bytes(fogMedia));
             }
             // Clouds with a temporal filter trace as it plans: interleaved, a quarter of the pixels, while it reprojects.
             CloudTemporalFilter::TracePlan cloudTrace{passWidth, passHeight};
@@ -5604,23 +5649,29 @@ namespace PlutoGE::render
                 commands.BindTexture(15, m_cloudNoise->Texture(), m_cloudNoise->Sampler());
                 commands.BindTexture(31, m_frameDiffuseProbeAtlas ? m_frameDiffuseProbeAtlas : m_fallbackTexture.Get(),
                                      m_vctVolumeSampler.Get());
+                commands.BindUniformBuffer(PLUTO_FOG_MEDIA_SLOT, fogMediaBuffer);
                 bindSceneLighting();
             };
             if (fogFroxels)
             {
                 commands.BeginGpuScope("RHI Volumetric Fog / Froxels");
                 rhi::RenderingInfo froxelInfo;
+                const bool froxelMedium = static_cast<bool>(fogFroxels->mediumTarget);
                 froxelInfo.colorAttachments = {fogFroxels->target};
+                if (froxelMedium) froxelInfo.colorAttachments.push_back(fogFroxels->mediumTarget);
                 froxelInfo.width = fogFroxels->grid.AtlasWidth();
                 froxelInfo.height = fogFroxels->grid.AtlasHeight();
                 froxelInfo.clearDepth = false;
                 commands.BeginRendering(froxelInfo);
-                commands.BindPipeline(m_fogFroxelPipeline.Get());
+                commands.BindPipeline(froxelMedium ? m_fogFroxelMediumPipeline.Get() : m_fogFroxelPipeline.Get());
                 commands.BindUniformBuffer(0, parameterBuffer.Get());
                 commands.BindTexture(1, m_outputColor, m_screenSampler.Get());
                 commands.BindTexture(2, volumeDepth ? volumeDepth : m_depthTarget.Get(), m_shadowSampler.Get());
                 commands.BindTexture(FogFroxelHistorySlot,
                                      fogFroxels->history ? fogFroxels->history : m_fallbackDataTexture.Get(),
+                                     m_screenSampler.Get());
+                commands.BindTexture(FogFroxelMediumHistorySlot,
+                                     fogFroxels->mediumHistory ? fogFroxels->mediumHistory : m_fallbackDataTexture.Get(),
                                      m_screenSampler.Get());
                 bindFogLighting();
                 commands.Draw(3);
@@ -5680,7 +5731,12 @@ namespace PlutoGE::render
                 if (effect.type == BasicPostProcessEffectType::Ocean)
                     bindSceneLighting();
                 if (fogFroxels && drawPass == 0)
+                {
                     commands.BindTexture(FogFroxelSlot, fogFroxels->target, m_screenSampler.Get());
+                    commands.BindTexture(FogFroxelMediumSlot,
+                                         fogFroxels->mediumTarget ? fogFroxels->mediumTarget : m_fallbackDataTexture.Get(),
+                                         m_screenSampler.Get());
+                }
                 commands.Draw(3);
                 commands.EndRendering();
             }

@@ -12,6 +12,7 @@
 #include "PlutoGE/scene/components/WindComponent.h"
 #include "PlutoGE/scene/components/WeatherComponent.h"
 #include "PlutoGE/scene/components/HeightFogComponent.h"
+#include "PlutoGE/scene/components/FogVolumeComponent.h"
 
 #include <algorithm>
 #include <cmath>
@@ -194,6 +195,7 @@ namespace PlutoGE::render
 
         lighting.wind = BuildSceneWind(scene);
         lighting.weather = BuildSceneWeather(scene);
+        lighting.fogVolumes = BuildSceneFogVolumes(scene);
         ResolveBakedLighting(lighting, scene, directional);
         return lighting;
     }
@@ -252,6 +254,17 @@ namespace PlutoGE::render
                     (!filter || filter->Accepts(fog->GetOwner())))
                     return fog->GetSettings();
         return std::nullopt;
+    }
+
+    std::vector<FogVolume> BuildSceneFogVolumes(const scene::Scene *scene)
+    {
+        std::vector<FogVolume> volumes;
+        if (scene)
+            for (const auto *component : scene->GetFogVolumeComponents())
+                if (component->IsEnabled() && component->GetOwner() && component->GetOwner()->IsActiveInHierarchy())
+                    if (auto volume = component->GetVolume(); volume.Visible())
+                        volumes.push_back(volume);
+        return volumes;
     }
 
     std::vector<BasicPostProcessEffect> BuildSceneAtmosphere(const scene::Scene *scene, const BasicLighting &lighting,

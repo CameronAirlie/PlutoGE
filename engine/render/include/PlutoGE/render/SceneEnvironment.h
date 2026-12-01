@@ -37,6 +37,9 @@ namespace PlutoGE::render
     // BuildSceneAtmosphere packs it (PackHeightFogEffect) ahead of any camera fog, which it overrides.
     std::optional<HeightFogSettings> BuildSceneHeightFog(const scene::Scene *scene,
                                                          const scene::CameraTagFilter *filter = nullptr);
+    // The scene's fog volumes: every enabled FogVolumeComponent on an active entity that draws something.
+    // BuildSceneLighting carries them in BasicLighting::fogVolumes.
+    std::vector<FogVolume> BuildSceneFogVolumes(const scene::Scene *scene);
     std::vector<BasicPostProcessEffect> BuildSceneAtmosphere(const scene::Scene *scene,
                                                            const BasicLighting &lighting,
                                                            const scene::CameraTagFilter *filter = nullptr);

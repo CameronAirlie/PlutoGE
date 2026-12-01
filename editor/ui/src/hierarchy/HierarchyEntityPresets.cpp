@@ -8,6 +8,7 @@
 #include "PlutoGE/scene/components/AmbientLightVolumeComponent.h"
 #include "PlutoGE/scene/components/CameraComponent.h"
 #include "PlutoGE/scene/components/HeightFogComponent.h"
+#include "PlutoGE/scene/components/FogVolumeComponent.h"
 #include "PlutoGE/scene/components/ClothComponent.h"
 #include "PlutoGE/scene/components/IblCaptureComponent.h"
 #include "PlutoGE/scene/components/LightComponent.h"
@@ -201,6 +202,8 @@ namespace PlutoGE::ui
                                    [](const EntityPresetContext &c) { return AddEntityWith<scene::ClothComponent>(c, "Cloth"); }},
             EntityPresetDefinition{"Particle System", "Create Particle System", false,
                                    [](const EntityPresetContext &c) { return AddEntityWith<scene::ParticleSystemComponent>(c, "Particle System"); }},
+            EntityPresetDefinition{"Fog Volume", "Create Fog Volume", false,
+                                   [](const EntityPresetContext &c) { return AddEntityWith<scene::FogVolumeComponent>(c, "Fog Volume"); }},
             EntityPresetDefinition{"Ambient Light Volume", "Create Ambient Light Volume", false,
                                    [](const EntityPresetContext &c) { return AddEntityWith<scene::AmbientLightVolumeComponent>(c, "Ambient Light Volume"); }},
             EntityPresetDefinition{"IBL Capture", "Create IBL Capture", false,

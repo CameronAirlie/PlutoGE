@@ -1782,6 +1782,7 @@ namespace PlutoGE::render
                 local.sourceAxis = light->direction;
                 local.contactShadowLength = m_graphicsQuality.AllowsContactShadows() ? light->contactShadowLength : 0.0f;
                 local.tracedShadows = light->tracedShadows && m_graphicsQuality.AllowsTracedShadows();
+                local.volumetricScattering = light->volumetricScattering;
                 if (light->type == scene::LightType::Point)
                     effectiveLighting.pointLights.push_back(local);
                 else if (light->type == scene::LightType::Spot)
@@ -2123,8 +2124,12 @@ namespace PlutoGE::render
                 basicEffects.push_back(std::move(*adapted));
             }
         }
-        // The scene's height fog overrides the camera's post-process fog (docs/FOG.md).
-        ResolveFogEffects(basicEffects, false);
+        // The scene's height fog overrides the camera's post-process fog (docs/FOG.md); fog volumes in reach of the
+        // camera get a fog pass even without height fog.
+        const bool fogVolumesInView = !effectiveLighting.fogVolumes.empty() &&
+            !SelectFogVolumes(effectiveLighting.fogVolumes, effectiveLighting.cameraPosition,
+                              cameraData.projection * cameraData.view, HeightFogSettings::kMaxVolumetricDistance, 1).empty();
+        ResolveFogEffects(basicEffects, fogVolumesInView);
         std::erase_if(basicEffects, [&](const auto &effect) { return !m_graphicsQuality.Allows(effect.type); });
         // Whether static casters can leave the sun's realtime shadow maps depends on what else reads them.
         PlanShadowmask(effectiveLighting, basicEffects);

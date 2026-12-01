@@ -143,6 +143,11 @@ namespace PlutoGE::scene
         m_config.tracedShadows = tracedShadows;
     }
 
+    void LightComponent::SetVolumetricScattering(float scattering)
+    {
+        m_config.volumetricScattering = std::isfinite(scattering) ? std::clamp(scattering, 0.0f, 16.0f) : 1.0f;
+    }
+
     void LightComponent::SetDirectionalShadowSettings(const DirectionalShadowSettings &settings)
     {
         m_config.directionalShadowSettings = settings;
@@ -192,6 +197,7 @@ namespace PlutoGE::scene
         {
             properties.push_back({"Contact Shadow Length (0 = Off)", PropertyType::Float, std::to_string(m_config.contactShadowLength)});
             properties.push_back({"Traced Shadows", PropertyType::Bool, m_config.tracedShadows ? "true" : "false"});
+            properties.push_back({"Volumetric Scattering", PropertyType::Float, std::to_string(m_config.volumetricScattering)});
         }
         if (m_config.type == LightType::Point)
             properties.push_back({"Source Length", PropertyType::Float, std::to_string(m_config.sourceLength)});
@@ -268,6 +274,11 @@ namespace PlutoGE::scene
             else if (property.name == "Traced Shadows")
             {
                 m_config.tracedShadows = (property.value == "true");
+            }
+            else if (property.name == "Volumetric Scattering")
+            {
+                try { SetVolumetricScattering(std::stof(property.value)); }
+                catch (const std::exception &) {}
             }
             else if (property.name == "Direction")
             {

@@ -565,6 +565,18 @@ darkens porous surfaces and makes surfaces glossier where they face the sky; `Pr
 strength for particles, audio and gameplay to read (the renderer does not draw it). Drive both with the clouds and
 wind above.
 
+### HeightFogComponent and FogVolumeComponent
+
+The scene's fog ([fog](FOG.md)), reached through the generic property bridge. The height fog's base is its entity's
+height: move the entity to raise or lower the fog, and ease `Density` to thicken or clear it. Small changes from frame
+to frame keep the fog's temporal smoothing. Other properties: `HeightFalloff`, `MaxOpacity`, `Color`, `Scattering`,
+`Anisotropy`, the `AmbientContribution`, `DirectionalContribution` and `LocalLightContribution`, `HorizonHaze`, the
+noise and `VolumetricDistance`.
+
+A `FogVolumeComponent` adds fog in a box or ellipsoid (`Blend = FogVolumeBlend.Add`) or scales the fog inside it
+(`Multiply`, where a `Density` of 0 clears it). Put a Multiply volume on a torch's entity to clear the murk around
+whoever carries it. `LightComponent.VolumetricScattering` (0 to 16) sets how much a light glows in the fog.
+
 ### AudioEnvironmentVolumeComponent
 
 A space with its own acoustics (reverb, echo, muffling) for a listener inside it, reached through the generic property

@@ -6,6 +6,7 @@
 #include "PlutoGE/scene/components/AudioEnvironmentVolumeComponent.h"
 #include "PlutoGE/scene/components/CameraComponent.h"
 #include "PlutoGE/scene/components/HeightFogComponent.h"
+#include "PlutoGE/scene/components/FogVolumeComponent.h"
 #include "PlutoGE/scene/components/ClothComponent.h"
 #include "PlutoGE/scene/components/DecalComponent.h"
 #include "PlutoGE/scene/components/FoliageComponent.h"
@@ -85,6 +86,7 @@ namespace PlutoGE::ui
             IconRule{&Has<scene::IblCaptureComponent>, icons::Contrast},
             IconRule{&Has<scene::AmbientLightVolumeComponent>, icons::EntityVolume},
             IconRule{&Has<scene::AudioEnvironmentVolumeComponent>, icons::EntityVolume},
+            IconRule{&Has<scene::FogVolumeComponent>, icons::EntityVolume},
             IconRule{&Has<scene::SoundEmitterComponent>, icons::AudioAsset},
             IconRule{&Has<scene::SoundListenerComponent>, icons::EntityListener},
             IconRule{&Has<scene::CanvasComponent>, icons::RmlDocumentAsset},
@@ -114,6 +116,7 @@ namespace PlutoGE::ui
             &Has<scene::CameraComponent>, &Has<scene::LightComponent>, &Has<scene::PhysicalSkyComponent>,
             &Has<scene::VolumetricCloudComponent>, &Has<scene::HeightFogComponent>, &Has<scene::IblCaptureComponent>,
             &Has<scene::AmbientLightVolumeComponent>, &Has<scene::AudioEnvironmentVolumeComponent>,
+            &Has<scene::FogVolumeComponent>,
             &Has<scene::SoundEmitterComponent>, &Has<scene::SoundListenerComponent>,
             &Has<scene::ParticleSystemComponent>, &Has<scene::DecalComponent>, &Has<scene::SplineComponent>,
             &Has<scene::NavigationMeshComponent>,

@@ -21,11 +21,37 @@ Each froxel stores what the march would evaluate at a cell there (`evaluateFogCe
 
 The march keeps its exact analytic transmittance per step (`heightFogOpticalDepth`), its analytic tail beyond the detail distance, the horizon haze, ocean depth and Max Opacity. Only the per-step lighting and density lookups change. Extinction does not depend on the froxel resolution, so every existing fog check (extinction, haze, sky, cascade coverage, cloud occlusion and shafts, reduced-resolution reconstruction) passes unchanged through the froxel path.
 
+## Local medium
+
+A second atlas with the same layout holds the local medium ([FOG.md](../FOG.md)): fog volumes and the glow of local
+lights. It is written by the same injection as a second render target (`FogFroxelTexels`):
+
+- **rgb:** light the local medium adds per metre: volumes' scattering times the light reaching them (sky, sun with its
+  shadows, local lights), their emission, and the height fog's own glow around local lights.
+- **alpha:** the volumes' extinction per metre.
+
+Multiply volumes scale the height fog's density scale in the first atlas, and the volumes' medium in the second.
+
+The march adds the medium's optical depth to the height fog's exact segment depth, and spreads both sources over the
+segment's opacity. Each segment adds `T * (R * τh + S * L) * (1 - exp(-τ)) / τ`, where `τ = τh + σ L`, `R` is the
+height fog's radiance per unit opacity, `S` is the medium's light per metre and `L` is the step length. Without a local
+medium (`S = σ = 0`) this reduces to the height fog's segment, `T * R * (1 - exp(-τh))`. The per-step march evaluates
+the same cell (`evaluateFogCell`), so it remains the reference.
+
+`FogMediaParameters` (`src/atmosphere/FogMedia.h`, slot 18) carries the view's selected volumes (`SelectFogVolumes`:
+in view, within the Volumetric Distance, nearest 16 first), the Local Light Contribution and each local light's
+volumetric scattering, by packed light id. When there is nothing local (`fogMediaHeader.w == 0`) the march skips the
+second atlas, and every fog pass renders as it did before.
+
+The medium keeps a shorter history (`FogFroxelSettings::mediumHistoryWeight`, 0.6) so that a carried torch's glow
+does not trail it. A volume or glowing light appearing or going away (`FogFroxelLighting::mediaVolumes`,
+`mediaLights`) discards both histories.
+
 ## Layout
 
 - **Slices:** spaced quadratically over the fog's Shadow Detail Distance D. Slice k covers ray distances D (k/N)² to D ((k+1)/N)², so slices are finer near the camera.
 - **Atlas:** the volume is a 2D atlas with the slices side by side. An ordinary fragment pass writes it, and the march samples it with explicit-LOD fetches: bilinear within a slice, linear between the two nearest slices, with columns clamped so filtering never crosses into a neighbouring slice. A compute pass writing a 3D image was not used, because the shared fog lighting code samples shadow maps with implicit derivatives, which compute shaders lack.
-- **Bindings:** fog has only a depth input, so the froxel pipelines use the free slots 3 (this frame's volume) and 4 (last frame's).
+- **Bindings:** fog has only a depth input, so the froxel pipelines use the free slots 3 (this frame's volume), 4 (last frame's), 5 and 6 (the local medium's).
 
 ## Temporal reuse
 
@@ -34,7 +60,8 @@ Each frame lights every froxel at one jittered point: Halton (2, 3, 5) over the 
 History is discarded, and that frame lights the froxel centres instead, when any of these holds (`FogFroxelHistory`):
 
 - the grid changes;
-- a fog parameter changes (except the noise's wind drift, which converges through the history);
+- a fog parameter steps by more than 2% (`FogFroxelHistory::kAppearanceTolerance`). Smaller steps, such as a script
+  easing the density, converge through the history, as does the noise's wind drift;
 - a frame is skipped;
 - the lighting steps by more than 5%, or the sun turns by more than 2°.
 
@@ -48,7 +75,10 @@ Gradual lighting changes, such as a moving sun or drifting clouds, converge thro
 | `src/atmosphere/FogFroxelVolume.*` | The two alternating atlases and frame-to-frame state; plans each frame's volume. |
 | `shaders/FogFroxels.slang` | Grid mapping, atlas sampling, reprojection and the injection. |
 | `shaders/VolumetricFog.slang` | `fogRayLighting` and `evaluateFogCell`, shared by the injection and the per-step march. Entry points `froxelMain` (injection), `traceFroxelMain` and `fragmentFroxelMain` (marches reading the volume). |
-| `BasicRenderer` | Plans the volume, records the injection with the fog's lighting bindings, and selects the froxel march. `SetFogFroxels` replaces the settings. |
+| `shaders/FogMedia.slang` | Fog volumes' material at a point (`sampleFogLocalMaterial`) and local light in-scattering (`fogLocalLightRadiance`). |
+| `include/PlutoGE/render/FogVolume.h`, `HeightFog.h` | Pure policy: volume shapes and selection; height fog settings, packing and which fog a view draws (`ResolveFogEffects`). CPU-tested (`PlutoGEFogMediaTests`). |
+| `src/atmosphere/FogMedia.*` | Packs the view's fog media block. |
+| `BasicRenderer` | Plans the volume, packs the fog media, records the injection with the fog's lighting bindings, and selects the froxel march. `SetFogFroxels` replaces the settings. |
 
 `PLUTO_FOG_FROXELS=0`, or `SetFogFroxels({.enabled = false})`, restores the per-step march. Without the froxel shaders, the renderer uses it too.
 

@@ -85,6 +85,9 @@ namespace PlutoGE::scene
         // Point, spot and rect lights without a shadow map: whether the renderer may test them against the world
         // (traced shadows), so their light stops at walls, floors and terrain. Off lets the light pass through them.
         bool tracedShadows = true;
+        // Point, spot and rect lights: how much the light glows in volumetric fog, times the Height Fog's Local Light
+        // Contribution (docs/FOG.md). 0 keeps the light out of the fog.
+        float volumetricScattering = 1.0f;
         DirectionalShadowSettings directionalShadowSettings{};
         bool castsShadows = false;   // Whether the light casts shadows
         // How the light takes part in baked lighting (render/BakedLighting.h). Saved as "Mode"; older scenes' "Static"
@@ -111,6 +114,7 @@ namespace PlutoGE::scene
         void SetRectSize(float width, float height);
         void SetContactShadowLength(float length);
         void SetTracedShadows(bool tracedShadows);
+        void SetVolumetricScattering(float scattering);
         void SetDirectionalShadowSettings(const DirectionalShadowSettings &settings);
         void MarkDirty();
         void ClearDirty();

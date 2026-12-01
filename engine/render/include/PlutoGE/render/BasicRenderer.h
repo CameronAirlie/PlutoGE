@@ -12,6 +12,7 @@
 #include "PlutoGE/render/DetailGrass.h"
 #include "PlutoGE/render/FoliageWind.h"
 #include "PlutoGE/render/SceneWeather.h"
+#include "PlutoGE/render/FogVolume.h"
 #include "PlutoGE/render/ImpostorLayout.h"
 #include "PlutoGE/render/LocalLight.h"
 #include "PlutoGE/render/LodDistanceScale.h"
@@ -948,6 +949,9 @@ namespace PlutoGE::render
         // representation and a traced shadow budget (BasicLighting::tracedShadowLights). Off lets the light through
         // geometry, as lights without shadows always did.
         bool tracedShadows = true;
+        // How much this light glows in volumetric fog, times the fog's Local Light Contribution (FogMedia.slang); 0
+        // keeps it out of the fog.
+        float volumetricScattering = 1.0f;
     };
 
     // A one-sided rectangle emitting along `direction` (Lambertian), shaded with linearly transformed cosines
@@ -999,6 +1003,10 @@ namespace PlutoGE::render
         SceneWindSettings wind{};
         // The scene's weather (WeatherComponent, SceneEnvironment.cpp). Dry by default: wetness 0 shades as before.
         SceneWeatherSettings weather{};
+        // The scene's fog volumes (FogVolumeComponent, SceneEnvironment.cpp). The fog pass selects those within its
+        // Volumetric Distance in view (SelectFogVolumes); without a fog pass they draw nothing, which
+        // ResolveFogEffects prevents by adding one.
+        std::vector<FogVolume> fogVolumes;
         std::vector<BasicPointLight> pointLights;
         // Spot sources for voxel GI; direct surface lighting has its own light path.
         struct SpotLight { BasicPointLight light; glm::vec3 direction{0,-1,0}; SpotCone cone; };
@@ -1335,6 +1343,8 @@ namespace PlutoGE::render
         // The fog's froxel volume (FogFroxels.slang): this frame's, read by the march, and last frame's, read by the
         // injection. Fog has no normal or material input, so these slots are free.
         static constexpr std::uint32_t FogFroxelSlot = 3, FogFroxelHistorySlot = 4;
+        // Its local medium (fog volumes and light glow), this frame's and last frame's.
+        static constexpr std::uint32_t FogFroxelMediumSlot = 5, FogFroxelMediumHistorySlot = 6;
         static constexpr std::uint32_t SurfaceTextureBinding = 26;
 
         // Runs outside a rendering pass with command recording open. The
@@ -1713,7 +1723,9 @@ namespace PlutoGE::render
         bool m_prepassedCoverage = true;
         FogFroxelSettings m_fogFroxelSettings;
         std::unique_ptr<FogFroxelVolume> m_fogFroxels;
+        // The froxel injection writing the lighting alone, and the lighting and the local medium (views with fog media).
         rhi::GraphicsPipeline m_fogFroxelPipeline;
+        rhi::GraphicsPipeline m_fogFroxelMediumPipeline;
         std::array<rhi::GraphicsPipeline, 2> m_fogFroxelMarchPipelines; // full resolution, trace
         // Whether this frame's prepassed shading pipelines read m_shadowMask (BasicRenderer::Render).
         bool m_shadowMaskActive = false;
@@ -1841,6 +1853,9 @@ namespace PlutoGE::render
         std::vector<rhi::Buffer> m_postProcessBuffers;
         std::vector<rhi::Buffer> m_oceanBuffers;
         std::size_t m_oceanBufferCursor = 0;
+        // Each fog pass's media (FogMediaParameters, PLUTO_FOG_MEDIA_SLOT), stable until submission like the above.
+        std::vector<rhi::Buffer> m_fogMediaBuffers;
+        std::size_t m_fogMediaBufferCursor = 0;
         // Vulkan records the complete frame before execution, so every draw
         // needs stable object data until submission completes.
         std::unique_ptr<PersistentParameterCache> m_geometryParameters;

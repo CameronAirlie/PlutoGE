@@ -1,0 +1,245 @@
+#pragma once
+// Local fog media (docs/FOG.md, FogMedia.slang): fog volumes that add or clear fog, and local lights glowing in it,
+// through the froxel volume and through the per-step march.
+#include "PlutoGE/render/BasicRenderer.h"
+#include "PlutoGE/render/HeightFog.h"
+
+#include <glm/gtc/matrix_transform.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <iostream>
+#include <span>
+#include <stdexcept>
+#include <string>
+
+template <class ReadPixels>
+void CheckFogMedia(PlutoGE::render::BasicRenderer &renderer, ReadPixels readPixels)
+{
+    using namespace PlutoGE::render;
+    constexpr int size = 33;
+    renderer.Resize(size, size);
+    BasicLighting lighting;
+    lighting.view = glm::mat4(1); // at the origin, looking down -Z
+    lighting.cameraPosition = {0, 0, 0};
+    lighting.ambientIntensity = 0;
+    lighting.directionalIntensity = 0;
+    lighting.shadowsEnabled = false;
+    // Reverse depth with a 90 degree field of view, as CheckFogRendering builds it.
+    glm::mat4 projection(0);
+    projection[0][0] = projection[1][1] = 1;
+    projection[2][2] = .1f / (2000.f - .1f);
+    projection[2][3] = -1;
+    projection[3][2] = 2000.f * .1f / (2000.f - .1f);
+
+    constexpr std::array<BasicVertex, 4> vertices = {{
+        {{{-1,-1,0}}, {{0,0,1}}, {{0,0}}},
+        {{{1,-1,0}}, {{0,0,1}}, {{1,0}}},
+        {{{1,1,0}}, {{0,0,1}}, {{1,1}}},
+        {{{-1,1,0}}, {{0,0,1}}, {{0,1}}}
+    }};
+    constexpr std::array<std::uint32_t, 6> indices{0,1,2,0,2,3};
+    auto mesh = renderer.CreateMesh({vertices, indices});
+    // A wall 20 m away filling the view.
+    BasicDraw wall;
+    wall.mesh = &mesh;
+    wall.model = glm::translate(glm::mat4(1), glm::vec3(0, 0, -20)) * glm::scale(glm::mat4(1), glm::vec3(30, 30, 1));
+
+    HeightFogSettings fogSettings = HeightFogSettings::MediaOnly();
+    fogSettings.heightFalloff = 0.0f;
+    fogSettings.scattering = 1.0f;
+    fogSettings.volumetricDistance = 40.0f;
+    fogSettings.stepCount = 32;
+    fogSettings.halfResolution = false;
+
+    // The mean over the 5 x 5 pixels around (x, y): volumes are point-sampled once per march step with a per-pixel
+    // jitter, unbiased over neighbouring pixels (and over frames, which TAA would average).
+    const auto pixel = [&](const auto &pixels, int x, int y, int channel = 0)
+    {
+        float sum = 0.0f;
+        int count = 0;
+        for (int dy = -2; dy <= 2; ++dy)
+            for (int dx = -2; dx <= 2; ++dx)
+            {
+                const int px = std::clamp(x + dx, 0, size - 1), py = std::clamp(y + dy, 0, size - 1);
+                sum += static_cast<int>(pixels[(py * size + px) * 4 + channel]) / 255.0f;
+                ++count;
+            }
+        return sum / static_cast<float>(count);
+    };
+    const auto render = [&](const HeightFogSettings &settings, int frames)
+    {
+        auto fog = PackHeightFogEffect(settings);
+        decltype(readPixels(renderer.GetColorTexture())) pixels;
+        for (int frame = 0; frame < frames; ++frame)
+        {
+            renderer.Render(projection * lighting.view, lighting, std::span(&wall, 1), std::span(&fog, 1));
+            pixels = readPixels(renderer.GetColorTexture());
+        }
+        return pixels;
+    };
+    const auto expect = [](float actual, float expected, float tolerance, const std::string &message)
+    {
+        if (std::abs(actual - expected) > tolerance)
+        {
+            std::cerr << message << ": " << actual << " expected " << expected << '\n';
+            throw std::runtime_error(message);
+        }
+    };
+    // A box 4 m wide (x, y) and 4 m deep (z), centred 10 m ahead.
+    const glm::mat4 box = glm::translate(glm::mat4(1), glm::vec3(0, 0, -10)) * glm::scale(glm::mat4(1), glm::vec3(4, 4, 4));
+
+    const auto defaults = renderer.GetFogFroxels();
+    auto fine = defaults;
+    fine.tilePixels = 2; // as fine in angle as default tiles at 1080p (CheckFogFroxels)
+    for (const bool froxels : {false, true})
+    {
+        renderer.SetFogFroxels(froxels ? fine : FogFroxelSettings{.enabled = false});
+        const std::string mode = froxels ? " (froxels)" : " (per step)";
+        const int frames = froxels ? 16 : 2;
+
+        // An Add volume of black medium: the wall behind it dims by exp(-density * depth); clear air beside it.
+        wall.emission = {1, 1, 1};
+        wall.baseColor = {0, 0, 0, 1};
+        FogVolumeSettings smoke;
+        smoke.density = 0.25f;
+        smoke.albedo = glm::vec3(0.0f);
+        smoke.edgeFade = 0.0f;
+        lighting.fogVolumes = {FogVolume::Placed(smoke, box)};
+        auto pixels = render(fogSettings, frames);
+        expect(pixel(pixels, 16, 16), std::exp(-1.0f), 0.04f, "A fog volume must extinguish light through it" + mode);
+        expect(pixel(pixels, 3, 16), 1.0f, 0.02f, "Air beside a fog volume must stay clear" + mode);
+
+        // Glow: a volume of no density that emits red light per metre adds emission times its depth.
+        FogVolumeSettings glow;
+        glow.density = 0.0f;
+        glow.emission = {0.1f, 0.0f, 0.0f};
+        glow.edgeFade = 0.0f;
+        wall.emission = {0, 0, 0};
+        lighting.fogVolumes = {FogVolume::Placed(glow, box)};
+        pixels = render(fogSettings, frames);
+        expect(pixel(pixels, 16, 16, 0), 0.4f, 0.04f, "A glowing fog volume must add its emission" + mode);
+        expect(pixel(pixels, 16, 16, 1), 0.0f, 0.01f, "A red glow must stay red" + mode);
+
+        // Multiply 0 clears the height fog inside it: 10 m of the 20 m to the wall are clear.
+        wall.emission = {1, 1, 1};
+        auto heightFog = fogSettings;
+        heightFog.density = 0.05f;
+        heightFog.ambientContribution = 0.0f;
+        lighting.fogVolumes.clear();
+        pixels = render(heightFog, frames);
+        expect(pixel(pixels, 16, 16), std::exp(-1.0f), 0.03f, "Height fog alone must extinguish as before" + mode);
+        FogVolumeSettings clearing;
+        clearing.blend = FogVolumeBlend::Multiply;
+        clearing.density = 0.0f;
+        clearing.edgeFade = 0.0f;
+        lighting.fogVolumes = {FogVolume::Placed(clearing, glm::translate(glm::mat4(1), glm::vec3(0, 0, -10)) *
+                                                               glm::scale(glm::mat4(1), glm::vec3(20, 20, 10)))};
+        pixels = render(heightFog, frames);
+        expect(pixel(pixels, 16, 16), std::exp(-0.5f), 0.04f, "A Multiply 0 volume must clear the fog inside it" + mode);
+
+        // A point light glows in the height fog only with the Local Light Contribution and its own scattering.
+        lighting.fogVolumes.clear();
+        wall.emission = {0, 0, 0};
+        BasicPointLight lamp;
+        lamp.position = {0, 0, -8};
+        lamp.range = 6.0f;
+        lamp.intensity = 20.0f;
+        lighting.pointLights = {lamp};
+        auto litFog = heightFog;
+        litFog.localLightContribution = 0.0f;
+        pixels = render(litFog, frames);
+        expect(pixel(pixels, 16, 16), 0.0f, 0.01f, "Without a light contribution the fog must not glow" + mode);
+        litFog.localLightContribution = 1.0f;
+        pixels = render(litFog, frames);
+        const float centre = pixel(pixels, 16, 16);
+        const float edge = pixel(pixels, 1, 1);
+        std::cout << "Fog light glow" << mode << ": centre " << centre << ", corner " << edge << '\n';
+        if (!(centre > 0.05f) || !(centre > edge + 0.03f))
+            throw std::runtime_error("A light must glow in the fog around it" + mode);
+        lighting.pointLights[0].volumetricScattering = 0.0f;
+        pixels = render(litFog, frames);
+        expect(pixel(pixels, 16, 16), 0.0f, 0.01f, "A light with no volumetric scattering must not glow" + mode);
+        lighting.pointLights.clear();
+        lighting.fogVolumes.clear();
+    }
+    renderer.SetFogFroxels(defaults);
+    std::cout << "Fog media checks passed\n";
+}
+
+// GPU cost of the fog pass at 1080p with default froxels (the "Fog" GPU scopes summed), for height fog alone, with
+// eight fog volumes in view, and with eight glowing lights too. Prints; not a pass/fail check.
+template <class Device>
+void BenchmarkFogMedia(PlutoGE::render::BasicRenderer &renderer, Device &device)
+{
+    using namespace PlutoGE::render;
+    renderer.Resize(1920, 1080);
+    BasicLighting lighting;
+    lighting.cameraPosition = {0, 1.7f, 0};
+    lighting.view = glm::lookAtRH(lighting.cameraPosition, glm::vec3(0, 1.5f, -1), glm::vec3(0, 1, 0));
+    lighting.ambientIntensity = 0.5f;
+    lighting.directionalIntensity = 3.0f;
+    lighting.directionalDirection = glm::normalize(glm::vec3(0.3f, -0.6f, -0.5f));
+    lighting.shadowsEnabled = true;
+    const glm::mat4 projection = glm::perspectiveRH_ZO(glm::radians(60.0f), 16.0f / 9.0f, 0.1f, 2000.0f);
+    constexpr std::array<BasicVertex, 4> vertices = {{
+        {{{-1,0,-1}}, {{0,1,0}}, {{0,0}}}, {{{1,0,-1}}, {{0,1,0}}, {{1,0}}},
+        {{{1,0,1}}, {{0,1,0}}, {{1,1}}}, {{{-1,0,1}}, {{0,1,0}}, {{0,1}}}
+    }};
+    constexpr std::array<std::uint32_t, 6> indices{0,2,1,0,3,2};
+    auto mesh = renderer.CreateMesh({vertices, indices});
+    BasicDraw ground;
+    ground.mesh = &mesh;
+    ground.baseColor = {0.4f, 0.45f, 0.35f, 1};
+    ground.model = glm::scale(glm::mat4(1), glm::vec3(500, 1, 500));
+
+    HeightFogSettings settings;
+    settings.density = 0.03f;
+    auto fog = PackHeightFogEffect(settings);
+    const auto measure = [&](const char *label)
+    {
+        double total = 0.0;
+        std::vector<std::pair<std::string, double>> scopes;
+        int samples = 0;
+        for (int frame = 0; frame < 80; ++frame)
+        {
+            renderer.Render(projection * lighting.view, lighting, std::span(&ground, 1), std::span(&fog, 1));
+            if (frame < 20) continue;
+            const auto timing = device.GetTimingStats("Scene");
+            if (!timing.hasGpuResult) continue;
+            double fogMs = 0.0;
+            for (const auto &scope : timing.gpuScopes)
+                if (scope.name.find("Fog") != std::string::npos)
+                {
+                    fogMs += scope.milliseconds;
+                    auto found = std::find_if(scopes.begin(), scopes.end(), [&](const auto &entry) { return entry.first == scope.name; });
+                    if (found == scopes.end()) scopes.emplace_back(scope.name, scope.milliseconds);
+                    else found->second += scope.milliseconds;
+                }
+            total += fogMs;
+            ++samples;
+        }
+        std::cout << "Fog GPU, " << label << ": " << (samples ? total / samples : 0.0) << " ms (" << samples << " frames)";
+        for (const auto &[name, ms] : scopes)
+            std::cout << "; " << name << " " << (samples ? ms / samples : 0.0);
+        std::cout << '\n';
+    };
+    measure("height fog");
+    FogVolumeSettings bank;
+    bank.density = 0.2f;
+    bank.noiseStrength = 0.5f;
+    for (int index = 0; index < 8; ++index)
+        lighting.fogVolumes.push_back(FogVolume::Placed(bank, glm::translate(glm::mat4(1), glm::vec3(-28.0f + 8.0f * index, 2, -30)) *
+                                                                  glm::scale(glm::mat4(1), glm::vec3(6, 4, 6))));
+    measure("8 fog volumes");
+    for (int index = 0; index < 8; ++index)
+    {
+        BasicPointLight lamp;
+        lamp.position = {-21.0f + 6.0f * index, 2.0f, -12.0f};
+        lamp.range = 10.0f;
+        lamp.intensity = 30.0f;
+        lighting.pointLights.push_back(lamp);
+    }
+    measure("8 fog volumes and 8 glowing lights");
+}

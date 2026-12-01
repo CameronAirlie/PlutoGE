@@ -1,12 +1,15 @@
 // Inspectors for the scene's fog (docs/FOG.md): the Height Fog component's sectioned controls, presets and its link to
-// the legacy camera fog it overrides.
+// the legacy camera fog it overrides, and the Fog Volume component's.
+#include "PlutoGE/render/SceneEnvironment.h"
 #include "PlutoGE/render/postprocess/VolumetricFogEffect.h"
 #include "PlutoGE/scene/Entity.h"
 #include "PlutoGE/scene/Scene.h"
 #include "PlutoGE/scene/components/CameraComponent.h"
+#include "PlutoGE/scene/components/FogVolumeComponent.h"
 #include "PlutoGE/scene/components/HeightFogComponent.h"
 #include "PlutoGE/ui/ComponentInspectors.h"
 #include "PlutoGE/ui/EditorShell.h"
+#include "PlutoGE/ui/EditorWidgets.h"
 
 #include <imgui.h>
 
@@ -260,8 +263,160 @@ namespace PlutoGE::ui
         }
     }
 
+    namespace
+    {
+        // ---- fog volumes --------------------------------------------------------------------------------------------
+
+        struct FogVolumePreset
+        {
+            const char *label;
+            const char *description;
+            render::FogVolumeSettings settings;
+        };
+
+        std::array<FogVolumePreset, 4> FogVolumePresets()
+        {
+            render::FogVolumeSettings bank;
+            bank.density = 0.15f;
+            bank.albedo = glm::vec3(0.9f);
+            bank.anisotropy = 0.3f;
+            bank.edgeFade = 0.5f;
+            bank.heightFalloff = 0.3f;
+            bank.noiseStrength = 0.6f;
+            bank.noiseScale = 8.0f;
+
+            render::FogVolumeSettings smoke = bank;
+            smoke.density = 0.4f;
+            smoke.albedo = glm::vec3(0.15f);
+            smoke.anisotropy = 0.05f;
+            smoke.heightFalloff = 0.0f;
+            smoke.noiseScale = 3.0f;
+
+            render::FogVolumeSettings glow = bank;
+            glow.density = 0.05f;
+            glow.albedo = {0.6f, 0.9f, 0.7f};
+            glow.emission = {0.01f, 0.05f, 0.03f};
+            glow.heightFalloff = 1.0f;
+
+            render::FogVolumeSettings clearing;
+            clearing.blend = render::FogVolumeBlend::Multiply;
+            clearing.shape = render::FogVolumeShape::Ellipsoid;
+            clearing.density = 0.0f;
+            clearing.edgeFade = 0.6f;
+
+            return {FogVolumePreset{"Fog Bank", "Soft, low-lying fog that thins upward, for lakes and hollows.", bank},
+                    FogVolumePreset{"Smoke", "Dense, dark, absorbing smoke for fires and burnt rooms.", smoke},
+                    FogVolumePreset{"Swamp Glow", "Thin fog that glows faintly green by itself.", glow},
+                    FogVolumePreset{"Clearing", "Clears all fog inside it: around a light, inside a dry hut.", clearing}};
+        }
+
+        void InspectFogVolume(scene::Component &component, ComponentInspectorContext &context,
+                              std::vector<scene::Property> &properties)
+        {
+            auto &volume = static_cast<scene::FogVolumeComponent &>(component);
+            const auto before = volume.Serialize();
+            auto settings = volume.GetSettings();
+            auto size = volume.GetSize();
+            Controls controls;
+
+            const auto *scene = context.entity.GetScene();
+            const auto heightFog = render::BuildSceneHeightFog(scene);
+            if (!heightFog)
+                ImGui::TextDisabled("No Height Fog in the scene: the volume is lit with its default contributions.");
+            else
+                ImGui::TextDisabled("Draws within %.0f m of the camera (the Height Fog's Volumetric Distance).",
+                                    heightFog->volumetricDistance);
+
+            ImGui::TextUnformatted("Preset");
+            for (const auto &preset : FogVolumePresets())
+            {
+                if (ImGui::GetContentRegionAvail().x > ImGui::CalcTextSize(preset.label).x + 24.0f) ImGui::SameLine();
+                if (ImGui::SmallButton(preset.label))
+                {
+                    settings = preset.settings;
+                    controls.changed = true;
+                }
+                ImGui::SetItemTooltip("%s\nReplaces every setting except the size.", preset.description);
+            }
+
+            if (Section("Volume", true))
+            {
+                static constexpr std::array<const char *, 2> shapes{"Box", "Ellipsoid"};
+                int shape = static_cast<int>(settings.shape);
+                if (widgets::SegmentedControl("##FogVolumeShape", &shape, shapes))
+                {
+                    settings.shape = static_cast<render::FogVolumeShape>(shape);
+                    controls.changed = true;
+                }
+                ImGui::SetItemTooltip("The volume's shape. An ellipsoid fills the box it is drawn in.");
+                static constexpr std::array<const char *, 2> blends{"Add", "Multiply"};
+                int blend = static_cast<int>(settings.blend);
+                if (widgets::SegmentedControl("##FogVolumeBlend", &blend, blends))
+                {
+                    settings.blend = static_cast<render::FogVolumeBlend>(blend);
+                    // Keep the volume meaningful in its new mode: a multiplier of 1 (or an Add volume of nothing)
+                    // would draw nothing.
+                    settings.density = settings.blend == render::FogVolumeBlend::Multiply ? 0.0f : 0.1f;
+                    controls.changed = true;
+                }
+                ImGui::SetItemTooltip("Add fog, or Multiply the density of all fog inside (0 clears it).");
+                controls.changed |= ImGui::DragFloat3("Size", &size.x, 0.1f, scene::FogVolumeComponent::kMinSize,
+                                                      scene::FogVolumeComponent::kMaxSize, "%.1f m",
+                                                      ImGuiSliderFlags_AlwaysClamp);
+                Controls::Tip("Unscaled size; the entity's scale multiplies it. Drag the handles in the viewport.");
+                if (settings.blend == render::FogVolumeBlend::Multiply)
+                    controls.Slider("Multiplier", settings.density, 0.0f, render::FogVolumeSettings::kMaxMultiplier, "%.2f",
+                                    "Factor on the density of every fog inside, height fog included: 0 clears it,\n"
+                                    "above 1 thickens it.");
+                else
+                {
+                    controls.Slider("Density", settings.density, 0.0f, render::FogVolumeSettings::kMaxDensity, "%.3f",
+                                    "Fog per metre at the volume's core.",
+                                    ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
+                    if (settings.density > 0.0f)
+                        ImGui::TextDisabled("Hides 95%% of what is %.1f m behind it.", 3.0f / settings.density);
+                }
+                controls.Slider("Edge Fade", settings.edgeFade, 0.0f, 1.0f, "%.2f",
+                                "How softly the volume fades in from its surface: 0 is a hard edge, 1 fades all the way\n"
+                                "to the centre.");
+            }
+
+            if (settings.blend == render::FogVolumeBlend::Add)
+            {
+                if (Section("Appearance", true))
+                {
+                    controls.Color("Albedo", settings.albedo, "The colour of the light the fog scatters. Dark is smoke.");
+                    controls.Slider("Anisotropy", settings.anisotropy, -0.85f, 0.85f, "%.2f",
+                                    "Forward scattering: above 0 the fog glows looking toward the sun and lights.");
+                    controls.changed |= ImGui::ColorEdit3("Emission", &settings.emission.x,
+                                                          ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR);
+                    Controls::Tip("Light the fog gives off by itself per metre, without any light on it.");
+                    controls.Slider("Height Falloff", settings.heightFalloff, 0.0f, 10.0f, "%.2f",
+                                    "Density divides by e every 1/falloff metres above the volume's bottom; 0 is even.",
+                                    ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
+                }
+                if (Section("Density Noise", false))
+                {
+                    controls.Slider("Strength", settings.noiseStrength, 0.0f, 1.0f, "%.2f",
+                                    "Patchiness of the density. The average stays the same.");
+                    controls.Drag("Scale", settings.noiseScale, 0.1f, 0.1f, 10000.0f, "%.1f m",
+                                  "Size of the patches. They drift with the Height Fog's noise wind.");
+                }
+            }
+
+            if (controls.changed)
+            {
+                volume.SetSettings(settings);
+                volume.SetSize(size);
+                Commit(context, "FogVolumeComponent", before, volume.Serialize());
+            }
+            properties.clear();
+        }
+    }
+
     void RegisterFogInspectors()
     {
         RegisterComponentInspector(scene::GetComponentTypeID<scene::HeightFogComponent>(), &InspectHeightFog);
+        RegisterComponentInspector(scene::GetComponentTypeID<scene::FogVolumeComponent>(), &InspectFogVolume);
     }
 }

@@ -6,7 +6,7 @@ namespace PlutoGE.ScriptCore;
 /// The scene's global height fog (docs/FOG.md). The first enabled height fog on an active entity draws the fog, and it
 /// overrides fog on the camera's post-process preset. The entity's world height is the fog's base: move the entity to
 /// raise or lower the fog, and change <see cref="Density"/> to thicken or clear it, for example from a day cycle or a
-/// weather script. Changes reach the next frame.
+/// weather script. Changes reach the next frame. <see cref="FogVolumeComponent"/> shapes the fog locally.
 /// </summary>
 [NativeComponent("HeightFogComponent")]
 public sealed class HeightFogComponent : RegisteredComponent

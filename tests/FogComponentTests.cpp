@@ -5,6 +5,7 @@
 #include "PlutoGE/scene/Entity.h"
 #include "PlutoGE/scene/Scene.h"
 #include "PlutoGE/scene/components/HeightFogComponent.h"
+#include "PlutoGE/scene/components/FogVolumeComponent.h"
 
 #include <algorithm>
 #include <cmath>
@@ -87,9 +88,56 @@ namespace
 
 }
 
+namespace
+{
+    void FogVolumeComponents()
+    {
+        scene::FogVolumeComponent volume;
+        auto settings = volume.GetSettings();
+        settings.blend = render::FogVolumeBlend::Multiply;
+        settings.shape = render::FogVolumeShape::Ellipsoid;
+        settings.density = 0.0f;
+        settings.albedo = {0.2f, 0.3f, 0.4f};
+        settings.edgeFade = 0.6f;
+        volume.SetSettings(settings);
+        volume.SetSize({6.0f, 3.0f, -1.0f});
+        Check(volume.GetSize().z == scene::FogVolumeComponent::kMinSize, "Sizes are clamped");
+
+        scene::FogVolumeComponent restored;
+        restored.Deserialize(volume.Serialize());
+        const auto &r = restored.GetSettings();
+        Check(r.blend == render::FogVolumeBlend::Multiply && r.shape == render::FogVolumeShape::Ellipsoid &&
+                  r.density == 0.0f && Near(r.albedo.z, 0.4f) && Near(r.edgeFade, 0.6f),
+              "A fog volume survives serialization");
+        Check(Near(restored.GetSize().x, 6.0f), "Its size survives serialization");
+
+        scene::Scene scene;
+        Check(render::BuildSceneFogVolumes(&scene).empty(), "No volumes, no fog media");
+        auto *entity = scene.AddEntity(std::make_unique<scene::Entity>());
+        auto *component = entity->CreateComponent<scene::FogVolumeComponent>();
+        component->SetSize({2.0f, 2.0f, 2.0f});
+        entity->SetPosition({5.0f, 1.0f, 0.0f});
+        auto *clear = scene.AddEntity(std::make_unique<scene::Entity>())->CreateComponent<scene::FogVolumeComponent>();
+        auto neutral = clear->GetSettings();
+        neutral.blend = render::FogVolumeBlend::Multiply;
+        neutral.density = 1.0f; // changes nothing
+        clear->SetSettings(neutral);
+        auto *disabled = scene.AddEntity(std::make_unique<scene::Entity>())->CreateComponent<scene::FogVolumeComponent>();
+        disabled->SetEnabled(false);
+
+        const auto volumes = render::BuildSceneFogVolumes(&scene);
+        Check(volumes.size() == 1, "Enabled volumes that draw something reach the renderer");
+        Check(Near(volumes[0].Centre().x, 5.0f) && Near(render::FogVolumeShapeWeight(volumes[0], {5.0f, 1.0f, 0.0f}), 1.0f),
+              "The entity places the volume");
+        const auto lighting = render::BuildSceneLighting(render::CameraData{}, &scene);
+        Check(lighting.fogVolumes.size() == 1, "Scene lighting carries the fog volumes to the renderer");
+    }
+}
+
 int main()
 try
 {
+    FogVolumeComponents();
     HeightFogComponentSerialization();
     SceneHeightFog();
     std::cout << "FogComponentTests passed\n";

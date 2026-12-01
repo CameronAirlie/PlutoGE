@@ -23,6 +23,9 @@
 // temporal reuse. Bound only by the froxel pipelines.
 [[vk::binding(3, 0)]] Sampler2D fogFroxels : register(t3, space0);
 [[vk::binding(4, 0)]] Sampler2D fogFroxelHistory : register(t4, space0);
+// The froxel volume's local medium (fog volumes and light glow): this frame's and the previous frame's.
+[[vk::binding(5, 0)]] Sampler2D fogFroxelMedium : register(t5, space0);
+[[vk::binding(6, 0)]] Sampler2D fogFroxelMediumHistory : register(t6, space0);
 
 static const float PI = 3.14159265359;
 #include "PhysicalSkyEnvironment.slang"
@@ -30,6 +33,8 @@ static const float PI = 3.14159265359;
 
 #define PLUTO_CLOUD_NOISE_VOLUME 1
 #include "CloudNoise.slang"
+// Fog volumes and local light glow (slot 18).
+#include "FogMedia.slang"
 
 static const float FOUR_PI = 12.566370614359172;
 
@@ -91,13 +96,22 @@ struct FogRayLighting
 {
     FogMedium medium;
     FogLighting lighting;
+    float3 rayDirection;
     float3 lightDirection;
     bool hasDirectionalLight;
+    // For the local media (FogMedia.slang), which take the height fog's contributions but their own albedo and
+    // phase: the height fog's albedo (Color times Scattering) and anisotropy, the Ambient Contribution, and the
+    // sunlight times the Directional Contribution before any albedo or phase.
+    float3 albedo;
+    float anisotropy;
+    float ambientContribution;
+    float3 sunIncident;
 };
 
 FogRayLighting fogRayLighting(float3 rayDirection)
 {
     FogRayLighting result;
+    result.rayDirection = rayDirection;
     result.lightDirection = normalize(-fogDirectionalDirectionIntensity.xyz);
     // Keep the phase normalized: multiplying by 4 PI creates excess radiance.
     const float phase = henyeyGreenstein(dot(rayDirection, result.lightDirection));
@@ -107,38 +121,101 @@ FogRayLighting fogRayLighting(float3 rayDirection)
                                  any(fogDirectionalColor.rgb > 0.0) &&
                                  pass.parameters[2].z > 0.0;
     result.medium = makeFogMedium(pass.parameters[0].w, pass.parameters[1].x, pass.parameters[1].y);
-    result.lighting.ambientAlbedo = fogColor * max(pass.parameters[2].y, 0.0) * scattering;
-    result.lighting.environment = fogEnvironmentLighting(fogCameraPositionAmbient.w);
-    result.lighting.sunRadiance = result.hasDirectionalLight
-        ? fogColor * max(fogDirectionalColor.rgb, 0.0) *
-              fogDirectionalDirectionIntensity.w * phase * pass.parameters[2].z * scattering
+    result.albedo = fogColor * scattering;
+    result.anisotropy = pass.parameters[2].x;
+    result.ambientContribution = max(pass.parameters[2].y, 0.0);
+    result.sunIncident = result.hasDirectionalLight
+        ? max(fogDirectionalColor.rgb, 0.0) * fogDirectionalDirectionIntensity.w * pass.parameters[2].z
         : 0.0;
+    result.lighting.ambientAlbedo = result.albedo * result.ambientContribution;
+    result.lighting.environment = fogEnvironmentLighting(fogCameraPositionAmbient.w);
+    result.lighting.sunRadiance = result.albedo * result.sunIncident * phase;
     return result;
 }
 
-// One cell of the march: the light it scatters toward the camera and its density variation, both faded by
-// `detailWeight` toward the distant model (mean density, shadowed only by terrain).
+// Distance from the camera within which the fog has detail: shadows, noise, fog volumes and light glow (the height
+// fog's Volumetric Distance, lane 1.z). Fog volumes fade out over its last fifth.
+float fogVolumetricRange() { return max(pass.parameters[1].z, 0.001); }
+// How much local medium there is at a ray distance: none without media or outside the span of distances they reach
+// (fogMediaFroxels.yz, widened for the froxels' filtering and jitter), and fading out over the volumetric range's last
+// fifth. Cells it gives 0 skip the medium entirely.
+float fogMediaWeight(float distance)
+{
+    if (!fogMediaActive())
+        return 0.0;
+    const float margin = 1.0 + 0.1 * distance;
+    if (distance < fogMediaFroxels.y - margin || distance > fogMediaFroxels.z + margin)
+        return 0.0;
+    return fogShadowWeight(distance, fogVolumetricRange());
+}
+
+// One cell of the march: the light the height fog scatters toward the camera per unit opacity and its density
+// variation, both faded by `detailWeight` toward the distant model (mean density, shadowed only by terrain); and the
+// local medium there (fog volumes and the glow of local lights, FogMedia.slang), faded by `mediaWeight`: rgb the
+// light it adds per metre, alpha its extinction per metre.
 struct FogCell
 {
     float3 radiance;
     float densityScale;
+    float4 medium;
 };
 
-FogCell evaluateFogCell(FogRayLighting ray, float3 position, float detailWeight, bool lit)
+// The light reaching a cell, kept between the march steps that evaluate shadows (every shadowStepStride steps).
+struct FogCellLight
+{
+    float sun; // shadow and terrain visibility of the sun
+    float sky; // share of the sky the ambient volumes let through
+};
+
+FogCellLight fogCellLight(FogRayLighting ray, float3 position, float detailWeight)
+{
+    FogCellLight light;
+    // Enclosed by baked ambient volumes (a cave, a closed room), the fog sees only part of the sky.
+    light.sky = fogAmbientSkyVisibility(position);
+    light.sun = ray.hasDirectionalLight
+        ? lerp(1.0, directionalVisibility(position), detailWeight) * fogTerrainSunVisibility(position)
+        : 1.0;
+    return light;
+}
+
+// `lit`: evaluate the height fog's lighting at this cell; otherwise its radiance is 0 (the march reuses the last lit
+// cell's) and the local medium is lit with `light`, the last lit cell's light.
+FogCell evaluateFogCell(FogRayLighting ray, float3 position, float detailWeight, float mediaWeight, bool lit,
+                        FogCellLight light)
 {
     FogCell cell;
     cell.radiance = 0.0;
+    cell.medium = 0.0;
+    const float3 environment = ray.lighting.environment * light.sky;
+    FogIncident incident;
+    incident.sky = 0.0;
+    incident.sun = 0.0;
+    const bool media = fogMediaActive() && mediaWeight > 0.0;
+    if (lit || media)
+        incident = fogIncident(environment, ray.medium, fogCloudOcclusion, position, ray.lightDirection, light.sun);
     if (lit)
-    {
-        // Enclosed by baked ambient volumes (a cave, a closed room), the fog sees only part of the sky.
-        ray.lighting.environment *= fogAmbientSkyVisibility(position);
-        const float lightVisibility = ray.hasDirectionalLight
-            ? lerp(1.0, directionalVisibility(position), detailWeight) * fogTerrainSunVisibility(position)
-            : 1.0;
-        cell.radiance = fogPointRadiance(ray.lighting, ray.medium, fogCloudOcclusion, position, ray.lightDirection,
-                                         lightVisibility);
-    }
+        cell.radiance = ray.lighting.ambientAlbedo * incident.sky + ray.lighting.sunRadiance * incident.sun;
     cell.densityScale = fogDensityScale(position, detailWeight);
+    if (!media)
+        return cell;
+
+    const FogLocalMaterial material = sampleFogLocalMaterial(position, pass.parameters[5].xyz);
+    cell.densityScale *= lerp(1.0, material.multiplier, mediaWeight);
+    float3 source = 0.0;
+    // The height fog's own glow around local lights: its scattering here times their light.
+    const float heightFogScattering = heightFogDensityAt(ray.medium, position.y) * cell.densityScale;
+    if (heightFogScattering > 0.0 && fogMediaHeader.y > 0.0)
+        source += heightFogScattering * ray.albedo * fogLocalLightRadiance(position, ray.rayDirection, ray.anisotropy);
+    if (material.extinction > 0.0)
+    {
+        // Volumes take the height fog's sky, sun and local light, with their own albedo and phase.
+        const float sunPhase = fogPhase(material.anisotropy, dot(ray.rayDirection, ray.lightDirection));
+        const float3 incoming = ray.ambientContribution * incident.sky + ray.sunIncident * sunPhase * incident.sun +
+                                fogLocalLightRadiance(position, ray.rayDirection, material.anisotropy);
+        source += material.scattering * incoming;
+    }
+    source += material.emission;
+    cell.medium = float4(source, material.extinction) * mediaWeight;
     return cell;
 }
 
@@ -173,8 +250,12 @@ float4 integrateFog(FullscreenVertexOutput input, bool froxels)
         }
     }
     const float detailDistance = fogDetailDistance(rayDirection);
-    const float marchDistance = sky ? detailDistance : min(surfaceDistance, detailDistance);
-    if ((!sky && surfaceDistance <= 0.0001) || (pass.parameters[0].w <= 0.0 && pass.parameters[3].y <= 0.0))
+    // Local media reach the whole volumetric distance even where cascaded shadows end sooner.
+    const bool media = fogMediaActive();
+    const float marchRange = media ? max(detailDistance, fogVolumetricRange()) : detailDistance;
+    const float marchDistance = sky ? marchRange : min(surfaceDistance, marchRange);
+    if ((!sky && surfaceDistance <= 0.0001) ||
+        (pass.parameters[0].w <= 0.0 && pass.parameters[3].y <= 0.0 && !media))
         return float4(0, 0, 0, 1);
 
     const int stepCount = clamp((int)pass.quality, 1, 64);
@@ -189,6 +270,9 @@ float4 integrateFog(FullscreenVertexOutput input, bool froxels)
     float transmittance = 1.0;
     float3 accumulatedLight = 0.0;
     float3 pointRadiance = 0.0;
+    FogCellLight cellLight;
+    cellLight.sun = 1.0;
+    cellLight.sky = 1.0;
     // Opacity-weighted scattering distance, which places the fog within the haze.
     float scatterDistance = 0.0;
     float scatterWeight = 0.0;
@@ -205,16 +289,30 @@ float4 integrateFog(FullscreenVertexOutput input, bool froxels)
         // Density variation fades with shadow detail so the march meets the
         // analytic mean-density tail without a visible boundary.
         FogCell cell;
+        const bool lit = froxels || (stepIndex % shadowStepStride) == 0;
         if (froxels)
             cell = sampleFogFroxels(fogFroxels, uv, cellDistance);
         else
-            cell = evaluateFogCell(ray, cellPosition, detailWeight, (stepIndex % shadowStepStride) == 0);
-        if (froxels || (stepIndex % shadowStepStride) == 0)
+        {
+            if (lit)
+                cellLight = fogCellLight(ray, cellPosition, detailWeight);
+            cell = evaluateFogCell(ray, cellPosition, detailWeight, fogMediaWeight(cellDistance), lit, cellLight);
+        }
+        if (lit)
             pointRadiance = cell.radiance;
-        const float segmentTransmittance = exp(-heightFogOpticalDepth(medium.density, medium.falloff,
-            medium.heightOffset, samplePosition.y, rayDirection.y, stepLength) * cell.densityScale);
+        // The height fog's exact optical depth over the segment, plus the local medium's at the cell. Their light is
+        // spread over the segment's opacity in proportion to each one's sources (the height fog's radiance per unit
+        // opacity, the local medium's per metre); without local medium this is the height fog's segment alone.
+        const float heightFogDepth = heightFogOpticalDepth(medium.density, medium.falloff,
+            medium.heightOffset, samplePosition.y, rayDirection.y, stepLength) * cell.densityScale;
+        const float segmentDepth = heightFogDepth + cell.medium.a * stepLength;
+        const float segmentTransmittance = exp(-segmentDepth);
+        const float3 segmentSource = pointRadiance * heightFogDepth + cell.medium.rgb * stepLength;
+        const float3 segmentLight = segmentDepth > 1e-6
+            ? segmentSource * ((1.0 - segmentTransmittance) / segmentDepth)
+            : segmentSource;
         const float segmentWeight = transmittance * (1.0 - segmentTransmittance);
-        accumulatedLight += segmentWeight * pointRadiance;
+        accumulatedLight += transmittance * segmentLight;
         scatterDistance += segmentWeight * cellDistance;
         scatterWeight += segmentWeight;
         transmittance *= segmentTransmittance;
@@ -290,4 +388,4 @@ float4 fragmentFroxelMain(FullscreenVertexOutput input) : SV_Target { return com
 
 // Lights one froxel of this frame's volume (FogFroxels.slang) and blends it with the previous frame's.
 [shader("fragment")]
-float4 froxelMain(FullscreenVertexOutput input) : SV_Target { return injectFogFroxel(int2(input.position.xy)); }
+FogFroxelTexels froxelMain(FullscreenVertexOutput input) { return injectFogFroxel(int2(input.position.xy)); }

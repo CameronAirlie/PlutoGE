@@ -48,6 +48,8 @@
 #include "PlutoGE/scene/components/TerrainComponent.h"
 #include "PlutoGE/scene/components/UIComponent.h"
 #include "PlutoGE/scene/components/VolumetricCloudComponent.h"
+#include "PlutoGE/scene/components/FogVolumeComponent.h"
+#include "PlutoGE/scene/components/HeightFogComponent.h"
 #include "PlutoGE/render/RenderSceneFrontend.h"
 #include "PlutoGE/ui/panels/ContentBrowserPanel.h"
 #include <unordered_set>
@@ -922,6 +924,33 @@ namespace PlutoGE::ui
                         DrawWorldCircle(drawList, center, right, forward, cameraData, viewportMin, viewportSize, color);
                         DrawWorldCircle(drawList, center, up, forward, cameraData, viewportMin, viewportSize, color);
                     }
+                }
+
+                if (auto *fogVolume = entity->GetComponent<scene::FogVolumeComponent>(); fogVolume && fogVolume->IsEnabled())
+                {
+                    // Add volumes in mist blue, Multiply (clearing) volumes in amber.
+                    const ImU32 color = fogVolume->GetSettings().blend == render::FogVolumeBlend::Multiply
+                                            ? IM_COL32(255, 200, 110, 230) : IM_COL32(190, 215, 240, 230);
+                    const glm::mat4 volumeTransform = fogVolume->GetVolumeTransform();
+                    if (fogVolume->GetSettings().shape == render::FogVolumeShape::Box)
+                        DrawWireBox(drawList, volumeTransform, cameraData, viewportMin, viewportSize, color, 1.75f);
+                    else
+                    {
+                        const glm::vec3 center(volumeTransform[3]);
+                        const glm::vec3 right = glm::vec3(volumeTransform[0]) * 0.5f, up = glm::vec3(volumeTransform[1]) * 0.5f,
+                                        forward = glm::vec3(volumeTransform[2]) * 0.5f;
+                        DrawWorldCircle(drawList, center, right, up, cameraData, viewportMin, viewportSize, color);
+                        DrawWorldCircle(drawList, center, right, forward, cameraData, viewportMin, viewportSize, color);
+                        DrawWorldCircle(drawList, center, up, forward, cameraData, viewportMin, viewportSize, color);
+                    }
+                }
+
+                if (auto *heightFog = entity->GetComponent<scene::HeightFogComponent>(); heightFog && heightFog->IsEnabled())
+                {
+                    // The fog's base height: a level ring around the entity.
+                    const glm::vec3 center = entity->GetWorldPosition();
+                    DrawWorldCircle(drawList, center, glm::vec3(12.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, 12.0f), cameraData,
+                                    viewportMin, viewportSize, IM_COL32(190, 215, 240, 200));
                 }
 
                 if (auto *cloudComponent = entity->GetComponent<scene::VolumetricCloudComponent>())
@@ -2963,6 +2992,7 @@ namespace PlutoGE::ui
                 auto *iblCapture = selectedEntity->GetComponent<scene::IblCaptureComponent>();
                 auto *cloud = selectedEntity->GetComponent<scene::VolumetricCloudComponent>();
                 auto *audioVolume = selectedEntity->GetComponent<scene::AudioEnvironmentVolumeComponent>();
+                auto *fogVolume = selectedEntity->GetComponent<scene::FogVolumeComponent>();
                 int resizeTarget = 0;
                 glm::vec3 localCenter(0.0f);
                 glm::vec3 authoredSize(1.0f);
@@ -2998,6 +3028,11 @@ namespace PlutoGE::ui
                     authoredSize = audioVolume->GetShape() == scene::AudioEnvironmentShape::Box
                                        ? audioVolume->GetSize()
                                        : glm::vec3(audioVolume->GetRadius() * 2.0f);
+                }
+                else if (fogVolume && fogVolume->IsEnabled())
+                {
+                    resizeTarget = 5;
+                    authoredSize = fogVolume->GetSize();
                 }
 
                 if (resizeTarget != 0)
@@ -3125,6 +3160,11 @@ namespace PlutoGE::ui
                         {
                             cloud->SetSize(newSize);
                             selectedEntity->AddPrefabOverride("Component:VolumetricCloudComponent:Size");
+                        }
+                        else if (resizeTarget == 5)
+                        {
+                            fogVolume->SetSize(newSize);
+                            selectedEntity->AddPrefabOverride("Component:FogVolumeComponent:Size");
                         }
                         else
                         {

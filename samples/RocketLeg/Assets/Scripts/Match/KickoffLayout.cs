@@ -12,10 +12,11 @@ public static class KickoffLayout
 {
     public const float CarHeight = 0.75f;
 
-    // Diagonal left/right, off-centre left/right, and straight back.
+    // Diagonal left/right, off-centre left/right, and straight back (scaled with the field when it grew to
+    // Rocket League's proportions).
     private static readonly Vector2[] BlueKickoffs =
     {
-        new(-30.0f, -24.0f), new(-30.0f, 24.0f), new(-41.0f, -8.0f), new(-41.0f, 8.0f), new(-46.0f, 0.0f),
+        new(-35.88f, -32.06f), new(-35.88f, 32.06f), new(-49.04f, -10.69f), new(-49.04f, 10.69f), new(-55.02f, 0.0f),
     };
 
     // Beside the goal box, so a respawned car can rejoin defence at once.

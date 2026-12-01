@@ -29,7 +29,7 @@ ArcadeCarController Car(Vector3 position) {
 void Tick(ArcadeCarController c,float dt) {var b=c.GameObject.GetComponent<RigidbodyComponent>()!;b.SyncIn();c.OnUpdate(dt);c.OnFixedUpdate(dt);b.SyncOut();Native.Step(dt);}
 // Inside the stadium shell (plan-view rounded wall, roof, or a goal), with a small margin.
 bool InsideArena(Vector3 p) {
- const float cornerRadius=10;
+ const float cornerRadius=ArenaLayout.CornerRadius;
  if(p.Y>ArenaLayout.CeilingHeight+.5f||p.Y<-1)return false;
  if(MathF.Abs(p.Z)<ArenaLayout.GoalHalfWidth&&MathF.Abs(p.X)<ArenaLayout.GoalLine+ArenaLayout.GoalDepth+.5f&&p.Y<ArenaLayout.GoalHeight+.5f)return true;
  float dx=MathF.Max(MathF.Abs(p.X)-(ArenaLayout.FloorHalfLength-cornerRadius),0),dz=MathF.Max(MathF.Abs(p.Z)-(ArenaLayout.FloorHalfWidth-cornerRadius),0);
@@ -100,7 +100,7 @@ for(int i=0;i<360 && !(jumper.Grounded && Native.Position().Y>WallStart && MathF
 Check(jumper.Grounded && Native.Position().Y>WallStart,"wall jump setup");
 var wallNormal=jumper.SurfaceNormal;InputActionMap.Jump=true;
 Tick(jumper,1/60f);
-Check(!jumper.Grounded && Vector3.Dot(Native.Velocity(),wallNormal)>5,"wall jump impulse away from surface");
+Check(!jumper.Grounded && Vector3.Dot(Native.Velocity(),wallNormal)>4,"wall jump impulse away from surface");
 for(int i=0;i<8;i++){Tick(jumper,1/60f);Check(!jumper.Grounded,"jump detachment lockout");}
 
 var airborne=Car(new(0,10,0));
@@ -139,7 +139,7 @@ ArcadeCarController JumpFromFloor() {
  return c;
 }
 var doubleJump=JumpFromFloor();float firstSpeed=Native.Velocity().Y;
-PressJump(doubleJump);Check(!doubleJump.FlipAvailable && !doubleJump.IsFlipping && Native.Velocity().Y>firstSpeed+6,"neutral second jump");
+PressJump(doubleJump);Check(!doubleJump.FlipAvailable && !doubleJump.IsFlipping && Native.Velocity().Y>firstSpeed+4,"neutral second jump");
 var beforeThird=Native.Velocity().Y;PressJump(doubleJump);Check(Native.Velocity().Y<beforeThird,"third jump blocked");
 
 foreach(float flipDt in new[]{1/60f,1/120f})
@@ -215,6 +215,20 @@ float JumpPeak(int heldTicks) {
 float tapPeak=JumpPeak(1),heldPeak=JumpPeak(36);
 Console.WriteLine($"Jump peak: tap={tapPeak}, held={heldPeak}");
 Check(heldPeak>tapPeak+0.4f,"held jump rises higher than a tap");
+// Rocket League heights at this scale: a tap hops about 1.3 m, a full hold reaches about 3.6 m.
+Check(tapPeak>1.1f && tapPeak<1.8f && heldPeak>3.2f && heldPeak<4.2f,$"jump heights follow Rocket League (tap {tapPeak} m, held {heldPeak} m)");
+
+// Rocket League's ground curves: throttle fades linearly to a tenth near top speed, braking is full whatever the
+// deflection, coasting is a constant slowdown, and a powerslide builds over 0.2 s and lets go over 0.5 s.
+Check(MathF.Abs(CarHandling.ThrottleCurve(0)-1)<1e-5f && MathF.Abs(CarHandling.ThrottleCurve(.5f)-.547f)<.01f &&
+      MathF.Abs(CarHandling.ThrottleCurve(1400/1410f)-.1f)<1e-3f && CarHandling.ThrottleCurve(1)==0,"Rocket League throttle curve");
+Check(CarHandling.DriveAcceleration(-.2f,10,22,25,54.8f,8.2f)==-54.8f && CarHandling.DriveAcceleration(0,10,22,25,54.8f,8.2f)==-8.2f &&
+      MathF.Abs(CarHandling.DriveAcceleration(0,.1f,22,25,54.8f,8.2f)+1)<1e-4f,"full braking and constant coasting");
+var handbrake=0f;for(int i=0;i<24;i++)handbrake=CarHandling.Handbrake(handbrake,true,5,2,1/120f);
+var released=handbrake;for(int i=0;i<30;i++)released=CarHandling.Handbrake(released,false,5,2,1/120f);
+Check(handbrake==1 && MathF.Abs(released-.5f)<.01f,"powerslide builds in 0.2 s and fades over 0.5 s");
+Check(CarHandling.PowerslideTurnScale(0)<.8f && CarHandling.PowerslideTurnScale(1)>2.2f,"powerslide tightens fast turns as in Rocket League");
+Check(CarHandling.LateralFriction(0,20)==1 && MathF.Abs(CarHandling.LateralFriction(10,0)-.2f)<1e-5f,"tyres slide sideways at a fifth of their grip");
 
 // Boosting along the floor reaches supersonic; coasting drops out of it.
 var sonic=Car(new(-50,.34f,0));var east=Quaternion.CreateFromAxisAngle(Vector3.UnitY,-MathF.PI*0.5f);
@@ -294,8 +308,9 @@ InputActionMap.Pitch=0;
 Check(MathF.Abs(pushPitched-fullFlip)<.6f,"pitch along the flip is locked out: it neither cancels nor speeds it");
 
 // Half flip: a back dodge, cancelled after a beat, with air roll, turns the car round and upright.
+// Cancel about 0.18 s in: the Octane-sized hitbox carries more inertia into the roll than the old box.
 var half=JumpFromFloor();Native.SetPosition(new(0,15,0));var startForward=Native.Forward();PressJump(half,1);
-for(int i=0;i<18;i++)Tick(half,1/120f);
+for(int i=0;i<22;i++)Tick(half,1/120f);
 // Cancel, and air roll until the wheels face down again, as a player would.
 InputActionMap.Pitch=-1;InputActionMap.Roll=1;
 for(int i=0;i<90 && (i<10 || Vector3.Cross(Native.Right(),Native.Forward()).Y<.85f);i++)Tick(half,1/120f);
@@ -339,22 +354,28 @@ foreach(var (rotation,label) in new[]{(new Quaternion(0,0,1,0),"roof"),(Quaterni
 }
 
 // Turning circle: radius = speed / yaw rate once the turn has settled.
-float TurnRadius(float speed) {
+(float Speed,float Radius) TurnRadius(float speed) {
  var c=Car(new(-40,.34f,-20));Native.SetRotation(east.X,east.Y,east.Z,east.W);for(int i=0;i<30;i++)Tick(c,1/60f);
  InputActionMap.Throttle=1;Native.SetVelocity(Native.Forward()*speed);
  for(int i=0;i<10;i++)Tick(c,1/60f);
- InputActionMap.Throttle=speed>20?1:0;InputActionMap.Steer=1;
+ // Part throttle holds the slow turn near its speed against the constant coasting brake.
+ InputActionMap.Throttle=speed>20?1:.02f;InputActionMap.Steer=1;
  for(int i=0;i<45;i++)Tick(c,1/60f);
- var radius=Native.Velocity().Length()/MathF.Max(MathF.Abs(Native.AngularVelocity().Y),1e-3f);
+ var settled=Native.Velocity().Length();
+ var radius=settled/MathF.Max(MathF.Abs(Native.AngularVelocity().Y),1e-3f);
  InputActionMap.Steer=0;InputActionMap.Throttle=0;
- return radius;
+ return (settled,radius);
 }
-float slowRadius=TurnRadius(8),fastRadius=TurnRadius(23);
-Console.WriteLine($"Turning radius: {slowRadius} m at 8 m/s, {fastRadius} m at 23 m/s");
-// Sized for a 2 m car: tight when slow, but a wide line at top drive speed.
-Check(slowRadius>3 && slowRadius<4.5f && fastRadius>8.5f && fastRadius<11.5f,"turning circle at low and top drive speed");
+var slowTurn=TurnRadius(8);var fastTurn=TurnRadius(22);
+Console.WriteLine($"Turning radius: {slowTurn.Radius} m at {slowTurn.Speed} m/s, {fastTurn.Radius} m at {fastTurn.Speed} m/s");
+// Rocket League's curve at this scale: about 4 m at 8 m/s (251 uu at 500 uu/s) and 10 m at top drive speed.
+static float RlRadius(float speed)=>1/CarHandling.Curvature(speed/36,.441f,.0562f);
+Check(slowTurn.Speed>5 && MathF.Abs(slowTurn.Radius/RlRadius(slowTurn.Speed)-1)<.15f &&
+      fastTurn.Speed>20 && fastTurn.Radius>8.5f && fastTurn.Radius<12 && MathF.Abs(fastTurn.Radius/RlRadius(fastTurn.Speed)-1)<.15f,
+      "turning circle follows Rocket League's curve");
+Check(MathF.Abs(1/CarHandling.Curvature(500/2300f,.441f,.0562f)-251*0.015652f)<.1f,"Rocket League's turning radius at 500 uu/s");
 
-// Fine steering: the stick curve leaves full lock alone but softens small
+// Steering helpers: the optional stick curve leaves full lock alone but softens small
 // deflections, and the steering ramp turns a one-frame tap into a nudge.
 Check(MathF.Abs(CarHandling.ShapeInput(1,.45f)-1)<1e-5f && MathF.Abs(CarHandling.ShapeInput(-1,.45f)+1)<1e-5f &&
       CarHandling.ShapeInput(.3f,.45f)<.2f && CarHandling.ShapeInput(.3f,0)==.3f,"steering stick curve");
@@ -369,12 +390,14 @@ float SettledYaw(float steer) {
 }
 float fullYaw=SettledYaw(1),thirdYaw=SettledYaw(.33f);
 Console.WriteLine($"Steering at 15 m/s: full lock yaw={fullYaw}, one-third stick yaw={thirdYaw}");
-Check(fullYaw>1 && thirdYaw<fullYaw*.25f,"small stick deflection makes a small correction");
+// Rocket League steering is linear: a third of the stick turns a third as hard.
+Check(fullYaw>1 && MathF.Abs(thirdYaw/fullYaw-1/3f)<.07f,"steering is proportional to the stick");
 
-// Air control: a held input spins up, and releasing it stops the car where it points.
+// Air control: a held input spins up, and releasing it lets the car coast to a stop.
 var air=Car(new(0,25,0));InputActionMap.Pitch=1;for(int i=0;i<30;i++)Tick(air,1/60f);
 var spinning=Native.AngularVelocity().Length();InputActionMap.Pitch=0;
-for(int i=0;i<40;i++)Tick(air,1/60f);
+// Rocket League lets a released pitch drift down over about a second (damping 2.88/s) rather than stopping dead.
+for(int i=0;i<60;i++)Tick(air,1/60f);
 Console.WriteLine($"Air control: held={spinning}, released={Native.AngularVelocity().Length()}");
 Check(spinning>3 && Native.AngularVelocity().Length()<.6f,"air rotation responds and settles on release");
 // Rollback: rewinding to a recorded step and replaying the recorded inputs must land where the original run did,

@@ -21,12 +21,14 @@ public sealed class ArcadeCarController : ScriptBehaviour
     public const int WheelCount = 4;
 
     [SerializedField] private int playerNumber  = 1;
-    // Throttle acceleration below top speed; it fades out as the car nears maximumSpeed.
-    [SerializedField] private float acceleration  = 26.0f;
-    // Throttle against the direction of travel.
-    [SerializedField] private float brakeAcceleration = 30.0f;
-    // Fraction of forward speed lost per second with no throttle.
-    [SerializedField] private float coastDeceleration = 0.6f;
+    // Handling follows Rocket League (RocketSim's constants and RLBot's measurements), with distances scaled by this
+    // car's top boost speed against RL's: 2300 uu/s -> 36 m/s, so 1 uu = 1.565 cm and RL's gravity is 10.2 m/s².
+    // Throttle acceleration at rest; it falls linearly to a tenth just short of maximumSpeed (RL's 1600 uu/s²).
+    [SerializedField] private float acceleration  = 25.0f;
+    // Throttle against the direction of travel brakes at this, whatever the deflection (RL's 3500 uu/s²).
+    [SerializedField] private float brakeAcceleration = 54.8f;
+    // Constant slowdown in m/s² with no throttle (RL's 525 uu/s²).
+    [SerializedField] private float coastDeceleration = 8.2f;
     [SerializedField] private float boostCapacity = 100.0f;
     [SerializedField] private float boostConsumption = 25.0f;
     public float BoostAmount { get; private set; } = 100.0f;
@@ -41,10 +43,12 @@ public sealed class ArcadeCarController : ScriptBehaviour
         return true;
     }
 
-    [SerializedField] private float boostAcceleration  = 18.0f;
+    // Boost counts as full throttle and adds this on the ground (RL's 991.7 uu/s²), airBoostAcceleration in the air.
+    [SerializedField] private float boostAcceleration  = 15.5f;
+    [SerializedField] private float airBoostAcceleration = 16.6f;
     // maximumSpeed is the unboosted drive limit. maximumBoostSpeed is also the
     // hard cap for total linear velocity from boost, impacts, and falling.
-    [SerializedField] private float maximumSpeed  = 23.0f;
+    [SerializedField] private float maximumSpeed  = 22.07f;
     [SerializedField] private float maximumBoostSpeed  = 36.0f;
     // Cap on air-control spin; flips may briefly exceed it.
     [SerializedField] private float maximumAngularSpeed  = 5.5f;
@@ -52,22 +56,24 @@ public sealed class ArcadeCarController : ScriptBehaviour
     [SerializedField] private float lateralGrip  = 32.0f;
     // Most side force the tyres can supply, in m/s² (enough to hold a top-speed turn).
     [SerializedField] private float maximumGripAcceleration = 120.0f;
-    // Turning curvature (1/turning radius) when stopped and at top boost speed.
-    // Curvature falls off with the square of speed, so mid-speed turns stay tight.
-    // Sized for this 2 m car: a turn of roughly 4 m at 8 m/s and 10 m at top drive speed.
-    [SerializedField] private float lowSpeedCurvature = 0.38f;
-    [SerializedField] private float highSpeedCurvature = 0.055f;
-    [SerializedField] private float powerslideTurnBoost = 1.35f;
+    // Turning curvature (1/turning radius) when stopped and at top boost speed; between them it follows RL's curve
+    // (CarHandling.Curvature): a turn of about 3.6 m at 8 m/s and 12 m at top drive speed.
+    [SerializedField] private float lowSpeedCurvature = 0.441f;
+    [SerializedField] private float highSpeedCurvature = 0.0562f;
+    // Extra scale on RL's powerslide steering (CarHandling.PowerslideTurnScale); 1 is RL's.
+    [SerializedField] private float powerslideTurnBoost = 1.0f;
+    // The powerslide's grip loss builds and fades at these rates per second (RL's 5 and 2).
+    [SerializedField] private float handbrakeRiseRate = 5.0f;
+    [SerializedField] private float handbrakeFallRate = 2.0f;
     // How quickly yaw follows the steering target, in 1/s.
     [SerializedField] private float steeringResponse = 14.0f;
-    // Stick response curve for steering and air control (0 linear, 1 cubic):
-    // small deflections make small corrections, full deflection is unchanged.
-    [SerializedField] private float steeringExpo = 0.45f;
-    [SerializedField] private float airInputExpo = 0.35f;
-    // Ground steering builds at steerRiseRate and unwinds at steerReturnRate
-    // (full lock per second), so a key tap or stick flick nudges the line.
-    [SerializedField] private float steerRiseRate = 6.0f;
-    [SerializedField] private float steerReturnRate = 10.0f;
+    // Stick response curve for steering and air control (0 linear, 1 cubic). RL is linear.
+    [SerializedField] private float steeringExpo = 0.0f;
+    [SerializedField] private float airInputExpo = 0.0f;
+    // Ground steering builds at steerRiseRate and unwinds at steerReturnRate (full lock per second); 0 is instant,
+    // as in RL, where only the tyres' yaw response (steeringResponse) smooths the turn in.
+    [SerializedField] private float steerRiseRate = 0.0f;
+    [SerializedField] private float steerReturnRate = 0.0f;
     // Visual front-wheel angle only; turning comes from the curvature above.
     [SerializedField] private float maximumSteerAngle = 32.0f;
     [SerializedField] private float powerslideFrontGrip = 0.45f;
@@ -114,12 +120,15 @@ public sealed class ArcadeCarController : ScriptBehaviour
     // A dodge whose yaw and roll cancel out (with no pitch) has no direction: a stall, which spends the dodge
     // without spinning or pushing the car.
     [SerializedField] private float flipDeadZone = 0.5f;
-    [SerializedField] private float airPitchAcceleration = 10.0f;
-    [SerializedField] private float airYawAcceleration = 7.5f;
-    [SerializedField] private float airRollAcceleration = 25.0f;
-    [SerializedField] private float airPitchDamping = 6.0f;
-    [SerializedField] private float airYawDamping = 5.0f;
-    [SerializedField] private float airRollDamping = 4.5f;
+    // RL's air control: torque (130, 95, 400) and damping (30, 20, 50) for pitch, yaw and roll, times its torque
+    // scale (0.0959), in rad/s² and 1/s. Pitch and yaw damp only when released, so the car keeps turning while held
+    // and drifts to a stop afterwards; roll always damps.
+    [SerializedField] private float airPitchAcceleration = 12.46f;
+    [SerializedField] private float airYawAcceleration = 9.11f;
+    [SerializedField] private float airRollAcceleration = 38.34f;
+    [SerializedField] private float airPitchDamping = 2.88f;
+    [SerializedField] private float airYawDamping = 1.92f;
+    [SerializedField] private float airRollDamping = 4.79f;
     public bool FlipAvailable => _airJumpAvailable && _flipTimeRemaining > 0.0f;
     public float FlipTimeRemaining => FlipAvailable ? _flipTimeRemaining : 0.0f;
     /// <summary>The dodge is still driving its spin (the first <c>flipTorqueTime</c> after it).</summary>
@@ -139,18 +148,22 @@ public sealed class ArcadeCarController : ScriptBehaviour
     public bool Grounded { get; private set; }
     public Vector3 SurfaceNormal { get; private set; } = Vector3.UnitY;
     [SerializedField] private float controlLeverArm  = 1.35000002f;
-    [SerializedField] private float jumpImpulse  = 7.5f;
-    // Holding jump after a surface jump keeps pushing for a short time, so a
-    // tap is a hop and a held press reaches noticeably higher.
-    [SerializedField] private float jumpHoldAcceleration = 28.0f;
+    // A jump (and a double jump) is RL's 291.7 uu/s impulse.
+    [SerializedField] private float jumpImpulse  = 4.57f;
+    // Holding jump after a surface jump keeps pushing for a short time, so a tap is a hop and a held press reaches
+    // noticeably higher (RL's 1458 uu/s² for up to 0.2 s). Every jump pushes for at least jumpMinHoldTime, at
+    // jumpPreMinScale of the force until then, as in RL.
+    [SerializedField] private float jumpHoldAcceleration = 22.8f;
     [SerializedField] private float jumpHoldDuration = 0.2f;
+    [SerializedField] private float jumpMinHoldTime = 0.025f;
+    [SerializedField] private float jumpPreMinScale = 0.62f;
     [SerializedField] private float jumpBufferDuration = 0.16f;
-    // Throttle still nudges the car along its nose while airborne.
-    [SerializedField] private float airThrottleAcceleration = 1.6f;
+    // Throttle still nudges the car along its nose while airborne (RL's 66.7 uu/s²).
+    [SerializedField] private float airThrottleAcceleration = 1.04f;
     // Supersonic is entered at supersonicSpeed and kept until the car slows
-    // below supersonicSpeed - supersonicHysteresis.
-    [SerializedField] private float supersonicSpeed = 33.0f;
-    [SerializedField] private float supersonicHysteresis = 2.0f;
+    // below supersonicSpeed - supersonicHysteresis (RL's 2200 and 2100 uu/s).
+    [SerializedField] private float supersonicSpeed = 34.4f;
+    [SerializedField] private float supersonicHysteresis = 1.56f;
     // A supersonic nose hit closing faster than this demolishes an opponent.
     [SerializedField] private float demolitionClosingSpeed = 15.0f;
     // A nose-first hit closing faster than bumpMinimumSpeed (short of a demolition) bumps the other car: it gets
@@ -242,6 +255,8 @@ public sealed class ArcadeCarController : ScriptBehaviour
     private float _roll;
     private bool _freeAirRoll;
     private bool _powerslide;
+    // How far the powerslide has taken hold, 0 to 1 (see handbrakeRiseRate).
+    private float _handbrake;
     private float _steerAngle;
     // The stick (yaw, pitch, roll) when jump was pressed: a dodge's direction, or a double jump.
     private Vector3 _queuedDodgeStick;
@@ -511,10 +526,15 @@ public sealed class ArcadeCarController : ScriptBehaviour
 
         if (_jumpHoldTimer > 0.0f)
         {
-            // Releasing jump ends the extra push; it cannot be resumed.
-            if (_jumpHeld && !IsFlipping) _body.AddForce(_jumpHoldNormal * jumpHoldAcceleration * _body.Mass);
-            _jumpHoldTimer = _jumpHeld ? MathF.Max(0.0f, _jumpHoldTimer - fixedDeltaTime) : 0.0f;
+            // Releasing jump ends the extra push after its minimum time; it cannot be resumed.
+            var jumpTime = MathF.Max(jumpHoldDuration, 0.0f) - _jumpHoldTimer;
+            var beforeMinimum = jumpTime < jumpMinHoldTime;
+            var pushing = _jumpHeld || beforeMinimum;
+            if (pushing && !IsFlipping)
+                _body.AddForce(_jumpHoldNormal * (jumpHoldAcceleration * (beforeMinimum ? jumpPreMinScale : 1.0f) * _body.Mass));
+            _jumpHoldTimer = pushing ? MathF.Max(0.0f, _jumpHoldTimer - fixedDeltaTime) : 0.0f;
         }
+        _handbrake = CarHandling.Handbrake(_handbrake, _powerslide, handbrakeRiseRate, handbrakeFallRate, fixedDeltaTime);
 
         UpdateFlipTime(ref velocity, fixedDeltaTime);
         if (IsFlipping) grounded = Grounded = false;
@@ -558,7 +578,7 @@ public sealed class ArcadeCarController : ScriptBehaviour
             BoostAmount = MathF.Max(0.0f, BoostAmount - consumed);
             IsBoosting = true;
             if (boostForwardSpeed < maximumBoostSpeed)
-                _body.AddForce(forward * boostAcceleration * _body.Mass * (consumed / requested));
+                _body.AddForce(forward * (grounded ? boostAcceleration : airBoostAcceleration) * _body.Mass * (consumed / requested));
         }
 
         // Forces and collisions still determine both momentum vectors. Only
@@ -683,6 +703,7 @@ public sealed class ArcadeCarController : ScriptBehaviour
         _hasJumped = false;
         _steerAngle = 0.0f;
         _groundSteer = 0.0f;
+        _handbrake = 0.0f;
         ResetWheelContacts = 0;
         _jumpBufferTimer = 0.0f;
         _groundedGraceTimer = 0.0f;
@@ -777,6 +798,7 @@ public sealed class ArcadeCarController : ScriptBehaviour
         _restingTimer = 0.0f;
         _frozen = false;
         _hadSurface = false;
+        _handbrake = status.Has(CarStatusFlags.Powersliding) ? 1.0f : 0.0f;
         _resyncJumpPresses = true;
         _lastVelocity = velocity;
         if (_body is null) return;
@@ -789,7 +811,7 @@ public sealed class ArcadeCarController : ScriptBehaviour
     /// <summary>The car's simulation state now (before or between fixed steps), for rewinding to later.</summary>
     public CarSimulationState CaptureSimulation() => new()
     {
-        Boost = BoostAmount, Supersonic = IsSupersonic, SteerAngle = _steerAngle, GroundSteer = _groundSteer,
+        Boost = BoostAmount, Supersonic = IsSupersonic, SteerAngle = _steerAngle, GroundSteer = _groundSteer, Handbrake = _handbrake,
         QueuedDodgeStick = _queuedDodgeStick, AirJumpAvailable = _airJumpAvailable, HasJumped = _hasJumped,
         FlipTimeRemaining = _flipTimeRemaining, FlipElapsed = _flipElapsed, FlipSpin = _flipSpin,
         RightingTimer = _rightingTimer, RestingTimer = _restingTimer,
@@ -812,6 +834,7 @@ public sealed class ArcadeCarController : ScriptBehaviour
         IsSupersonic = state.Supersonic;
         _steerAngle = state.SteerAngle;
         _groundSteer = state.GroundSteer;
+        _handbrake = state.Handbrake;
         _queuedDodgeStick = state.QueuedDodgeStick;
         _hasJumped = state.HasJumped;
         _airJumpAvailable = state.AirJumpAvailable;
@@ -1047,6 +1070,8 @@ public sealed class ArcadeCarController : ScriptBehaviour
     private void ApplyTyres(Vector3 forward, Vector3 right, Vector3 velocity)
     {
         if (_body is null || _wheelCount == 0) return;
+        // Boosting is full throttle, as in RL.
+        var throttle = _boosting && BoostAmount > 0.0f ? 1.0f : _throttle;
         for (var wheel = 0; wheel < 4; wheel++)
         {
             if (!_wheelTouching[wheel]) continue;
@@ -1058,11 +1083,12 @@ public sealed class ArcadeCarController : ScriptBehaviour
             var tyreRight = SafeDirection(Vector3.Cross(tyreForward, normal), right);
             var sideSpeed = Vector3.Dot(velocity, tyreRight);
             var forwardSpeed = Vector3.Dot(velocity, tyreForward);
-            var grip = lateralGrip * (_powerslide ? (wheel < 2 ? powerslideFrontGrip : powerslideRearGrip) : 1.0f);
+            var slideGrip = wheel < 2 ? powerslideFrontGrip : powerslideRearGrip;
+            var grip = lateralGrip * (1.0f + (slideGrip - 1.0f) * _handbrake) *
+                       CarHandling.LateralFriction(sideSpeed, forwardSpeed);
             var force = -tyreRight * Math.Clamp(sideSpeed * grip, -maximumGripAcceleration, maximumGripAcceleration);
-            if (MathF.Abs(_throttle) >= 0.01f || !_boosting)
-                force += tyreForward * CarHandling.DriveAcceleration(_throttle, forwardSpeed, maximumSpeed, acceleration,
-                    brakeAcceleration, _powerslide ? coastDeceleration * 0.15f : coastDeceleration);
+            force += tyreForward * CarHandling.DriveAcceleration(throttle, forwardSpeed, maximumSpeed, acceleration,
+                brakeAcceleration, coastDeceleration * (1.0f - 0.85f * _handbrake));
             _body.AddForce(force * (_body.Mass / 4.0f));
         }
     }
@@ -1080,7 +1106,9 @@ public sealed class ArcadeCarController : ScriptBehaviour
         var forwardSpeed = Vector3.Dot(velocity, SafeDirection(forward - normal * Vector3.Dot(forward, normal), forward));
         var curvature = CarHandling.Curvature(MathF.Abs(forwardSpeed) / MathF.Max(maximumBoostSpeed, 1.0f),
                                               lowSpeedCurvature, highSpeedCurvature);
-        if (_powerslide) curvature *= powerslideTurnBoost;
+        var slideTurn = CarHandling.PowerslideTurnScale(MathF.Abs(forwardSpeed) / MathF.Max(maximumBoostSpeed, 1.0f)) *
+                        powerslideTurnBoost;
+        curvature *= 1.0f + (slideTurn - 1.0f) * _handbrake;
         var target = CarHandling.TargetYawRate(_groundSteer, forwardSpeed, curvature);
         var angular = _body.AngularVelocity;
         var yaw = Vector3.Dot(angular, normal);

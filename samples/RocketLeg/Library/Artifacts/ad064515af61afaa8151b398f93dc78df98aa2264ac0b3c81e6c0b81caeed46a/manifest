@@ -1,0 +1,7 @@
+PLUTOARTIFACT	1
+KEY ad064515af61afaa8151b398f93dc78df98aa2264ac0b3c81e6c0b81caeed46a
+RECIPE "PlutoGE/model-legacy-layout" 10 "portable-native-v1" dee0d65e6ca8ce98415b5d90d2964a281d6aee898bae707d2086066e018a09e6
+INPUT "source" "C:/Users/cam/dev/PlutoGE/samples/RocketLeg/Assets/Models/ArenaBanks.glb" 8a8a4b5c31cd632338cfb9ad5253ea07e387d73302a25992e77c0267b5fbd1a7
+OUTPUT "Models/ArenaBanks.plutomesh" a392e1cb9555b3c4a4cd6a9347f713267ff8bbe2c12a35a54b03307121ef2070
+OUTPUT "Models/ArenaBanks.plutomodel" c7935a351df1b6c339c5ed3f9c43c2c721f5d701832e040f3bbfa31fdecb09ad
+OUTPUT "Models/M_ArenaBanks_0.plutomaterial" 770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720

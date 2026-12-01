@@ -17,17 +17,20 @@ namespace RocketLeg.Scripts;
 /// </summary>
 public static class ArenaLayout
 {
-    public const float FloorHalfLength = 60.0f;
-    public const float FloorHalfWidth = 41.0f;
-    public const float CornerRadius = 10.0f;
+    // Proportioned like Rocket League's standard arena at the handling scale (1 uu = 36/2300 m): end walls at
+    // 5120 uu (80.1 m), side walls at 4096 uu (64.1 m), ceiling at 2044 uu (32 m), and goals 1786 x 643 x 880 uu
+    // (28 x 10.1 x 13.8 m). The car (Octane-sized hitbox) and ball (91.25 uu radius) are sized to match.
+    public const float FloorHalfLength = 73.14f;
+    public const float FloorHalfWidth = 57.11f;
+    public const float CornerRadius = 12.0f;
     public const float BankRadius = 7.0f;
-    public const float WallTop = 23.0f;
+    public const float WallTop = 25.0f;
     public const float CeilingHeight = WallTop + BankRadius;
 
     public const float GoalLine = FloorHalfLength + BankRadius;
-    public const float GoalHalfWidth = 12.0f;
-    public const float GoalHeight = 9.0f;
-    public const float GoalDepth = 10.0f;
+    public const float GoalHalfWidth = 13.98f;
+    public const float GoalHeight = 10.06f;
+    public const float GoalDepth = 13.77f;
 
     /// <summary>
     /// Whether a body centre has ended up beyond the stadium shell. The shell is

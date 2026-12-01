@@ -30,6 +30,7 @@ public readonly struct CarSimulationState
     internal bool Supersonic { get; init; }
     internal float SteerAngle { get; init; }
     internal float GroundSteer { get; init; }
+    internal float Handbrake { get; init; }
     internal Vector3 QueuedDodgeStick { get; init; }
     internal bool HasJumped { get; init; }
     internal bool AirJumpAvailable { get; init; }

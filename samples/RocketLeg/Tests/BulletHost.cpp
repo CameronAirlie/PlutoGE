@@ -35,16 +35,16 @@ API void Initialize(float* vertices, int count, float floorHalfLength, float flo
     add(std::make_unique<btBoxShape>(btVector3(floorHalfLength,.25f,floorHalfWidth)),0,{0,-.25f,0});
     // Solid slab over the roof mesh, as in the scene, so fast cars cannot tunnel out.
     add(std::make_unique<btBoxShape>(btVector3(floorHalfLength+12,1,floorHalfWidth+12)),0,{0,ceiling+1,0});
-    auto box=std::make_unique<btBoxShape>(btVector3(.552f,.15f,.88f));
+    auto box=std::make_unique<btBoxShape>(btVector3(.6588f,.283f,.924f));
     auto compound=std::make_unique<btCompoundShape>();
-    compound->addChildShape(btTransform(btQuaternion(0,0,0,1),{0,.04f,0}),box.get());
+    compound->addChildShape(btTransform(btQuaternion(0,0,0,1),{0,.22f,0}),box.get());
     shapes.push_back(std::move(box));
     car=add(std::move(compound),850,{0,.75f,16});
-    PlutoGE::scene::ColliderComponent collider({.center={0,.1f,0},.size={.92f,.75f,.88f}});
+    PlutoGE::scene::ColliderComponent collider({.center={0,.55f,0},.size={1.098f,1.415f,.924f}});
     car->setCcdSweptSphereRadius(collider.GetCcdSweptSphereRadius({1.2f,.4f,2}));
     car->setCcdMotionThreshold(.0001f);
-    car->setDamping(.04f,0);
-    ball=add(std::make_unique<btSphereShape>(1.1f),18,{0,-100,0});
+    car->setDamping(0,0);
+    ball=add(std::make_unique<btSphereShape>(1.428f),18,{0,-100,0});
     ball->setGravity({0,0,0});
 }
 API void SetRayMask(int mask) { rayMask=mask; }

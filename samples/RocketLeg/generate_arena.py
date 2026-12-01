@@ -34,16 +34,21 @@ GENERATED_TAG = "generated"
 # FLOOR_HALF_WIDTH, plan corners of CORNER_RADIUS). Banks of BANK_RADIUS rise to
 # vertical walls, which curve into the ceiling from WALL_TOP. Goal mouths sit in
 # the end walls at x = +/-GOAL_LINE.
-FLOOR_HALF_LENGTH = 60.0
-FLOOR_HALF_WIDTH = 41.0
-CORNER_RADIUS = 10.0
+# Proportioned like Rocket League's standard arena at the handling scale (1 uu = 36/2300 m); see ArenaLayout.cs.
+FLOOR_HALF_LENGTH = 73.14
+FLOOR_HALF_WIDTH = 57.11
+CORNER_RADIUS = 12.0
 BANK_RADIUS = 7.0
-WALL_TOP = 23.0
+WALL_TOP = 25.0
 CEILING = WALL_TOP + BANK_RADIUS
 GOAL_LINE = FLOOR_HALF_LENGTH + BANK_RADIUS
-GOAL_HALF_WIDTH = 12.0
-GOAL_HEIGHT = 9.0
-GOAL_DEPTH = 10.0
+GOAL_HALF_WIDTH = 13.98
+GOAL_HEIGHT = 10.06
+GOAL_DEPTH = 13.77
+
+# The previous (smaller) field, which the pad and kickoff layouts were authored on; they scale with the field.
+LAYOUT_SCALE_X = (FLOOR_HALF_LENGTH + BANK_RADIUS) / 67.0
+LAYOUT_SCALE_Z = (FLOOR_HALF_WIDTH + BANK_RADIUS) / 48.0
 
 
 # ---- Mesh writing --------------------------------------------------------------------
@@ -288,7 +293,7 @@ def write_field_lines():
             mesh.polygon([[cx+inner*math.cos(a0), y, cz+inner*math.sin(a0)], [cx+outer*math.cos(a0), y, cz+outer*math.sin(a0)],
                           [cx+outer*math.cos(a1), y, cz+outer*math.sin(a1)], [cx+inner*math.cos(a1), y, cz+inner*math.sin(a1)]], up)
     quad(-0.15, -(FLOOR_HALF_WIDTH-0.4), 0.15, FLOOR_HALF_WIDTH-0.4)   # halfway line
-    annulus(0, 0, 9.6, 10.0)                     # centre circle
+    annulus(0, 0, 11.6, 12.0)                    # centre circle
     annulus(0, 0, 0.0001, 0.45, 24)              # centre spot
     w, box_half = 0.3, GOAL_HALF_WIDTH + 6
     for sign in (-1, 1):
@@ -783,6 +788,8 @@ def particles(asset):
 BIG_PADS = [(-54, -35), (-54, 35), (0, -37)]
 SMALL_PADS = [(-52, 0), (-40, -15), (-40, 15), (-26, -27), (-26, 27), (-26, 0), (-11, -14), (-11, 14), (-14, -36),
               (-14, 36), (-46, -26), (-46, 26)]
+BIG_PADS = [(round(x*LAYOUT_SCALE_X, 2), round(z*LAYOUT_SCALE_Z, 2)) for x, z in BIG_PADS]
+SMALL_PADS = [(round(x*LAYOUT_SCALE_X, 2), round(z*LAYOUT_SCALE_Z, 2)) for x, z in SMALL_PADS]
 
 
 def mirrored(points):

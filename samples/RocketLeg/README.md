@@ -45,22 +45,28 @@ availability/countdown, powerslide, supersonic and demolition state.
 
 ### Handling
 
-- **Turning** follows a curvature sized for the 2 m car: about 2.6 m radius when
-  nearly stopped, 3.7 m at 8 m/s, 10 m at top drive speed and 18 m at full boost. The car carves a line instead of
-  spinning out, and powerslide tightens the turn while the rear slides.
-- **Fine steering**: the stick has a response curve (`steeringExpo`), so a third
-  of a stick deflection turns at about a fifth of full lock, and full lock is
-  unchanged. Ground steering also builds at `steerRiseRate` (full lock in about
-  0.17 s) and unwinds faster, so a key tap or a flick nudges the car's line
-  instead of snapping it. Air pitch, yaw and roll from the stick use the same kind of
-  curve (`airInputExpo`).
-- **Throttle** pulls hard until close to top speed (23 m/s), then fades. Throttle
-  against the motion brakes strongly; letting go coasts down. Boost reaches
-  36 m/s; supersonic starts at 33 m/s.
-- **Air control** accelerates pitch, yaw and roll directly, a little more gently
-  than a small car would (pitch 10, yaw 7.5, roll 25 rad/s²). Holding an input
-  keeps rotating up to 5.5 rad/s; releasing pitch or yaw stops the car where it
-  points. Roll always settles.
+Ground and air handling replicate Rocket League's, using RocketSim's constants and RLBot's measurements. Distances
+are scaled by this car's 36 m/s top speed against RL's 2300 uu/s (1 uu = 1.565 cm), and times are RL's.
+
+- **Turning** follows RL's curvature against speed: about 2.3 m radius when nearly stopped, 4 m at 8 m/s, 10 m at
+  top drive speed and 18 m at full boost. The car carves a line instead of spinning out.
+- **Steering** is linear and immediate, as in RL: a third of the stick turns a third as hard, and a key press is
+  full lock at once (only the tyres' yaw response smooths it in). `steeringExpo`, `airInputExpo` and the
+  `steerRiseRate`/`steerReturnRate` ramp are still there if you want a softer response, but they are off.
+- **Powerslide** builds over 0.2 s and lets go over 0.5 s, so grip comes back gradually after a slide. It turns
+  slightly wider than normal when nearly stopped, but about 1.6x tighter at mid speed and 2.4x near top speed,
+  so it swings the car round at speed.
+- **Tyre slip**: grip falls to a fifth as the car moves sideways (RL's friction curve), so a car that lands or
+  slides sideways keeps sliding instead of snapping straight.
+- **Throttle** gives 25 m/s² at rest, fading linearly to a tenth just short of the 22 m/s drive limit. Throttle
+  against the motion brakes at a full 55 m/s², however lightly pressed. Letting go coasts down at a constant
+  8.2 m/s². Boost counts as full throttle and adds 15.5 m/s² on the ground (16.6 in the air) up to 36 m/s.
+  Supersonic starts at 34.4 m/s and is kept down to 32.9 m/s.
+- **Jumps**: a 4.6 m/s impulse, then 22.8 m/s² while jump is held, for up to 0.2 s (at least 0.025 s). A tap
+  hops about 1.3 m and a full hold reaches about 3.6 m. A double jump is another 4.6 m/s.
+- **Air control** is RL's: pitch 12.5, yaw 9.1 and roll 38.3 rad/s², up to 5.5 rad/s. A held input keeps
+  rotating. Released pitch and yaw damp at 2.9/s and 1.9/s, so the car drifts to a stop over about a second
+  rather than stopping dead. Roll always damps (4.8/s). Air throttle nudges the car at 1 m/s².
 - **Dodges** follow Rocket League's, using the values RocketSim (an open
   recreation of its physics) uses. Times and spin rates are RL's; speeds are
   scaled by this car's 36 m/s top speed against RL's 23 m/s.
@@ -86,7 +92,7 @@ availability/countdown, powerslide, supersonic and demolition state.
   - **Stall**: yaw against an equal air roll (with no pitch) is a dodge with no
     direction. It spends the dodge, does not push or spin the car, damps its
     vertical speed and leaves air control on.
-- **Gravity** in the stadium is 15 m/s² for cars and ball (`Core/Gravity.cs`).
+- **Gravity** in the stadium is RL's, 10.17 m/s², for cars and ball (`Core/Gravity.cs`).
   The engine supplies 9.81 m/s² and each body adds the rest.
 - **Stuck on the roof or a side?** Press jump, or just wait a second: the car
   hops and rolls back onto its wheels.
@@ -117,7 +123,7 @@ car jumps across the arena (a kickoff, a respawn) the camera cuts to it.
   goal (or an own goal). The ball bursts in the scoring team's colour, and cars
   can keep driving for three seconds. Then the goal is replayed (see
   [Goal replays](#goal-replays)) before the next kickoff.
-- Hitting an opponent nose-first at **supersonic** speed (33 m/s or more, shown by
+- Hitting an opponent nose-first at **supersonic** speed (34.4 m/s or more, shown by
   a white trail) demolishes it. The wreck respawns near its own goal after three
   seconds with a full tank.
 - Slower nose-first hits (closing at 6 m/s or more) **bump** the other car: on
@@ -169,15 +175,17 @@ A new camera angle is an `IReplayShot`, and different pacing is a
 
 ## Scene structure
 
-- A panelled physics ball (3 m across) with a ground marker under it
+- A panelled physics ball (2.86 m across, RL's 91.25 uu radius) with a ground marker under it
 - Two rigidbody cars with a generated low-poly body, glass, trim, spinning and
-  steering wheels, a team-coloured boost flame and a supersonic trail
-- An enclosed stadium with a 120 x 82 m floor, 134 x 96 m between the walls and
-  30 m high, with 24 x 9 m recessed goals in tinted glass and team-coloured goal
-  lights. `Scripts/Core/ArenaLayout.cs` holds the dimensions. The banks are cut
+  steering wheels, a team-coloured boost flame and a supersonic trail. The collision box is
+  Octane-sized (1.85 x 1.32 x 0.57 m, RL's 118 x 84 x 36 uu)
+- An enclosed stadium proportioned like RL's standard arena at the handling scale (1 uu = 1.565 cm):
+  160 x 128 m between the walls (146 x 114 m floor) and 32 m high, with 28 x 10 m goals 13.8 m deep,
+  recessed in tinted glass with team-coloured goal lights. Boost pads and kickoff spots are scaled
+  with the field. `Scripts/Core/ArenaLayout.cs` holds the dimensions. The banks are cut
   away in front of each goal; curved cheek plates close the cut's sides flush
   with the bank, and a glowing team frame outlines the mouth in the end wall.
-- Seven-metre concave floor/ceiling banks and 10 m rounded plan-view corners
+- Seven-metre concave floor/ceiling banks and 12 m rounded plan-view corners
 - Team-tinted field halves, field markings, and emissive trim strips along each
   team's half of the walls
 - Stadium scenery outside the glass (the `Set Dressing` group): a two-tier

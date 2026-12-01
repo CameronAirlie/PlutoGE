@@ -279,6 +279,32 @@ namespace
         Require(glm::length(body->GetAngularVelocity()) < 0.01f, "The impulse uses the teleported centre of mass");
         world.scene.StopRuntime();
     }
+
+    // A kinematic body meets contacts with its Rigidbody velocity (network replicas, moving platforms): Bullet's own
+    // kinematic bookkeeping used to replace it with the motion since the last step, which is zero for a body the
+    // engine poses, so a moving replica hit things as a wall standing still.
+    void KinematicVelocityReachesContacts()
+    {
+        PhysicsScene world;
+        auto *target = world.AddBox({0.0f, 0.5f, 0.0f}, true);
+        auto *targetBody = target->GetComponent<RigidbodyComponent>();
+        targetBody->SetFriction(0.0f);
+        auto *pusher = world.AddBox({-1.0f, 0.5f, 0.0f}, true);
+        auto *pusherBody = pusher->GetComponent<RigidbodyComponent>();
+        pusherBody->SetKinematic(true);
+        pusherBody->SetUseGravity(false);
+        world.scene.StartRuntime();
+        for (int frame = 0; frame < 5; ++frame)
+        {
+            // Posed where it is every step, as a replica is, with the velocity it is moving at.
+            pusher->SetPosition({-1.0f, 0.5f, 0.0f});
+            pusherBody->SetVelocity({8.0f, 0.0f, 0.0f});
+            world.Step();
+        }
+        Require(targetBody->GetVelocity().x > 3.0f, "A kinematic body's velocity pushes the body it touches (got " +
+                                                        std::to_string(targetBody->GetVelocity().x) + " m/s)");
+        world.scene.StopRuntime();
+    }
 }
 
 int main()
@@ -290,6 +316,7 @@ int main()
         HoleEditRebuildsOnlyTheTerrain();
         SimulationSpawnsAreIncremental();
         ResimulationReplaysFromARewind();
+        KinematicVelocityReachesContacts();
     }
     catch (const std::exception &error)
     {

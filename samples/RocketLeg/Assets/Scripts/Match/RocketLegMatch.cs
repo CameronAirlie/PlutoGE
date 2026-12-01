@@ -8,7 +8,8 @@ namespace RocketLeg.Scripts;
 /// <summary>
 /// Owns the rules of a timed match: kickoff countdowns, the clock (which waits
 /// for the first touch after each kickoff), goals, golden-goal overtime,
-/// demolition respawns and per-car stats. It has no UI or input; presenters
+/// demolition respawns and per-car stats, including shots on goal and saves
+/// (<see cref="GoalPrediction"/>). It has no UI or input; presenters
 /// read it through <see cref="IMatchState"/>, and the session decides who may
 /// <see cref="Restart"/> it. It only runs where the match is simulated (local
 /// play and the server); network clients disable it.
@@ -23,6 +24,8 @@ public sealed class RocketLegMatch : ScriptBehaviour, IMatchState
     [SerializedField] private float celebrationSeconds = 3.0f;
 
     private static readonly Vector3 BallParking = new(0.0f, 200.0f, 0.0f);
+    // A touch is judged as a shot once the hit has played out: its hit assist lands on the step after the contact.
+    private const float ShotCheckDelay = 0.1f;
 
     private readonly Dictionary<uint, PlayerStats> _stats = new();
     private readonly Random _random = new();
@@ -39,6 +42,10 @@ public sealed class RocketLegMatch : ScriptBehaviour, IMatchState
     private int _respawnSlot;
     private bool _resetPending;
     private Team? _winner;
+    private ArcadeCarController? _lastToucher;
+    private ArcadeCarController? _pendingShooter;
+    private float _shotCheckTimer;
+    private bool _lastTouchWasShot;
 
     public bool HasStarted => _ball is not null && !_resetPending;
 
@@ -48,6 +55,7 @@ public sealed class RocketLegMatch : ScriptBehaviour, IMatchState
     public event Action<MatchPhase>? PhaseChanged;
     public event Action<GoalEvent>? GoalScored;
     public event Action<DemolitionEvent>? Demolition;
+    public event Action<BallPlayEvent>? BallPlay;
 
     public ArcadeCarController? Car(Team team) => team == Team.Blue ? _blue : _orange;
 
@@ -109,6 +117,7 @@ public sealed class RocketLegMatch : ScriptBehaviour, IMatchState
             case MatchPhase.Playing:
                 UpdateClock(deltaTime);
                 if (_phase == MatchPhase.Playing) DetectGoal();
+                if (_phase == MatchPhase.Playing) JudgeShot(deltaTime);
                 break;
             case MatchPhase.GoalScored:
                 _phaseTimer -= deltaTime;
@@ -153,7 +162,13 @@ public sealed class RocketLegMatch : ScriptBehaviour, IMatchState
 
         var scorer = _ball!.LastTouch;
         var ownGoal = scorer is not null && scorer.Team != team;
-        if (scorer is not null && !ownGoal) Stats(scorer).Goals++;
+        if (scorer is not null && !ownGoal)
+        {
+            Stats(scorer).Goals++;
+            // Every goal was a shot, including one that went in before the shot was judged.
+            if (!_lastTouchWasShot) Stats(scorer).Shots++;
+        }
+        _pendingShooter = null;
         var position = _ball.Position;
         var speed = _ball.Velocity.Length();
 
@@ -189,6 +204,9 @@ public sealed class RocketLegMatch : ScriptBehaviour, IMatchState
         PlaceForKickoff(_orange!, slot);
         foreach (var pad in GameObject.FindByTag("boost-pad")) pad.GetComponent<BoostPad>()?.ResetPad();
         _clockRunning = false;
+        _lastToucher = null;
+        _pendingShooter = null;
+        _lastTouchWasShot = false;
         _phaseTimer = MathF.Max(countdownSeconds, 0.0f);
         SetPhase(MatchPhase.Countdown);
     }
@@ -225,6 +243,33 @@ public sealed class RocketLegMatch : ScriptBehaviour, IMatchState
         if (_phase != MatchPhase.Playing) return;
         Stats(car).Touches++;
         _clockRunning = true;
+
+        // A save: the ball the opponent (or nobody) last played was going into this car's own goal.
+        var ball = _ball!;
+        if (_lastToucher != car && GoalPrediction.IsOnTarget(ball.Position, ball.PreContactVelocity, ball.Radius, car.Team))
+        {
+            Stats(car).Saves++;
+            BallPlay?.Invoke(new BallPlayEvent(BallPlayKind.Save, car));
+        }
+        _lastToucher = car;
+        _lastTouchWasShot = false;
+        _pendingShooter = car;
+        _shotCheckTimer = ShotCheckDelay;
+    }
+
+    /// <summary>A shot: shortly after a touch, the ball is on target for the opponent's goal.</summary>
+    private void JudgeShot(float deltaTime)
+    {
+        if (_pendingShooter is not { } shooter) return;
+        _shotCheckTimer -= deltaTime;
+        if (_shotCheckTimer > 0.0f) return;
+        _pendingShooter = null;
+        var ball = _ball!;
+        if (ball.LastTouch != shooter || !GoalPrediction.IsOnTarget(ball.Position, ball.Velocity, ball.Radius, shooter.Team.Opponent()))
+            return;
+        _lastTouchWasShot = true;
+        Stats(shooter).Shots++;
+        BallPlay?.Invoke(new BallPlayEvent(BallPlayKind.Shot, shooter));
     }
 
     private void OnDemolished(ArcadeCarController attacker, ArcadeCarController victim)

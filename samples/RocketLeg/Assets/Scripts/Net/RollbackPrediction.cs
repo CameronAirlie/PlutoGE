@@ -15,9 +15,11 @@ namespace RocketLeg.Scripts.Net;
 /// pickup, the other player's hit), both rewind to the server's state and the recorded steps are replayed to the
 /// present with <see cref="Physics.Resimulate"/>, re-running contacts and hit assists.</item>
 /// <item>The other cars are extrapolated from their newest snapshot to the present, solid and moving, so the predicted
-/// ball meets them where they are now. They are kinematic here: their hits on the ball are predicted, a bump with
-/// this player's car is settled by the next rollback.</item>
-/// <item>Visual corrections are smoothed: each car's <c>Visual Root</c> carries the jump and eases it away.</item>
+/// ball meets them where they are now. They are posed (with their velocity) before every physics step, recorded or
+/// replayed, and keep dynamic bodies without gravity: their hits on the ball are predicted, and a bump pushes this
+/// player's car as the server's equal-mass bump would, the next pose discarding what the step did to them.</item>
+/// <item>Visual corrections are smoothed: each car's and the ball's <c>Visual Root</c> carries the jump and eases it
+/// away.</item>
 /// </list>
 /// While the server holds the car (kickoff, demolished, match over) or the ball (kickoff, after a goal), they follow
 /// the server's newest state, and prediction resumes from it when released.
@@ -32,6 +34,8 @@ public sealed class RollbackPrediction : IDisposable
     private const float BoostTolerance = 1.0f;
     private const float MaxExtrapolation = 0.3f;
     private const int MaxReplaySteps = 60;
+    // How long a car this player's car demolished stays a ghost waiting for the server to confirm it.
+    private const double DemolitionConfirmSeconds = 0.5;
 
     private readonly ArenaWorld _world;
     private readonly ArcadeCarController _car;
@@ -39,6 +43,11 @@ public sealed class RollbackPrediction : IDisposable
     private readonly RigidbodyComponent? _ballBody;
     private readonly RigidbodyComponent?[] _carBodies;
     private readonly VisualSmoother[] _smoothers;
+    private readonly VisualSmoother? _ballSmoother;
+    private readonly ColliderComponent?[] _carColliders;
+    // Per car: the step after which it is a ghost, demolished by this player's car in prediction.
+    private readonly double?[] _ghostAfter;
+    private double _stepTime;
     private readonly MatchClient _client;
     private readonly FrameInput _input;
     private readonly RollbackHistory _history = new();
@@ -56,18 +65,24 @@ public sealed class RollbackPrediction : IDisposable
         _car = world.Cars[slot];
         _ball = world.Ball;
         _ballBody = _ball?.GameObject.GetComponent<RigidbodyComponent>();
+        _ballSmoother = _ball is null ? null : new VisualSmoother(_ball.GameObject);
         _client = client;
         _input = new FrameInput(localInput, client);
         _carBodies = new RigidbodyComponent?[world.Cars.Count];
+        _carColliders = new ColliderComponent?[world.Cars.Count];
+        _ghostAfter = new double?[world.Cars.Count];
         _smoothers = new VisualSmoother[world.Cars.Count];
         for (var index = 0; index < world.Cars.Count; index++)
         {
             _carBodies[index] = world.Cars[index].GameObject.GetComponent<RigidbodyComponent>();
+            _carColliders[index] = world.Cars[index].GameObject.GetComponent<ColliderComponent>();
             _smoothers[index] = new VisualSmoother(world.Cars[index].GameObject);
+            if (index != slot) world.Cars[index].UseDynamicReplicaBody();
         }
         // Demolitions are the server's call; a local guess would hide a car the server left alone.
         _car.CanDemolish = false;
         _car.FixedStepStarting += OnCarStep;
+        _car.DemolitionPredicted += OnDemolitionPredicted;
         if (_ball is not null) _ball.FixedStepStarting += OnBallStep;
     }
 
@@ -97,16 +112,19 @@ public sealed class RollbackPrediction : IDisposable
         if (_pending && _latest is { } latest)
         {
             _pending = false;
+            SettleGhosts(latest);
             SmoothRemoteJumps(latest);
             Reconcile(latest);
         }
         PoseRemoteCars(_client.Now);
         foreach (var smoother in _smoothers) smoother.Update(deltaTime);
+        _ballSmoother?.Update(deltaTime);
     }
 
     public void Dispose()
     {
         _car.FixedStepStarting -= OnCarStep;
+        _car.DemolitionPredicted -= OnDemolitionPredicted;
         if (_ball is not null) _ball.FixedStepStarting -= OnBallStep;
     }
 
@@ -123,10 +141,17 @@ public sealed class RollbackPrediction : IDisposable
         if (!_carLive && _ballLive) Record(default);
     }
 
-    private void Record(in CarStepInput input) =>
-        _history.Add(new RollbackStep(_history.NextStepTime(_client.Now), input,
+    // Runs as the step starts, before physics: the other cars are posed for this step's moment, as a replay poses
+    // them, rather than once per frame (which left them standing for a step and then jumping two steps' distance).
+    private void Record(in CarStepInput input)
+    {
+        var time = _history.NextStepTime(_client.Now);
+        _stepTime = time;
+        PoseRemoteCars(time);
+        _history.Add(new RollbackStep(time, input,
                                       _carLive ? _car.CaptureSimulation() : default, CarBody(),
                                       _ballLive ? _ball!.CaptureSimulation() : default, BallBody()));
+    }
 
     // ---- Reconciliation ----------------------------------------------------------------------------------------
 
@@ -179,6 +204,7 @@ public sealed class RollbackPrediction : IDisposable
     private void Rollback(int index, in BodyFrame carStart, float boost, in BodyFrame ballStart)
     {
         var shownCar = _car.Position;
+        var shownBall = _ball?.Position ?? Vector3.Zero;
         var step = _history[index];
         if (_carLive)
         {
@@ -208,6 +234,7 @@ public sealed class RollbackPrediction : IDisposable
                 Ball = _ballLive ? _ball!.CaptureSimulation() : recorded.Ball,
                 BallBody = BallBody(),
             });
+            _stepTime = recorded.Time;
             PoseRemoteCars(recorded.Time);
             var input = recorded.CarInput;
             var stepped = Physics.Resimulate(() =>
@@ -224,7 +251,8 @@ public sealed class RollbackPrediction : IDisposable
         }
         RollbackCount++;
         LastReplaySteps = replayed;
-        _smoothers[Slot].Add(shownCar - _car.Position);
+        if (_carLive) _smoothers[Slot].Add(shownCar - _car.Position);
+        if (_ballLive) _ballSmoother!.Add(shownBall - _ball!.Position);
     }
 
     // ---- Hand-over between following and predicting -------------------------------------------------------------
@@ -273,10 +301,42 @@ public sealed class RollbackPrediction : IDisposable
             var frame = latest.Cars[slot];
             var body = RemotePose(frame, clientTime - latestTime);
             var car = _world.Cars[slot];
+            // A ghost lets this player's car through from the step after the predicted demolition; a replay of
+            // earlier steps still meets it solid.
+            if (_carColliders[slot] is { } collider)
+            {
+                var solid = _ghostAfter[slot] is not { } after || clientTime <= after + 1e-4;
+                if (collider.Enabled != solid) collider.Enabled = solid;
+            }
             ArenaWorld.Pose(car.GameObject, body);
             car.ApplyStatus(frame.Status);
-            // Kinematic bodies take their velocity from the component: the predicted ball feels the car's motion.
-            if (_carBodies[slot] is { } rigidbody) rigidbody.Velocity = body.Velocity;
+            // The step starts from the server's motion: the predicted ball and this player's car feel it.
+            if (_carBodies[slot] is { } rigidbody)
+            {
+                rigidbody.Velocity = body.Velocity;
+                rigidbody.AngularVelocity = body.AngularVelocity;
+            }
+        }
+    }
+
+    /// <summary>
+    /// This player's car demolished <paramref name="victim"/> in prediction (on contact, after that step's solver,
+    /// as on the server): it turns into a ghost rather than blocking the car until the server's demolition arrives.
+    /// </summary>
+    private void OnDemolitionPredicted(ArcadeCarController victim)
+    {
+        var slot = _world.SlotOf(victim);
+        if (slot >= 0 && slot != Slot) _ghostAfter[slot] = _stepTime;
+    }
+
+    /// <summary>A ghost turns solid again once the server shows the car demolished, or after a wait if it never does.</summary>
+    private void SettleGhosts(WorldSnapshot latest)
+    {
+        for (var slot = 0; slot < Math.Min(_ghostAfter.Length, latest.Cars.Length); slot++)
+        {
+            if (_ghostAfter[slot] is not { } after) continue;
+            if (latest.Cars[slot].Status.Has(CarStatusFlags.Demolished) || _client.Now - after > DemolitionConfirmSeconds)
+                _ghostAfter[slot] = null;
         }
     }
 
@@ -337,8 +397,8 @@ public sealed class RollbackPrediction : IDisposable
     }
 
     /// <summary>
-    /// Shows a car's correction gradually: its <c>Visual Root</c> child starts where the car was drawn and eases
-    /// onto the corrected body. Jumps over a few metres (respawns, kickoffs) are shown at once.
+    /// Shows a car's or the ball's correction gradually: its <c>Visual Root</c> child starts where the body was drawn
+    /// and eases onto the corrected body. Jumps over a few metres (respawns, kickoffs) are shown at once.
     /// </summary>
     private sealed class VisualSmoother
     {
@@ -370,7 +430,7 @@ public sealed class RollbackPrediction : IDisposable
             _offset *= MathF.Exp(-Rate * MathF.Max(deltaTime, 0.0f));
             if (_offset.LengthSquared() < 1e-6f) _offset = Vector3.Zero;
             _displaced = _offset != Vector3.Zero;
-            // The visual root sits under the scaled chassis: turn the world offset into its local space.
+            // The visual root sits under the scaled body: turn the world offset into its local space.
             var scale = _car.Scale;
             var local = Vector3.Transform(_offset, Quaternion.Inverse(_car.WorldRotationQuaternion));
             local = new Vector3(local.X / NonZero(scale.X), local.Y / NonZero(scale.Y), local.Z / NonZero(scale.Z));

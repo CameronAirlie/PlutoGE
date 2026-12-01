@@ -17,14 +17,37 @@ public readonly record struct GoalEvent(Team Team, ArcadeCarController? Scorer, 
 
 public readonly record struct DemolitionEvent(ArcadeCarController Attacker, ArcadeCarController Victim);
 
+public enum BallPlayKind
+{
+    /// <summary>A touch that sent the ball on target for the opponent's goal.</summary>
+    Shot,
+    /// <summary>A touch on a ball that was going into the toucher's own goal.</summary>
+    Save,
+}
+
+/// <summary>A shot on goal or a save by <see cref="Player"/>.</summary>
+public readonly record struct BallPlayEvent(BallPlayKind Kind, ArcadeCarController Player);
+
 /// <summary>Per-car tallies shown on the end-of-match card.</summary>
 public sealed class PlayerStats
 {
+    // Match points, as in the arena games this plays like: the end card ranks players by them.
+    public const int GoalPoints = 100;
+    public const int SavePoints = 50;
+    public const int DemolitionPoints = 25;
+    public const int ShotPoints = 20;
+    public const int TouchPoints = 2;
+
     public int Goals { get; set; }
     public int Demolitions { get; set; }
     public int Touches { get; set; }
+    public int Shots { get; set; }
+    public int Saves { get; set; }
 
-    public void Reset() => Goals = Demolitions = Touches = 0;
+    public int Score => Goals * GoalPoints + Saves * SavePoints + Demolitions * DemolitionPoints + Shots * ShotPoints +
+                        Touches * TouchPoints;
+
+    public void Reset() => Goals = Demolitions = Touches = Shots = Saves = 0;
 }
 
 /// <summary>Read-only match state a presenter polls each frame.</summary>

@@ -131,6 +131,11 @@ public sealed class ArcadeCarController : ScriptBehaviour
     [SerializedField] private float supersonicHysteresis = 2.0f;
     // A supersonic nose hit closing faster than this demolishes an opponent.
     [SerializedField] private float demolitionClosingSpeed = 15.0f;
+    // A nose-first hit closing faster than bumpMinimumSpeed (short of a demolition) bumps the other car: it gets
+    // bumpStrength of the closing speed as extra speed, away from the hitter and lifted by bumpLift.
+    [SerializedField] private float bumpMinimumSpeed = 6.0f;
+    [SerializedField] private float bumpStrength = 0.45f;
+    [SerializedField] private float bumpLift = 0.4f;
     [SerializedField] private float respawnDelay = 3.0f;
     [SerializedField] private float respawnHeight  = -4.0f;
 
@@ -525,15 +530,44 @@ public sealed class ArcadeCarController : ScriptBehaviour
 
     public override void OnCollisionEnter(GameObject other)
     {
-        // Contacts report after the solver; use the velocity this car carried
-        // into the step so a full-speed hit is judged at full speed.
-        if (IsReplica || !CanDemolish || !IsSupersonic || IsDemolished || !other.HasTag("car")) return;
-        var victim = other.GetComponent<ArcadeCarController>();
-        if (victim is null || victim.IsDemolished || victim.Team == Team) return;
-        var toVictim = SafeDirection(other.WorldPosition - GameObject.WorldPosition, GameObject.Forward);
-        if (Vector3.Dot(toVictim, SafeDirection(GameObject.Forward, toVictim)) < 0.3f) return;
-        if (Vector3.Dot(_lastVelocity - victim._lastVelocity, toVictim) < demolitionClosingSpeed) return;
-        victim.Demolish(this);
+        if (IsReplica || IsDemolished || !other.HasTag("car")) return;
+        var otherCar = other.GetComponent<ArcadeCarController>();
+        if (otherCar is null || otherCar.IsDemolished) return;
+        if (!Demolishes(otherCar)) TakeBump(otherCar);
+        else if (CanDemolish) otherCar.Demolish(this);
+        else DemolitionPredicted?.Invoke(otherCar);
+    }
+
+    /// <summary>
+    /// With <see cref="CanDemolish"/> off (a network client's own car), raised with the car this one would have
+    /// demolished, so prediction can let it through as the server will.
+    /// </summary>
+    public event Action<ArcadeCarController>? DemolitionPredicted;
+
+    // Contacts report after the solver; both checks use the velocities the cars carried into the step, so a
+    // full-speed hit is judged at full speed. On a network client the other car is a replica carrying the server's.
+    private bool HitsNoseFirst(ArcadeCarController target, out Vector3 toTarget, out float closingSpeed)
+    {
+        toTarget = SafeDirection(target.Position - Position, GameObject.Forward);
+        closingSpeed = Vector3.Dot(_lastVelocity - target._lastVelocity, toTarget);
+        return Vector3.Dot(toTarget, SafeDirection(GameObject.Forward, toTarget)) >= 0.3f;
+    }
+
+    private bool Demolishes(ArcadeCarController victim) =>
+        IsSupersonic && victim.Team != Team && HitsNoseFirst(victim, out _, out var closing) &&
+        closing >= demolitionClosingSpeed;
+
+    /// <summary>
+    /// The bumped car knocks itself away from <paramref name="hitter"/>, on top of the rigid-body push, so a
+    /// network client predicts the bumps its own car takes and the server decides those of the others.
+    /// </summary>
+    private void TakeBump(ArcadeCarController hitter)
+    {
+        if (_body is null || _body.IsKinematic || hitter.Demolishes(this)) return;
+        if (!hitter.HitsNoseFirst(this, out var away, out var closing) || closing < bumpMinimumSpeed) return;
+        var hitterUp = SafeDirection(Vector3.Cross(hitter.GameObject.Right, hitter.GameObject.Forward), Vector3.UnitY);
+        var direction = SafeDirection(away + hitterUp * MathF.Max(bumpLift, 0.0f), away);
+        _body.AddImpulse(direction * (closing * MathF.Max(bumpStrength, 0.0f) * _body.Mass));
     }
 
     /// <summary>
@@ -664,6 +698,19 @@ public sealed class ArcadeCarController : ScriptBehaviour
     }
 
     /// <summary>
+    /// Keeps a replica's body dynamic, without gravity, instead of kinematic. A predicting client poses the other
+    /// cars and sets their velocity before every physics step; as dynamic bodies they meet its own car with their
+    /// real mass (a kinematic car is an immovable wall in a bump), and what a step does to them is replaced by the
+    /// next pose.
+    /// </summary>
+    public void UseDynamicReplicaBody()
+    {
+        if (!IsReplica || _body is null) return;
+        _body.UseGravity = false;
+        _body.IsKinematic = false;
+    }
+
+    /// <summary>
     /// Leaves replica mode and simulates again from the given state (a predicting client taking its car back after
     /// a kickoff freeze or a respawn). The transform should already be at the server's pose.
     /// </summary>
@@ -688,6 +735,7 @@ public sealed class ArcadeCarController : ScriptBehaviour
         _resyncJumpPresses = true;
         _lastVelocity = velocity;
         if (_body is null) return;
+        _body.UseGravity = true;
         _body.IsKinematic = false;
         _body.Velocity = velocity;
         _body.AngularVelocity = angularVelocity;

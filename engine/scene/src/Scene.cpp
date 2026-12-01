@@ -834,13 +834,28 @@ namespace PlutoGE::scene
 
         constexpr RagdollJointTuning kDefaultRagdollJointTuning{};
 
+        // Kinematic bodies are posed, and given their Rigidbody component's velocity, by StepPhysics before every
+        // step. Bullet's default saveKinematicState then recomputes that velocity from how far the motion state
+        // moved since the last step; with the engine having set both transforms to the same pose, that is always
+        // zero, so a moving kinematic body met the solver as if standing still (and a moved one as a teleport).
+        class RuntimeDynamicsWorld final : public btDiscreteDynamicsWorld
+        {
+        public:
+            using btDiscreteDynamicsWorld::btDiscreteDynamicsWorld;
+
+        protected:
+            void saveKinematicState(btScalar) override
+            {
+            }
+        };
+
         struct BulletRuntimeWorld
         {
             btDefaultCollisionConfiguration collisionConfiguration;
             btCollisionDispatcher dispatcher{&collisionConfiguration};
             btDbvtBroadphase broadphase;
             btSequentialImpulseConstraintSolver solver;
-            btDiscreteDynamicsWorld dynamicsWorld{&dispatcher, &broadphase, &solver, &collisionConfiguration};
+            RuntimeDynamicsWorld dynamicsWorld{&dispatcher, &broadphase, &solver, &collisionConfiguration};
             std::vector<BulletStepBody> bodies;
             std::vector<BulletRagdoll> ragdolls;
             BulletFoliageBodies foliage{.kind = FoliageBodyKind::StaticRigidBody};

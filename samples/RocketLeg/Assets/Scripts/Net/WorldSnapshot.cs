@@ -47,6 +47,8 @@ public sealed class WorldSnapshot
             writer.U16((ushort)Math.Clamp(stats.Goals, 0, ushort.MaxValue));
             writer.U16((ushort)Math.Clamp(stats.Demolitions, 0, ushort.MaxValue));
             writer.U16((ushort)Math.Clamp(stats.Touches, 0, ushort.MaxValue));
+            writer.U16((ushort)Math.Clamp(stats.Shots, 0, ushort.MaxValue));
+            writer.U16((ushort)Math.Clamp(stats.Saves, 0, ushort.MaxValue));
             WriteBody(writer, Cars[slot].Body);
             WriteStatus(writer, Cars[slot].Status);
             writer.U32(Cars[slot].InputSequence);
@@ -70,7 +72,7 @@ public sealed class WorldSnapshot
         var cars = new CarFrame[carCount];
         for (var slot = 0; slot < carCount; slot++)
         {
-            stats[slot] = new PlayerStatsData(reader.U16(), reader.U16(), reader.U16());
+            stats[slot] = new PlayerStatsData(reader.U16(), reader.U16(), reader.U16(), reader.U16(), reader.U16());
             cars[slot] = new CarFrame(ReadBody(ref reader), ReadStatus(ref reader), reader.U32(), reader.F32());
         }
         var ball = ReadBody(ref reader);

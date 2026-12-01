@@ -39,6 +39,8 @@ public sealed class RocketBall : ScriptBehaviour
     public Vector3 Position => GameObject.WorldPosition;
     public float Radius => MathF.Abs(GameObject.Scale.X) * _colliderRadius;
     public Vector3 Velocity => IsReplica ? _replicaVelocity : _body?.Velocity ?? Vector3.Zero;
+    /// <summary>Velocity at the start of the last fixed step, before that step's contacts changed it.</summary>
+    public Vector3 PreContactVelocity => _lastVelocity;
     public ArcadeCarController? LastTouch { get; private set; }
     public bool IsFrozen => _body is null || _body.IsKinematic;
     /// <summary>True on a network client: the server simulates the ball and this copy only mirrors it.</summary>

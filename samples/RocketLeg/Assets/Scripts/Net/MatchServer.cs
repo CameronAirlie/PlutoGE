@@ -72,6 +72,7 @@ public sealed class MatchServer : IDisposable
         _roster.Changed += MarkRosterDirty;
         _match.GoalScored += OnGoal;
         _match.Demolition += OnDemolition;
+        _match.BallPlay += OnBallPlay;
     }
 
     public ushort Port { get; private set; }
@@ -158,6 +159,7 @@ public sealed class MatchServer : IDisposable
         _roster.Changed -= MarkRosterDirty;
         _match.GoalScored -= OnGoal;
         _match.Demolition -= OnDemolition;
+        _match.BallPlay -= OnBallPlay;
         foreach (var peer in _peers.Values)
             if (peer.Slot is { } slot) _roster.Release(slot);
         _peers.Clear();
@@ -270,6 +272,10 @@ public sealed class MatchServer : IDisposable
     private void OnDemolition(DemolitionEvent demolition) => SendEvent(new NetMatchEvent(
         MatchEventKind.Demolition, _time, demolition.Attacker.Team, SlotByte(demolition.Attacker), SlotByte(demolition.Victim),
         0.0f, false, false, demolition.Victim.Position));
+
+    private void OnBallPlay(BallPlayEvent play) => SendEvent(new NetMatchEvent(
+        play.Kind == BallPlayKind.Save ? MatchEventKind.Save : MatchEventKind.Shot, _time, play.Player.Team,
+        SlotByte(play.Player), NetProtocol.NoSlot, 0.0f, false, false, play.Player.Position));
 
     private void SendEvent(in NetMatchEvent matchEvent)
     {

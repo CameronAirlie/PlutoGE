@@ -56,6 +56,19 @@ Check(roster.Entries.Length == 2 && roster.Entries[0] == new RosterEntry(true, "
 
 var goal = new NetMatchEvent(MatchEventKind.Goal, 12.5, Team.Orange, 1, NetProtocol.NoSlot, 31.0f, false, true, new Vector3(57, 2, 3));
 Check(NetMatchEvent.Read(Bytes(goal.Write)) == goal, "match event round trip");
+var save = new NetMatchEvent(MatchEventKind.Save, 14.0, Team.Blue, 0, NetProtocol.NoSlot, 0.0f, false, false, new Vector3(-50, 2, 1));
+Check(NetMatchEvent.Read(Bytes(save.Write)) == save, "save event round trip");
+
+// Shots and saves: is the ball, left alone, going into a goal?
+var blueGoalMouth = new Vector3(-ArenaLayout.GoalLine + 20, 1.5f, 0);
+Check(GoalPrediction.IsOnTarget(blueGoalMouth, new Vector3(-25, 2, 0), 1.5f, Team.Blue), "a ball driven at the blue goal is on target for it");
+Check(!GoalPrediction.IsOnTarget(blueGoalMouth, new Vector3(-25, 2, 0), 1.5f, Team.Orange), "the same ball is not on target for the orange goal");
+Check(!GoalPrediction.IsOnTarget(blueGoalMouth, new Vector3(-25, 2, 18), 1.5f, Team.Blue), "a ball heading wide of the post misses");
+Check(!GoalPrediction.IsOnTarget(blueGoalMouth, new Vector3(-25, 20, 0), 1.5f, Team.Blue), "a ball lobbed over the crossbar misses");
+Check(GoalPrediction.IsOnTarget(new Vector3(ArenaLayout.GoalLine - 40, 1.5f, 0), new Vector3(20, 6, 0), 1.5f, Team.Orange),
+      "a bouncing ball at the orange goal is on target");
+Check(!GoalPrediction.IsOnTarget(Vector3.Zero + Vector3.UnitY * 1.5f, new Vector3(2, 0, 0), 1.5f, Team.Orange),
+      "a slow roller is not a shot");
 
 Check(NetProtocol.SanitizeName("<b>al ex</b>") == "BAL EXB" && NetProtocol.SanitizeName("a#b=c/d") == "ABCD",
       "names lose markup characters");
@@ -69,7 +82,7 @@ WorldSnapshot Snapshot(double time, float x, MatchPhase phase = MatchPhase.Playi
     Tick = (uint)(time * 60),
     Time = time,
     Match = new MatchSnapshot(phase, 2, 1, 123.5f, false, true, 0.0f, null),
-    Stats = new[] { new PlayerStatsData(2, 1, 9), new PlayerStatsData(1, 0, 4) },
+    Stats = new[] { new PlayerStatsData(2, 1, 9, 5, 3), new PlayerStatsData(1, 0, 4, 2, 0) },
     Cars = new[]
     {
         new CarFrame(new BodyFrame(new Vector3(x, 0.4f, 0), Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.5f), new Vector3(20, 0, 0),

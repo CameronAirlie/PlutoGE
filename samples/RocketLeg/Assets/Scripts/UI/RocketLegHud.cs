@@ -90,6 +90,7 @@ public sealed class RocketLegHud : ScriptBehaviour
         _match.PhaseChanged += OnPhaseChanged;
         _match.GoalScored += OnGoalScored;
         _match.Demolition += OnDemolition;
+        _match.BallPlay += OnBallPlay;
         _session.Notice += OnNotice;
         return true;
     }
@@ -101,6 +102,7 @@ public sealed class RocketLegHud : ScriptBehaviour
             _match.PhaseChanged -= OnPhaseChanged;
             _match.GoalScored -= OnGoalScored;
             _match.Demolition -= OnDemolition;
+            _match.BallPlay -= OnBallPlay;
         }
         if (_session is not null) _session.Notice -= OnNotice;
     }
@@ -149,6 +151,10 @@ public sealed class RocketLegHud : ScriptBehaviour
     private void OnDemolition(DemolitionEvent demolition) =>
         _feed?.Push($"{_names!.NameOf(demolition.Attacker)}  DEMOLISHED  {_names.NameOf(demolition.Victim)}",
                     demolition.Attacker.Team);
+
+    private void OnBallPlay(BallPlayEvent play) =>
+        _feed?.Push($"{_names!.NameOf(play.Player)}  {(play.Kind == BallPlayKind.Save ? "SAVE!" : "SHOT ON GOAL")}",
+                    play.Player.Team);
 
     private void OnNotice(string text, Team team) => _feed?.Push(text, team);
 }

@@ -451,6 +451,11 @@ Properties: `Mass`, `LinearDrag`, `AngularDrag`, `Friction`, `UseGravity`, `IsKi
 `CenterOfMass` sets the local center of mass. `GetVelocityAtPoint(Vector3
 worldPosition)` returns velocity at a world-space point, including angular motion.
 
+A kinematic body does not move itself, but contacts see its `Velocity` and
+`AngularVelocity`: a kinematic body posed every step and given the velocity it
+is moving at (a network replica, a moving platform) pushes the dynamic bodies it
+touches as a moving body would. Leave them at zero for a static-like body.
+
 Methods:
 
 ```csharp

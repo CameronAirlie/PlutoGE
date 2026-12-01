@@ -35,7 +35,7 @@ public static class NetProtocol
     /// <summary>"RKLG": rejects connections from other games and stray tools.</summary>
     public const uint Magic = 0x474C4B52;
     /// <summary>Bump whenever any message layout changes; mismatched peers are turned away with a reason.</summary>
-    public const ushort Version = 3;
+    public const ushort Version = 4;
     public const ushort DefaultPort = 7777;
     public const int MaxNameLength = 16;
     /// <summary>Largest message either side accepts; snapshots are a few hundred bytes.</summary>
@@ -176,13 +176,16 @@ public enum MatchEventKind : byte
 {
     Goal = 1,
     Demolition = 2,
+    Shot = 3,
+    Save = 4,
 }
 
 /// <summary>
 /// A one-off match event, stamped with the server time it happened so the client plays it when its snapshot
 /// playback reaches that moment (in step with what is on screen), not when it arrives.
 /// </summary>
-/// <param name="ActorSlot">Goal scorer or demolition attacker; <see cref="NetProtocol.NoSlot"/> for none.</param>
+/// <param name="ActorSlot">Goal scorer, demolition attacker, or the player who shot or saved;
+/// <see cref="NetProtocol.NoSlot"/> for none.</param>
 /// <param name="TargetSlot">Demolition victim.</param>
 public readonly record struct NetMatchEvent(
     MatchEventKind Kind,

@@ -4,12 +4,13 @@ using RocketLeg.Scripts.Session;
 
 namespace RocketLeg.Scripts.UI;
 
-/// <summary>End-of-match card: the winner, the final score and each player's stats.</summary>
+/// <summary>End-of-match card: the winner, the final score and each player's points and stats; the winner is MVP.</summary>
 public sealed class MatchResultView
 {
-    // Left edge and width of each column: player, goals, demolitions, touches.
-    private static readonly (float X, float Width)[] Columns = { (18, 190), (230, 90), (330, 90), (430, 92) };
-    private static readonly string[] Headings = { "PLAYER", "GOALS", "DEMOS", "TOUCHES" };
+    // Left edge and width of each column: player, points, goals, shots, saves, demolitions.
+    private static readonly (float X, float Width)[] Columns =
+        { (14, 166), (182, 72), (256, 68), (326, 68), (396, 68), (466, 68) };
+    private static readonly string[] Headings = { "PLAYER", "SCORE", "GOALS", "SHOTS", "SAVES", "DEMOS" };
 
     private readonly HudNode _card;
     private readonly HudNode _title;
@@ -47,10 +48,13 @@ public sealed class MatchResultView
             var car = rules.Car(team);
             var stats = car is null ? new PlayerStats() : rules.Stats(car);
             var colour = team == Team.Blue ? "#4FA0FF" : "#FF8A2A";
-            _cells[row, 0].Text = $"<color={colour}>{(car is null ? team.DisplayName() : names.NameOf(car))}</color>";
-            _cells[row, 1].Text = stats.Goals.ToString();
-            _cells[row, 2].Text = stats.Demolitions.ToString();
-            _cells[row, 3].Text = stats.Touches.ToString();
+            var mvp = match.Winner == team ? "  <color=#FFD54A>MVP</color>" : string.Empty;
+            _cells[row, 0].Text = $"<color={colour}>{(car is null ? team.DisplayName() : names.NameOf(car))}</color>{mvp}";
+            _cells[row, 1].Text = stats.Score.ToString();
+            _cells[row, 2].Text = stats.Goals.ToString();
+            _cells[row, 3].Text = stats.Shots.ToString();
+            _cells[row, 4].Text = stats.Saves.ToString();
+            _cells[row, 5].Text = stats.Demolitions.ToString();
         }
         _hint.Text = hint;
         _card.Visible = true;

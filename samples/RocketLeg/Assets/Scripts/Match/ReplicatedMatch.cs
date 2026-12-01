@@ -27,6 +27,7 @@ public sealed class ReplicatedMatch : IMatchState
     public event Action<MatchPhase>? PhaseChanged;
     public event Action<GoalEvent>? GoalScored;
     public event Action<DemolitionEvent>? Demolition;
+    public event Action<BallPlayEvent>? BallPlay;
 
     public ArcadeCarController? Car(Team team)
     {
@@ -51,6 +52,8 @@ public sealed class ReplicatedMatch : IMatchState
             target.Goals = stats[slot].Goals;
             target.Demolitions = stats[slot].Demolitions;
             target.Touches = stats[slot].Touches;
+            target.Shots = stats[slot].Shots;
+            target.Saves = stats[slot].Saves;
         }
 
         var phaseChanged = !_hasSnapshot || snapshot.Phase != Snapshot.Phase;
@@ -62,10 +65,13 @@ public sealed class ReplicatedMatch : IMatchState
     public void RaiseGoal(in GoalEvent goal) => GoalScored?.Invoke(goal);
 
     public void RaiseDemolition(in DemolitionEvent demolition) => Demolition?.Invoke(demolition);
+
+    public void RaiseBallPlay(in BallPlayEvent play) => BallPlay?.Invoke(play);
 }
 
 /// <summary>One player's tallies as they cross the network.</summary>
-public readonly record struct PlayerStatsData(int Goals, int Demolitions, int Touches)
+public readonly record struct PlayerStatsData(int Goals, int Demolitions, int Touches, int Shots = 0, int Saves = 0)
 {
-    public static PlayerStatsData From(PlayerStats stats) => new(stats.Goals, stats.Demolitions, stats.Touches);
+    public static PlayerStatsData From(PlayerStats stats) =>
+        new(stats.Goals, stats.Demolitions, stats.Touches, stats.Shots, stats.Saves);
 }

@@ -21,4 +21,5 @@ public interface IMatchState
     event Action<MatchPhase>? PhaseChanged;
     event Action<GoalEvent>? GoalScored;
     event Action<DemolitionEvent>? Demolition;
+    event Action<BallPlayEvent>? BallPlay;
 }

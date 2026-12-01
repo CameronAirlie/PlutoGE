@@ -862,8 +862,10 @@ def car_rig(e, car_id, team, chassis_scale=(1.2, 0.4, 2.0)):
 
 
 def ball_rig(e, ball_id):
-    e.add("Ball Panels", (0, 0, 0), parent=ball_id, components=(mesh("project://Models/BallPanels.glb", "BallPanels", static=False),))
-    e.add("Ball Accents", (0, 0, 0), parent=ball_id, components=(mesh("project://Models/BallAccents.glb", "BallAccents", static=False),))
+    # Everything drawn hangs off Visual Root, so a network client can ease the ball's corrections out of view.
+    root = e.add("Visual Root", (0, 0, 0), parent=ball_id, components=(mesh(SPHERE, "BallCore", static=False),))
+    e.add("Ball Panels", (0, 0, 0), parent=root, components=(mesh("project://Models/BallPanels.glb", "BallPanels", static=False),))
+    e.add("Ball Accents", (0, 0, 0), parent=root, components=(mesh("project://Models/BallAccents.glb", "BallAccents", static=False),))
 
 
 def effect_entities(e):

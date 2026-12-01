@@ -716,21 +716,6 @@ PROPERTY	Is Trigger	4	false	0
 PROPERTY	Surface Asset	2		0
 PROPERTY	Blocks Audio	4	true	0
 END_COMPONENT
-COMPONENT	30	MeshComponent	1
-PROPERTY	Static	4	false	0
-PROPERTY	Visible	4	true	0
-PROPERTY	SubmeshIndex	1	-1	0
-PROPERTY	SubmeshCount	1	1	0
-PROPERTY	ModelAssetId	2	engine://builtin/mesh/sphere	0
-PROPERTY	ModelObjectId	2	0	0
-PROPERTY	MeshAssetReference	2	engine://builtin/mesh/sphere	0
-PROPERTY	UseGeneratedLods	4	false	0
-PROPERTY	MinShadowLod	1	0	0
-PROPERTY	MeshPositionOffset	3	0,0,0	0
-PROPERTY	PivotOffset	3	0,0,0	0
-PROPERTY	MeshRotationOffset	3	0,0,0	0
-PROPERTY	MaterialSlots.0.MaterialAsset	2	project://Materials/BallCore.plutomaterial	0
-END_COMPONENT
 COMPONENT	30	RigidbodyComponent	1
 PROPERTY	Mass	0	30	0
 PROPERTY	Linear Drag	0	0.03	0
@@ -755,7 +740,24 @@ PROPERTY	hitVerticalScale	0	0.6	0
 PROPERTY	minimumHitSpeed	0	2	0
 PROPERTY	touchCooldown	0	0.1	0
 END_COMPONENT
-ENTITY	1097	30	1	Ball Panels	0.000000,0.000000,0.000000	0.000000,0.000000,0.000000	1.000000,1.000000,1.000000
+ENTITY	1319	30	1	Visual Root	0.000000,0.000000,0.000000	0.000000,0.000000,0.000000	1.000000,1.000000,1.000000
+TAGS	1319	1	generated
+COMPONENT	1319	MeshComponent	1
+PROPERTY	Static	4	false	0
+PROPERTY	Visible	4	true	0
+PROPERTY	SubmeshIndex	1	-1	0
+PROPERTY	SubmeshCount	1	1	0
+PROPERTY	ModelAssetId	2	engine://builtin/mesh/sphere	0
+PROPERTY	ModelObjectId	2	0	0
+PROPERTY	MeshAssetReference	2	engine://builtin/mesh/sphere	0
+PROPERTY	UseGeneratedLods	4	false	0
+PROPERTY	MinShadowLod	1	0	0
+PROPERTY	MeshPositionOffset	3	0,0,0	0
+PROPERTY	PivotOffset	3	0,0,0	0
+PROPERTY	MeshRotationOffset	3	0,0,0	0
+PROPERTY	MaterialSlots.0.MaterialAsset	2	project://Materials/BallCore.plutomaterial	0
+END_COMPONENT
+ENTITY	1097	1319	1	Ball Panels	0.000000,0.000000,0.000000	0.000000,0.000000,0.000000	1.000000,1.000000,1.000000
 TAGS	1097	1	generated
 COMPONENT	1097	MeshComponent	1
 PROPERTY	Static	4	false	0
@@ -772,7 +774,7 @@ PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
 PROPERTY	MaterialSlots.0.MaterialAsset	2	project://Materials/BallPanels.plutomaterial	0
 END_COMPONENT
-ENTITY	1098	30	1	Ball Accents	0.000000,0.000000,0.000000	0.000000,0.000000,0.000000	1.000000,1.000000,1.000000
+ENTITY	1098	1319	1	Ball Accents	0.000000,0.000000,0.000000	0.000000,0.000000,0.000000	1.000000,1.000000,1.000000
 TAGS	1098	1	generated
 COMPONENT	1098	MeshComponent	1
 PROPERTY	Static	4	false	0

@@ -98,7 +98,19 @@ of view widens while the followed car boosts or is supersonic.
 - Hitting an opponent nose-first at **supersonic** speed (33 m/s or more, shown by
   a white trail) demolishes it. The wreck respawns near its own goal after three
   seconds with a full tank.
-- The end-of-match card shows each player's goals, demolitions and touches.
+- Slower nose-first hits (closing at 6 m/s or more) **bump** the other car: on
+  top of the collision it is knocked away from the hitter and lifted, by about
+  half the closing speed (`bumpMinimumSpeed`, `bumpStrength`, `bumpLift` on the
+  cars). Team-mates bump each other too.
+- A touch that sends the ball on target for the opponent's goal is a **shot**; a
+  touch on a ball that was going into the toucher's own goal is a **save**. Both
+  show in the event feed. "On target" follows the ball's flight under stadium
+  gravity, with floor bounces, for three seconds (`Match/GoalPrediction.cs`);
+  balls that would only go in off a wall do not count. Every goal counts as a
+  shot.
+- Players earn **points**: goal 100, save 50, demolition 25, shot 20, touch 2.
+  The end-of-match card shows each player's score, goals, shots, saves and
+  demolitions, and names the winner MVP.
 
 ## Scene structure
 
@@ -195,7 +207,7 @@ without touching code. It shows:
 - the scoreboard and clock (with KICKOFF / OVERTIME / FINAL captions)
 - a radial boost gauge per player, with a car status line
 - centre banners for the countdown, GO, goals and own goals
-- an event feed for goals and demolitions
+- an event feed for goals, demolitions, shots and saves
 - the controls panel, which closes after ten seconds of play or on **H**
 - the end-of-match card
 
@@ -264,12 +276,19 @@ A joining player plays in the present, not a round trip behind
   to the host's state and the recorded steps replay to the present with the
   engine's `Physics.Resimulate`, re-running contacts and hit assists. A typical
   rollback replays one round trip's worth of steps (4–12 at LAN-to-200 ms pings).
-- **The other cars** are extrapolated from their newest snapshot to the present.
-  They are solid and moving (kinematic, with their real velocity), so the
-  predicted ball bounces off them where they are now. A bump between the two cars
-  is settled by the next rollback.
-- **Corrections are smoothed on screen**: each car's `Visual Root` carries the
-  jump and eases it out over about 0.1 s.
+- **The other cars** are extrapolated from their newest snapshot to the present,
+  posed with their velocity before every physics step (recorded or replayed),
+  so the predicted ball bounces off them where they are now. They keep dynamic
+  bodies without gravity, so a bump pushes the own car as the host's equal-mass
+  collision does; whatever the step does to them is replaced by the next pose.
+  A bump knock on the own car is predicted; the other car's is the host's.
+- **Demolitions by the own car are predicted**: the wrecked car turns into a
+  ghost (its collider off) from that step until the host confirms the
+  demolition, so the car drives on through as it does on the host instead of
+  bouncing off and snapping. If no confirmation comes within 0.5 s it is solid
+  again.
+- **Corrections are smoothed on screen**: each car's and the ball's
+  `Visual Root` carries the jump and eases it out over about 0.1 s.
 - **While the host holds something** (car frozen at kickoff, demolished, match
   over; ball frozen at kickoff or parked after a goal) it follows the host's
   newest state, and prediction resumes from it when released.
@@ -277,9 +296,7 @@ A joining player plays in the present, not a round trip behind
 Match state, pads and goal and demolition events apply as soon as the snapshot
 that reflects them is reconciled.
 
-Limits: the ball's mesh is on its physics entity, so ball corrections are not
-smoothed (moving the mesh to a child, as the cars have, would allow it). The
-other player's inputs are not predicted, only their motion. Long replays through
+Limits: the other player's inputs are not predicted, only their motion. Long replays through
 contacts drift slightly because Bullet keeps its contact caches across a rewind
 (about 6 mm over 30 steps in the driving tests), and the next snapshot corrects
 that.
@@ -319,10 +336,10 @@ Changes apply immediately and are saved when the settings screen closes.
 
 | Folder | Responsibility |
 |---|---|
-| `Car` | `ArcadeCarController` (physics, boost, jumps, supersonic, demolition; replica mode), `CarInput`/`ICarInputSource` and `ActionMapCarInput` (where driving input comes from), `CarStatus` (the state presentation reads), and `CarVisuals` (wheels, flame, trail, burst), which only reads car state |
-| `Ball` | `RocketBall` (limits, hit assist, last touch; replica mode), `BallMarker`, `GoalExplosion` |
+| `Car` | `ArcadeCarController` (physics, boost, jumps, supersonic, demolition, bumps; replica mode), `CarInput`/`ICarInputSource` and `ActionMapCarInput` (where driving input comes from), `CarStatus` (the state presentation reads), and `CarVisuals` (wheels, flame, trail, burst), which only reads car state |
+| `Ball` | `RocketBall` (limits, hit assist, last touch; replica mode; meshes under its `Visual Root`), `BallMarker`, `GoalExplosion` |
 | `Arena` | `BoostPad` |
-| `Match` | `RocketLegMatch` (rules and clock), `IMatchState` (what presenters read), `ReplicatedMatch` (a client's view of the host's match), `KickoffLayout` (mirrored spawns), shared match types |
+| `Match` | `RocketLegMatch` (rules, clock, shots and saves), `GoalPrediction` (is the ball going in?), `IMatchState` (what presenters read), `ReplicatedMatch` (a client's view of the host's match), `KickoffLayout` (mirrored spawns), shared match types |
 | `Camera` | `RocketChaseCamera` |
 | `Session` | `ArenaSession`, the arena's composition root; one `IArenaMode` per kind of session (`LocalArenaMode`, `HostArenaMode`, `ClientArenaMode`); `ArenaWorld` (replicated objects in a stable order), `PlayerRoster`, `GameSession` (menu-to-arena hand-over) and `LaunchOptions` |
 | `Net` | The wire protocol (`NetProtocol`, `PacketCodec`, `WorldSnapshot`), `MatchServer`, `MatchClient`, `SnapshotTimeline` (interpolated playback without prediction), `RemoteCarInput`, and rollback prediction (`RollbackPrediction`, engine-free `RollbackHistory`, `ServerClock`, `BodyExtrapolation`) |

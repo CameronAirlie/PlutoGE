@@ -204,6 +204,12 @@ public sealed class ClientArenaMode : IArenaMode
                     victim.PlayReplicatedDemolition(actor);
                     _match.RaiseDemolition(new DemolitionEvent(actor, victim));
                     break;
+                case MatchEventKind.Shot when actor is not null:
+                    _match.RaiseBallPlay(new BallPlayEvent(BallPlayKind.Shot, actor));
+                    break;
+                case MatchEventKind.Save when actor is not null:
+                    _match.RaiseBallPlay(new BallPlayEvent(BallPlayKind.Save, actor));
+                    break;
             }
         }
     }

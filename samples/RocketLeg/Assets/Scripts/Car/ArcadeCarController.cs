@@ -21,6 +21,9 @@ public sealed class ArcadeCarController : ScriptBehaviour
     public const int WheelCount = 4;
 
     [SerializedField] private int playerNumber  = 1;
+    // Rocket League hitbox type; it replaces the authored collider box when the car is created (CarHitboxes).
+    [SerializedField] private CarHitbox hitbox = CarHitbox.Octane;
+    public CarHitbox Hitbox => hitbox;
     // Handling follows Rocket League (RocketSim's constants and RLBot's measurements), with distances scaled by this
     // car's top boost speed against RL's: 2300 uu/s -> 36 m/s, so 1 uu = 1.565 cm and RL's gravity is 10.2 m/s².
     // Throttle acceleration at rest; it falls linearly to a tenth just short of maximumSpeed (RL's 1600 uu/s²).
@@ -317,17 +320,19 @@ public sealed class ArcadeCarController : ScriptBehaviour
             return;
         }
 
-        // Mass, drag, friction and the collider are authored on the components
-        // and used as they are. The handling assumes zero angular drag (air
-        // control damps rotation itself) and low chassis friction (grip comes
-        // from the tyre model, and the belly must slide over mesh seams).
+        // Mass, drag and friction are authored on the components and used as
+        // they are (RL's 180 kg car against a 30 kg ball). The handling assumes
+        // zero angular drag (air control damps rotation itself) and low chassis
+        // friction (grip comes from the tyre model, and the belly must slide
+        // over mesh seams).
         if (_body.AngularDrag > 0.0f || _body.Friction > 0.2f)
             Debug.LogWarning($"{GameObject.Name}: the car handling expects Angular Drag 0 and Friction at most 0.2 " +
                              $"(found {_body.AngularDrag} and {_body.Friction}).");
-        // The collider box (in chassis-scale units) sets the inertia used to turn
-        // alignment into torque; it is read, never written.
+        // The collider box comes from the hitbox type. Its size (in chassis-scale
+        // units) also sets the inertia used to turn alignment into torque.
         if (GameObject.GetComponent<ColliderComponent>() is { Shape: ColliderShape.Box } collider)
         {
+            (collider.Center, collider.Size) = CarHitboxes.Collider(hitbox, GameObject.Scale);
             _colliderSize = Vector3.Max(Vector3.Abs(collider.Size), new Vector3(0.01f));
             // The wheels cast from the chassis origin. A box that does not reach below it lets a hard landing settle
             // the origin under the floor, where the wheels find no ground and hang through it.
@@ -1011,7 +1016,7 @@ public sealed class ArcadeCarController : ScriptBehaviour
                 Vector3.Dot(relativeVelocity, hit.Normal) <= 1.0f)
                 ResetWheelContacts++;
             // The ball can restore the flip, but cannot provide traction or
-            // adhesion that pins it under an 850 kg car.
+            // adhesion that pins it under the car.
             if (isBall) continue;
             _wheelHits[wheel] = hit;
             _wheelTouching[wheel] = true;

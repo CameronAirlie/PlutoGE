@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 namespace PlutoGE.ScriptCore;
 public static class Native {
 [DllImport("RocketLegBullet", CallingConvention=CallingConvention.Cdecl)] public static extern void SetRayMask(int mask);
+[DllImport("RocketLegBullet", CallingConvention=CallingConvention.Cdecl)] public static extern void SetCarBox(Vector3 center, Vector3 halfExtents);
 [DllImport("RocketLegBullet", CallingConvention=CallingConvention.Cdecl)] public static extern void SetBall(Vector3 p);
 [DllImport("RocketLegBullet", CallingConvention=CallingConvention.Cdecl)] public static extern Vector3 BallPointVelocity(Vector3 p);
 [DllImport("RocketLegBullet", CallingConvention=CallingConvention.Cdecl)] public static extern void Initialize(float[] vertices, int count, float floorHalfLength, float floorHalfWidth, float ceiling);
@@ -44,12 +45,19 @@ public class GameObject {
  public T? GetComponent<T>() where T:class => Ball && typeof(T)==typeof(RigidbodyComponent) ? new RigidbodyComponent {IsBall=true} as T : Static ? null : Components.GetValueOrDefault(typeof(T)) as T;
 }
 public enum ColliderShape {Box}
-// Defaults match the cars' authored collider in Main.plutoscene.
-public class ColliderComponent {public bool Enabled=true; public ColliderShape Shape=ColliderShape.Box; public Vector3 Center=new(0,.55f,0),Size=new(1.098f,1.415f,.924f);}
+// The car's collider: setting it (the controller does, from its hitbox type) resizes BulletHost's box. Sizes are in
+// chassis units, like the scene's, for the cars' scale of 1.2 x 0.4 x 2.
+public class ColliderComponent {
+ public static readonly Vector3 ChassisScale=new(1.2f,.4f,2);
+ public bool Enabled=true; public ColliderShape Shape=ColliderShape.Box;
+ Vector3 center=new(0,.55f,0),size=new(1.098f,1.415f,.924f);
+ public Vector3 Center {get=>center;set{center=value;Native.SetCarBox(center*ChassisScale,size*ChassisScale/2);}}
+ public Vector3 Size {get=>size;set{size=value;Native.SetCarBox(center*ChassisScale,size*ChassisScale/2);}}
+}
 public class RigidbodyComponent {
  public bool IsBall;
  // Defaults match the cars' authored rigidbody in Main.plutoscene (and BulletHost's body).
- public float Mass=850, LinearDrag=.04f, AngularDrag, Friction=.05f; public bool UseGravity, IsKinematic, FreezeRotation;
+ public float Mass=180, LinearDrag=0, AngularDrag, Friction=.05f; public bool UseGravity, IsKinematic, FreezeRotation;
  // Match ScriptCore's fixed-callback snapshots: impulses mutate Bullet at once,
  // but Velocity remains the pre-callback value until the host synchronizes it.
  public Vector3 Velocity {get;set;} public Vector3 AngularVelocity {get;set;}

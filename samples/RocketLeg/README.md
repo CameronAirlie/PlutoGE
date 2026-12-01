@@ -177,8 +177,12 @@ A new camera angle is an `IReplayShot`, and different pacing is a
 
 - A panelled physics ball (2.86 m across, RL's 91.25 uu radius) with a ground marker under it
 - Two rigidbody cars with a generated low-poly body, glass, trim, spinning and
-  steering wheels, a team-coloured boost flame and a supersonic trail. The collision box is
-  Octane-sized (1.85 x 1.32 x 0.57 m, RL's 118 x 84 x 36 uu)
+  steering wheels, a team-coloured boost flame and a supersonic trail. Each car picks one of RL's six
+  hitbox types with its `hitbox` field (Octane, Dominus, Plank, Breakout, Hybrid, Merc; `Car/CarHitbox.cs`),
+  which sizes and places its collision box when it spawns: Octane is 1.85 x 1.32 x 0.57 m (RL's
+  118 x 84 x 36 uu), Dominus and Plank are longer and flatter, Merc is tall. Blue drives an Octane and
+  Orange a Dominus. The wheels and suspension are shared, so the types differ only in the box.
+- RL's weights: 180 kg cars and a 30 kg ball
 - An enclosed stadium proportioned like RL's standard arena at the handling scale (1 uu = 1.565 cm):
   160 x 128 m between the walls (146 x 114 m floor) and 32 m high, with 28 x 10 m goals 13.8 m deep,
   recessed in tinted glass with team-coloured goal lights. Boost pads and kickoff spots are scaled

@@ -39,15 +39,26 @@ API void Initialize(float* vertices, int count, float floorHalfLength, float flo
     auto compound=std::make_unique<btCompoundShape>();
     compound->addChildShape(btTransform(btQuaternion(0,0,0,1),{0,.22f,0}),box.get());
     shapes.push_back(std::move(box));
-    car=add(std::move(compound),850,{0,.75f,16});
+    // RL's weights: a 180 kg car against a 30 kg ball.
+    car=add(std::move(compound),180,{0,.75f,16});
     PlutoGE::scene::ColliderComponent collider({.center={0,.55f,0},.size={1.098f,1.415f,.924f}});
     car->setCcdSweptSphereRadius(collider.GetCcdSweptSphereRadius({1.2f,.4f,2}));
     car->setCcdMotionThreshold(.0001f);
     car->setDamping(0,0);
-    ball=add(std::make_unique<btSphereShape>(1.428f),18,{0,-100,0});
+    ball=add(std::make_unique<btSphereShape>(1.428f),30,{0,-100,0});
     ball->setGravity({0,0,0});
 }
 API void SetRayMask(int mask) { rayMask=mask; }
+// Replaces the car's box (centre and half extents in metres), as a hitbox type does on the scene collider.
+API void SetCarBox(Vec center, Vec halfExtents) {
+    auto* compound=static_cast<btCompoundShape*>(car->getCollisionShape());
+    while(compound->getNumChildShapes()) compound->removeChildShapeByIndex(0);
+    auto box=std::make_unique<btBoxShape>(v(halfExtents));
+    compound->addChildShape(btTransform(btQuaternion(0,0,0,1),v(center)),box.get());
+    shapes.push_back(std::move(box));
+    const btScalar mass=1/car->getInvMass();btVector3 inertia;compound->calculateLocalInertia(mass,inertia);
+    car->setMassProps(mass,inertia);car->updateInertiaTensor();
+}
 API void SetBall(Vec p) { ball->setWorldTransform(btTransform(btQuaternion(0,0,0,1),v(p)));ball->setLinearVelocity({0,0,0});ball->setAngularVelocity({0,0,0});world.updateSingleAabb(ball); }
 API Vec BallPointVelocity(Vec p) { return v(ball->getVelocityInLocalPoint(v(p)-ball->getCenterOfMassPosition())); }
 API void Step(float dt) { world.stepSimulation(dt,0); }

@@ -20,11 +20,12 @@ foreach(var name in new[]{"ArenaBanks","ArenaShell","GoalCheeks"}) {
 }
 Native.Initialize(vertices.ToArray(),vertices.Count,ArenaLayout.FloorHalfLength,ArenaLayout.FloorHalfWidth,ArenaLayout.CeilingHeight);
 const float WallStart=ArenaLayout.BankRadius+1;
-ArcadeCarController Car(Vector3 position) {
+ArcadeCarController Car(Vector3 position,CarHitbox hitbox=CarHitbox.Octane) {
  Native.SetRayMask(15);Native.SetBall(new(0,-100,0));
  Native.Clear(); Native.SetPosition(position); Native.SetRotation(0,1,0,0); Native.SetVelocity(Vector3.Zero);Native.SetAngularVelocity(Vector3.Zero);
  InputActionMap.Boost=false;InputActionMap.Jump=false;InputActionMap.Throttle=0;InputActionMap.Steer=0;InputActionMap.Pitch=0;InputActionMap.Roll=0;InputActionMap.Powerslide=false;
- var c=new ArcadeCarController();c.GameObject.Components[typeof(RigidbodyComponent)]=new RigidbodyComponent();c.GameObject.Components[typeof(ColliderComponent)]=new ColliderComponent();c.OnCreate();c.InputSource=new StubCarInput();return c;
+ var c=new ArcadeCarController();c.GameObject.Components[typeof(RigidbodyComponent)]=new RigidbodyComponent();c.GameObject.Components[typeof(ColliderComponent)]=new ColliderComponent();
+ typeof(ArcadeCarController).GetField("hitbox",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance)!.SetValue(c,hitbox);c.OnCreate();c.InputSource=new StubCarInput();return c;
 }
 void Tick(ArcadeCarController c,float dt) {var b=c.GameObject.GetComponent<RigidbodyComponent>()!;b.SyncIn();c.OnUpdate(dt);c.OnFixedUpdate(dt);b.SyncOut();Native.Step(dt);}
 // Inside the stadium shell (plan-view rounded wall, roof, or a goal), with a small margin.
@@ -42,22 +43,38 @@ Check(ArenaLayout.TryContain(new(0,15,ArenaLayout.FloorHalfWidth+ArenaLayout.Ban
       MathF.Abs(backInside.Z-(ArenaLayout.FloorHalfWidth+ArenaLayout.BankRadius-.4f))<.01f && wallInward.Z< -.99f,"containment returns a car behind the side wall");
 Check(ArenaLayout.TryContain(new(0,ArenaLayout.CeilingHeight+.2f,0),.4f,out var underRoof,out var roofInward) &&
       MathF.Abs(underRoof.Y-(ArenaLayout.CeilingHeight-.4f))<.01f && roofInward.Y< -.99f,"containment returns a car above the roof");
-// Every car in the scene uses the collider these tests (and BulletHost's body) model: a box enclosing the chassis
-// origin the wheel rays start from. A box floating above the origin let hard landings sink the wheels into the floor.
-static Vector3 SceneVector(string text)=>new(text.Split(',').Select(v=>float.Parse(v,System.Globalization.CultureInfo.InvariantCulture)).ToArray());
-var modelCollider=new ColliderComponent();
+// Every car in the scene has a box collider (its hitbox type sizes it at runtime) and a known hitbox type.
 var sceneCars=0;
 foreach(var entity in File.ReadAllText(Path.Combine(args[0],"..","Scenes","Main.plutoscene")).Replace("\r","").Split("\nENTITY\t").Skip(1)) {
  var lines=entity.Split('\n');
  if(!lines.Any(line=>line.StartsWith("TAGS\t") && line.Split('\t').Skip(3).Contains("car")))continue;
+ var name=lines[0].Split('\t')[3];
  var collider=lines.SkipWhile(line=>!line.EndsWith("\tColliderComponent\t1")).TakeWhile(line=>line!="END_COMPONENT")
   .Where(line=>line.StartsWith("PROPERTY\t")).Select(line=>line.Split('\t')).ToDictionary(fields=>fields[1],fields=>fields[3]);
- var name=lines[0].Split('\t')[3];
- Check(SceneVector(collider["Center"])==modelCollider.Center && SceneVector(collider["Size"])==modelCollider.Size,
-       $"{name}'s collider (centre {collider["Center"]}, size {collider["Size"]}) is the modelled one");
+ var hitboxField=lines.FirstOrDefault(line=>line.StartsWith("PROPERTY\thitbox\t"))?.Split('\t')[3]??"Octane";
+ Check(collider["Shape"]=="0" && Enum.TryParse<CarHitbox>(hitboxField,out _),$"{name} has a box collider and a known hitbox type ({hitboxField})");
  sceneCars++;
 }
-Check(sceneCars==2,$"both scene cars' colliders are checked ({sceneCars})");
+Check(sceneCars==2,$"both scene cars are checked ({sceneCars})");
+// Every hitbox encloses the chassis origin the wheel rays start from: a box floating above it let hard landings
+// sink the wheels into the floor. Sizes are RL's (Octane 118 x 84 x 36 uu).
+foreach(var type in Enum.GetValues<CarHitbox>()) {
+ var (center,size)=CarHitboxes.Collider(type,ColliderComponent.ChassisScale);
+ Check(center.Y-size.Y/2<0 && center.Y+size.Y/2>0,$"{type} hitbox encloses the chassis origin");
+}
+Check(MathF.Abs(CarHitboxes.SizeMetres(CarHitbox.Octane).Z-118.0074f*36/2300)<1e-4f &&
+      CarHitboxes.SizeMetres(CarHitbox.Plank).Y<CarHitboxes.SizeMetres(CarHitbox.Merc).Y,"hitbox sizes follow Rocket League's");
+// Each hitbox lands from a fall near the speed cap riding on its wheels, and jumps cleanly from the floor.
+foreach(var type in Enum.GetValues<CarHitbox>()) {
+ var lander=Car(new(0,8,0),type);Native.SetVelocity(new(0,-34,0));
+ for(int i=0;i<180;i++)Tick(lander,1/120f);
+ Check(lander.Grounded && Native.Position().Y>.27f && Native.Position().Y<.45f,$"{type}: a hard landing ends at ride height ({Native.Position().Y:0.00} m)");
+ for(int i=0;i<60;i++)Tick(lander,1/120f);
+ var rideHeight=Native.Position().Y;InputActionMap.Jump=true;float peak=0;
+ for(int i=0;i<120;i++){Tick(lander,1/120f);if(i==24)InputActionMap.Jump=false;peak=MathF.Max(peak,Native.Position().Y);}
+ Console.WriteLine($"{type}: ride height {rideHeight:0.000} m, jump peak {peak:0.00} m");
+ Check(peak>3.2f && peak<4.2f,$"{type}: a held jump from the floor reaches full height ({peak:0.00} m)");
+}
 // A hard landing near the speed cap ends riding on the wheels, not with the chassis sunk into the floor.
 foreach(float dt in new[]{1/60f,1/120f}) {
  var lander=Car(new(0,8,0));Native.SetVelocity(new(0,-34,0));

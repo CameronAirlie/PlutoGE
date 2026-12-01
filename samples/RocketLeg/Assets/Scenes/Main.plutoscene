@@ -57,8 +57,8 @@ ENTITY	20	0	1	Blue Car	-22.000000,0.750000,0.000000	0.000000,-90.000000,0.000000
 TAGS	20	2	car	blue
 COMPONENT	20	ColliderComponent	1
 PROPERTY	Shape	6	0	6	Box	Sphere	Capsule	Terrain	Mesh	ConvexHull
-PROPERTY	Center	3	0,0.55,0	0
-PROPERTY	Size	3	1.098,1.415,0.924	0
+PROPERTY	Center	3	0,0.55,-0.0401142	0
+PROPERTY	Size	3	1.09825,1.41492,0.923536	0
 PROPERTY	Radius	0	0.5	0
 PROPERTY	Height	0	2	0
 PROPERTY	Is Trigger	4	false	0
@@ -81,7 +81,7 @@ PROPERTY	MeshRotationOffset	3	0,0,0	0
 PROPERTY	MaterialSlots.0.MaterialAsset	2	project://Materials/Blue.plutomaterial	0
 END_COMPONENT
 COMPONENT	20	RigidbodyComponent	1
-PROPERTY	Mass	0	850	0
+PROPERTY	Mass	0	180	0
 PROPERTY	Linear Drag	0	0	0
 PROPERTY	Angular Drag	0	0	0
 PROPERTY	Friction	0	0.05	0
@@ -96,6 +96,7 @@ END_COMPONENT
 COMPONENT	20	ScriptComponent	1
 PROPERTY	Source	2	RocketLeg.Scripts.ArcadeCarController	0
 PROPERTY	playerNumber	1	1	0
+PROPERTY	hitbox	2	Octane	0
 PROPERTY	acceleration	0	25	0
 PROPERTY	brakeAcceleration	0	54.8	0
 PROPERTY	coastDeceleration	0	8.2	0
@@ -396,8 +397,8 @@ ENTITY	22	0	1	Orange Car	22.000000,0.750000,0.000000	0.000000,90.000000,0.000000
 TAGS	22	2	car	orange
 COMPONENT	22	ColliderComponent	1
 PROPERTY	Shape	6	0	6	Box	Sphere	Capsule	Terrain	Mesh	ConvexHull
-PROPERTY	Center	3	0,0.55,0	0
-PROPERTY	Size	3	1.098,1.415,0.924	0
+PROPERTY	Center	3	0,0.354152,-0.00958696	0
+PROPERTY	Size	3	1.08626,1.22478,1.00117	0
 PROPERTY	Radius	0	0.5	0
 PROPERTY	Height	0	2	0
 PROPERTY	Is Trigger	4	false	0
@@ -420,7 +421,7 @@ PROPERTY	MeshRotationOffset	3	0,0,0	0
 PROPERTY	MaterialSlots.0.MaterialAsset	2	project://Materials/Orange.plutomaterial	0
 END_COMPONENT
 COMPONENT	22	RigidbodyComponent	1
-PROPERTY	Mass	0	850	0
+PROPERTY	Mass	0	180	0
 PROPERTY	Linear Drag	0	0	0
 PROPERTY	Angular Drag	0	0	0
 PROPERTY	Friction	0	0.05	0
@@ -435,6 +436,7 @@ END_COMPONENT
 COMPONENT	22	ScriptComponent	1
 PROPERTY	Source	2	RocketLeg.Scripts.ArcadeCarController	0
 PROPERTY	playerNumber	1	2	0
+PROPERTY	hitbox	2	Dominus	0
 PROPERTY	acceleration	0	25	0
 PROPERTY	brakeAcceleration	0	54.8	0
 PROPERTY	coastDeceleration	0	8.2	0

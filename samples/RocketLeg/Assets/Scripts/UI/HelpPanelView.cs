@@ -22,7 +22,8 @@ public sealed class HelpPanelView
     /// <param name="canRestart">This machine runs the match, so R restarts it.</param>
     public HelpPanelView(HudNode parent, bool localPlayers, bool canRestart)
     {
-        var keys = "<b>C</b> ball cam · <b>Tab</b> switch followed car · " +
+        var keys = "<b>C</b> / <b>Y</b> ball cam · <b>X</b> / <b>RS</b> rear view · <b>V</b> / <b>D-pad up</b> overview · " +
+                   "<b>Right stick</b> swivel · <b>Tab</b> switch followed car<br>" +
                    (canRestart ? "<b>R</b> restart match · " : string.Empty) + "<b>Esc</b> menu · <b>H</b> hide this panel";
         var controls = PlayerOne + (localPlayers ? PlayerTwo : string.Empty) + Pad + keys;
         _panel = parent.Add("Help").Centre(Anchors.Bottom, new Vector2(0, 230), new Vector2(1080, 290)).Shape("Card");

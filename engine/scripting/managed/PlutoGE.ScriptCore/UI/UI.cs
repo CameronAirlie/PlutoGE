@@ -151,6 +151,7 @@ public static class UI
             }
             EventRaised = RemoveTarget(EventRaised, instance);
         }
+        UIButtonComponent.ForgetSubscriber(instance);
     }
 
     internal static void ClearSubscriptions()
@@ -161,6 +162,7 @@ public static class UI
             EventRaised = null;
             _lastSequence = 0;
         }
+        UIButtonComponent.ClearListeners();
     }
 
     private static Action<GameObject, UIEventType>? RemoveTarget(Action<GameObject, UIEventType>? handlers, object target)

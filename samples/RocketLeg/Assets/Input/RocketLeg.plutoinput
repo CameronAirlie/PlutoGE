@@ -389,6 +389,66 @@
       ]
     },
     {
+      "Name": "CameraRearView",
+      "Bindings": [
+        {
+          "Kind": "Key",
+          "Key": "X",
+          "Scale": 1,
+          "DeadZone": 0
+        },
+        {
+          "Kind": "GamepadButton",
+          "Button": "RightStick",
+          "Gamepad": 0,
+          "Scale": 1,
+          "DeadZone": 0
+        }
+      ]
+    },
+    {
+      "Name": "CameraCycleView",
+      "Bindings": [
+        {
+          "Kind": "Key",
+          "Key": "V",
+          "Scale": 1,
+          "DeadZone": 0
+        },
+        {
+          "Kind": "GamepadButton",
+          "Button": "DpadUp",
+          "Gamepad": 0,
+          "Scale": 1,
+          "DeadZone": 0
+        }
+      ]
+    },
+    {
+      "Name": "CameraSwivelX",
+      "Bindings": [
+        {
+          "Kind": "GamepadAxis",
+          "Axis": "RightX",
+          "Gamepad": 0,
+          "Scale": 1,
+          "DeadZone": 0.18
+        }
+      ]
+    },
+    {
+      "Name": "CameraSwivelY",
+      "Bindings": [
+        {
+          "Kind": "GamepadAxis",
+          "Axis": "RightY",
+          "Gamepad": 0,
+          "Scale": 1,
+          "DeadZone": 0.18
+        }
+      ]
+    },
+    {
       "Name": "RestartMatch",
       "Bindings": [
         {

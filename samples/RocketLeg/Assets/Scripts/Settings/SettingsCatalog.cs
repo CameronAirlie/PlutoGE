@@ -87,6 +87,7 @@ public static class SettingsCatalog
     public const string Graphics = "GRAPHICS";
     public const string Display = "DISPLAY";
     public const string Audio = "AUDIO";
+    public const string Camera = "CAMERA";
     public const string Gameplay = "GAMEPLAY";
 
     private static readonly QualityLevel[] QualityLevels =
@@ -107,7 +108,7 @@ public static class SettingsCatalog
         new("dlaa", "DLAA", new UpscalerSettings(TemporalUpscaler.Dlss, UpscalerQuality.NativeAntiAliasing)),
     };
 
-    public static readonly IReadOnlyList<string> Categories = new[] { Graphics, Display, Audio, Gameplay };
+    public static readonly IReadOnlyList<string> Categories = new[] { Graphics, Display, Audio, Camera, Gameplay };
 
     public static readonly IReadOnlyList<SettingDefinition> All = new SettingDefinition[]
     {
@@ -144,14 +145,38 @@ public static class SettingsCatalog
                           (settings, value) => settings.MasterVolume = value / 100.0f, value => $"{value:0}%")
             { WholeNumbers = true, IsAvailable = () => PlutoGE.ScriptCore.Audio.OutputVolumeSupported },
 
-        new SliderSetting(Gameplay, "CAMERA FIELD OF VIEW", 60.0f, 110.0f, settings => settings.FieldOfView,
+        new SliderSetting(Camera, "FIELD OF VIEW", 60.0f, 110.0f, settings => settings.FieldOfView,
                           (settings, value) => settings.FieldOfView = value,
                           value => value.ToString("0", CultureInfo.InvariantCulture) + "°") { WholeNumbers = true },
-        new ToggleSetting(Gameplay, "BALL CAM ON AT KICKOFF", settings => settings.BallCamByDefault,
+        new SliderSetting(Camera, "DISTANCE", 5.0f, 14.0f, settings => settings.CameraDistance,
+                          (settings, value) => settings.CameraDistance = value, Metres),
+        new SliderSetting(Camera, "HEIGHT", 1.2f, 6.0f, settings => settings.CameraHeight,
+                          (settings, value) => settings.CameraHeight = value, Metres),
+        new SliderSetting(Camera, "ANGLE", -12.0f, 4.0f, settings => settings.CameraAngle,
+                          (settings, value) => settings.CameraAngle = value,
+                          value => value.ToString("0", CultureInfo.InvariantCulture) + "°") { WholeNumbers = true },
+        new SliderSetting(Camera, "STIFFNESS", 0.0f, 1.0f, settings => settings.CameraStiffness,
+                          (settings, value) => settings.CameraStiffness = value, Decimal),
+        new SliderSetting(Camera, "SWIVEL SPEED", 1.0f, 10.0f, settings => settings.CameraSwivelSpeed,
+                          (settings, value) => settings.CameraSwivelSpeed = value, Decimal),
+        new SliderSetting(Camera, "TRANSITION SPEED", 0.5f, 3.0f, settings => settings.CameraTransitionSpeed,
+                          (settings, value) => settings.CameraTransitionSpeed = value, Decimal),
+        new ChoiceSetting(Camera, "BALL CAM BUTTON", () => new[] { "TOGGLE", "HOLD" },
+                          settings => (int)settings.BallCamMode,
+                          (settings, index) => settings.BallCamMode = index == 1 ? BallCamMode.Hold : BallCamMode.Toggle),
+        new ToggleSetting(Camera, "BALL CAM ON AT KICKOFF", settings => settings.BallCamByDefault,
                           (settings, on) => settings.BallCamByDefault = on),
+        new ToggleSetting(Camera, "ROLL ON WALLS", settings => settings.CameraRollOnWalls,
+                          (settings, on) => settings.CameraRollOnWalls = on),
+        new ToggleSetting(Camera, "CAMERA SHAKE", settings => settings.CameraShake,
+                          (settings, on) => settings.CameraShake = on),
         new ToggleSetting(Gameplay, "SHOW CONTROLS AT START", settings => settings.ShowControlsOnStart,
                           (settings, on) => settings.ShowControlsOnStart = on),
     };
+
+    private static string Metres(float value) => value.ToString("0.0", CultureInfo.InvariantCulture) + " M";
+
+    private static string Decimal(float value) => value.ToString("0.00", CultureInfo.InvariantCulture);
 
     public static UpscalerOption? FindUpscaler(string key) => Upscalers.FirstOrDefault(option => option.Key == key);
 

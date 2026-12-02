@@ -258,6 +258,53 @@ namespace
         Require(none.GetProfile().enterSplash.particles.empty(), "An empty reference still means no particles");
     }
 
+    // Splashes and every other emitter rely on this: a looping emitter that is moved and turned sprays from where it
+    // is along its own +Y (the cone's axis). Spawning applies the emitter's transform once, in world and local space.
+    void TestTurnedLoopingEmitter()
+    {
+        for (const auto space : {assets::ParticleSimulationSpace::World, assets::ParticleSimulationSpace::Local})
+        {
+            const std::string label = space == assets::ParticleSimulationSpace::World ? "world space" : "local space";
+            Scene scene;
+            auto *entity = scene.AddEntity(std::make_unique<Entity>());
+            const glm::vec3 origin{-46.0f, 0.8f, 3.0f};
+            entity->SetPosition(origin);
+            entity->SetRotation({90.0f, 30.0f, 0.0f});
+            auto *system = entity->CreateComponent<ParticleSystemComponent>();
+            assets::ParticleSystemAsset asset;
+            asset.simulationSpace = space;
+            asset.looping = true;
+            asset.playOnAwake = false;
+            asset.maxParticles = 64;
+            asset.emissionRateOverTime = 100.0f;
+            asset.startLifetime = 5.0f;
+            asset.startSpeed = 5.0f;
+            asset.shape = assets::ParticleShape::Cone;
+            asset.coneAngle = 0.0f;
+            asset.shapeRadius = 0.0f;
+            system->ApplyParticleSystemAsset(asset);
+            // Headless there is no render device: a system simulates on the CPU once asked to emit at a position.
+            system->EmitAt(origin, 1);
+            system->Stop(true);
+            system->Play();
+            system->Update(0.05f);
+
+            const glm::vec3 axis = glm::normalize(glm::mat3(entity->GetWorldTransform()) * glm::vec3(0.0f, 1.0f, 0.0f));
+            int checked = 0;
+            for (const auto &particle : system->GetCpuParticles())
+            {
+                if (!particle.active)
+                    continue;
+                ++checked;
+                Require(glm::length(particle.velocity - axis * 5.0f) < 1e-3f, label + ": particles fly along the emitter's axis");
+                const glm::vec3 offset = particle.position - origin;
+                Require(glm::length(offset - axis * glm::dot(offset, axis)) < 1e-3f && glm::dot(offset, axis) >= -1e-4f,
+                        label + ": particles start at the emitter and move out along its axis");
+            }
+            Require(checked > 0, label + ": the looping emitter emitted");
+        }
+    }
+
     void TestProfile()
     {
         WaterEffectsProfile profile;
@@ -620,6 +667,7 @@ int main()
         TestRipples();
         TestTracker();
         TestBuiltinSplash();
+        TestTurnedLoopingEmitter();
         TestProfile();
         TestFoliageAssetHabitat();
         TestFoliageBrushHabitat();

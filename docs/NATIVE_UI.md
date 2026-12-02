@@ -220,6 +220,12 @@ Native UI components are C# classes in `PlutoGE.ScriptCore`. Get them with
 | `UIShapeComponent`, `UILayoutComponent`, `UILayoutItemComponent` | Their properties |
 | `UIThemeComponent`, `UIStyleComponent` | `Theme` (assign a `UIThemeAsset` to switch themes), `LocalStyles`; `Styles`, `SetStyle`, `AddStyle`, `RemoveStyle`, `ToggleStyle`, `Overrides` |
 | `UI` | `Focused`, `IsPointerOverUI`, `IsKeyboardCaptured`, `EventRaised`, `Subscribe`/`Unsubscribe` |
+
+Control events belong to the entity, not to the C# wrapper: `GetComponent<T>()`
+returns a new wrapper each call, and a handler added through one you then drop
+keeps firing until it is removed, the control is destroyed or the subscribing
+script is destroyed. `UIButtonComponent.Clicked` fires once per click or
+submit (Enter / gamepad A while focused).
 | `UIEventData` | `Type`, `Element`, `Position`, `Related`: the details of one event |
 
 `UIEventData.Position` is the pointer in canvas units measured from the

@@ -39,6 +39,8 @@ public sealed class ArenaSession : ScriptBehaviour
 
     public IArenaMode? Mode { get; private set; }
     public IMatchState? Match => Mode?.Match;
+    /// <summary>The arena camera (for the HUD's camera tag); null if the scene has none.</summary>
+    public RocketChaseCamera? Camera => _camera;
     public PlayerRoster? Roster => Mode?.Roster;
     public SessionStatus Status => Mode?.Status ?? new SessionStatus("NO SESSION");
     public bool CanRestartMatch => !_leaving && Mode?.CanRestartMatch == true;
@@ -94,6 +96,7 @@ public sealed class ArenaSession : ScriptBehaviour
         Mode.Ended += OnEnded;
         Mode.Notice += OnNotice;
         Mode.Match.GoalScored += PlayGoalEffect;
+        Mode.Match.PhaseChanged += OnPhaseChanged;
         _replay = new ReplayDirector(Mode.Match, world, Mode.ReplayFeed,
                                      chaseCamera is null ? null : new ReplayCamera(chaseCamera, _camera),
                                      new ReplaySkipInput(_actions, Mode.LocalPlayerNumbers.ToArray()),
@@ -153,6 +156,7 @@ public sealed class ArenaSession : ScriptBehaviour
         Mode.Ended -= OnEnded;
         Mode.Notice -= OnNotice;
         Mode.Match.GoalScored -= PlayGoalEffect;
+        Mode.Match.PhaseChanged -= OnPhaseChanged;
         _replay?.Dispose();
         _replay = null;
         Mode.Dispose();
@@ -167,6 +171,12 @@ public sealed class ArenaSession : ScriptBehaviour
     private void OnNotice(string text, Team team) => Notice?.Invoke(text, team);
 
     private void PlayGoalEffect(GoalEvent goal) => _explosion?.Play(goal.Position, goal.Team);
+
+    // Each kickoff starts from the player's kickoff camera (ball cam on or off, per the settings).
+    private void OnPhaseChanged(MatchPhase phase)
+    {
+        if (phase == MatchPhase.Countdown) _camera?.OnKickoff();
+    }
 
     /// <summary>The camera follows this machine's player once it has a seat (a client learns it on joining).</summary>
     private void FollowLocalCar()

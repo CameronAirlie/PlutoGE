@@ -14,6 +14,13 @@ public enum QualityLevel
     Custom,
 }
 
+/// <summary>How the ball cam button works: press to switch, or ball cam only while it is held.</summary>
+public enum BallCamMode
+{
+    Toggle,
+    Hold,
+}
+
 /// <summary>
 /// The player's preferences, saved as JSON in the per-user project data folder. Plain data: applying it is
 /// <see cref="SettingsApplier"/>'s job and the settings screen is built from <see cref="SettingsCatalog"/>.
@@ -46,9 +53,26 @@ public sealed class GameSettings
     // Audio
     public float MasterVolume { get; set; } = 0.8f;
 
-    // Camera
+    // Camera (RocketChaseCamera reads these live)
     public float FieldOfView { get; set; } = 72.0f;
     public bool BallCamByDefault { get; set; } = true;
+    /// <summary>Metres behind the car.</summary>
+    public float CameraDistance { get; set; } = 8.5f;
+    /// <summary>Metres above the car.</summary>
+    public float CameraHeight { get; set; } = 3.3f;
+    /// <summary>Degrees the view tilts down (negative) or up from aiming at the car.</summary>
+    public float CameraAngle { get; set; } = -3.0f;
+    /// <summary>0..1: at 1 the camera stays locked behind the car; lower lets it fall back at speed.</summary>
+    public float CameraStiffness { get; set; } = 0.45f;
+    /// <summary>How fast the right stick swivels the camera (1..10).</summary>
+    public float CameraSwivelSpeed { get; set; } = 5.0f;
+    /// <summary>How fast the camera swings between car and ball cam (0.5..3).</summary>
+    public float CameraTransitionSpeed { get; set; } = 1.2f;
+    public BallCamMode BallCamMode { get; set; } = BallCamMode.Toggle;
+    public bool CameraShake { get; set; } = true;
+    /// <summary>The view rolls with the car on steep banks and walls (it stays level everywhere else).</summary>
+    public bool CameraRollOnWalls { get; set; } = true;
+
     public bool ShowControlsOnStart { get; set; } = true;
 
     // Online: remembered from the last host or join.

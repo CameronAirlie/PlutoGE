@@ -46,11 +46,28 @@ ASSET	engine://builtin/mesh/sphere	0	Mesh
 ASSET	engine://builtin/particles/water-splash	0	Particle System
 ASSET	engine://builtin/shadergraph/default-lit	0	Shader Graph
 ASSET	engine://builtin/shadergraph/default-unlit	0	Shader Graph
-ASSET	project://Effects/BoostFlame.plutoparticles	731	Particle System
+ASSET	project://Effects/BallHitBlue.plutoparticles	1119	Particle System
+ASSET	project://Effects/BallHitOrange.plutoparticles	1119	Particle System
+ASSET	project://Effects/BoostCore.plutoparticles	1111	Particle System
+ASSET	project://Effects/BoostFlame.plutoparticles	1116	Particle System
+ASSET	project://Effects/BoostFlameBlue.plutoparticles	1119	Particle System
+ASSET	project://Effects/BoostFlameOrange.plutoparticles	1116	Particle System
+ASSET	project://Effects/BoostSmoke.plutoparticles	1116	Particle System
 ASSET	project://Effects/DemolitionBurst.plutoparticles	740	Particle System
-ASSET	project://Effects/GoalExplosion.plutoparticles	729	Particle System
+ASSET	project://Effects/GoalEmbersBlue.plutoparticles	1116	Particle System
+ASSET	project://Effects/GoalEmbersOrange.plutoparticles	1116	Particle System
+ASSET	project://Effects/GoalExplosion.plutoparticles	1122	Particle System
+ASSET	project://Effects/GoalFireballBlue.plutoparticles	1122	Particle System
+ASSET	project://Effects/GoalFireballOrange.plutoparticles	1122	Particle System
+ASSET	project://Effects/GoalFlash.plutoparticles	1095	Particle System
+ASSET	project://Effects/GoalSmoke.plutoparticles	1113	Particle System
+ASSET	project://Effects/GoalSparksBlue.plutoparticles	1128	Particle System
+ASSET	project://Effects/GoalSparksOrange.plutoparticles	1128	Particle System
+ASSET	project://Effects/ImpactDust.plutoparticles	1116	Particle System
+ASSET	project://Effects/ImpactFlash.plutoparticles	1097	Particle System
+ASSET	project://Effects/ImpactSparks.plutoparticles	1122	Particle System
 ASSET	project://Effects/SupersonicTrail.plutoparticles	739	Particle System
-ASSET	project://Input/RocketLeg.plutoinput	9407	Input Mapping
+ASSET	project://Input/RocketLeg.plutoinput	10608	Input Mapping
 ASSET	project://Lightmaps/Main.plutolightmap	29773216	Unknown
 ASSET	project://Managed/PlutoGE.ScriptCore.deps.json	446	Unknown
 ASSET	project://Managed/PlutoGE.ScriptCore.dll	560640	Assembly
@@ -58,8 +75,8 @@ ASSET	project://Managed/PlutoGE.ScriptCore.pdb	178944	Unknown
 ASSET	project://Managed/PlutoGE.ScriptCore.runtimeconfig.json	369	Unknown
 ASSET	project://Managed/PlutoGE.ScriptCore.xml	184090	Unknown
 ASSET	project://Managed/RocketLeg.Scripts.deps.json	862	Unknown
-ASSET	project://Managed/RocketLeg.Scripts.dll	261632	Assembly
-ASSET	project://Managed/RocketLeg.Scripts.pdb	84580	Unknown
+ASSET	project://Managed/RocketLeg.Scripts.dll	291840	Assembly
+ASSET	project://Managed/RocketLeg.Scripts.pdb	105528	Unknown
 ASSET	project://Materials/Arena.plutomaterial	649	Material
 ASSET	project://Materials/Ball.plutomaterial	645	Material
 ASSET	project://Materials/BallAccents.plutomaterial	200	Material
@@ -83,6 +100,12 @@ ASSET	project://Materials/FieldBlue.plutomaterial	195	Material
 ASSET	project://Materials/FieldLines.plutomaterial	200	Material
 ASSET	project://Materials/FieldOrange.plutomaterial	196	Material
 ASSET	project://Materials/FloodLamp.plutomaterial	180	Material
+ASSET	project://Materials/FxFlash.plutomaterial	236	Material
+ASSET	project://Materials/FxGlowBlue.plutomaterial	239	Material
+ASSET	project://Materials/FxGlowOrange.plutomaterial	239	Material
+ASSET	project://Materials/FxHotCore.plutomaterial	236	Material
+ASSET	project://Materials/FxSmoke.plutomaterial	233	Material
+ASSET	project://Materials/FxSpark.plutomaterial	237	Material
 ASSET	project://Materials/GoalBlue.plutomaterial	652	Material
 ASSET	project://Materials/GoalGlassBlue.plutomaterial	656	Material
 ASSET	project://Materials/GoalGlassOrange.plutomaterial	655	Material
@@ -201,10 +224,11 @@ ASSET	project://Scenes/Main.plutoscene	14818796	Scene
 ASSET	project://Scenes/MainMenu.plutoscene	5297	Scene
 ASSET	project://Scripts/Arena/BoostPad.cs	4975	Script
 ASSET	project://Scripts/Ball/BallMarker.cs	2172	Script
-ASSET	project://Scripts/Ball/GoalExplosion.cs	1776	Script
-ASSET	project://Scripts/Ball/RocketBall.cs	10858	Script
-ASSET	project://Scripts/Camera/CameraMath.cs	1923	Script
-ASSET	project://Scripts/Camera/RocketChaseCamera.cs	9414	Script
+ASSET	project://Scripts/Ball/GoalExplosion.cs	4326	Script
+ASSET	project://Scripts/Ball/RocketBall.cs	11530	Script
+ASSET	project://Scripts/Camera/CameraMath.cs	4277	Script
+ASSET	project://Scripts/Camera/CameraShake.cs	1709	Script
+ASSET	project://Scripts/Camera/RocketChaseCamera.cs	23615	Script
 ASSET	project://Scripts/Car/ActionMapCarInput.cs	1986	Script
 ASSET	project://Scripts/Car/ArcadeCarController.cs	66823	Script
 ASSET	project://Scripts/Car/CarHandling.cs	12563	Script
@@ -212,11 +236,12 @@ ASSET	project://Scripts/Car/CarHitbox.cs	3294	Script
 ASSET	project://Scripts/Car/CarInput.cs	2469	Script
 ASSET	project://Scripts/Car/CarSimulationState.cs	2465	Script
 ASSET	project://Scripts/Car/CarStatus.cs	1725	Script
-ASSET	project://Scripts/Car/CarVisuals.cs	8312	Script
+ASSET	project://Scripts/Car/CarVisuals.cs	12050	Script
 ASSET	project://Scripts/Core/ArenaLayout.cs	4148	Script
 ASSET	project://Scripts/Core/Gravity.cs	592	Script
 ASSET	project://Scripts/Core/PlayerInputGate.cs	805	Script
 ASSET	project://Scripts/Core/Team.cs	753	Script
+ASSET	project://Scripts/Effects/ImpactEffects.cs	8222	Script
 ASSET	project://Scripts/Match/GoalPrediction.cs	1918	Script
 ASSET	project://Scripts/Match/IMatchState.cs	885	Script
 ASSET	project://Scripts/Match/KickoffLayout.cs	2127	Script
@@ -240,7 +265,7 @@ ASSET	project://Scripts/Replay/ReplayFeeds.cs	2073	Script
 ASSET	project://Scripts/Replay/ReplayFrame.cs	2459	Script
 ASSET	project://Scripts/Replay/ReplayStage.cs	1458	Script
 ASSET	project://Scripts/Replay/ReplayTimeline.cs	4572	Script
-ASSET	project://Scripts/Session/ArenaSession.cs	7869	Script
+ASSET	project://Scripts/Session/ArenaSession.cs	8358	Script
 ASSET	project://Scripts/Session/ArenaWorld.cs	6380	Script
 ASSET	project://Scripts/Session/ClientArenaMode.cs	9760	Script
 ASSET	project://Scripts/Session/HostArenaMode.cs	3756	Script
@@ -249,14 +274,15 @@ ASSET	project://Scripts/Session/LaunchOptions.cs	2093	Script
 ASSET	project://Scripts/Session/LocalArenaMode.cs	1810	Script
 ASSET	project://Scripts/Session/PlayerRoster.cs	3437	Script
 ASSET	project://Scripts/Session/SessionRequest.cs	3049	Script
-ASSET	project://Scripts/Settings/GameSettings.cs	2554	Script
+ASSET	project://Scripts/Settings/GameSettings.cs	3872	Script
 ASSET	project://Scripts/Settings/SettingsApplier.cs	4070	Script
-ASSET	project://Scripts/Settings/SettingsCatalog.cs	9603	Script
+ASSET	project://Scripts/Settings/SettingsCatalog.cs	11723	Script
 ASSET	project://Scripts/Settings/SettingsService.cs	2770	Script
 ASSET	project://Scripts/UI/BannerView.cs	3016	Script
 ASSET	project://Scripts/UI/BoostMeterView.cs	3385	Script
+ASSET	project://Scripts/UI/CameraTagView.cs	1642	Script
 ASSET	project://Scripts/UI/EventFeedView.cs	2281	Script
-ASSET	project://Scripts/UI/HelpPanelView.cs	2479	Script
+ASSET	project://Scripts/UI/HelpPanelView.cs	2617	Script
 ASSET	project://Scripts/UI/HudText.cs	429	Script
 ASSET	project://Scripts/UI/Kit/HudNode.cs	8251	Script
 ASSET	project://Scripts/UI/Kit/HudScreen.cs	2218	Script
@@ -268,7 +294,7 @@ ASSET	project://Scripts/UI/Menus/MenuPage.cs	2859	Script
 ASSET	project://Scripts/UI/Menus/PauseMenu.cs	7744	Script
 ASSET	project://Scripts/UI/Menus/SettingsPage.cs	6024	Script
 ASSET	project://Scripts/UI/ReplayHudView.cs	2589	Script
-ASSET	project://Scripts/UI/RocketLegHud.cs	7145	Script
+ASSET	project://Scripts/UI/RocketLegHud.cs	7728	Script
 ASSET	project://Scripts/UI/ScoreboardView.cs	3333	Script
 ASSET	project://Scripts/UI/SessionLineView.cs	1913	Script
 ASSET	project://Shaders/DynamicWaves.plutoshadergraph	719	Shader Graph
@@ -290,6 +316,8 @@ ASSET	project://SourceModels/soccer_player_3d_model/soccer player 3d model.pluto
 ASSET	project://SourceModels/soccer_player_3d_model/soccer player 3d model.plutomesh.materials	205	Unknown
 ASSET	project://SourceModels/soccer_player_3d_model/soccer player 3d model_1.plutomesh	2304600	Mesh
 ASSET	project://SourceModels/soccer_player_3d_model/soccer_player_3d_model_basecolor.jpg.tga	67108882	Texture
+ASSET	project://Textures/FxSmokePuff.png	6766	Texture
+ASSET	project://Textures/FxSoftGlow.png	4260	Texture
 ASSET	project://Textures/MatchRender.plutorendertexture	45	Texture
 ASSET	project://UI/Fonts/MartianMono-OFL.txt	4483	Unknown
 ASSET	project://UI/Fonts/MartianMono-StdRg.ttf	118624	Unknown

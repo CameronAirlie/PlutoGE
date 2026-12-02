@@ -232,6 +232,7 @@ public sealed class CarVisuals : ScriptBehaviour
     {
         SetFlame(false);
         SetTrail(false);
+        CameraShake.Add(_lastDrivenPosition, 0.8f, 30.0f);
         if (_demolitionBurst is null) return;
         _demolitionBurst.StartColor = _flameColour;
         _demolitionBurst.Emit(_lastDrivenPosition, 90);

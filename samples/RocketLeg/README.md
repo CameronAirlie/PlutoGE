@@ -105,10 +105,35 @@ Press **Esc** (or Start) for the in-match menu, **R** to restart the match
 (local play and the host only) and **H** (or Back) to show or hide the controls
 panel.
 
-The camera starts behind the blue car. Press **C** to toggle ball cam, and
-**Tab** to switch the chase camera between the blue and orange cars. The field
-of view widens while the followed car boosts or is supersonic. When the followed
-car jumps across the arena (a kickoff, a respawn) the camera cuts to it.
+### Camera
+
+| Action | Keyboard | Gamepad (controller 1) |
+|---|---|---|
+| Ball cam (toggle, or hold: see settings) | C | Y |
+| Rear view (hold) | X | Right stick click |
+| Swivel round the car | | Right stick |
+| Cycle view: player / overview | V | D-pad up |
+| Switch the followed car | Tab | |
+
+- **Car cam** sits behind the car along the surface it drives on, so it stays
+  behind the car up and down the walls too. The view stays level on the floor,
+  ramps and in the air (the car's body roll, powerslides, landings and flips
+  never tilt or spin it); only on steep banks and walls does it roll with the
+  car, and that can be turned off (**Roll on walls**). In the air the camera
+  turns at most 220° a second, so spins and flips swing it round rather than
+  whip it.
+- **Ball cam** swings round the car (never through it) so the car is between
+  the camera and the ball, backing off as the ball climbs. The kickoff starts
+  in ball cam or car cam per the settings.
+- **Rear view** looks back past the car's nose while held. **Swivel** orbits the
+  camera round the car and springs back when the stick is released.
+- **Overview** is a broadcast camera high on the sideline tracking the ball:
+  handy when two players share the screen.
+- The field of view widens while the followed car boosts or is supersonic.
+  Goals, demolitions and hard hits shake the camera (it can be turned off).
+  When the followed car jumps across the arena (a kickoff, a respawn) the
+  camera cuts to it; while it is a wreck the camera watches the ball.
+- A small tag above the bottom hint names the current camera mode.
 
 ## Match rules
 
@@ -410,8 +435,11 @@ Settings are shared by the main and pause menus and saved to
 - **Display**: fullscreen, VSync, frame-rate limit (built games; the editor
   ignores these).
 - **Audio**: master volume.
-- **Gameplay**: camera field of view, ball cam at kickoff, show the controls at
-  the start.
+- **Camera**: field of view, distance, height, angle, stiffness (how firmly
+  the camera stays behind a fast car), swivel speed, transition speed (car cam
+  to ball cam), ball cam button (toggle or hold), ball cam at kickoff, roll on
+  walls, camera shake.
+- **Gameplay**: show the controls at the start.
 
 Changes apply immediately and are saved when the settings screen closes.
 
@@ -423,7 +451,7 @@ Changes apply immediately and are saved when the settings screen closes.
 | `Ball` | `RocketBall` (limits, hit assist, last touch; replica mode; meshes under its `Visual Root`), `BallMarker`, `GoalExplosion` |
 | `Arena` | `BoostPad` |
 | `Match` | `RocketLegMatch` (rules, clock, shots and saves), `GoalPrediction` (is the ball going in?), `IMatchState` (what presenters read), `ReplicatedMatch` (a client's view of the host's match), `KickoffLayout` (mirrored spawns), shared match types |
-| `Camera` | `RocketChaseCamera` and `CameraMath` (aiming and smoothing shared with the replay camera) |
+| `Camera` | `RocketChaseCamera` (car/ball cam, rear view, swivel, overview), `CameraShake` (jolts from arena events) and `CameraMath` (aiming and smoothing shared with the replay camera) |
 | `Replay` | Goal replays: `ReplayDirector`, `ReplayBuffer`, `ReplayTimeline`, feeds, `ReplayStage`, `ReplayCamera` and its shots (see [Goal replays](#goal-replays)) |
 | `Session` | `ArenaSession`, the arena's composition root; one `IArenaMode` per kind of session (`LocalArenaMode`, `HostArenaMode`, `ClientArenaMode`); `ArenaWorld` (replicated objects in a stable order), `PlayerRoster`, `GameSession` (menu-to-arena hand-over) and `LaunchOptions` |
 | `Net` | The wire protocol (`NetProtocol`, `PacketCodec`, `WorldSnapshot`), `MatchServer`, `MatchClient`, `SnapshotTimeline` (interpolated playback without prediction), `RemoteCarInput`, and rollback prediction (`RollbackPrediction`, engine-free `RollbackHistory`, `ServerClock`, `BodyExtrapolation`) |

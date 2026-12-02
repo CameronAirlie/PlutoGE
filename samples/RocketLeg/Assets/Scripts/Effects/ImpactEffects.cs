@@ -47,6 +47,7 @@ public static class ImpactEffects
         Emit("ImpactSparks", point, normal, 8 + (int)(70 * strength));
         Emit("ImpactDust", point, normal, 2 + (int)(10 * strength));
         if (strength > 0.45f) Emit("ImpactFlash", point + normal * 0.1f, normal, 1);
+        if (strength > 0.5f) CameraShake.Add(point, 0.25f * strength, 14.0f);
     }
 
     /// <summary>Two cars collided (a bump; demolitions have their own burst).</summary>
@@ -59,6 +60,7 @@ public static class ImpactEffects
         Emit("ImpactSparks", point, -normal, 10 + (int)(50 * strength));
         Emit("ImpactFlash", point, normal, strength > 0.5f ? 2 : 1);
         if (strength > 0.4f) Emit("ImpactDust", point, Vector3.UnitY, 2 + (int)(6 * strength));
+        CameraShake.Add(point, 0.4f * strength, 18.0f);
     }
 
     /// <summary>A car touched the ball: a burst in the toucher's colour, out of the ball's side.</summary>

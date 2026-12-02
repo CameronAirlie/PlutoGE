@@ -35,6 +35,7 @@ public sealed class RocketLegHud : ScriptBehaviour
     private HelpPanelView? _help;
     private MatchResultView? _result;
     private ReplayHudView? _replay;
+    private CameraTagView? _cameraTag;
     private float _helpTimer = -1.0f;
 
     public override void OnCreate()
@@ -71,6 +72,10 @@ public sealed class RocketLegHud : ScriptBehaviour
         _orangeBoost?.Update(replaying ? null : GaugeCar(Team.Orange), _names!);
         _banner?.Update(deltaTime);
         _feed?.Update(deltaTime);
+        // A replay has the camera, and the end-of-match screen has no use for the tag.
+        var camera = _session!.Camera;
+        _cameraTag?.Update(replaying || snapshot.Phase == MatchPhase.MatchOver || camera is null || !camera.Enabled
+                               ? null : camera.ModeLabel, deltaTime);
     }
 
     /// <summary>
@@ -101,6 +106,7 @@ public sealed class RocketLegHud : ScriptBehaviour
         if (showHelp) _helpTimer = MathF.Max(helpAutoCloseSeconds, 0.0f);
         _result = new MatchResultView(_root);
         _replay = new ReplayHudView(_root);
+        _cameraTag = new CameraTagView(_root);
 
         _match.PhaseChanged += OnPhaseChanged;
         _match.GoalScored += OnGoalScored;

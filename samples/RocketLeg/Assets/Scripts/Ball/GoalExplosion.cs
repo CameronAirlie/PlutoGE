@@ -55,6 +55,7 @@ public sealed class GoalExplosion : ScriptBehaviour
         Emit(_smoke, (int)(55 * scale));
         Emit(_embers, (int)(140 * scale));
         _crackleTimer = crackleDelay;
+        CameraShake.Add(worldPosition, 1.0f, 70.0f);
 
         if (_flash is not null) _flash.Color = scoringTeam == Team.Blue ? new Vector3(0.45f, 0.75f, 1.0f) : new Vector3(1.0f, 0.6f, 0.25f);
         _flashTimer = MathF.Max(flashDuration, 0.01f);

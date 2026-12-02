@@ -2676,6 +2676,7 @@ namespace PlutoGE::render
         m_timingStats.glassPanes = frameStats.glassPanes;
         m_timingStats.glassSnapshots = frameStats.glassSnapshots;
         m_timingStats.glassDepthSnapshots = frameStats.glassDepthSnapshots;
+        m_timingStats.fogScatteringVolume = frameStats.fogScatteringVolume;
         m_timingStats.glassSnapshotReuseHits = frameStats.glassSnapshotReuseHits;
         m_timingStats.glassBoundsCpuMs = frameStats.glassBoundsCpuMs;
         m_timingStats.glassGroupingCpuMs = frameStats.glassGroupingCpuMs;

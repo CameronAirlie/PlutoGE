@@ -1,5 +1,8 @@
 #include "PlutoGE/render/VctRelighting.h"
 #include "PlutoGE/render/SkyEnvironmentConfig.h"
+// The horizon ring (and its wrap texel) and the sun texel fit in the sky atlas's diffuse row after the quadrature.
+static_assert(PLUTO_SKY_HORIZON_SUN_X >= 14 && PLUTO_SKY_HORIZON_X > PLUTO_SKY_HORIZON_SUN_X &&
+              PLUTO_SKY_HORIZON_X + PLUTO_SKY_HORIZON_SAMPLES + 1 <= PLUTO_SKY_ATLAS_WIDTH);
 #include "PlutoGE/core/CpuTrace.h"
 #include "PlutoGE/core/FrameRetainedCache.h"
 #include "PlutoGE/core/TaskPool.h"
@@ -56,6 +59,7 @@
 #include "PlutoGE/render/CloudShadowMap.h"
 #include "atmosphere/CloudTemporalFilter.h"
 #include "atmosphere/FogFroxelVolume.h"
+#include "atmosphere/FogScatteringVolume.h"
 #include "atmosphere/FogMedia.h"
 #include "InstanceStorage.h"
 #include "PostProcessParameterBlock.h"
@@ -164,12 +168,17 @@ namespace PlutoGE::render
         static_assert(sizeof(BasicMaterialParameters) ==
                       224 + sizeof(ShaderGraphProgramData) + 80 + sizeof(BasicSurfaceParameters) + sizeof(FoliageWindParameters));
 
-        struct alignas(16) GlassReflectionParameters
+        // The transparency pass's parameters, the same for every pane (BasicLit.slang TransparencyPassParameters).
+        struct alignas(16) TransparencyPassParameters
         {
+            // Glass's screen-space reflection trace (SSR settings).
             glm::mat4 inverseViewProjection{1.0f};
             glm::vec4 trace{0.0f};
             glm::vec4 options{0.0f};
+            // The fog's scattering volume (FogScatteringLayout::Lanes); zero without one.
+            glm::vec4 fogScatteringLanes{0.0f};
         };
+        static_assert(sizeof(TransparencyPassParameters) == 112);
 
         struct alignas(16) GraphShadowMaterial
         {
@@ -817,6 +826,9 @@ namespace PlutoGE::render
         // PLUTO_FOG_FROXELS=0 evaluates fog lighting at every march step, for comparisons.
         if (const char *value = std::getenv("PLUTO_FOG_FROXELS"); value && std::string_view(value) == "0")
             m_fogFroxelSettings.enabled = false;
+        // PLUTO_FOG_SCATTERING=0 marches transparent surfaces' fog per pixel instead of reading the scattering volume.
+        if (const char *value = std::getenv("PLUTO_FOG_SCATTERING"); value && std::string_view(value) == "0")
+            m_fogFroxelSettings.scatteringVolume = false;
         // PLUTO_DEFERRED_CAPTURES=0 blends reflection captures in every surface shader, for comparisons.
         if (const char *value = std::getenv("PLUTO_DEFERRED_CAPTURES"); value && std::string_view(value) == "0")
             m_deferredCapturePolicy.enabled = false;
@@ -1005,6 +1017,10 @@ namespace PlutoGE::render
                 // The view's fog media (FogMedia.slang) for the camera-to-pane fog.
                 transparentDescriptor.resourceBindings.push_back(
                     {PLUTO_FOG_MEDIA_GLASS_SLOT, 0, PLUTO_FOG_MEDIA_GLASS_SLOT, rhi::ResourceBindingType::UniformBuffer,
+                     rhi::ShaderStageMask::Fragment});
+                // The fog's scattering volume (FogScattering.slang), the same fog with one lookup.
+                transparentDescriptor.resourceBindings.push_back(
+                    {FogScatteringSlot, 0, FogScatteringSlot, rhi::ResourceBindingType::SampledTexture,
                      rhi::ShaderStageMask::Fragment});
                 transparentDescriptor.cullMode = rhi::CullMode::Back;
                 transparentDescriptor.debugName = "RHI glass and translucency";
@@ -1408,6 +1424,21 @@ namespace PlutoGE::render
                             BasicPostProcessEffectType::VolumetricFog, rhi::Format::R16G16B16A16Float,
                             {FogFroxelSlot, FogFroxelMediumSlot}, {}, true);
                 }
+            }
+            // The froxel volume integrated for transparent surfaces (FogScattering.slang): from this frame's lighting
+            // (slot 3), and its local medium too (slot 5) in views with fog media. Compiled the first time a frame
+            // draws transparent surfaces in fog.
+            if (m_fogFroxels && hasShader(shaders.fogScattering))
+            {
+                m_fogScatteringPipelines[0] = createPostProcessPipeline(shaders.fogScattering.vertex,
+                    shaders.fogScattering.fragment, "Fog scattering volume", BasicPostProcessEffectType::VolumetricFog,
+                    rhi::Format::R16G16B16A16Float, {FogFroxelSlot}, {}, true);
+                if (m_fogFroxelMediumPipeline && hasShader(shaders.fogMedia.scattering))
+                    m_fogScatteringPipelines[1] = createPostProcessPipeline(shaders.fogMedia.scattering.vertex,
+                        shaders.fogMedia.scattering.fragment, "Fog scattering volume (media)",
+                        BasicPostProcessEffectType::VolumetricFog, rhi::Format::R16G16B16A16Float,
+                        {FogFroxelSlot, FogFroxelMediumSlot}, {}, true);
+                m_fogScattering = std::make_unique<FogScatteringVolume>();
             }
             if (hasShader(shaders.volumetricComposite))
             {
@@ -1862,6 +1893,9 @@ namespace PlutoGE::render
         for (auto &pipeline : m_fogFroxelMarchPipelines)
             pipeline.Reset();
         m_fogFroxels.reset();
+        for (auto &pipeline : m_fogScatteringPipelines)
+            pipeline.Reset();
+        m_fogScattering.reset();
         for (auto &pipeline : m_volumetricTracePipelines)
             pipeline.Reset();
         m_particleDepthCopy.Reset();
@@ -1937,6 +1971,8 @@ namespace PlutoGE::render
         m_emptyVirtualShadowPageTable.Reset();
         m_emptyFogMediaBuffer.Reset();
         m_frameFogMediaBuffer = {};
+        m_frameFogScattering = {};
+        m_frameFogScatteringLayout = {};
         m_fogMediaFootprints.clear();
         m_virtualShadowShaders = {};
         m_shadowContentSignatures.fill(0);
@@ -2003,7 +2039,7 @@ namespace PlutoGE::render
         m_cloudShadowBuffer.Reset();
         m_glassDepthCopy.Reset();
         for (auto &texture : m_particleTransparencyDepth) texture.Reset();
-        m_glassReflectionBuffer.Reset();
+        m_transparencyPassBuffer.Reset();
         m_pipeline.Reset();
         m_device = nullptr;
         m_width = 0;
@@ -2855,6 +2891,9 @@ namespace PlutoGE::render
             frameParameters.cloudOcclusion.shadowMapping = cloudShadow.SurfaceMapping();
             frameParameters.cloudOcclusion.shadowLight = glm::vec4(glm::vec3(cloudShadow.pass.light), 1.0f);
         }
+        // The clouds at the camera, once for the view (CloudOcclusion.slang cameraCloudLighting): the horizon haze reads
+        // them in every fog, glass and particle pixel. The sun is the shaders' normalize(-directionalDirection).
+        StoreCameraCloudLighting(frameParameters.cloudOcclusion, lighting.cameraPosition, -lighting.directionalDirection);
         // Passes after the geometry (fog, DDGI, voxel lighting) take the same cloud state.
         m_frameCloudOcclusion = frameParameters.cloudOcclusion;
         frameParameters.probeOrigin = glm::vec4(lighting.diffuseProbeOrigin, lighting.diffuseProbeAtlas ? lighting.diffuseProbeVolumeCount : 0);
@@ -3972,13 +4011,13 @@ namespace PlutoGE::render
                 glassFog[3].x = float(std::clamp(effect.quality, 1u, 64u));
                 break;
             }
-        GlassReflectionParameters glassReflection;
-        glassReflection.inverseViewProjection = glm::inverse(occlusionProjection);
+        TransparencyPassParameters transparencyPass;
+        transparencyPass.inverseViewProjection = glm::inverse(occlusionProjection);
         for (const auto &effect : postProcessEffects)
             if (effect.type == BasicPostProcessEffectType::SSR)
             {
-                glassReflection.trace = effect.parameters[0];
-                glassReflection.options = {float(std::clamp(effect.quality, 8u, 128u)),
+                transparencyPass.trace = effect.parameters[0];
+                transparencyPass.options = {float(std::clamp(effect.quality, 8u, 128u)),
                     std::clamp(effect.parameters[1].w, 0.0f, 8.0f), effect.parameters[1].x,
                     m_device->UsesZeroToOneClipDepth() ? 1.0f : 0.0f};
                 break;
@@ -4970,6 +5009,8 @@ namespace PlutoGE::render
         m_oceanBufferCursor = 0;
         m_fogMediaBufferCursor = 0;
         m_frameFogMediaBuffer = {};
+        m_frameFogScattering = {};
+        m_frameFogScatteringLayout = {};
         m_postProcessWidth = m_width;
         m_postProcessHeight = m_height;
         std::size_t targetIndex = 0;
@@ -5126,12 +5167,25 @@ namespace PlutoGE::render
             ScopedGpuTiming transparencyTiming(commands, "RHI Transparency");
             if (!TransparencyAvailable() || !m_glassSceneCopyPipeline || !m_glassColorCopyPipeline || !m_glassDepthCopyPipeline)
                 throw std::runtime_error("Transparent RHI materials require the Glass shader artifacts");
-            if (!m_glassReflectionBuffer)
-                m_glassReflectionBuffer = rhi::Buffer(*m_device, m_device->CreateBuffer(
-                    {sizeof(GlassReflectionParameters), rhi::BufferUsage::Uniform, "Glass SSR parameters"}));
-            m_device->UpdateBuffer(m_glassReflectionBuffer.Get(), 0, Bytes(glassReflection));
+            if (!m_transparencyPassBuffer)
+                m_transparencyPassBuffer = rhi::Buffer(*m_device, m_device->CreateBuffer(
+                    {sizeof(TransparencyPassParameters), rhi::BufferUsage::Uniform, "Transparency pass parameters"}));
+            // The fog's scattering volume, which the fog pass integrated for these surfaces (they march without it).
+            const bool fogScattering = m_frameFogScattering && m_frameFogScatteringLayout.Present();
+            transparencyPass.fogScatteringLanes = fogScattering ? m_frameFogScatteringLayout.Lanes() : glm::vec4(0.0f);
+            m_frameStats.fogScatteringVolume = fogScattering;
+            m_device->UpdateBuffer(m_transparencyPassBuffer.Get(), 0, Bytes(transparencyPass));
+            // What every pipeline sharing the transparent layout reads the same for each pane: these parameters, the
+            // view's fog media (FogMedia.slang) and the fog's scattering volume, both for the camera-to-pane fog.
+            const auto bindTransparencyPassResources = [&]
+            {
+                commands.BindUniformBuffer(3, m_transparencyPassBuffer.Get());
+                commands.BindUniformBuffer(PLUTO_FOG_MEDIA_GLASS_SLOT, FrameFogMediaBuffer());
+                commands.BindTexture(FogScatteringSlot, fogScattering ? m_frameFogScattering : m_fallbackDataTexture.Get(),
+                                     m_screenSampler.Get());
+            };
             const bool hasGlass = std::any_of(transparentDraws.begin(), transparentDraws.end(), [](const auto &draw) { return draw.surfaceType == 1u; });
-            const bool glassSsr = hasGlass && glassReflection.trace.x > 0.0f;
+            const bool glassSsr = hasGlass && transparencyPass.trace.x > 0.0f;
             rhi::TextureHandle snapshot;
             rhi::TextureHandle graphSnapshot;
             const bool graphReadsScene = std::any_of(transparentDraws.begin(), transparentDraws.end(), [](const auto &draw) {
@@ -5233,8 +5287,7 @@ namespace PlutoGE::render
                     // The boundary pipeline shares the glass layout. Before the first pane's glass
                     // draw nothing has bound these yet, so bind them explicitly every time.
                     commands.BindTexture(18, m_fallbackDataTexture.Get(), m_shadowSampler.Get());
-                    commands.BindUniformBuffer(3, m_glassReflectionBuffer.Get());
-                    commands.BindUniformBuffer(PLUTO_FOG_MEDIA_GLASS_SLOT, FrameFogMediaBuffer());
+                    bindTransparencyPassResources();
                     commands.BindTexture(32, m_fallbackDataTexture.Get(), m_screenSampler.Get());
                     recordDraw(commands, pane, true, m_previousModels.size());
                     recordingParticleBoundary = false;
@@ -5307,9 +5360,7 @@ namespace PlutoGE::render
                 const auto sceneColor = graphScene ? graphSnapshot : snapshot;
                 commands.BindTexture(17, sceneColor ? sceneColor : m_fallbackDataTexture.Get(), m_screenSampler.Get());
                 commands.BindTexture(18, sceneColor ? m_glassDepthCopy.Get() : m_fallbackDataTexture.Get(), m_shadowSampler.Get());
-                commands.BindUniformBuffer(3, m_glassReflectionBuffer.Get());
-                // Fog volumes and light glow between the camera and the pane (BasicLit.slang glassAtmosphere).
-                commands.BindUniformBuffer(PLUTO_FOG_MEDIA_GLASS_SLOT, FrameFogMediaBuffer());
+                bindTransparencyPassResources();
                 commands.BindTexture(32, graphSnapshot ? graphSnapshot : m_fallbackDataTexture.Get(), m_screenSampler.Get());
                 recordDraw(commands, pane, true, m_previousModels.size());
                 const auto damageStart = std::chrono::steady_clock::now();
@@ -5752,6 +5803,35 @@ namespace PlutoGE::render
                 commands.Draw(3);
                 commands.EndRendering();
                 commands.EndGpuScope();
+                // Transparent surfaces composited after the fog read their camera-to-surface fog from this volume
+                // integrated front to back (FogScattering.slang), rather than marching it per pixel.
+                const auto &scatteringPipeline = m_fogScatteringPipelines[froxelMedium ? 1 : 0];
+                if (transparencyPending && m_fogFroxelSettings.scatteringVolume && m_fogScattering &&
+                    scatteringPipeline && !m_frameFogScattering)
+                    if (const auto scattering = m_fogScattering->Begin(*m_device, fogFroxels->grid,
+                                                                       effectParameters[1].z))
+                    {
+                        commands.BeginGpuScope("RHI Volumetric Fog / Scattering");
+                        rhi::RenderingInfo scatteringInfo;
+                        scatteringInfo.colorAttachments = {scattering->target};
+                        scatteringInfo.width = fogFroxels->grid.AtlasWidth();
+                        scatteringInfo.height = fogFroxels->grid.AtlasHeight();
+                        scatteringInfo.clearDepth = false;
+                        commands.BeginRendering(scatteringInfo);
+                        commands.BindPipeline(scatteringPipeline.Get());
+                        commands.BindUniformBuffer(0, parameterBuffer.Get());
+                        commands.BindTexture(1, m_outputColor, m_screenSampler.Get());
+                        commands.BindTexture(2, volumeDepth ? volumeDepth : m_depthTarget.Get(), m_shadowSampler.Get());
+                        commands.BindTexture(FogFroxelSlot, fogFroxels->target, m_screenSampler.Get());
+                        if (froxelMedium)
+                            commands.BindTexture(FogFroxelMediumSlot, fogFroxels->mediumTarget, m_screenSampler.Get());
+                        bindFogLighting();
+                        commands.Draw(3);
+                        commands.EndRendering();
+                        commands.EndGpuScope();
+                        m_frameFogScattering = scattering->target;
+                        m_frameFogScatteringLayout = scattering->layout;
+                    }
             }
             const auto depthDestination = writeOceanDepth
                 ? AcquirePostProcessTarget(targetIndex++, passWidth, passHeight, rhi::Format::R32Float).Get() : rhi::TextureHandle{};

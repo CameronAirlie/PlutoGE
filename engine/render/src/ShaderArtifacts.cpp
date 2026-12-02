@@ -94,6 +94,9 @@ namespace PlutoGE::render
                                           Load("VolumetricFogFroxelApplyMedia", "fragment")};
         result.fogMedia.froxelMarch[1] = {Load("VolumetricFogFroxelTraceMedia", "vertex"),
                                           Load("VolumetricFogFroxelTraceMedia", "fragment")};
+        result.fogScattering = {Load("VolumetricFogScattering", "vertex"), Load("VolumetricFogScattering", "fragment")};
+        result.fogMedia.scattering = {Load("VolumetricFogScatteringMedia", "vertex"),
+                                      Load("VolumetricFogScatteringMedia", "fragment")};
         result.fusedColor = {Load("FusedColor", "vertex"), Load("FusedColor", "fragment")};
         result.skyQuadrature = {Load("SkyQuadrature", "vertex"), Load("SkyQuadrature", "fragment")};
         result.cloudShadow = {Load("CloudShadow", "vertex"), Load("CloudShadow", "fragment")};

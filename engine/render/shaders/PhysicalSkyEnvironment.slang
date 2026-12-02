@@ -27,6 +27,69 @@ float3 samplePhysicalSkyEnvironment(float3 direction, float discVisibility = 1.0
     return physicalSkyResolve(sky, direction, radiance);
 }
 
+// The sky the horizon haze is lit by (FogEnvironment.slang horizonHazeLighting): just above the horizon at a ray's
+// azimuth, and the daylight sun's radiance. SkyQuadrature caches both in the sky lighting atlas (SkyEnvironmentConfig.h,
+// the horizon ring) whenever the sky changes. Includers that bind the atlas define PLUTO_SKY_LIGHTING_ATLAS as its
+// sampler and read the cache when the frame filled it (physicalSkySettings.w); others evaluate the sky directly.
+static const float PhysicalSkyHorizonElevation = 0.025;
+
+// The ring's direction toward `rayDirection`'s azimuth.
+float3 physicalSkyHorizonDirection(float3 rayDirection)
+{
+    const float horizontalLength = max(length(rayDirection.xz), 0.0001);
+    return normalize(float3(rayDirection.x / horizontalLength, PhysicalSkyHorizonElevation,
+                            rayDirection.z / horizontalLength));
+}
+
+// Ring texel `index` (0 to PLUTO_SKY_HORIZON_SAMPLES, the last repeating the first) as a direction.
+float3 physicalSkyHorizonSampleDirection(uint index)
+{
+    const float azimuth = 2.0 * PI * float(index) / float(PLUTO_SKY_HORIZON_SAMPLES);
+    return physicalSkyHorizonDirection(float3(cos(azimuth), 0.0, sin(azimuth)));
+}
+
+float3 evaluatePhysicalSkyHorizon(float3 rayDirection)
+{
+    return samplePhysicalSkyEnvironment(physicalSkyHorizonDirection(rayDirection), 0.0);
+}
+
+float3 evaluatePhysicalSkySunRadiance()
+{
+    const PhysicalSky sky = decodeFramePhysicalSky();
+    return sky.sunColor * sky.sunIntensity * sky.day;
+}
+
+#ifdef PLUTO_SKY_LIGHTING_ATLAS
+float3 loadSkyLightingAtlas(float x)
+{
+    return PLUTO_SKY_LIGHTING_ATLAS.SampleLevel(
+        float2(x, PLUTO_SKY_DIFFUSE_ROW + 0.5) / float2(PLUTO_SKY_ATLAS_WIDTH, PLUTO_SKY_ATLAS_HEIGHT), 0.0).rgb;
+}
+#endif
+
+// evaluatePhysicalSkyHorizon, from the ring when the atlas holds it: linear between the two nearest azimuths.
+float3 samplePhysicalSkyHorizon(float3 rayDirection)
+{
+#ifdef PLUTO_SKY_LIGHTING_ATLAS
+    if (physicalSkySettings.w > 0.5)
+    {
+        const float turn = frac(atan2(rayDirection.z, rayDirection.x) / (2.0 * PI));
+        return loadSkyLightingAtlas(PLUTO_SKY_HORIZON_X + 0.5 + turn * PLUTO_SKY_HORIZON_SAMPLES);
+    }
+#endif
+    return evaluatePhysicalSkyHorizon(rayDirection);
+}
+
+// evaluatePhysicalSkySunRadiance, from the atlas when it holds it.
+float3 samplePhysicalSkySunRadiance()
+{
+#ifdef PLUTO_SKY_LIGHTING_ATLAS
+    if (physicalSkySettings.w > 0.5)
+        return loadSkyLightingAtlas(PLUTO_SKY_HORIZON_SUN_X + 0.5);
+#endif
+    return evaluatePhysicalSkySunRadiance();
+}
+
 static const float skyQuadratureCorner = 0.57735026919;
 static const float3 skyQuadratureDirections[14] = {
     float3(1,0,0), float3(-1,0,0), float3(0,1,0),

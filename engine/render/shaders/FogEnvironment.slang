@@ -107,21 +107,17 @@ float4 composeHorizonHaze(float4 fog, float fogDistance, float directionY, float
     return float4(radiance, front * fog.a * behind);
 }
 
-// The haze band is a distant, coarse model, so callers evaluate its cloud
-// occlusion once at the camera.
+// The haze band is a distant, coarse model, so callers pass the clouds at the camera (cameraCloudLighting). Its sky
+// comes from the horizon ring the sky lighting atlas caches (samplePhysicalSkyHorizon), not the sky model per pixel.
 float3 horizonHazeLighting(float3 rayDirection, float ambient, float3 sunlight, float widthDegrees,
                            CloudLighting cloud)
 {
     if (physicalSkySettings.x > 0.5)
     {
-        const float horizontalLength = max(length(rayDirection.xz), 0.0001);
-        const float3 horizonDirection = normalize(float3(rayDirection.x / horizontalLength,
-                                                         0.025, rayDirection.z / horizontalLength));
-        // Sample the actual sky at this azimuth; exclude the sun disc, which
-        // must not turn the haze band into a second sun. Follow sky exposure.
-        const float3 skyHorizon = samplePhysicalSkyEnvironment(horizonDirection, 0.0) * cloud.sky;
-        const PhysicalSky sky = decodeFramePhysicalSky();
-        const float3 diffuseSun = sky.sunColor * sky.sunIntensity * sky.day * 0.02 * cloud.sun;
+        // The actual sky at this azimuth, without the sun disc, which must not turn the haze band into a second sun.
+        // Follow sky exposure.
+        const float3 skyHorizon = samplePhysicalSkyHorizon(rayDirection) * cloud.sky;
+        const float3 diffuseSun = samplePhysicalSkySunRadiance() * 0.02 * cloud.sun;
         const float3 horizon = skyHorizon + diffuseSun;
         const float3 distantAir = skyHorizon + diffuseSun * float3(0.25, 0.5, 1.0);
         const float below = smoothstep(0.0, sin(radians(clamp(widthDegrees * 3.0, 0.3, 80.0))),

@@ -440,6 +440,8 @@ namespace PlutoGE::ui
                << rhiScene.glassPanes << " panes\n";
         report << "RHI glass immutable depth copies: " << rhiScene.glassDepthSnapshots
                << "; clean snapshot reuses: " << rhiScene.glassSnapshotReuseHits << "\n";
+        report << "RHI transparent fog: "
+               << (rhiScene.fogScatteringVolume ? "scattering volume" : "per-pixel march or none") << "\n";
         report << "RHI transparency CPU detail: bounds " << rhiScene.glassBoundsCpuMs
                << " ms, grouping " << rhiScene.glassGroupingCpuMs << " ms, damage " << rhiScene.glassDamageCpuMs
                << " ms, color copy recording " << rhiScene.glassCopyRecordingCpuMs

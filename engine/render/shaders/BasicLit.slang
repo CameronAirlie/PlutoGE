@@ -26,6 +26,7 @@ cbuffer VirtualShadowData : register(b1, space0) { VirtualShadowParameters vsm; 
 // The physical sky's lighting atlas, which also holds the cloud shadow map (SkyEnvironmentConfig.h).
 [[vk::binding(2, 0)]] Sampler2D skyQuadratureTexture : register(t2, space0);
 #define PLUTO_CLOUD_SHADOW_ATLAS skyQuadratureTexture
+#define PLUTO_SKY_LIGHTING_ATLAS skyQuadratureTexture
 
 #include "SceneLightingParameters.slang"
 #include "LightClusters.slang"
@@ -376,12 +377,18 @@ Sampler2D glassSceneColor : register(t9, space1);
 Sampler2D glassSceneDepth : register(t10, space1);
 // Immutable opaque HDR image: refraction snapshots can contain earlier panes.
 [[vk::binding(19, 1)]] Sampler2D glassReflectionScene : register(t19, space1);
-[[vk::binding(3, 0)]] cbuffer GlassReflectionParameters : register(b3, space0)
+// The transparency pass's parameters, the same for every pane (BasicRenderer TransparencyPassParameters).
+[[vk::binding(3, 0)]] cbuffer TransparencyPassParameters : register(b3, space0)
 {
     column_major float4x4 glassInverseViewProjection;
     float4 glassReflectionTrace; // intensity, distance, hit thickness, start bias
     float4 glassReflectionOptions; // steps, refinements, edge fade, zero-to-one depth
+    float4 fogScatteringLanes; // the fog scattering volume's grid and range (FogScattering.slang); range 0 without one
 };
+// The fog's integrated scattering volume (FogScattering.slang, BasicRenderer::FogScatteringSlot). OpenGL allows 32
+// samplers per stage and this module had used them all; it frees diffuse transmission's (see shadeSurface).
+[[vk::binding(43, 0)]] Sampler2D fogScatteringVolume : register(t43, space0);
+#include "FogScattering.slang"
 
 #endif
 // The tangent-space normal in a material normal texel ([-1, 1], not normalised).
@@ -1060,9 +1067,10 @@ float evaluateShadowCascadeTap(int cascade, float3 worldPosition, float depthBia
 
 #ifdef PLUTO_GLASS
 // Fog volumes and local light glow between the camera and the pane (FogMedia.slang): the frame's local lights under
-// this shader's names, the media block at the glass pipeline's slot. Glass takes them analytically over the whole
-// camera-to-pane ray, as particles do (unshadowed, without noise): the shader is compiled into many glass pipelines,
-// so it keeps the per-point evaluation, and its shadow lookups, out.
+// this shader's names, the media block at the glass pipeline's slot. Within the fog's scattering volume glass reads
+// them from it; beyond it, or over the whole camera-to-pane ray without one, it takes them analytically, as particles
+// do (unshadowed, without noise): the shader is compiled into many glass pipelines, so it keeps the per-point
+// evaluation, and its shadow lookups, out.
 #define FOG_MEDIA_LIGHT_POSITION_RANGE pointPositionRange
 #define FOG_MEDIA_LIGHT_COLOR_INTENSITY pointColorIntensity
 #define FOG_MEDIA_LIGHT_SETTINGS pointSettings
@@ -1070,122 +1078,225 @@ float evaluateShadowCascadeTap(int cascade, float3 worldPosition, float depthBia
 #define PLUTO_FOG_MEDIA_BINDING PLUTO_FOG_MEDIA_GLASS_SLOT
 #include "FogMedia.slang"
 
-// Integrate only camera-to-pane fog. The scene snapshot already contains
-// background fog, so transmission must preserve its existing in-scattering.
-float4 glassAtmosphere(float3 worldPosition)
+// The height fog along the ray from the camera to a pane: its medium and lighting from the frame's fog (glassFog, lanes
+// as VolumetricFog.slang's).
+struct GlassFogRay
+{
+    float3 direction;
+    float distance;
+    float3 sunDirection;
+    FogMedium medium;
+    FogLighting lighting;
+    float3 albedo;
+    float anisotropy;
+};
+
+GlassFogRay glassFogRay(float3 worldPosition)
+{
+    GlassFogRay ray;
+    const float3 offset = worldPosition - cameraPositionAmbient.xyz;
+    ray.distance = length(offset);
+    ray.direction = offset / max(ray.distance, 0.0001);
+    ray.sunDirection = normalize(-directionalDirectionIntensity.xyz);
+    ray.anisotropy = clamp(glassFog[2].x, -0.85, 0.85);
+    const float g = ray.anisotropy;
+    const float cosine = dot(ray.direction, ray.sunDirection);
+    const float phase = (1.0 - g * g) / (4.0 * PI * pow(max(1.0 + g * g - 2.0 * g * cosine, 0.0001), 1.5));
+    ray.albedo = max(glassFog[0].rgb, 0.0) * max(glassFog[1].w, 0.0);
+    ray.medium = makeFogMedium(max(glassFog[0].w, 0.0), glassFog[1].x, glassFog[1].y);
+    ray.lighting.ambientAlbedo = ray.albedo * max(glassFog[2].y, 0.0);
+    ray.lighting.environment = fogEnvironmentLighting(cameraPositionAmbient.w);
+    ray.lighting.sunRadiance = ray.albedo * max(glassFog[2].z, 0.0) * max(directionalColor.rgb, 0.0) *
+        max(directionalDirectionIntensity.w, 0.0) * phase;
+    return ray;
+}
+
+// The fog composed along the ray so far: the light scattered toward the camera, the transmittance, and the
+// opacity-weighted scattering distance that places the fog within the horizon haze.
+struct GlassFogAccumulator
+{
+    float3 radiance;
+    float transmittance;
+    float scatterDistance;
+    float scatterWeight;
+};
+
+GlassFogAccumulator makeGlassFogAccumulator()
+{
+    GlassFogAccumulator fog;
+    fog.radiance = 0.0;
+    fog.transmittance = 1.0;
+    fog.scatterDistance = 0.0;
+    fog.scatterWeight = 0.0;
+    return fog;
+}
+
+// Adds the height fog from `start` to the pane analytically, with optical depth `depth`, lit at its scattering
+// midpoint and unshadowed (the march's tail beyond its detail).
+void addGlassFogTail(GlassFogRay ray, float start, float depth, inout GlassFogAccumulator fog)
+{
+    const float tailTransmittance = exp(-depth);
+    if (tailTransmittance < 1.0)
+    {
+        const float tailHeight = cameraPositionAmbient.y + ray.direction.y * start;
+        const float tailMidpoint = heightFogScatteringMidpoint(ray.medium.density, ray.medium.falloff,
+            ray.medium.heightOffset, tailHeight, ray.direction.y, depth, max(ray.distance - start, 0.0));
+        const float weight = fog.transmittance * (1.0 - tailTransmittance);
+        fog.radiance += weight * fogPointRadiance(ray.lighting, ray.medium, cloudOcclusion,
+            cameraPositionAmbient.xyz + ray.direction * (start + tailMidpoint), ray.sunDirection, 1.0);
+        fog.scatterDistance += weight * (start + tailMidpoint);
+        fog.scatterWeight += weight;
+    }
+    fog.transmittance *= tailTransmittance;
+}
+
+// Fog volumes and light glow (FogMedia.slang) from `start` to the pane, analytically: unshadowed and without noise.
+void addGlassFogMedia(GlassFogRay ray, float start, inout GlassFogAccumulator fog)
+{
+    const float3 origin = cameraPositionAmbient.xyz;
+    const FogIncident incident = fogIncident(ray.lighting.environment, ray.medium, cloudOcclusion,
+                                             origin + ray.direction * (0.5 * (start + ray.distance)), ray.sunDirection,
+                                             1.0);
+    FogMediaIncident mediaIncident;
+    mediaIncident.ambient = max(glassFog[2].y, 0.0) * incident.sky;
+    mediaIncident.sun = max(glassFog[2].z, 0.0) * max(directionalColor.rgb, 0.0) *
+                        max(directionalDirectionIntensity.w, 0.0) * incident.sun;
+    mediaIncident.sunDirection = ray.sunDirection;
+    const float4 volumes = fogSegmentVolumes(origin, ray.direction, start, ray.distance, mediaIncident, true);
+    fog.radiance += fog.transmittance * (volumes.rgb + fogSegmentLightGlow(origin, ray.direction, start, ray.distance,
+                                                                           ray.medium, ray.albedo, ray.anisotropy));
+    fog.transmittance *= volumes.a;
+}
+
+// Max Opacity and the horizon haze over the composed fog, as VolumetricFog.slang applies them.
+float4 finishGlassFog(GlassFogRay ray, GlassFogAccumulator accumulated)
+{
+    const float opacityScale = saturate(glassFog[2].w);
+    float4 fog = float4(accumulated.radiance * opacityScale, 1.0 - opacityScale * (1.0 - accumulated.transmittance));
+    if (glassFog[3].y > 0.0)
+    {
+        const float3 hazeLighting = horizonHazeLighting(ray.direction, cameraPositionAmbient.w,
+            directionalColor.rgb * max(directionalDirectionIntensity.w, 0.0), glassFog[3].z,
+            cameraCloudLighting(cloudOcclusion, cameraPositionAmbient.xyz));
+        fog = composeHorizonHaze(fog, accumulated.scatterWeight > 0.0
+                                          ? accumulated.scatterDistance / accumulated.scatterWeight : 0.0,
+                                 ray.direction.y, ray.distance, false, glassFog[3], hazeLighting, glassFog[0].rgb);
+    }
+    return fog;
+}
+
+// The fog's scattering volume (FogScattering.slang) up to the pane, or its range, then what lies beyond it: the
+// height fog's tail and the fog media past the volume, as the froxel march composes them. The volume already holds the
+// media within its range, with the clearing of Multiply volumes. `uv`: the pixel's texture coordinate in the view.
+float4 readGlassFog(GlassFogRay ray, float2 uv)
+{
+    const FogScatteringSample near = sampleFogScattering(fogScatteringVolume, fogScatteringLayout(fogScatteringLanes),
+                                                         uv, ray.distance);
+    GlassFogAccumulator fog = makeGlassFogAccumulator();
+    fog.radiance = near.radiance;
+    fog.transmittance = exp(-near.opticalDepth);
+    // The volume keeps no scattering distance. Its light lies within its span, which the distant haze hardly
+    // resolves, so place it at the span's middle.
+    fog.scatterWeight = 1.0 - fog.transmittance;
+    fog.scatterDistance = fog.scatterWeight * 0.5 * near.distance;
+    if (ray.distance - near.distance > 0.001)
+    {
+        float tailDepth = heightFogOpticalDepth(ray.medium.density, ray.medium.falloff, ray.medium.heightOffset,
+            cameraPositionAmbient.y + ray.direction.y * near.distance, ray.direction.y, ray.distance - near.distance);
+        if (fogMediaBeyond(near.distance))
+        {
+            tailDepth = max(tailDepth - fogSegmentClearing(cameraPositionAmbient.xyz, ray.direction, near.distance,
+                                                           ray.distance, ray.medium), 0.0);
+            addGlassFogMedia(ray, near.distance, fog);
+        }
+        addGlassFogTail(ray, near.distance, tailDepth, fog);
+    }
+    return finishGlassFog(ray, fog);
+}
+
+// Without a scattering volume (froxels off, or a second fog or camera in the frame): march the height fog per pixel,
+// shadowing each step, then add the analytic tail and the fog media over the whole ray.
+float4 marchGlassFog(GlassFogRay ray)
 {
     const bool media = fogMediaActive();
-    if (glassFog[0].w <= 0.0 && glassFog[3].y <= 0.0 && !media) return float4(0, 0, 0, 1);
-    const float3 ray = worldPosition - cameraPositionAmbient.xyz;
-    const float distance = length(ray);
-    const float3 direction = ray / max(distance, 0.0001);
     const int steps = clamp((int)glassFog[3].x, 1, 64);
     float detailDistance = max(glassFog[1].z, 0.001);
     if (shadowsEnabled != 0 && shadowCascadeParameters.w <= 0.5)
     {
         const int count = clamp((int)shadowCascadeParameters.x, 1, 4);
-        const float viewScale = max(-mul((float3x3)view, direction).z, 0.0001);
+        const float viewScale = max(-mul((float3x3)view, ray.direction).z, 0.0001);
         detailDistance = min(detailDistance, max(shadowCascadeSplits[count - 1], 0.001) / viewScale);
     }
-    const float marchDistance = min(distance, detailDistance);
+    const float marchDistance = min(ray.distance, detailDistance);
     const float stepLength = marchDistance / steps;
-    const float3 sunDirection = normalize(-directionalDirectionIntensity.xyz);
-    const float g = clamp(glassFog[2].x, -0.85, 0.85);
-    const float cosine = dot(direction, sunDirection);
-    const float phase = (1.0 - g * g) / (4.0 * PI * pow(max(1.0 + g * g - 2.0 * g * cosine, 0.0001), 1.5));
-    const float3 albedo = max(glassFog[0].rgb, 0.0) * max(glassFog[1].w, 0.0);
-    const FogMedium medium = makeFogMedium(max(glassFog[0].w, 0.0), glassFog[1].x, glassFog[1].y);
-    FogLighting lighting;
-    lighting.ambientAlbedo = albedo * max(glassFog[2].y, 0.0);
-    lighting.environment = fogEnvironmentLighting(cameraPositionAmbient.w);
-    lighting.sunRadiance = albedo * max(glassFog[2].z, 0.0) * max(directionalColor.rgb, 0.0) *
-        max(directionalDirectionIntensity.w, 0.0) * phase;
+    const FogMedium medium = ray.medium;
     // Multiply volumes clear their share of the height fog along the ray, spread evenly over it.
     float heightFogScale = 1.0;
     if (media)
     {
         const float total = heightFogOpticalDepth(medium.density, medium.falloff, medium.heightOffset,
-                                                  cameraPositionAmbient.y, direction.y, distance);
+                                                  cameraPositionAmbient.y, ray.direction.y, ray.distance);
         if (total > 1e-6)
-            heightFogScale = saturate(1.0 - fogSegmentClearing(cameraPositionAmbient.xyz, direction, 0.0, distance,
-                                                               medium) / total);
+            heightFogScale = saturate(1.0 - fogSegmentClearing(cameraPositionAmbient.xyz, ray.direction, 0.0,
+                                                               ray.distance, medium) / total);
     }
-    float transmittance = 1.0;
-    float3 radiance = 0.0;
-    float scatterDistance = 0.0;
-    float scatterWeight = 0.0;
+    GlassFogAccumulator fog = makeGlassFogAccumulator();
     for (int i = 0; i < steps; ++i)
     {
         const float sampleDistance = (i + 0.5) * stepLength;
-        const float3 position = cameraPositionAmbient.xyz + direction * sampleDistance;
+        const float3 position = cameraPositionAmbient.xyz + ray.direction * sampleDistance;
         const float opticalDepth = heightFogScale * heightFogOpticalDepth(medium.density, medium.falloff,
-            medium.heightOffset, cameraPositionAmbient.y + direction.y * (i * stepLength), direction.y, stepLength);
+            medium.heightOffset, cameraPositionAmbient.y + ray.direction.y * (i * stepLength), ray.direction.y,
+            stepLength);
         float visibility = 1.0;
-        if (shadowsEnabled != 0 && any(lighting.sunRadiance > 0.0))
+        if (shadowsEnabled != 0 && any(ray.lighting.sunRadiance > 0.0))
         {
             if (shadowCascadeParameters.w > 0.5)
                 visibility = virtualShadowFogVisibility(vsm, virtualShadowAtlas, virtualShadowTable, position);
             else
             {
-            const float depth = -mul(view, float4(position, 1)).z;
-            const int count = clamp((int)shadowCascadeParameters.x, 1, 4);
-            int cascade = 0;
-            while (cascade + 1 < count && depth > shadowCascadeSplits[cascade]) ++cascade;
-            visibility = depth >= shadowCascadeSplits[count - 1] ? 1.0 : evaluateShadowCascadeTap(cascade, position, 0.0015, true);
-            visibility = lerp(1.0, visibility, fogShadowWeight(depth, max(shadowCascadeSplits[count - 1], 0.001)));
+                const float depth = -mul(view, float4(position, 1)).z;
+                const int count = clamp((int)shadowCascadeParameters.x, 1, 4);
+                int cascade = 0;
+                while (cascade + 1 < count && depth > shadowCascadeSplits[cascade]) ++cascade;
+                visibility = depth >= shadowCascadeSplits[count - 1]
+                    ? 1.0 : evaluateShadowCascadeTap(cascade, position, 0.0015, true);
+                visibility = lerp(1.0, visibility, fogShadowWeight(depth, max(shadowCascadeSplits[count - 1], 0.001)));
             }
         }
         visibility = lerp(1.0, visibility, fogShadowWeight(sampleDistance, detailDistance));
         const float segment = exp(-opticalDepth);
-        const float weight = transmittance * (1.0 - segment);
-        radiance += weight * fogPointRadiance(lighting, medium, cloudOcclusion, position, sunDirection, visibility);
-        scatterDistance += weight * sampleDistance;
-        scatterWeight += weight;
-        transmittance *= segment;
+        const float weight = fog.transmittance * (1.0 - segment);
+        fog.radiance += weight * fogPointRadiance(ray.lighting, medium, cloudOcclusion, position, ray.sunDirection,
+                                                  visibility);
+        fog.scatterDistance += weight * sampleDistance;
+        fog.scatterWeight += weight;
+        fog.transmittance *= segment;
     }
-    const float tailHeight = cameraPositionAmbient.y + direction.y * marchDistance;
-    const float tailLength = max(distance - marchDistance, 0.0);
-    const float tailDepth = heightFogScale * heightFogOpticalDepth(medium.density, medium.falloff, medium.heightOffset,
-        tailHeight, direction.y, tailLength);
-    const float tailTransmittance = exp(-tailDepth);
-    if (tailTransmittance < 1.0)
-    {
-        const float tailMidpoint = heightFogScatteringMidpoint(medium.density, medium.falloff, medium.heightOffset,
-            tailHeight, direction.y, tailDepth, tailLength);
-        const float weight = transmittance * (1.0 - tailTransmittance);
-        radiance += weight * fogPointRadiance(lighting, medium, cloudOcclusion,
-            cameraPositionAmbient.xyz + direction * (marchDistance + tailMidpoint), sunDirection, 1.0);
-        scatterDistance += weight * (marchDistance + tailMidpoint);
-        scatterWeight += weight;
-    }
-    transmittance *= tailTransmittance;
-    // Fog volumes and light glow over the whole ray, composited with the height fog as particles composite them.
+    addGlassFogTail(ray, marchDistance,
+                    heightFogScale * heightFogOpticalDepth(medium.density, medium.falloff, medium.heightOffset,
+                        cameraPositionAmbient.y + ray.direction.y * marchDistance, ray.direction.y,
+                        max(ray.distance - marchDistance, 0.0)),
+                    fog);
+    // Fog volumes and light glow over the whole ray, composited over the height fog as particles composite them.
     if (media)
     {
-        const FogIncident incident = fogIncident(lighting.environment, medium, cloudOcclusion,
-                                                 cameraPositionAmbient.xyz + direction * (0.5 * distance), sunDirection, 1.0);
-        FogMediaIncident mediaIncident;
-        mediaIncident.ambient = max(glassFog[2].y, 0.0) * incident.sky;
-        mediaIncident.sun = max(glassFog[2].z, 0.0) * max(directionalColor.rgb, 0.0) *
-                            max(directionalDirectionIntensity.w, 0.0) * incident.sun;
-        mediaIncident.sunDirection = sunDirection;
-        const float4 volumes = fogSegmentVolumes(cameraPositionAmbient.xyz, direction, 0.0, distance, mediaIncident, true);
-        radiance += volumes.rgb + fogSegmentLightGlow(cameraPositionAmbient.xyz, direction, 0.0, distance, medium, albedo, g);
-        transmittance *= volumes.a;
+        GlassFogAccumulator volumes = makeGlassFogAccumulator();
+        addGlassFogMedia(ray, 0.0, volumes);
+        fog.radiance += volumes.radiance;
+        fog.transmittance *= volumes.transmittance;
     }
-    // Max Opacity scales the layer; see VolumetricFog.slang.
-    const float opacityScale = saturate(glassFog[2].w);
-    float4 fog = float4(radiance * opacityScale, 1.0 - opacityScale * (1.0 - transmittance));
-    if (glassFog[3].y > 0.0)
-    {
-        const float3 hazeLighting = horizonHazeLighting(direction, cameraPositionAmbient.w,
-            directionalColor.rgb * max(directionalDirectionIntensity.w, 0.0), glassFog[3].z,
-            evaluateCloudLighting(cloudOcclusion, cameraPositionAmbient.xyz, sunDirection));
-        fog = composeHorizonHaze(fog, scatterWeight > 0.0 ? scatterDistance / scatterWeight : 0.0,
-                                 direction.y, distance, false, glassFog[3], hazeLighting,
-                                 glassFog[0].rgb);
-    }
-    return fog;
+    return finishGlassFog(ray, fog);
+}
+
+// The fog between the camera and a transparent surface: rgb the light it adds, alpha the share of the surface it lets
+// through. Only camera-to-pane fog: the scene snapshot already holds the background's, so transmission must keep its
+// in-scattering. `uv`: the pixel's texture coordinate in the view, where the scattering volume is read.
+float4 glassAtmosphere(float3 worldPosition, float2 uv)
+{
+    if (glassFog[0].w <= 0.0 && glassFog[3].y <= 0.0 && !fogMediaActive()) return float4(0, 0, 0, 1);
+    const GlassFogRay ray = glassFogRay(worldPosition);
+    return fogScatteringPresent(fogScatteringLanes) ? readGlassFog(ray, uv) : marchGlassFog(ray);
 }
 #endif
 
@@ -1755,6 +1866,9 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
     // Thin translucency (KHR_materials_diffuse_transmission, docs/FOLIAGE_TRANSMISSION.md): this share of the diffuse
     // light leaves the far side instead of the near side, so reflection loses what transmission gains.
     float3 diffuseTransmittance = 0.0;
+#ifndef PLUTO_GLASS
+    // The glass module shades transparent passes only, which never take this branch. Compiling it out there keeps
+    // that module within OpenGL's 32 samplers per stage (its fog scattering volume takes the texture unit).
     if (diffuseTransmissionParameters.a > 0.0 && !transparentPass && !customLighting)
     {
         float transmissionFactor = diffuseTransmissionParameters.a;
@@ -1765,6 +1879,7 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
                                lerp(float3(1.0), foliageAlbedoTint(sampledColor.rgb), occlusionParameters.y);
         sampledColor.rgb *= 1.0 - transmissionFactor;
     }
+#endif
     const bool transmits = any(diffuseTransmittance > 0.0);
     const float3 lightDirection = normalize(-directionalDirectionIntensity.xyz);
     // Baked lighting (LightmapSampling.slang): a Baked directional light reaches surfaces only through lightmaps and
@@ -2127,13 +2242,13 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
         const float3 surface = (1.0 - viewFresnel) * (1.0 - transmission) * surfaceDiffuse +
                                viewFresnel * environment + directSpecular + surfaceEmission + pointSpecularLighting +
                                (pointLighting - pointSpecularLighting) * (1.0 - transmission);
-        const float4 fog = glassAtmosphere(input.worldPosition);
+        const float4 fog = glassAtmosphere(input.worldPosition, sceneUv);
         output.color = float4(transmissionWeight * background + fog.a * surface +
                                (1.0 - transmissionWeight) * fog.rgb, saturate(sampledColor.a));
     }
     else if (transparentPass)
     {
-        const float4 fog = glassAtmosphere(input.worldPosition);
+        const float4 fog = glassAtmosphere(input.worldPosition, input.position.xy * glassViewport.xy);
         output.color.rgb = output.color.rgb * fog.a + fog.rgb;
     }
 #endif

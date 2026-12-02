@@ -84,8 +84,9 @@ behind a wall does not glow on this side of it. Beyond the Volumetric Distance t
 ## Glass and particles
 
 Glass and particles take all of it between them and the camera: the height fog, fog volumes, light glow and Multiply
-clearings. They take the local media in the closed form used beyond the Volumetric Distance, so the media they see
-have no noise and their glow has no shadows.
+clearings. Glass reads the fog within the Volumetric Distance from the same lighting as opaque surfaces, with its
+shafts, noise and light shadows, at the cost of one lookup per pixel. Beyond that distance it takes the closed form,
+as particles do over their whole ray, so the media they see there have no noise and their glow has no shadows.
 
 ## Moving media
 
@@ -96,7 +97,7 @@ fog keeps its history. When more than 8 move at once, the whole fog starts over 
 ## Limits
 
 - **Lights without a shadow map glow through walls**, within their range, as they light surfaces through them.
-- **Glass and particles see local media without noise or light shadows.**
+- **Particles, and glass beyond the Volumetric Distance, see local media without noise or light shadows.**
 - **Volumes beyond the Volumetric Distance are smooth and their glow unshadowed.**
 
 How it works: [dev/fog-froxels.md](dev/fog-froxels.md).

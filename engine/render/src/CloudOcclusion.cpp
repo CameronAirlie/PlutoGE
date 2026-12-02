@@ -145,6 +145,21 @@ namespace PlutoGE::render
         return result;
     }
 
+    void StoreCameraCloudLighting(CloudOcclusionParameters &clouds, const glm::vec3 &cameraPosition,
+                                  const glm::vec3 &sunDirection)
+    {
+        // cloudLightingActive: volumes pack from index zero, so an empty first slot means clear light.
+        CloudLighting lighting;
+        if (clouds.volumes[0].w > 0.0f)
+        {
+            const float length = glm::length(sunDirection);
+            lighting = EvaluateCloudLighting(clouds, cameraPosition,
+                                             length > 1.0e-6f ? sunDirection / length : glm::vec3(0.0f, 1.0f, 0.0f));
+        }
+        clouds.cameraLighting = {lighting.sun, lighting.sky, 0.0f, 0.0f};
+        clouds.cameraOvercast = glm::vec4(lighting.overcast, 0.0f);
+    }
+
     CloudOcclusionParameters BuildCloudOcclusion(std::span<const BasicPostProcessEffect> effects)
     {
         CloudOcclusionParameters result;

@@ -44,10 +44,13 @@ fills it once per frame. Every consumer reads the same state:
 | Live-sky ambient probe grids | (baked) | Overcast blend of the live sky |
 | DDGI rays that reach the sky | — | Overcast blend |
 | DDGI and VCT sunlight | Deck estimate at the camera, quantized so drifting clouds do not relight voxel caches every frame | — |
+| Horizon haze (fog, glass, particles) | Deck estimate at the camera, evaluated once a frame (`StoreCameraCloudLighting`), with the shadow map at the camera | Overcast blend |
 
 Shaders opt into the shadow map by defining `PLUTO_CLOUD_SHADOW_ATLAS` as the sky lighting atlas sampler before
 including `CloudOcclusion.slang`. Without it, `evaluateCloudLighting` falls back to the deck estimate. A new
-consumer therefore needs no cloud code of its own.
+consumer therefore needs no cloud code of its own. Consumers that take one cloud state for the whole view call
+`cameraCloudLighting` instead: the renderer evaluates the deck at the camera once a frame into
+`CloudOcclusionParameters::cameraLighting`/`cameraOvercast`, and the shader adds only the shadow map's refinement.
 
 ## How it works
 

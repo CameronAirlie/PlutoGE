@@ -24,6 +24,10 @@ struct CloudOcclusionParameters
     // when the map is present this frame.
     float4 shadowMapping;
     float4 shadowLight;
+    // The deck estimate at the camera (CloudOcclusion.h StoreCameraCloudLighting), evaluated once a frame by the
+    // renderer for effects too distant to resolve clouds per pixel: x sun, y sky; and the overcast radiance in rgb.
+    float4 cameraLighting;
+    float4 cameraOvercast;
 };
 
 struct CloudLighting
@@ -125,6 +129,23 @@ CloudLighting evaluateCloudLighting(CloudOcclusionParameters clouds, float3 posi
 #endif
     result.sky = exp(-skyDepth);
     result.overcast = overcastWeight > 0.0 ? overcast / overcastWeight : float3(0.0, 0.0, 0.0);
+    return result;
+}
+
+// evaluateCloudLighting at the camera, for effects that take one cloud state for the whole view (the horizon haze):
+// the deck estimate the renderer evaluated once (cameraLighting, cameraOvercast), with the sun refined by the cloud
+// shadow map as evaluateCloudLighting refines it. `cameraPosition` must be the position the renderer evaluated at.
+CloudLighting cameraCloudLighting(CloudOcclusionParameters clouds, float3 cameraPosition)
+{
+    if (!cloudLightingActive(clouds))
+        return clearCloudLighting();
+    CloudLighting result;
+    result.sun = clouds.cameraLighting.x;
+#ifdef PLUTO_CLOUD_SHADOW_ATLAS
+    result.sun = sampleCloudShadow(clouds, cameraPosition, result.sun);
+#endif
+    result.sky = clouds.cameraLighting.y;
+    result.overcast = clouds.cameraOvercast.rgb;
     return result;
 }
 

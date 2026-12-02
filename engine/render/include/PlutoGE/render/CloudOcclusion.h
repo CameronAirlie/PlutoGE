@@ -24,8 +24,12 @@ namespace PlutoGE::render
         // (CloudShadowMap::SurfaceMapping, and its light direction with w 1).
         glm::vec4 shadowMapping{0.0f};
         glm::vec4 shadowLight{0.0f};
+        // The deck estimate at the camera (StoreCameraCloudLighting): x sun, y sky; overcast radiance in rgb. Shaders
+        // read it through cameraCloudLighting instead of evaluating every volume per pixel.
+        glm::vec4 cameraLighting{1.0f, 1.0f, 0.0f, 0.0f};
+        glm::vec4 cameraOvercast{0.0f};
     };
-    static_assert(sizeof(CloudOcclusionParameters) == 80 * PLUTO_CLOUD_OCCLUSION_VOLUMES + 32);
+    static_assert(sizeof(CloudOcclusionParameters) == 80 * PLUTO_CLOUD_OCCLUSION_VOLUMES + 64);
 
     // CloudLighting in CloudOcclusion.slang.
     struct CloudLighting
@@ -50,4 +54,10 @@ namespace PlutoGE::render
     // scene's sun injection. sunDirection points toward the light.
     [[nodiscard]] CloudLighting EvaluateCloudLighting(const CloudOcclusionParameters &clouds, const glm::vec3 &position,
                                                       const glm::vec3 &sunDirection);
+
+    // Evaluates the deck estimate once at the camera into the parameters' camera lanes, which cameraCloudLighting
+    // (CloudOcclusion.slang) reads for the whole view. Matches evaluateCloudLighting without the shadow map, including
+    // its clear result when the first volume slot is empty. sunDirection points toward the light (zero: straight up).
+    void StoreCameraCloudLighting(CloudOcclusionParameters &clouds, const glm::vec3 &cameraPosition,
+                                  const glm::vec3 &sunDirection);
 }

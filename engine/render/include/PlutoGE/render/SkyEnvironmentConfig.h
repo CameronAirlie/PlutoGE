@@ -19,3 +19,11 @@
 #define PLUTO_SKY_CLOUD_SHADOW_SIZE 256
 #define PLUTO_SKY_ATLAS_WIDTH (PLUTO_SKY_ENVIRONMENT_WIDTH > PLUTO_SKY_CLOUD_SHADOW_SIZE ? PLUTO_SKY_ENVIRONMENT_WIDTH : PLUTO_SKY_CLOUD_SHADOW_SIZE)
 #define PLUTO_SKY_ATLAS_HEIGHT (PLUTO_SKY_CLOUD_SHADOW_Y + PLUTO_SKY_CLOUD_SHADOW_SIZE)
+// The rest of the diffuse row caches the sky the horizon haze reads (PhysicalSkyEnvironment.slang
+// samplePhysicalSkyHorizon), refreshed with the sky rows: the daylight sun's radiance at one texel, and the sky just
+// above the horizon at PLUTO_SKY_HORIZON_SAMPLES evenly spaced azimuths from +x toward +z, plus a last texel repeating
+// the first so one bilinear read wraps around.
+#define PLUTO_SKY_HORIZON_SUN_X 14
+#define PLUTO_SKY_HORIZON_X 16
+#define PLUTO_SKY_HORIZON_SAMPLES 128
+// BasicRenderer.cpp checks that the ring fits the row (Slang's preprocessor cannot evaluate the width's conditional).

@@ -2,6 +2,7 @@
 // as shafts (CloudOcclusion.slang). Declared before any cloud lighting include.
 [[vk::binding(16, 0)]] Sampler2D cloudShadowAtlas : register(t16, space0);
 #define PLUTO_CLOUD_SHADOW_ATLAS cloudShadowAtlas
+#define PLUTO_SKY_LIGHTING_ATLAS cloudShadowAtlas
 
 #include "Fullscreen.slang"
 #include "FogIntegration.slang"
@@ -390,7 +391,7 @@ float4 integrateFog(FullscreenVertexOutput input, bool froxels, bool mediaVarian
     {
         const float3 hazeLighting = horizonHazeLighting(rayDirection, fogCameraPositionAmbient.w,
             fogDirectionalColor.rgb * max(fogDirectionalDirectionIntensity.w, 0.0), pass.parameters[3].z,
-            evaluateCloudLighting(fogCloudOcclusion, pass.cameraPosition.xyz, lightDirection));
+            cameraCloudLighting(fogCloudOcclusion, pass.cameraPosition.xyz));
         fog = composeHorizonHaze(fog, scatterWeight > 0.0 ? scatterDistance / scatterWeight : 0.0,
                                  rayDirection.y, surfaceDistance, sky, pass.parameters[3], hazeLighting,
                                  pass.parameters[0].rgb);
@@ -436,3 +437,16 @@ float4 froxelMain(FullscreenVertexOutput input) : SV_Target
 }
 [shader("fragment")]
 FogFroxelTexels froxelMediaMain(FullscreenVertexOutput input) { return injectFogFroxel(int2(input.position.xy), true); }
+
+// Integrates this frame's froxel volume front to back into the scattering volume transparent surfaces read
+// (FogScattering.slang): from the lighting alone, or with the local medium.
+[shader("fragment")]
+float4 scatteringMain(FullscreenVertexOutput input) : SV_Target
+{
+    return integrateFogScattering(int2(input.position.xy), false);
+}
+[shader("fragment")]
+float4 scatteringMediaMain(FullscreenVertexOutput input) : SV_Target
+{
+    return integrateFogScattering(int2(input.position.xy), true);
+}

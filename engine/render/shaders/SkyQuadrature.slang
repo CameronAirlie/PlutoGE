@@ -14,8 +14,15 @@ float4 fragmentMain(FullscreenVertexOutput input) : SV_Target0
 {
     const uint2 pixel = uint2(input.position.xy);
     if (pixel.y == PLUTO_SKY_DIFFUSE_ROW) {
-        if (pixel.x >= 14) return 0.0;
-        return float4(samplePhysicalSkyEnvironment(skyQuadratureDirections[pixel.x], 0.0), 1.0);
+        if (pixel.x < 14)
+            return float4(samplePhysicalSkyEnvironment(skyQuadratureDirections[pixel.x], 0.0), 1.0);
+        // The horizon haze's sky (SkyEnvironmentConfig.h): the sun's radiance, then the horizon ring.
+        if (pixel.x == PLUTO_SKY_HORIZON_SUN_X)
+            return float4(evaluatePhysicalSkySunRadiance(), 1.0);
+        if (pixel.x >= PLUTO_SKY_HORIZON_X && pixel.x <= PLUTO_SKY_HORIZON_X + PLUTO_SKY_HORIZON_SAMPLES)
+            return float4(evaluatePhysicalSkyHorizon(physicalSkyHorizonSampleDirection(pixel.x - PLUTO_SKY_HORIZON_X)),
+                          1.0);
+        return 0.0;
     }
     for (uint level = 0; level <= PLUTO_SKY_MAX_LEVEL; ++level) {
         const int size = PLUTO_SKY_LEVEL_SIZE(level);

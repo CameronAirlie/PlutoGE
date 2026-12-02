@@ -46,6 +46,17 @@ void CheckCloudTemporal(PlutoGE::render::rhi::IRenderDevice &device,
         require(std::abs(under.sun - std::exp(-depth)) < 1.e-4f, "CPU cloud estimate must follow the deck's optical depth");
         require(std::abs(under.sky - std::exp(-1.66f * depth)) < 1.e-4f, "CPU sky visibility must use the diffusivity factor");
         require(beside.sun == 1.f && beside.sky == 1.f, "Receivers outside a deck must be unaffected");
+        // The camera's estimate, stored once for the horizon haze (cameraCloudLighting), is the same evaluation.
+        auto stored = clouds;
+        StoreCameraCloudLighting(stored, {0, 0, 0}, {0, 2, 0});
+        require(stored.cameraLighting.x == under.sun && stored.cameraLighting.y == under.sky &&
+                    glm::vec3(stored.cameraOvercast) == under.overcast,
+                "The camera's stored cloud lighting must be the deck estimate there, toward the normalised sun");
+        CloudOcclusionParameters clear;
+        clear.cameraLighting = {0, 0, 0, 0};
+        StoreCameraCloudLighting(clear, {0, 0, 0}, {0, 1, 0});
+        require(clear.cameraLighting.x == 1.f && clear.cameraLighting.y == 1.f && clear.cameraOvercast == glm::vec4(0.f),
+                "Without clouds the camera's stored cloud lighting must be clear");
     }
 
     constexpr unsigned width = 64, height = 48;

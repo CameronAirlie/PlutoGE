@@ -2,6 +2,7 @@
 // (CloudOcclusion.slang). Declared before any cloud lighting include.
 [[vk::binding(16, 0)]] Sampler2D cloudShadowAtlas : register(t16, space0);
 #define PLUTO_CLOUD_SHADOW_ATLAS cloudShadowAtlas
+#define PLUTO_SKY_LIGHTING_ATLAS cloudShadowAtlas
 
 struct VertexInput
 {
@@ -101,7 +102,7 @@ float4 particleFog(float3 worldPosition)
     {
         const float3 hazeLighting = horizonHazeLighting(direction, fogCameraPositionAmbient.w,
             fogDirectionalColor.rgb * max(fogDirectionalDirectionIntensity.w, 0.0), haze.z,
-            evaluateCloudLighting(fogCloudOcclusion, fogCameraPositionAmbient.xyz, sunDirection));
+            cameraCloudLighting(fogCloudOcclusion, fogCameraPositionAmbient.xyz));
         fog = composeHorizonHaze(fog, midpoint, direction.y, distance, false, haze, hazeLighting,
                                  colorDensity.rgb);
     }

@@ -61,6 +61,7 @@ namespace PlutoGE::render
     class UpscalerSharpening;
     class CloudTemporalFilter;
     class FogFroxelVolume;
+    class FogScatteringVolume;
     struct FogMediaFootprint;
     class InstanceStorage;
     class InstanceBinning;
@@ -449,6 +450,9 @@ namespace PlutoGE::render
         // full resolution and as the reduced-resolution trace. Without them fog evaluates its lighting per step.
         BasicPostProcessShaderPackage fogFroxels;
         std::array<BasicPostProcessShaderPackage, 2> fogFroxelMarch; // full resolution, trace
+        // Optional: the integration of the froxel volume into the scattering volume transparent surfaces read
+        // (FogScattering.slang). Without it they march the fog per pixel.
+        BasicPostProcessShaderPackage fogScattering;
         // Optional: the same fog passes for views with local fog media (FogMedia.slang: fog volumes, light glow). The
         // passes above compile the media away; without these, fog media do not draw.
         struct FogMediaShaders
@@ -456,6 +460,7 @@ namespace PlutoGE::render
             std::array<BasicPostProcessShaderPackage, 2> march; // full resolution, trace (per step)
             BasicPostProcessShaderPackage froxels;              // injection writing the lighting and the medium
             std::array<BasicPostProcessShaderPackage, 2> froxelMarch; // full resolution, trace
+            BasicPostProcessShaderPackage scattering;           // integration including the medium
         } fogMedia;
         BasicPostProcessShaderPackage fusedColor;
         rhi::GraphicsPipelineDescriptor vctVoxelization;
@@ -1224,6 +1229,8 @@ namespace PlutoGE::render
         std::size_t residentInstanceRecords = 0;
         std::size_t glassPanes = 0, glassSnapshots = 0;
         std::size_t glassDepthSnapshots = 0, glassSnapshotReuseHits = 0;
+        // Transparent surfaces read their fog from the scattering volume (FogScattering.slang) rather than marching it.
+        bool fogScatteringVolume = false;
         float glassBoundsCpuMs = 0, glassGroupingCpuMs = 0, glassDamageCpuMs = 0;
         float glassCopyRecordingCpuMs = 0, glassDrawRecordingCpuMs = 0;
         std::size_t glassFullFootprints = 0;
@@ -1354,6 +1361,10 @@ namespace PlutoGE::render
         static constexpr std::uint32_t FogFroxelSlot = 3, FogFroxelHistorySlot = 4;
         // Its local medium (fog volumes and light glow), this frame's and last frame's.
         static constexpr std::uint32_t FogFroxelMediumSlot = 5, FogFroxelMediumHistorySlot = 6;
+        // The fog's integrated scattering volume in the transparency pass (BasicLit.slang fogScatteringVolume, set 0
+        // binding 43). Set-0 bindings are OpenGL texture units, so binding and slot are equal and clear of units
+        // 33..39 (material textures) and 42 (the lightmap atlas).
+        static constexpr std::uint32_t FogScatteringSlot = 43;
         static constexpr std::uint32_t SurfaceTextureBinding = 26;
 
         // Runs outside a rendering pass with command recording open. The
@@ -1740,6 +1751,10 @@ namespace PlutoGE::render
         std::array<rhi::GraphicsPipeline, 2> m_fogMediaMarchPipelines;
         std::array<rhi::GraphicsPipeline, 2> m_fogFroxelMediaMarchPipelines;
         std::array<rhi::GraphicsPipeline, 2> m_fogFroxelMarchPipelines; // full resolution, trace
+        // The froxel volume integrated for transparent surfaces (FogScattering.slang): its atlas, and the integration
+        // from the lighting alone and with the local medium, compiled the first time a frame needs them.
+        std::unique_ptr<FogScatteringVolume> m_fogScattering;
+        std::array<rhi::GraphicsPipeline, 2> m_fogScatteringPipelines; // lighting, lighting and medium
         // Whether this frame's prepassed shading pipelines read m_shadowMask (BasicRenderer::Render).
         bool m_shadowMaskActive = false;
         // Whether prepassed static surfaces may read it without the in-shader fallback this frame (Shadowmask.h
@@ -1807,7 +1822,7 @@ namespace PlutoGE::render
         std::array<glm::vec4, PLUTO_SKY_LANE_COUNT + 1> m_skyEnvironmentParameters{};
         bool m_skyEnvironmentValid = false;
         rhi::Texture m_glassDepthCopy;
-        rhi::Buffer m_glassReflectionBuffer;
+        rhi::Buffer m_transparencyPassBuffer;
         rhi::GraphicsPipeline m_pipeline;
         rhi::GraphicsPipeline m_shadowPipeline;
         rhi::GraphicsPipeline m_shadowInstancedPipeline;
@@ -1878,6 +1893,10 @@ namespace PlutoGE::render
         {
             return m_frameFogMediaBuffer ? m_frameFogMediaBuffer : m_emptyFogMediaBuffer.Get();
         }
+        // The scattering volume the same fog pass integrated for transparent surfaces, when this frame has one; they
+        // march the fog per pixel without it.
+        rhi::TextureHandle m_frameFogScattering{};
+        FogScatteringLayout m_frameFogScatteringLayout;
         // The media the froxel volume last drew (FogMediaFootprints), to find those that moved.
         std::vector<FogMediaFootprint> m_fogMediaFootprints;
         // Vulkan records the complete frame before execution, so every draw

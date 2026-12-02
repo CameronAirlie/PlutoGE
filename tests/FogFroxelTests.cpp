@@ -79,6 +79,16 @@ namespace
         Require(std::abs(FogFroxelSliceDistance(32, 64, 80) - 20) < 1e-4f, "Slices are finer near the camera");
     }
 
+    void CheckScatteringLayout()
+    {
+        Require(!FogScatteringLayout{}.Present() && FogScatteringLayout{}.Lanes() == glm::vec4(0.0f),
+                "A frame without a scattering volume gives readers zero lanes, so they march");
+        const FogScatteringLayout layout{FogFroxelGrid::For(1920, 1080, {}), 80.0f};
+        Require(layout.Present() && layout.Lanes() == glm::vec4(120.0f, 68.0f, 64.0f, 80.0f),
+                "The scattering volume's lanes are its froxel grid and range");
+        Require(!FogScatteringLayout{layout.grid, 0.0f}.Present(), "A volume spanning no distance is absent");
+    }
+
     void CheckJitter()
     {
         std::set<std::tuple<float, float, float>> points;
@@ -134,6 +144,7 @@ int main()
     {
         CheckGrid();
         CheckSlices();
+        CheckScatteringLayout();
         CheckJitter();
         CheckHistory();
         CheckTerrainShadow();

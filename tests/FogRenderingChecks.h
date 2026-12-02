@@ -106,6 +106,127 @@ void CheckFogFroxels(PlutoGE::render::BasicRenderer &renderer, ReadPixels readPi
     std::cout << "Fog froxel checks passed\n";
 }
 
+// The fog's scattering volume (FogScattering.slang): a transparent surface reads its camera-to-surface fog from the
+// froxel volume integrated front to back. In the shafted view CheckFogFroxels uses, a black pane that transmits nothing
+// shows exactly that fog. It must match the pane's per-pixel march (the volume off), and the fog in front of an opaque
+// black wall at the same depth, both within the volume's range and past it, where the analytic tail takes over.
+template <class ReadPixels>
+void CheckFogScattering(PlutoGE::render::BasicRenderer &renderer, ReadPixels readPixels)
+{
+    using namespace PlutoGE::render;
+    constexpr int width = 96, height = 64;
+    renderer.Resize(width, height);
+    BasicLighting lighting;
+    lighting.cameraPosition = {0, 1, 0};
+    lighting.view = glm::lookAtRH(lighting.cameraPosition, glm::vec3(0, 1, -1), glm::vec3(0, 1, 0));
+    lighting.ambientIntensity = 0;
+    lighting.directionalIntensity = 4;
+    lighting.directionalColor = {1, 1, 1};
+    // Straight down: the vertical pane and wall receive no direct light, so they show only the fog in front of them.
+    lighting.directionalDirection = {0, -1, 0};
+    lighting.shadowsEnabled = true;
+    lighting.shadowResolution = 512;
+    lighting.shadowCascadeCount = 1;
+    lighting.shadowCascadeSplits = glm::vec4(80.0f);
+    glm::mat4 projection(0);
+    projection[1][1] = 1.0f / std::tan(glm::radians(35.0f));
+    projection[0][0] = projection[1][1] * float(height) / float(width);
+    projection[2][2] = .1f / (2000.f - .1f);
+    projection[2][3] = -1;
+    projection[3][2] = 2000.f * .1f / (2000.f - .1f);
+    constexpr std::array<BasicVertex, 4> vertices = {{
+        {{{-1,-1,0}}, {{0,0,1}}, {{0,0}}},
+        {{{1,-1,0}}, {{0,0,1}}, {{1,0}}},
+        {{{1,1,0}}, {{0,0,1}}, {{1,1}}},
+        {{{-1,1,0}}, {{0,0,1}}, {{0,1}}}
+    }};
+    constexpr std::array<std::uint32_t, 6> indices{0,1,2,0,2,3};
+    auto mesh = renderer.CreateMesh({vertices, indices});
+    // A roof over the left half shadows the fog beneath it.
+    BasicDraw roof;
+    roof.mesh = &mesh;
+    roof.baseColor = {0, 0, 0, 1};
+    roof.model = glm::translate(glm::mat4(1), glm::vec3(-25, 6, -30)) *
+                 glm::rotate(glm::mat4(1), glm::radians(-90.f), glm::vec3(1, 0, 0)) * glm::scale(glm::mat4(1), glm::vec3(25, 30, 1));
+    BasicDraw wall;
+    wall.mesh = &mesh;
+    wall.baseColor = {0, 0, 0, 1};
+    wall.twoSided = true;
+    wall.castsShadow = false;
+    // Glass that transmits and reflects nothing (index of refraction 1): its colour is the fog in front of it.
+    BasicDraw pane = wall;
+    pane.surfaceType = 1;
+    pane.transmission = 0;
+    pane.ior = 1;
+    BasicPostProcessEffect fog{BasicPostProcessEffectType::VolumetricFog};
+    fog.quality = 32;
+    fog.parameters[0] = {1, 1, 1, .06f};
+    fog.parameters[1] = {.1f, 0, 40, 1};
+    fog.parameters[2] = {0, 0, 1, 1};
+    fog.parameters[3] = {1, 0, 0, 0};
+    const auto halves = [&](const auto &pixels)
+    {
+        double left = 0, right = 0;
+        for (int y = 0; y < height; ++y)
+            for (int x = 0; x < width; ++x)
+                (x < width / 2 ? left : right) += static_cast<int>(pixels[(y * width + x) * 4]) / 255.0;
+        const double count = height * (width / 2);
+        return std::pair{left / count, right / count};
+    };
+    const auto meanDifference = [](const auto &a, const auto &b)
+    {
+        double difference = 0;
+        for (std::size_t pixel = 0; pixel < a.size(); pixel += 4)
+            difference += std::abs(int(a[pixel]) - int(b[pixel])) / 255.0;
+        return difference / double(a.size() / 4);
+    };
+    const auto defaults = renderer.GetFogFroxels();
+    auto settings = defaults;
+    settings.tilePixels = 2; // as fine in angle as the default tiles at 1080p (CheckFogFroxels)
+    // Renders until the froxel volume converges; returns the image and whether glass read the scattering volume.
+    const auto render = [&](const BasicDraw &surface, bool scatteringVolume)
+    {
+        settings.scatteringVolume = scatteringVolume;
+        renderer.SetFogFroxels(settings);
+        const std::array draws{roof, surface};
+        decltype(readPixels(renderer.GetColorTexture())) pixels;
+        for (int frame = 0; frame < 24; ++frame)
+        {
+            renderer.Render(projection * lighting.view, lighting, std::span(draws), std::span(&fog, 1));
+            pixels = readPixels(renderer.GetColorTexture());
+        }
+        return std::pair{pixels, renderer.GetFrameStats().fogScatteringVolume};
+    };
+    for (const float distance : {20.0f, 60.0f})
+    {
+        // Covers the view at this distance (70 degrees vertically, 3:2).
+        const auto model = glm::translate(glm::mat4(1), glm::vec3(0, 1, -distance)) *
+                           glm::scale(glm::mat4(1), glm::vec3(2.0f * distance, 2.0f * distance, 1));
+        wall.model = pane.model = model;
+        const auto [marched, marchUsedVolume] = render(pane, false);
+        const auto [volume, volumeUsed] = render(pane, true);
+        const auto [opaque, opaqueUsedVolume] = render(wall, true);
+        if (marchUsedVolume || !volumeUsed || opaqueUsedVolume)
+            throw std::runtime_error("Transparent fog must read the scattering volume exactly when it is enabled and "
+                                     "the frame draws transparent surfaces");
+        const auto [marchLeft, marchRight] = halves(marched);
+        const auto [volumeLeft, volumeRight] = halves(volume);
+        const auto [opaqueLeft, opaqueRight] = halves(opaque);
+        const double toMarch = meanDifference(marched, volume), toOpaque = meanDifference(opaque, volume);
+        std::cout << "Fog scattering volume (pane at " << distance << " m): mean difference " << toMarch
+                  << " to the march, " << toOpaque << " to opaque fog; shaft contrast " << marchRight - marchLeft
+                  << " march, " << volumeRight - volumeLeft << " volume, " << opaqueRight - opaqueLeft << " opaque\n";
+        if (marchRight - marchLeft < .05)
+            throw std::runtime_error("Fog scattering check must render a shadowed and a lit half");
+        if (toMarch > .02 || std::abs((volumeRight - volumeLeft) - (marchRight - marchLeft)) > .02)
+            throw std::runtime_error("Transparent fog from the scattering volume must match the per-pixel march");
+        if (toOpaque > .02 || std::abs((volumeRight - volumeLeft) - (opaqueRight - opaqueLeft)) > .02)
+            throw std::runtime_error("Transparent fog from the scattering volume must match the fog on opaque surfaces");
+    }
+    renderer.SetFogFroxels(defaults);
+    std::cout << "Fog scattering volume checks passed\n";
+}
+
 template <class ReadPixels>
 void CheckFogRendering(PlutoGE::render::BasicRenderer &renderer, ReadPixels readPixels, unsigned divisor = 1)
 {
@@ -422,5 +543,6 @@ void CheckFogRendering(PlutoGE::render::BasicRenderer &renderer, ReadPixels read
     {
         CheckFogRendering(renderer, readPixels, 2);
         CheckFogFroxels(renderer, readPixels);
+        CheckFogScattering(renderer, readPixels);
     }
 }

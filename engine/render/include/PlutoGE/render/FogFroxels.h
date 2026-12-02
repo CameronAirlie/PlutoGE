@@ -26,6 +26,9 @@ namespace PlutoGE::render
         // The same for the local medium (fog volumes and light glow), whose lights and volumes move: a shorter history
         // so a carried torch's glow does not trail it.
         float mediumHistoryWeight = 0.6f;
+        // Integrate the volume into a scattering volume (FogScattering.slang) on frames that draw transparent
+        // surfaces, which read their camera-to-surface fog from it with one lookup. Off, they march the fog per pixel.
+        bool scatteringVolume = true;
     };
 
     struct FogFroxelGrid
@@ -50,12 +53,32 @@ namespace PlutoGE::render
     };
 
     // Ray distance at the start of continuous slice coordinate `slice` (slice k spans [k, k + 1)), for slices spread
-    // over `range`. Mirrors fogFroxelDistance in FogFroxels.slang.
+    // over `range`. Mirrors fogFroxelLayoutDistance in FogFroxelLayout.slang.
     [[nodiscard]] inline float FogFroxelSliceDistance(float slice, std::uint32_t slices, float range) noexcept
     {
         const float t = slice / static_cast<float>((std::max)(slices, 1u));
         return range * t * t;
     }
+
+    // The fog's integrated scattering volume as its readers see it (FogScattering.slang): the froxel grid it is laid
+    // out on and the ray distance its slices span. Absent (the default) when the frame has none, and readers march.
+    struct FogScatteringLayout
+    {
+        FogFroxelGrid grid;
+        float range = 0.0f;
+
+        [[nodiscard]] bool Present() const noexcept
+        {
+            return range > 0.0f && grid.width > 0 && grid.height > 0 && grid.slices > 0;
+        }
+        // The shader's lanes (fogScatteringLanes): grid width, height and slices, and the range; all 0 when absent.
+        [[nodiscard]] glm::vec4 Lanes() const noexcept
+        {
+            if (!Present()) return glm::vec4(0.0f);
+            return {static_cast<float>(grid.width), static_cast<float>(grid.height), static_cast<float>(grid.slices),
+                    range};
+        }
+    };
 
     // The point within each froxel lit in frame `frame`: Halton bases 2, 3 and 5 over a 16-frame cycle, in [0, 1).
     [[nodiscard]] inline glm::vec3 FogFroxelJitter(std::uint64_t frame) noexcept

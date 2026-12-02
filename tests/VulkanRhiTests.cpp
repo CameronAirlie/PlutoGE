@@ -225,6 +225,8 @@ int main(int argc, char **argv)
         shaders.fogMedia.march = {spirvPass("VolumetricFogMedia"), spirvPass("VolumetricFogTraceMedia")};
         shaders.fogMedia.froxels = spirvPass("VolumetricFogFroxelsMedia");
         shaders.fogMedia.froxelMarch = {spirvPass("VolumetricFogFroxelApplyMedia"), spirvPass("VolumetricFogFroxelTraceMedia")};
+        shaders.fogScattering = spirvPass("VolumetricFogScattering");
+        shaders.fogMedia.scattering = spirvPass("VolumetricFogScatteringMedia");
         shaders.volumetricComposite.vertex.spirv = ReadSpirv("VolumetricComposite.vertex.spv");
         shaders.volumetricComposite.fragment.spirv = ReadSpirv("VolumetricComposite.fragment.spv");
         loadPostProcess(BasicPostProcessEffectType::ToneMapping, "ToneMapping");

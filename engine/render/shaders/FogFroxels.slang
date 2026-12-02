@@ -19,54 +19,37 @@
 //   6: grid width, grid height, slices, history weight (0 when there is no usable history)
 //   7: jitter within the froxel (xyz, [0, 1)), unused
 // worldToLocal: the previous frame's view matrix.
+//
+// The layout is shared with the integrated scattering volume (FogFroxelLayout.slang, FogScattering.slang), which
+// integrateFogScattering below builds from this volume for transparent surfaces.
 #ifndef PLUTO_FOG_FROXELS
 #define PLUTO_FOG_FROXELS
 
-struct FogFroxelGrid
-{
-    float3 size; // width, height, slices
-};
+#include "FogFroxelLayout.slang"
 
-FogFroxelGrid fogFroxelGrid()
+// This pass's grid (lane 6.xyz), its slices spread over the Volumetric Distance (lane 1.z).
+FogFroxelLayout fogFroxelLayout()
 {
-    FogFroxelGrid grid;
-    grid.size = max(pass.parameters[6].xyz, 1.0);
-    return grid;
+    return makeFogFroxelLayout(pass.parameters[6].xyz, pass.parameters[1].z);
 }
 
-float fogFroxelRange() { return max(pass.parameters[1].z, 0.001); }
+float fogFroxelRange() { return fogFroxelLayout().range; }
 
-// Ray distance -> continuous slice coordinate (slice k spans [k, k + 1)), and back.
-float fogFroxelSlice(float distance, FogFroxelGrid grid)
+// Bilinear within a slice, linear between the two nearest slices' centres.
+float4 sampleFogFroxelAtlas(Sampler2D atlas, float2 uv, float distance, FogFroxelLayout grid)
 {
-    return sqrt(saturate(distance / fogFroxelRange())) * grid.size.z;
-}
-
-float fogFroxelDistance(float slice, FogFroxelGrid grid)
-{
-    const float t = slice / grid.size.z;
-    return fogFroxelRange() * t * t;
-}
-
-// Bilinear within a slice, linear between the two nearest slices. Columns are clamped to their slice's texel centres
-// so filtering never reads the neighbouring slice.
-float4 sampleFogFroxelAtlas(Sampler2D atlas, float2 uv, float distance, FogFroxelGrid grid)
-{
-    const float slice = clamp(fogFroxelSlice(distance, grid) - 0.5, 0.0, grid.size.z - 1.0);
+    const float slice = clamp(fogFroxelLayoutSlice(grid, distance) - 0.5, 0.0, grid.size.z - 1.0);
     const float first = floor(slice);
     const float second = min(first + 1.0, grid.size.z - 1.0);
-    const float column = clamp(uv.x * grid.size.x, 0.5, grid.size.x - 0.5);
-    const float atlasWidth = grid.size.x * grid.size.z;
-    const float4 a = atlas.SampleLevel(float2((first * grid.size.x + column) / atlasWidth, uv.y), 0.0);
-    const float4 b = atlas.SampleLevel(float2((second * grid.size.x + column) / atlasWidth, uv.y), 0.0);
-    return lerp(a, b, slice - first);
+    return lerp(sampleFogFroxelSlice(atlas, grid, uv, first), sampleFogFroxelSlice(atlas, grid, uv, second),
+                slice - first);
 }
 
 // A cell read back from the volume: the height fog's lighting and density from `atlas`, and the local medium from the
 // medium atlas (fogFroxelMedium) when the view has fog media.
 FogCell sampleFogFroxels(Sampler2D atlas, float2 uv, float distance, bool media)
 {
-    const FogFroxelGrid grid = fogFroxelGrid();
+    const FogFroxelLayout grid = fogFroxelLayout();
     const float4 texel = sampleFogFroxelAtlas(atlas, uv, distance, grid);
     FogCell cell;
     cell.radiance = texel.rgb;
@@ -102,7 +85,7 @@ struct FogFroxelTexels
 
 FogFroxelTexels injectFogFroxel(int2 texel, bool media)
 {
-    const FogFroxelGrid grid = fogFroxelGrid();
+    const FogFroxelLayout grid = fogFroxelLayout();
     const float width = grid.size.x;
     const float slice = floor((float)texel.x / width);
     const float2 cell = float2((float)texel.x - slice * width, (float)texel.y);
@@ -111,7 +94,7 @@ FogFroxelTexels injectFogFroxel(int2 texel, bool media)
     // This frame's sample: one jittered point within the froxel, lit along its own ray.
     const float2 uv = (cell + jitter.xy) / grid.size.xy;
     const float3 rayDirection = reconstructWorldRay(uv, pass.view, pass.projection, pass.flipY);
-    const float distance = fogFroxelDistance(slice + jitter.z, grid);
+    const float distance = fogFroxelLayoutDistance(grid, slice + jitter.z);
     const float3 position = pass.cameraPosition.xyz + rayDirection * distance;
     const FogRayLighting ray = fogRayLighting(rayDirection);
     const float detailWeight = fogShadowWeight(distance, fogDetailDistance(rayDirection));
@@ -123,7 +106,7 @@ FogFroxelTexels injectFogFroxel(int2 texel, bool media)
 
     const float2 centreUv = (cell + 0.5) / grid.size.xy;
     const float3 centreDirection = reconstructWorldRay(centreUv, pass.view, pass.projection, pass.flipY);
-    const float centreDistance = fogFroxelDistance(slice + 0.5, grid);
+    const float centreDistance = fogFroxelLayoutDistance(grid, slice + 0.5);
     const float3 centre = pass.cameraPosition.xyz + centreDirection * centreDistance;
     // Inside media that moved since the previous frame (a carried torch, a drifting bank), the history describes where
     // they were: light the froxel's centre afresh, without history, so nothing trails. Multiply volumes scale the
@@ -160,6 +143,49 @@ FogFroxelTexels injectFogFroxel(int2 texel, bool media)
         }
     }
     return result;
+}
+
+// The integrated scattering volume (FogScattering.slang): texel (slice k, column, row) holds what the march would have
+// gathered from the camera to the far end of slice k along the froxel column's centre ray. rgb is the light scattered
+// toward the camera and alpha the optical depth, both before Max Opacity, the tail beyond the volume and the horizon
+// haze, which each reader composes as the march does. Each segment is the march's: the height fog's exact optical
+// depth over the slice, scaled by the froxel's density variation, plus the local medium's, and both sources spread
+// over the segment's opacity (docs/dev/fog-froxels.md).
+//
+// Reads this frame's volume and medium unfiltered (froxel centres), the same slots the froxel march reads.
+float4 integrateFogScattering(int2 texel, bool media)
+{
+    const FogFroxelLayout grid = fogFroxelLayout();
+    const int width = int(grid.size.x);
+    const int lastSlice = texel.x / width;
+    const int2 cell = int2(texel.x - lastSlice * width, texel.y);
+    const float2 uv = (float2(cell) + 0.5) / grid.size.xy;
+    const float3 rayDirection = reconstructWorldRay(uv, pass.view, pass.projection, pass.flipY);
+    const FogMedium medium = makeFogMedium(pass.parameters[0].w, pass.parameters[1].x, pass.parameters[1].y);
+    const bool mediaVariant = media && fogMediaActive();
+
+    float3 light = 0.0;
+    float opticalDepth = 0.0;
+    for (int slice = 0; slice <= lastSlice; ++slice)
+    {
+        const float start = fogFroxelLayoutDistance(grid, float(slice));
+        const float span = fogFroxelLayoutDistance(grid, float(slice + 1)) - start;
+        const float4 lighting = loadFogFroxel(fogFroxels, grid, slice, cell);
+        float4 local = 0.0;
+        if (mediaVariant && fogMediaWeight(start + 0.5 * span, true) > 0.0)
+            local = max(loadFogFroxel(fogFroxelMedium, grid, slice, cell), 0.0);
+        const float heightFogDepth = heightFogOpticalDepth(medium.density, medium.falloff, medium.heightOffset,
+            pass.cameraPosition.y + rayDirection.y * start, rayDirection.y, span) * lighting.a;
+        const float segmentDepth = heightFogDepth + local.a * span;
+        const float segmentTransmittance = exp(-segmentDepth);
+        const float3 segmentSource = lighting.rgb * heightFogDepth + local.rgb * span;
+        const float3 segmentLight = segmentDepth > 1e-6
+            ? segmentSource * ((1.0 - segmentTransmittance) / segmentDepth)
+            : segmentSource;
+        light += exp(-opticalDepth) * segmentLight;
+        opticalDepth += segmentDepth;
+    }
+    return float4(light, opticalDepth);
 }
 
 #endif

@@ -59,8 +59,9 @@ it, the height fog depth that Multiply volumes remove, and the closed-form glow 
 medium. Volumes therefore no longer fade out at the froxels' end. The tail runs only for rays whose march ends short of
 the media's reach.
 
-**Glass and particles** use the same analytic segments over their whole camera-to-surface ray, so they see volumes,
-glow and clearings without a texture binding (glass already uses 32 samplers, OpenGL's limit on this driver).
+**Particles** use the same analytic segments over their whole camera-to-surface ray, so they see volumes, glow and
+clearings without a texture binding. **Glass** reads the media within the Volumetric Distance from the scattering
+volume (below), and takes the analytic segments beyond it, or over its whole ray when the frame has no volume.
 
 **History.** The medium keeps a shorter history (`FogFroxelSettings::mediumHistoryWeight`, 0.6). Media that moved,
 appeared or went away since the volume's last frame (`CompareFogMediaFootprints`: a footprint per volume and glowing
@@ -88,26 +89,71 @@ History is discarded, and that frame lights the froxel centres instead, when any
 
 Gradual lighting changes, such as a moving sun or drifting clouds, converge through the history with a lag of about ten frames.
 
+## Scattering volume
+
+Transparent surfaces are composited after the fog, so each one adds the fog between the camera and itself. They used to
+march it per pixel (`marchGlassFog` in `BasicLit.slang`): at least 16 steps, each filtering the directional shadow and
+lighting the medium. That repeats the very work the froxel volume removed from the opaque fog, at full resolution and
+for every layer. On the RocketLeg arena, a translucent shell over a third of the view cost 0.8 ms at 1791 x 827, and
+3 ms at a Step Count of 64.
+
+The scattering volume integrates the froxel volume once, front to back, and every transparent pixel reads its fog with
+one lookup:
+
+- **Integration** (`integrateFogScattering` in `FogFroxels.slang`, entry points `scatteringMain` and
+  `scatteringMediaMain`). It writes an atlas with the froxel layout. Texel (slice k, column, row) holds what the march
+  would gather from the camera to the far end of slice k, along the column's centre ray: the light scattered toward the
+  camera (rgb) and the optical depth (alpha). Each slice is one march segment: the height fog's exact optical depth over
+  the slice, scaled by the froxel's density variation, plus the local medium's, with both sources spread over the
+  segment's opacity. The pass reads this frame's volume unfiltered, so it adds no lag of its own.
+- **Reading** (`sampleFogScattering` in `FogScattering.slang`). It interpolates linearly in distance between the two
+  slice boundaries around the surface, and bilinearly across columns. Up to the volume's range that is the whole fog,
+  media included. Beyond it, `readGlassFog` adds the analytic tail, the media past the range and the Multiply clearings
+  there, as the froxel march does. Max Opacity and the horizon haze apply last, as everywhere.
+- **When:** only on frames that draw transparent surfaces, in the fog pass that lights the froxel volume, right after
+  the injection. A frame without a volume (froxels off, a second fog or camera in the frame, `scatteringVolume` off)
+  leaves the lanes at zero, and glass marches as before.
+- **Layout:** `FogFroxelLayout.slang` holds the slice spacing and atlas addressing without reference to any parameter
+  block. The froxel volume, the integration and every reader share it; the CPU mirror is `FogFroxelGrid` and
+  `FogScatteringLayout` in `FogFroxels.h`.
+- **Binding:** the transparency pass's uniform block (`TransparencyPassParameters`, slot 3) carries the volume's lanes,
+  and the volume is set 0 binding 43 (`BasicRenderer::FogScatteringSlot`, also its OpenGL texture unit). OpenGL allows
+  32 samplers per stage, and the glass module had used them all. It frees diffuse transmission's unit, because the
+  transparent pass never transmits diffuse light, so that branch is compiled out of the module.
+
+`CheckFogScattering` (fog test mode) renders shafted fog in front of a black pane that transmits nothing, with the pane
+within the range and beyond it. The volume must match the pane's per-pixel march and the fog in front of an opaque
+wall at the same depth. Both differ by about 0.1% on average.
+
+**Other readers.** Particles and any future forward-shaded surface (water, hair, transparent decals) can read the same
+volume: bind it, pass `FogScatteringLayout::Lanes`, and call `sampleFogScattering`.
+
 ## Code
 
 | Piece | Role |
 | --- | --- |
 | `include/PlutoGE/render/FogFroxels.h` | Pure policy: settings, grid, slice spacing, jitter, history validity. CPU-tested (`PlutoGEFogFroxelTests`). |
 | `src/atmosphere/FogFroxelVolume.*` | The two alternating atlases and frame-to-frame state; plans each frame's volume. |
-| `shaders/FogFroxels.slang` | Grid mapping, atlas sampling, reprojection and the injection. |
+| `shaders/FogFroxelLayout.slang` | Slice spacing and atlas addressing, independent of any parameter block; shared by the froxel and scattering volumes. |
+| `shaders/FogFroxels.slang` | This pass's grid, atlas sampling, reprojection, the injection and the scattering integration. |
+| `shaders/FogScattering.slang` | Reading the scattering volume: the fog from the camera to any distance with one lookup. |
+| `src/atmosphere/FogScatteringVolume.*` | The scattering volume's atlas and the layout its readers receive. |
 | `shaders/VolumetricFog.slang` | `fogRayLighting` and `evaluateFogCell`, shared by the injection and the per-step march. Entry points `froxelMain` (injection), `traceFroxelMain` and `fragmentFroxelMain` (marches reading the volume). |
 | `shaders/FogMedia.slang` | Fog volumes' material at a point (`sampleFogLocalMaterial`), local light in-scattering, and the analytic segments, shared by fog, glass and particles. |
 | `shaders/FogLightShadows.slang` | Local lights' shadows at a point of fog (the fog pass's FOG_MEDIA_LIGHT_SHADOW hook). |
 | `include/PlutoGE/render/FogVolume.h`, `HeightFog.h` | Pure policy: volume shapes and selection; height fog settings, packing and which fog a view draws (`ResolveFogEffects`). CPU-tested (`PlutoGEFogMediaTests`). |
 | `src/atmosphere/FogMedia.*` | Packs the view's fog media block and finds the media that moved. |
-| `BasicRenderer` | Plans the volume, packs the fog media, records the injection with the fog's lighting bindings, and selects the froxel march. `SetFogFroxels` replaces the settings. |
+| `BasicRenderer` | Plans the volume, packs the fog media, records the injection and the scattering integration with the fog's lighting bindings, selects the froxel march, and hands the scattering volume to the transparency pass. `SetFogFroxels` replaces the settings. |
 
 `PLUTO_FOG_FROXELS=0`, or `SetFogFroxels({.enabled = false})`, restores the per-step march. Without the froxel shaders, the renderer uses it too.
+`PLUTO_FOG_SCATTERING=0`, or `FogFroxelSettings::scatteringVolume = false`, makes transparent surfaces march their fog
+per pixel again. The profiler report's "RHI transparent fog" line says which one a frame used.
 
 ## Limits
 
 - **Lateral resolution:** a shadow edge across the view softens over about half a tile, roughly 0.5° at 1080p. Shafts narrower than a tile lose contrast. `CheckFogFroxels` matches the per-step reference at the angular density 16-pixel tiles have at 1080p. Smaller tiles sharpen shafts at about the square of the cost.
-- **One volume per frame:** a second fog effect, or a second camera, in the same frame marches per step, so it does not disturb the first's history.
+- **One volume per frame:** a second fog effect, or a second camera, in the same frame marches per step, so it does not disturb the first's history. Its transparent surfaces march too.
+- **Transparent fog follows the tile's centre ray:** the scattering volume's optical depth is integrated along each froxel column's centre, not each pixel's own ray. In height fog this differs slightly across a tile near the horizon; the per-pixel opaque march does not.
 - **Dynamic resolution:** the grid follows the view size, so a resolution change starts the volume afresh for one frame.
 
 ## Terrain sun occlusion

@@ -2,6 +2,7 @@
 
 #include "PlutoGE/render/ShaderGraph.h"
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -11,18 +12,42 @@
 
 namespace PlutoGE::render
 {
-    // BasicLit.slang fragment entry points whose graph evaluation can be specialised.
+    // Fragment entry points whose graph evaluation can be specialised. Each one is described by
+    // kShaderGraphVariantStages; a new stage is added there and is then compiled, cached and precompiled at export.
     enum class ShaderGraphVariantStage : std::uint8_t
     {
-        Surface,     // fragmentMain: all geometry outputs
-        Color,       // colorMain
-        ColorMotion, // colorMotionMain
-        Coverage,    // coverageMain: graph-aware depth prepass
+        Surface,         // fragmentMain: all geometry outputs
+        Color,           // colorMain
+        ColorMotion,     // colorMotionMain
+        Coverage,        // coverageMain: graph-aware depth prepass
         IndirectSurface, // indirectMain: indirect lighting replaces the albedo export
+        Transparent,     // Glass.slang transparentMain: blended translucency
     };
-    [[nodiscard]] std::string_view ShaderGraphVariantEntryPoint(ShaderGraphVariantStage stage) noexcept;
 
-    // Compiles BasicLit.slang to SPIR-V with PLUTO_SHADER_GRAPH_GENERATED defined,
+    // Where a stage's fragment shader comes from: the Slang module (a shaders/<module>.slang file that includes
+    // BasicLit.slang) and its entry point. The entry point also names the stage's SPIR-V file in the variant
+    // caches and in exported games, so entry points are unique across stages.
+    struct ShaderGraphVariantStageInfo
+    {
+        ShaderGraphVariantStage stage;
+        std::string_view module;
+        std::string_view entryPoint;
+    };
+    inline constexpr std::array kShaderGraphVariantStages{
+        ShaderGraphVariantStageInfo{ShaderGraphVariantStage::Surface, "BasicLit", "fragmentMain"},
+        ShaderGraphVariantStageInfo{ShaderGraphVariantStage::Color, "BasicLit", "colorMain"},
+        ShaderGraphVariantStageInfo{ShaderGraphVariantStage::ColorMotion, "BasicLit", "colorMotionMain"},
+        ShaderGraphVariantStageInfo{ShaderGraphVariantStage::Coverage, "BasicLit", "coverageMain"},
+        ShaderGraphVariantStageInfo{ShaderGraphVariantStage::IndirectSurface, "BasicLit", "indirectMain"},
+        ShaderGraphVariantStageInfo{ShaderGraphVariantStage::Transparent, "Glass", "transparentMain"},
+    };
+    [[nodiscard]] const ShaderGraphVariantStageInfo &DescribeShaderGraphVariantStage(ShaderGraphVariantStage stage) noexcept;
+    [[nodiscard]] inline std::string_view ShaderGraphVariantEntryPoint(ShaderGraphVariantStage stage) noexcept
+    {
+        return DescribeShaderGraphVariantStage(stage).entryPoint;
+    }
+
+    // Compiles a stage's module to SPIR-V with PLUTO_SHADER_GRAPH_GENERATED defined,
     // resolving ShaderGraphGenerated.slang from the variant directory.
     class ShaderGraphVariantCompiler
     {
@@ -30,7 +55,8 @@ namespace PlutoGE::render
         struct Request
         {
             std::filesystem::path variantDirectory; // Holds ShaderGraphGenerated.slang.
-            std::filesystem::path sourceDirectory;  // Directory containing BasicLit.slang.
+            std::filesystem::path sourceDirectory;  // Directory containing the shader package's .slang sources.
+            std::string_view module = "BasicLit";   // ShaderGraphVariantStageInfo::module
             std::string_view entryPoint;
         };
         virtual ~ShaderGraphVariantCompiler() = default;
@@ -91,7 +117,7 @@ namespace PlutoGE::render
         std::unique_ptr<State> m_state;
     };
 
-    // Compiles `program`'s variant for every stage into `outputRoot` (as AddPrecompiledRoot reads them), with the
+    // Compiles `program`'s variant for every stage (kShaderGraphVariantStages) into `outputRoot` (as AddPrecompiledRoot reads them), with the
     // shader package at `shaderRoot` (its source/ folder). An export does this for each shader graph a game ships, so
     // the game needs neither Slang nor the shader sources. False, with `error`, when Slang or the sources are missing or
     // a stage does not compile.

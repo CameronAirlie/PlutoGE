@@ -102,8 +102,9 @@ namespace PlutoGE::render
                 Slang::ComPtr<slang::ISession> session;
                 Check(global.createSession(description, session.writeRef()), nullptr, "Cannot create a Slang session");
                 Slang::ComPtr<slang::IBlob> diagnostics;
-                slang::IModule *module = session->loadModule("BasicLit", diagnostics.writeRef());
-                if (!module) throw std::runtime_error("BasicLit.slang failed to compile: " + Text(diagnostics));
+                const std::string moduleName(request.module);
+                slang::IModule *module = session->loadModule(moduleName.c_str(), diagnostics.writeRef());
+                if (!module) throw std::runtime_error(moduleName + ".slang failed to compile: " + Text(diagnostics));
                 const std::string entryName(request.entryPoint);
                 Slang::ComPtr<slang::IEntryPoint> entryPoint;
                 Check(module->findEntryPointByName(entryName.c_str(), entryPoint.writeRef()), nullptr,

@@ -58,8 +58,8 @@ ASSET	project://Managed/PlutoGE.ScriptCore.pdb	178944	Unknown
 ASSET	project://Managed/PlutoGE.ScriptCore.runtimeconfig.json	369	Unknown
 ASSET	project://Managed/PlutoGE.ScriptCore.xml	184090	Unknown
 ASSET	project://Managed/RocketLeg.Scripts.deps.json	862	Unknown
-ASSET	project://Managed/RocketLeg.Scripts.dll	258560	Assembly
-ASSET	project://Managed/RocketLeg.Scripts.pdb	84028	Unknown
+ASSET	project://Managed/RocketLeg.Scripts.dll	261632	Assembly
+ASSET	project://Managed/RocketLeg.Scripts.pdb	84580	Unknown
 ASSET	project://Materials/Arena.plutomaterial	649	Material
 ASSET	project://Materials/Ball.plutomaterial	645	Material
 ASSET	project://Materials/BallAccents.plutomaterial	200	Material
@@ -197,8 +197,8 @@ ASSET	project://Models/SetSkyline.glb	22920	Model
 ASSET	project://Models/SetSkylineWindows.glb	33128	Model
 ASSET	project://Models/SetStandsConcrete.glb	465992	Model
 ASSET	project://PostProcessing/main.plutopostprocess	5941	Post Process Preset
-ASSET	project://Scenes/Main.plutoscene	14818705	Scene
-ASSET	project://Scenes/MainMenu.plutoscene	5431	Scene
+ASSET	project://Scenes/Main.plutoscene	14818796	Scene
+ASSET	project://Scenes/MainMenu.plutoscene	5297	Scene
 ASSET	project://Scripts/Arena/BoostPad.cs	4975	Script
 ASSET	project://Scripts/Ball/BallMarker.cs	2172	Script
 ASSET	project://Scripts/Ball/GoalExplosion.cs	1776	Script
@@ -206,8 +206,9 @@ ASSET	project://Scripts/Ball/RocketBall.cs	10858	Script
 ASSET	project://Scripts/Camera/CameraMath.cs	1923	Script
 ASSET	project://Scripts/Camera/RocketChaseCamera.cs	9414	Script
 ASSET	project://Scripts/Car/ActionMapCarInput.cs	1986	Script
-ASSET	project://Scripts/Car/ArcadeCarController.cs	66461	Script
+ASSET	project://Scripts/Car/ArcadeCarController.cs	66823	Script
 ASSET	project://Scripts/Car/CarHandling.cs	12563	Script
+ASSET	project://Scripts/Car/CarHitbox.cs	3294	Script
 ASSET	project://Scripts/Car/CarInput.cs	2469	Script
 ASSET	project://Scripts/Car/CarSimulationState.cs	2465	Script
 ASSET	project://Scripts/Car/CarStatus.cs	1725	Script

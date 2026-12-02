@@ -171,3 +171,32 @@ for clouds (one or two fetches per density sample instead of ~32 hashes); glass
 sub-scope timings, then reduce per-pane lighting cost; TAA 5-tap Catmull-Rom and
 cross-shaped neighbourhood. Re-measure after each change; percentages above
 apply only to this workload and GPU.
+
+## Translucent graph variants (2026-12-02)
+
+Blended graph materials still ran the interpreter: `TransparentPipeline` never
+asked for a variant, and Glass.slang `transparentMain` had no stage. A
+full-screen translucent graph (an arena net over glass) cost about 22 ms of
+Transparency against 2.5 ms with the graph removed.
+
+- **Stage table.** `kShaderGraphVariantStages` (ShaderGraphVariants.h) lists each
+  stage with its Slang module and entry point. The compiler loads the stage's
+  module (`ShaderGraphVariantCompiler::Request::module`), the cache resolves
+  through the table, and `PrecompileShaderGraphVariants` loops over it, so an
+  export precompiles every stage without a second list. A `static_assert` keeps
+  the table in stage order with unique entry points, which name the SPIR-V
+  files. To add a stage, add the enum value and its table row.
+- **Transparent stage.** `ShaderGraphVariantStage::Transparent` compiles
+  `Glass.transparentMain` (`PLUTO_GLASS` bindings). `TransparentPipeline` uses
+  it on Vulkan once it is compiled and keys its pipelines by state, surface
+  features and graph structure, like `GeometryPipeline`. Blended draws write no
+  depth and have no coverage pass, so the variant switches in by itself. Draws
+  are counted in `graphSpecializedDraws` / `graphInterpretedDraws`.
+- **Validation.** `--shader-graphs` adds a blended kitchen-sink case: it must
+  use its variant and match the interpreter. The fake-compiler check confirms
+  that the transparent stage compiles Glass.slang. `PlutoGEShaderGraphPrecompileTests`
+  checks every table stage. In a RocketLeg scratch scene with the shell visible
+  and a three-noise blended graph, with a frozen camera at 1920x1009 on Low and
+  the shell covering 26% of the frame, Transparency went from 0.32 to 0.16 ms.
+  The captures were pixel-identical. Exported games built before this change
+  have no `transparentMain.spv`; they keep interpreting until re-exported.

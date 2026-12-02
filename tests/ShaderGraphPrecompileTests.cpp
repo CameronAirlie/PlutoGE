@@ -45,11 +45,9 @@ try
     Require(render::PrecompileShaderGraphVariants(*program, PLUTO_RHI_TEST_SHADER_DIR, output, &error), "Precompiling failed: " + error);
     char structure[17];
     std::snprintf(structure, sizeof(structure), "%016llx", static_cast<unsigned long long>(render::ShaderGraphStructureHash(*program)));
-    for (const auto stage : {render::ShaderGraphVariantStage::Surface, render::ShaderGraphVariantStage::Color,
-                             render::ShaderGraphVariantStage::ColorMotion, render::ShaderGraphVariantStage::Coverage,
-                             render::ShaderGraphVariantStage::IndirectSurface})
+    for (const auto &stage : render::kShaderGraphVariantStages)
     {
-        const auto file = output / structure / (std::string(render::ShaderGraphVariantEntryPoint(stage)) + ".spv");
+        const auto file = output / structure / (std::string(stage.entryPoint) + ".spv");
         const auto bytes = Read(file);
         Require(bytes.size() > 4 && bytes.size() % 4 == 0 && static_cast<unsigned char>(bytes[0]) == 0x03 &&
                     static_cast<unsigned char>(bytes[3]) == 0x07, "A stage is not SPIR-V: " + file.string());

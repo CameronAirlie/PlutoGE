@@ -106,7 +106,8 @@ namespace ShaderGraphVariantTesting
             Require(std::filesystem::exists(request.variantDirectory / "ShaderGraphGenerated.slang"),
                 "Generated source was not written before compilation");
             if (m_fail) throw std::runtime_error("intentional test failure");
-            return {0x07230203u, 0x00010300u, static_cast<std::uint32_t>(request.entryPoint.size())};
+            return {0x07230203u, 0x00010300u, static_cast<std::uint32_t>(request.entryPoint.size()),
+                    static_cast<std::uint32_t>(request.module.size())};
         }
 
     private:
@@ -160,7 +161,7 @@ inline void CheckShaderGraphVariantCache()
         Require(!cache.Find(*program, ShaderGraphVariantStage::Surface), "A variant was available before compilation");
         cache.WaitIdle();
         const auto code = cache.Find(*program, ShaderGraphVariantStage::Surface);
-        Require(code && code->size() == 3 && calls == 1, "Variant was not compiled asynchronously");
+        Require(code && code->size() == 4 && calls == 1, "Variant was not compiled asynchronously");
         Require(cache.Find(*program, ShaderGraphVariantStage::Surface) == code && calls == 1,
             "A resolved variant was compiled again");
     }
@@ -171,6 +172,16 @@ inline void CheckShaderGraphVariantCache()
         cache.WaitIdle();
         Require(cache.Find(*program, ShaderGraphVariantStage::Surface) && calls == 1 && cache.GetStats().diskHits == 1,
             "Disk cache was not reused");
+    }
+    {
+        // Translucency compiles its own module (Glass.slang), not BasicLit.
+        ShaderGraphVariantCache cache(options, std::make_unique<FakeCompiler>(calls));
+        (void)cache.Find(*program, ShaderGraphVariantStage::Transparent);
+        cache.WaitIdle();
+        const auto code = cache.Find(*program, ShaderGraphVariantStage::Transparent);
+        Require(code && code->size() == 4 && (*code)[2] == std::string_view("transparentMain").size() &&
+                    (*code)[3] == std::string_view("Glass").size() && calls == 2,
+            "The transparent variant was not compiled from Glass.slang transparentMain");
     }
     {
         ShaderGraphVariantCache cache(options, std::make_unique<FakeCompiler>(calls, true));
@@ -228,13 +239,13 @@ void CheckShaderGraphVariantRendering(PlutoGE::render::rhi::IRenderDevice &devic
     struct Case { const char *name; ShaderGraph graph; std::uint32_t alphaMode; };
     const std::array cases{Case{"parameter", ParameterTestGraph(), 0}, Case{"toon lighting", ToonTestGraph(), 0},
         Case{"shared lighting registers", SharedLightingGraph(), 0}, Case{"kitchen sink", KitchenSinkGraph(), 0},
-        Case{"masked coverage", MaskedGraph(), 1}};
+        Case{"masked coverage", MaskedGraph(), 1}, Case{"blended translucency", KitchenSinkGraph(), 2}};
     for (const auto &test : cases)
     {
         const auto program = BuildShaderGraphProgram(test.graph);
         Require(bool(program), std::string(test.name) + " graph failed to compile");
         BasicDraw draw;
-        draw.baseColor = {.8f, .7f, .6f, 1};
+        draw.baseColor = {.8f, .7f, .6f, test.alphaMode == 2 ? .6f : 1.f};
         draw.baseColorTexture = texture.Get();
         draw.metallic = .3f;
         draw.roughness = .5f;

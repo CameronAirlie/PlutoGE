@@ -21,17 +21,26 @@
 
 namespace PlutoGE::render
 {
-    std::string_view ShaderGraphVariantEntryPoint(ShaderGraphVariantStage stage) noexcept
+    namespace
     {
-        switch (stage)
+        // The table is indexed by stage, and entry points name the cached SPIR-V files, so they must not collide.
+        constexpr bool StageTableValid()
         {
-        case ShaderGraphVariantStage::Surface: return "fragmentMain";
-        case ShaderGraphVariantStage::Color: return "colorMain";
-        case ShaderGraphVariantStage::ColorMotion: return "colorMotionMain";
-        case ShaderGraphVariantStage::Coverage: return "coverageMain";
-        case ShaderGraphVariantStage::IndirectSurface: return "indirectMain";
+            for (std::size_t i = 0; i < kShaderGraphVariantStages.size(); ++i)
+            {
+                if (static_cast<std::size_t>(kShaderGraphVariantStages[i].stage) != i) return false;
+                for (std::size_t j = i + 1; j < kShaderGraphVariantStages.size(); ++j)
+                    if (kShaderGraphVariantStages[i].entryPoint == kShaderGraphVariantStages[j].entryPoint) return false;
+            }
+            return true;
         }
-        return "fragmentMain";
+        static_assert(StageTableValid(), "kShaderGraphVariantStages must list every stage in order, with unique entry points");
+    }
+
+    const ShaderGraphVariantStageInfo &DescribeShaderGraphVariantStage(ShaderGraphVariantStage stage) noexcept
+    {
+        const auto index = static_cast<std::size_t>(stage);
+        return kShaderGraphVariantStages[index < kShaderGraphVariantStages.size() ? index : 0];
     }
 
     namespace
@@ -204,7 +213,8 @@ namespace PlutoGE::render
 
         Code Resolve(const Job &job)
         {
-            const std::string_view entryPoint = ShaderGraphVariantEntryPoint(job.key.stage);
+            const auto &stage = DescribeShaderGraphVariantStage(job.key.stage);
+            const std::string_view entryPoint = stage.entryPoint;
             try
             {
                 if (auto words = ReadPrecompiled(job.key, entryPoint); !words.empty())
@@ -227,8 +237,10 @@ namespace PlutoGE::render
                 std::filesystem::create_directories(directory);
                 // Kept beside the binary for inspection and compiler diagnostics.
                 WriteFileAtomically(directory / "ShaderGraphGenerated.slang", GenerateShaderGraphSlang(job.data));
-                auto words = compiler->CompileFragment(
-                    {.variantDirectory = directory, .sourceDirectory = options.sourceRoot / "shaders", .entryPoint = entryPoint});
+                auto words = compiler->CompileFragment({.variantDirectory = directory,
+                                                        .sourceDirectory = options.sourceRoot / "shaders",
+                                                        .module = stage.module,
+                                                        .entryPoint = entryPoint});
                 WriteFileAtomically(binary, {reinterpret_cast<const char *>(words.data()), words.size() * sizeof(std::uint32_t)});
                 std::lock_guard lock(mutex);
                 ++stats.compiled;
@@ -336,12 +348,11 @@ namespace PlutoGE::render
             const auto directory = outputRoot / Hex(ShaderGraphStructureHash(program));
             std::filesystem::create_directories(directory);
             WriteFileAtomically(directory / "ShaderGraphGenerated.slang", GenerateShaderGraphSlang(program.data));
-            for (const auto stage : {ShaderGraphVariantStage::Surface, ShaderGraphVariantStage::Color, ShaderGraphVariantStage::ColorMotion,
-                                     ShaderGraphVariantStage::Coverage, ShaderGraphVariantStage::IndirectSurface})
+            for (const auto &stage : kShaderGraphVariantStages)
             {
-                const auto entryPoint = ShaderGraphVariantEntryPoint(stage);
-                const auto words = compiler->CompileFragment({.variantDirectory = directory, .sourceDirectory = sources, .entryPoint = entryPoint});
-                WriteFileAtomically(directory / (std::string(entryPoint) + ".spv"),
+                const auto words = compiler->CompileFragment(
+                    {.variantDirectory = directory, .sourceDirectory = sources, .module = stage.module, .entryPoint = stage.entryPoint});
+                WriteFileAtomically(directory / (std::string(stage.entryPoint) + ".spv"),
                                     {reinterpret_cast<const char *>(words.data()), words.size() * sizeof(std::uint32_t)});
             }
             // The generated source is the compiler's input, not the game's: it stays out of the game.

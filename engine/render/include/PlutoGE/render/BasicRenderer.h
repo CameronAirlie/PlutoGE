@@ -1779,9 +1779,10 @@ namespace PlutoGE::render
         // Translucent surfaces (Glass.slang transparentMain). Like geometry, each variant is created on first use and
         // specialised to the draw's surface features (SurfaceFeatures.h): a general translucency pipeline carries every
         // lighting path and took the driver several times longer to compile. m_transparentDescriptor is the
-        // back-culled, depth-tested base (no fragment shader: no translucency shaders were given).
+        // back-culled, depth-tested base (no fragment shader: no translucency shaders were given). Graph materials
+        // use their generated Transparent variant (ShaderGraphVariantStage) once compiled, keyed by graph structure.
         rhi::GraphicsPipelineDescriptor m_transparentDescriptor;
-        std::unordered_map<std::uint64_t, rhi::GraphicsPipeline> m_transparentPipelines;
+        std::unordered_map<GeometryPipelineKey, rhi::GraphicsPipeline, GeometryPipelineKeyHash> m_transparentPipelines;
         [[nodiscard]] bool TransparencyAvailable() const noexcept
         {
             return !m_transparentDescriptor.fragmentShader.glsl.empty() || !m_transparentDescriptor.fragmentShader.spirv.empty();

@@ -15,10 +15,21 @@ namespace PlutoGE::render
     {
         // The specialised BasicLit fragment for a graph draw, or null to keep
         // the interpreter. Variants are SPIR-V, so they apply to Vulkan only.
+        bool GraphVariantsApply(const ShaderGraphVariantCache *variants, rhi::GraphicsApi api, const BasicDraw &draw)
+        {
+            return variants && api == rhi::GraphicsApi::Vulkan && draw.shaderGraphProgram;
+        }
+
+        // A graph the interpreter evaluates (an empty program is free to interpret and never specialised).
+        bool EvaluatesGraph(const BasicDraw &draw)
+        {
+            return draw.shaderGraphProgram && draw.shaderGraphProgram->data.header.x > 0;
+        }
+
         ShaderGraphVariantCache::Code GraphFragmentVariant(ShaderGraphVariantCache *variants, rhi::GraphicsApi api,
             const BasicDraw &draw, GeometryOutputLayout layout, bool coverage)
         {
-            if (!variants || api != rhi::GraphicsApi::Vulkan || !draw.shaderGraphProgram) return {};
+            if (!GraphVariantsApply(variants, api, draw)) return {};
             const auto shading = layout == GeometryOutputLayout::Color ? ShaderGraphVariantStage::Color
                 : layout == GeometryOutputLayout::ColorMotion ? ShaderGraphVariantStage::ColorMotion
                 : layout == GeometryOutputLayout::SurfaceIndirect ? ShaderGraphVariantStage::IndirectSurface
@@ -30,6 +41,15 @@ namespace PlutoGE::render
                 !variants->Find(*draw.shaderGraphProgram, coverage ? shading : ShaderGraphVariantStage::Coverage))
                 return {};
             return code;
+        }
+
+        // The specialised Glass.slang translucency fragment for a graph draw, or null to keep the interpreter.
+        // Blended draws write no depth and have no coverage pass, so the variant can switch in on its own.
+        ShaderGraphVariantCache::Code TransparentGraphFragmentVariant(ShaderGraphVariantCache *variants, rhi::GraphicsApi api,
+                                                                      const BasicDraw &draw)
+        {
+            if (!GraphVariantsApply(variants, api, draw)) return {};
+            return variants->Find(*draw.shaderGraphProgram, ShaderGraphVariantStage::Transparent);
         }
 
         // The terrain layer bindings (TerrainLayers.slang): weight maps and layer arrays in texture slots 3..6, the
@@ -174,8 +194,7 @@ namespace PlutoGE::render
                 (unsigned(deferredLocalLights) << 14) | (unsigned(prepassedCoverage) << 15) | (unsigned(grass) << 16) |
                 (unsigned(shadowMaskOnly) << 17) | (unsigned(deferredCaptures) << 18),
             features, graphFragment ? ShaderGraphStructureHash(*draw.shaderGraphProgram) : 0};
-        if (!standard && draw.shaderGraphProgram && draw.shaderGraphProgram->data.header.x > 0 &&
-            !(depthOnly && depthResources != DepthResources::Full))
+        if (!standard && EvaluatesGraph(draw) && !(depthOnly && depthResources != DepthResources::Full))
             ++(graphFragment ? m_frameStats.graphSpecializedDraws : m_frameStats.graphInterpretedDraws);
         auto found = m_geometryPipelines.find(key);
         if (found != m_geometryPipelines.end()) return found->second.Get();
@@ -287,14 +306,18 @@ namespace PlutoGE::render
     {
         const std::uint32_t features = DrawSurfaceFeatures(m_surfaceFeatures, draw,
             SurfaceDrawContext{.lightmapSkyVisibility = m_surfaceLightmapSkyVisibility});
-        const std::uint64_t key = std::uint64_t(features) | (std::uint64_t(draw.twoSided) << 32) |
-                                  (std::uint64_t(draw.seeThrough) << 33);
+        const auto graphFragment = TransparentGraphFragmentVariant(m_graphVariants.get(), m_device->GetApi(), draw);
+        if (EvaluatesGraph(draw))
+            ++(graphFragment ? m_frameStats.graphSpecializedDraws : m_frameStats.graphInterpretedDraws);
+        const GeometryPipelineKey key{unsigned(draw.twoSided) | (unsigned(draw.seeThrough) << 1), features,
+                                      graphFragment ? ShaderGraphStructureHash(*draw.shaderGraphProgram) : 0};
         if (const auto found = m_transparentPipelines.find(key); found != m_transparentPipelines.end())
             return found->second.Get();
         auto descriptor = m_transparentDescriptor;
         if (draw.twoSided) descriptor.cullMode = rhi::CullMode::None;
         // See-through translucency (MaterialConfig::seeThrough): the same shading, tested against no depth.
         if (draw.seeThrough) descriptor.depthTest = false;
+        if (graphFragment) descriptor.fragmentShader = {.glsl = {}, .spirv = *graphFragment};
         descriptor.debugName = draw.seeThrough
             ? (draw.twoSided ? "RHI see-through translucency (two sided)" : "RHI see-through translucency")
             : (draw.twoSided ? "RHI glass and translucency (two sided)" : "RHI glass and translucency");

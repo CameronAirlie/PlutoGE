@@ -17,8 +17,9 @@ public enum CameraView
 /// <summary>
 /// The arena camera, in the style of car-football games.
 /// <list type="bullet">
-/// <item><b>Car cam</b> sits behind the followed car. It stays level on the floor, ramps and in the air, and rolls
-/// with the car only on steep banks and walls (which the player can turn off).</item>
+/// <item><b>Car cam</b> sits behind the followed car, along the surface it drives on (so behind it up the walls
+/// too), and never rolls: the horizon stays level everywhere. On the ground it follows the car's nose; in the air
+/// it faces the way the car is travelling, so spinning the car mid-air does not turn the view until it lands.</item>
 /// <item><b>Ball cam</b> swings round the car so the car is between the camera and the ball. The ball cam button
 /// toggles it, or holds the other mode (settings).</item>
 /// <item><b>Rear view</b> looks behind the car while held. The right stick <b>swivels</b> the camera round the car
@@ -50,6 +51,11 @@ public sealed class RocketChaseCamera : ScriptBehaviour
     [SerializedField] private float overviewHeight = 26.0f;
     [SerializedField, InputMappingAsset] private string inputMappingAsset = "project://Input/RocketLeg.plutoinput";
 
+    // The camera is free to leave the arena (its walls and ceiling are one-sided, so they vanish from outside, and
+    // pulling the camera in front of them gives cramped, steep angles on the walls); it only stays above the floor.
+    private const float MinimumEyeHeight = 0.5f;
+    // How far beyond the walls it may go: the stands start three metres behind them.
+    private const float StandClearance = 2.3f;
     // A followed car that moves further than this in one frame was teleported: cut to it.
     private const float CutDistance = 8.0f;
     // Full right-stick deflection swivels this far round the car and this far up or down.
@@ -57,10 +63,10 @@ public sealed class RocketChaseCamera : ScriptBehaviour
     private const float SwivelPitchRange = 35.0f;
     // Seconds the car may be off its surface before the camera's up returns to the sky.
     private const float SurfaceGrace = 0.3f;
-    // The camera starts rolling with the car once its surface is steeper than about 37 degrees (up.y 0.8) and rolls
-    // fully from about 75 degrees (up.y 0.25), so walls roll the view and the floor and ramps never do.
-    private const float RollStartUp = 0.8f;
-    private const float RollFullUp = 0.25f;
+    // Seconds off the ground before car cam stops following the nose and follows the direction of travel (wheels
+    // skipping over bumps and seams must not switch it), and the slowest travel that gives a direction.
+    private const float AirborneAfter = 0.08f;
+    private const float AirHeadingMinimumSpeed = 2.0f;
     // A surface whose up is above LevelUp (within about 15 degrees of level) is treated as level; the frame follows
     // the car's surface fully from SlopedUp (about 30 degrees).
     private const float LevelUp = 0.966f;
@@ -103,12 +109,9 @@ public sealed class RocketChaseCamera : ScriptBehaviour
     private float _ballWeight;      // 0 car cam .. 1 ball cam, eased in between
     private Vector2 _swivel;        // degrees: x round the car, y up/down
 
-    // Two ups. _surfaceUp is the surface the car drives on (its own up, smoothed; the sky's in the air): "behind
-    // the car" and the camera's height are measured against it, so the camera stays behind the car on walls too.
-    // _up is the view's up, which only rolls towards it on steep banks and walls (and not at all if the player
-    // turns that off).
+    // The surface the car drives on (its own up, smoothed; the sky's in the air): "behind the car" and the camera's
+    // height are measured against it, so the camera stays behind the car on walls too. The view itself never rolls.
     private Vector3 _surfaceUp = Vector3.UnitY;
-    private Vector3 _up = Vector3.UnitY;
     private float _offSurfaceTime;
     private Vector3 _heading = -Vector3.UnitZ;
     private Vector3 _position;
@@ -248,9 +251,9 @@ public sealed class RocketChaseCamera : ScriptBehaviour
         // Ball cam must follow its orbit promptly when the ball crosses behind the car.
         if (_ballWeight > 0.0f) positionSharpness *= 1.0f + 0.8f * _ballWeight;
         _position = snap ? eye : Vector3.Lerp(_position, eye, CameraMath.Damp(positionSharpness, deltaTime));
-        _position = KeepClearOfWalls(targetPosition, _position);
+        _position = InsideStands(targetPosition, AboveFloor(_position));
 
-        var look = CameraMath.LookAlong(focus - _position, _up);
+        var look = CameraMath.LookAlong(focus - _position, Vector3.UnitY);
         // The angle setting tilts the view about its own horizontal axis.
         look = Quaternion.Normalize(look * Quaternion.CreateFromAxisAngle(Vector3.UnitX, _settings.CameraAngle * MathF.PI / 180.0f));
         _rotation = snap ? look : Quaternion.Slerp(_rotation, look, CameraMath.Damp(rotationSharpness, deltaTime));
@@ -260,18 +263,36 @@ public sealed class RocketChaseCamera : ScriptBehaviour
     /// <summary>Where the camera wants to be and what it aims at, behind the car (car cam and ball cam blended).</summary>
     private (Vector3 Eye, Vector3 Focus) PlayerShot(Vector3 targetPosition, bool snap, float deltaTime)
     {
-        var carFocus = targetPosition + _surfaceUp * lookHeight;
-        var previous = CameraMath.OnPlane(_heading, _surfaceUp);
+        // The frame the shot is built in. Car cam uses the car's surface, so it stays behind the car along a wall.
+        // Ball cam uses the world's: it puts the camera on the far side of the car from the ball across the
+        // arena, which for a car on a wall or bank is outside the arena behind the net. (Measured along the wall
+        // instead, the direction to a ball out on the pitch has nothing left but its sideways part, and the camera
+        // would slide along the wall away from the car.)
+        var ballCam = !_rearView && _ballWeight > 0.0f && BallPosition() is not null;
+        var up = ballCam ? Blend(_surfaceUp, Vector3.UnitY, SmoothStep(_ballWeight)) : _surfaceUp;
+        var carFocus = targetPosition + up * lookHeight;
+        var previous = CameraMath.OnPlane(_heading, up);
 
-        // Car cam heading: the car's nose along the surface. While the nose points steeply up or down (a flip, a
-        // car climbing straight up) its direction on the plane is meaningless and reverses as the nose passes
-        // vertical, so the camera keeps the heading it had.
-        var nose = _target!.Forward;
-        var heading = MathF.Abs(Vector3.Dot(nose, _surfaceUp)) < NoseSteepLimit ? CameraMath.OnPlane(nose, _surfaceUp) : Vector3.Zero;
-        if (heading == Vector3.Zero) heading = previous;
+        // Car cam heading. On the ground: the car's nose along the surface. While the nose points steeply up or down
+        // (a car climbing straight up) its direction on the plane is meaningless and reverses as the nose passes
+        // vertical, so the camera keeps the heading it had. In the air: the direction of travel, so air rolls,
+        // flips and spins leave the view alone until the car lands (too slow, or straight up: keep the heading).
+        Vector3 heading;
+        if (_offSurfaceTime > AirborneAfter && _targetCar is not null)
+        {
+            var velocity = _targetCar.PresentedStatus.Velocity;
+            var travel = velocity - up * Vector3.Dot(velocity, up);
+            heading = travel.LengthSquared() > AirHeadingMinimumSpeed * AirHeadingMinimumSpeed ? Vector3.Normalize(travel) : previous;
+        }
+        else
+        {
+            var nose = _target!.Forward;
+            heading = MathF.Abs(Vector3.Dot(nose, up)) < NoseSteepLimit ? CameraMath.OnPlane(nose, up) : Vector3.Zero;
+            if (heading == Vector3.Zero) heading = previous;
+        }
         if (heading == Vector3.Zero && _targetCar is not null)
-            heading = CameraMath.OnPlane(_targetCar.PresentedStatus.Velocity, _surfaceUp);
-        if (heading == Vector3.Zero) heading = CameraMath.OnPlane(-Vector3.UnitZ, _surfaceUp);
+            heading = CameraMath.OnPlane(_targetCar.PresentedStatus.Velocity, up);
+        if (heading == Vector3.Zero) heading = CameraMath.OnPlane(-Vector3.UnitZ, up);
 
         var focus = carFocus + heading * lookAhead;
         var distance = Math.Clamp(_settings.CameraDistance, 3.0f, 20.0f);
@@ -280,15 +301,15 @@ public sealed class RocketChaseCamera : ScriptBehaviour
         if (!_rearView && BallPosition() is { } ballPosition && _ballWeight > 0.0f)
         {
             var ballFocus = ballPosition + Vector3.UnitY * 0.25f;
-            var toBall = CameraMath.OnPlane(ballFocus - carFocus, _surfaceUp);
+            var toBall = CameraMath.OnPlane(ballFocus - carFocus, up);
             if (toBall != Vector3.Zero && (ballFocus - carFocus).LengthSquared() > 0.09f)
             {
                 // Swing round the car (not through it): turn the heading towards the ball by the blend.
                 var eased = SmoothStep(_ballWeight);
-                heading = CameraMath.Rotate(heading, _surfaceUp, CameraMath.SignedAngle(heading, toBall, _surfaceUp) * eased);
+                heading = CameraMath.Rotate(heading, up, CameraMath.SignedAngle(heading, toBall, up) * eased);
                 // Aim between car and ball so a high ball stays in the frame; back off as it climbs.
                 focus = Vector3.Lerp(focus, Vector3.Lerp(carFocus, ballFocus, 0.62f), eased);
-                var verticalSeparation = MathF.Abs(Vector3.Dot(ballFocus - carFocus, _surfaceUp));
+                var verticalSeparation = MathF.Abs(Vector3.Dot(ballFocus - carFocus, up));
                 distance += MathF.Max(0.0f, verticalSeparation - 3.0f) * 0.55f * eased;
             }
         }
@@ -297,11 +318,11 @@ public sealed class RocketChaseCamera : ScriptBehaviour
         // a ball passing over the car swing the view round rather than whipping it.
         if (!snap && previous != Vector3.Zero && deltaTime > 0.0f)
         {
-            var grounded = _offSurfaceTime < SurfaceGrace;
+            var grounded = _offSurfaceTime <= AirborneAfter;
             var limit = (grounded ? GroundTurnLimit : AirTurnLimit) * deltaTime;
             if (_ballWeight > 0.0f) limit = MathF.Max(limit, BallTurnLimit * deltaTime);
-            var turn = Math.Clamp(CameraMath.SignedAngle(previous, heading, _surfaceUp), -limit, limit);
-            heading = CameraMath.Rotate(previous, _surfaceUp, turn);
+            var turn = Math.Clamp(CameraMath.SignedAngle(previous, heading, up), -limit, limit);
+            heading = CameraMath.Rotate(previous, up, turn);
         }
         _heading = heading;
 
@@ -318,11 +339,11 @@ public sealed class RocketChaseCamera : ScriptBehaviour
             distance += (1.0f - Math.Clamp(_settings.CameraStiffness, 0.0f, 1.0f)) * MathF.Min(away, 46.0f) * 0.06f;
         }
 
-        var offset = -heading * distance + _surfaceUp * height;
+        var offset = -heading * distance + up * height;
         if (_swivel != Vector2.Zero)
         {
-            offset = CameraMath.Rotate(offset, _surfaceUp, _swivel.X);
-            var side = Vector3.Cross(offset, _surfaceUp);
+            offset = CameraMath.Rotate(offset, up, _swivel.X);
+            var side = Vector3.Cross(offset, up);
             offset = CameraMath.Rotate(offset, side, _swivel.Y);
             // Swivelled, the camera looks at the car rather than ahead of where it was pointing.
             focus = Vector3.Lerp(focus, carFocus, MathF.Min(1.0f, MathF.Abs(_swivel.X) / 45.0f));
@@ -330,7 +351,7 @@ public sealed class RocketChaseCamera : ScriptBehaviour
         return (targetPosition + offset, focus);
     }
 
-    /// <summary>Updates the car's surface frame and, from it, the view's up (see the fields).</summary>
+    /// <summary>Updates the car's surface frame (see <see cref="_surfaceUp"/>).</summary>
     private void UpdateUp(bool snap, float deltaTime)
     {
         var carUp = Vector3.Cross(_target!.Right, _target.Forward);
@@ -345,15 +366,6 @@ public sealed class RocketChaseCamera : ScriptBehaviour
             ? Blend(Vector3.UnitY, carUp, SmoothStep(Math.Clamp((LevelUp - carUp.Y) / (LevelUp - SlopedUp), 0.0f, 1.0f)))
             : Vector3.UnitY;
         _surfaceUp = snap ? surface : Blend(_surfaceUp, surface, CameraMath.Damp(onSurface ? 12.0f : 4.0f, deltaTime));
-
-        // The view stays level on the floor, ramps and in the air: the chassis's own roll and pitch (cornering,
-        // powerslides, landings) never tilt it. Only a steep bank or a wall rolls it, blending in as the surface
-        // steepens.
-        var wallAmount = _settings.CameraRollOnWalls
-            ? SmoothStep(Math.Clamp((RollStartUp - _surfaceUp.Y) / (RollStartUp - RollFullUp), 0.0f, 1.0f))
-            : 0.0f;
-        var wanted = wallAmount <= 0.0f ? Vector3.UnitY : Blend(Vector3.UnitY, _surfaceUp, wallAmount);
-        _up = snap ? wanted : Blend(_up, wanted, CameraMath.Damp(8.0f, deltaTime));
     }
 
     private static Vector3 Blend(Vector3 from, Vector3 to, float amount)
@@ -367,7 +379,6 @@ public sealed class RocketChaseCamera : ScriptBehaviour
     {
         var snap = _snapNext;
         _snapNext = false;
-        _up = Vector3.UnitY;
         _surfaceUp = Vector3.UnitY;
         var focus = BallPosition() ?? _target?.WorldPosition ?? Vector3.Zero;
         // Between goals the ball is parked out of play: watch the followed car, or the centre spot.
@@ -384,16 +395,32 @@ public sealed class RocketChaseCamera : ScriptBehaviour
         Apply();
     }
 
-    /// <summary>Pulls the camera in front of a wall that would come between it and the car.</summary>
-    private Vector3 KeepClearOfWalls(Vector3 targetPosition, Vector3 eye)
+    /// <summary><paramref name="eye"/> lifted out of the floor if it went below it.</summary>
+    private static Vector3 AboveFloor(Vector3 eye) => eye with { Y = MathF.Max(eye.Y, MinimumEyeHeight) };
+
+    /// <summary>
+    /// <paramref name="eye"/> pulled in along its line to the car until it is no further than
+    /// <see cref="StandClearance"/> outside the arena's walls, so it never ends up among the seats. Pulling along the
+    /// line keeps the car (and in ball cam the ball) where they were in the frame.
+    /// </summary>
+    private static Vector3 InsideStands(Vector3 carPosition, Vector3 eye)
     {
-        var origin = targetPosition + _surfaceUp * lookHeight;
-        var ray = eye - origin;
-        var length = ray.Length();
-        if (length < 0.001f || !Physics.Raycast(origin, ray / length, length, _target, out var hit)) return eye;
-        // The ball passing between camera and car is not a wall.
-        if (hit.Entity is { } entity && (entity.HasTag("ball") || entity.HasTag("car"))) return eye;
-        return origin + ray / length * MathF.Max(1.0f, hit.Distance - 0.25f);
+        if (OutsideBy(eye) <= 0.0f) return eye;
+        float inside = 0.0f, outside = 1.0f;
+        for (var step = 0; step < 14; step++)
+        {
+            var middle = (inside + outside) * 0.5f;
+            if (OutsideBy(Vector3.Lerp(carPosition, eye, middle)) > 0.0f) outside = middle; else inside = middle;
+        }
+        return Vector3.Lerp(carPosition, eye, inside);
+    }
+
+    /// <summary>How far (plan view) <paramref name="point"/> is beyond the allowed band outside the walls.</summary>
+    private static float OutsideBy(Vector3 point)
+    {
+        var dx = MathF.Max(MathF.Abs(point.X) - (ArenaLayout.FloorHalfLength - ArenaLayout.CornerRadius), 0.0f);
+        var dz = MathF.Max(MathF.Abs(point.Z) - (ArenaLayout.FloorHalfWidth - ArenaLayout.CornerRadius), 0.0f);
+        return MathF.Sqrt(dx * dx + dz * dz) - (ArenaLayout.CornerRadius + ArenaLayout.BankRadius + StandClearance);
     }
 
     private void Apply()
@@ -426,8 +453,8 @@ public sealed class RocketChaseCamera : ScriptBehaviour
             UpdateUp(true, 0.0f);
             _ballWeight = BallCamWanted && BallPosition() is not null ? 1.0f : 0.0f;
             var (eye, focus) = PlayerShot(target.WorldPosition, true, 0.0f);
-            _position = KeepClearOfWalls(target.WorldPosition, eye);
-            _rotation = CameraMath.LookAlong(focus - _position, _up);
+            _position = InsideStands(target.WorldPosition, AboveFloor(eye));
+            _rotation = CameraMath.LookAlong(focus - _position, Vector3.UnitY);
             Apply();
         }
     }

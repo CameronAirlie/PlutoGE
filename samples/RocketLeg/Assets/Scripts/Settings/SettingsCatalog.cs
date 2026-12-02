@@ -166,8 +166,6 @@ public static class SettingsCatalog
                           (settings, index) => settings.BallCamMode = index == 1 ? BallCamMode.Hold : BallCamMode.Toggle),
         new ToggleSetting(Camera, "BALL CAM ON AT KICKOFF", settings => settings.BallCamByDefault,
                           (settings, on) => settings.BallCamByDefault = on),
-        new ToggleSetting(Camera, "ROLL ON WALLS", settings => settings.CameraRollOnWalls,
-                          (settings, on) => settings.CameraRollOnWalls = on),
         new ToggleSetting(Camera, "CAMERA SHAKE", settings => settings.CameraShake,
                           (settings, on) => settings.CameraShake = on),
         new ToggleSetting(Gameplay, "SHOW CONTROLS AT START", settings => settings.ShowControlsOnStart,

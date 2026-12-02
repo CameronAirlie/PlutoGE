@@ -1,9 +1,9 @@
-Color=1,1,1,0.55
+Color=1,1,1,0.2
 SurfaceType=Standard
 AlphaMode=Blend
 CastsShadow=false
 TwoSided=false
 Metallic=0
 Roughness=1.0
-Emission=0.9,0.9,1
+Emission=0.18,0.2,0.24
 ShaderGraph=engine://builtin/shadergraph/default-lit

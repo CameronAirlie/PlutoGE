@@ -11,8 +11,6 @@ namespace RocketLeg.Scripts;
 /// </summary>
 public sealed class GoalExplosion : ScriptBehaviour
 {
-    private const string Effects = "project://Effects/";
-
     [SerializedField] private int particleCount = 260;
     [SerializedField] private float flashIntensity = 320.0f;
     [SerializedField] private float flashDuration = 1.4f;
@@ -79,9 +77,9 @@ public sealed class GoalExplosion : ScriptBehaviour
     {
         if (_team == team) return;
         _team = team;
-        if (_fireball is not null) _fireball.ParticleSystemAsset = $"{Effects}GoalFireball{team}.plutoparticles";
-        if (_sparks is not null) _sparks.ParticleSystemAsset = $"{Effects}GoalSparks{team}.plutoparticles";
-        if (_embers is not null) _embers.ParticleSystemAsset = $"{Effects}GoalEmbers{team}.plutoparticles";
+        if (_fireball is not null) _fireball.ParticleSystemAsset = EffectAssets.ForTeam("GoalFireball", team);
+        if (_sparks is not null) _sparks.ParticleSystemAsset = EffectAssets.ForTeam("GoalSparks", team);
+        if (_embers is not null) _embers.ParticleSystemAsset = EffectAssets.ForTeam("GoalEmbers", team);
     }
 
     private void Emit(ParticleSystemComponent? layer, int count)
@@ -95,7 +93,7 @@ public sealed class GoalExplosion : ScriptBehaviour
         if (entity is null) return null;
         entity.Position = Vector3.Zero;
         var particles = entity.GetComponent<ParticleSystemComponent>() ?? entity.AddComponent<ParticleSystemComponent>();
-        if (particles is not null) particles.ParticleSystemAsset = $"{Effects}{effect}.plutoparticles";
+        if (particles is not null) particles.ParticleSystemAsset = EffectAssets.Path(effect);
         return particles;
     }
 }

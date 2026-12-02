@@ -5,26 +5,22 @@ using PlutoGE.ScriptCore;
 namespace RocketLeg.Scripts;
 
 /// <summary>
-/// A ring projected straight down from the ball onto the floor, so players can
-/// judge where an airborne ball will land. It shrinks and fades with height.
+/// A faint ball-sized circle on the pitch directly under the ball (its x/z), so players can judge where the ball
+/// is over the floor and where an airborne ball will come down. It stays on the floor plane; it hides while the
+/// ball is out of play (parked between goals) or over the banks and walls, where the floor is out of sight.
 /// </summary>
 public sealed class BallMarker : ScriptBehaviour
 {
     [SerializedField] private GameObject? ball;
-    [SerializedField] private float maximumHeight = ArenaLayout.CeilingHeight;
     [SerializedField] private float surfaceOffset = 0.02f;
 
     private RocketBall? _ball;
-    private MeshComponent? _mesh;
-    private Vector3 _baseScale;
-    private Vector3 _baseEmission;
+    private float _thickness;
 
     public override void OnCreate()
     {
         ball ??= GameObject.Find("Ball");
-        _mesh = GameObject.GetComponent<MeshComponent>();
-        _baseScale = GameObject.Scale;
-        if (_mesh is not null) _baseEmission = _mesh.Emission;
+        _thickness = GameObject.Scale.Y;
     }
 
     public override void OnLateUpdate(float deltaTime)
@@ -34,17 +30,23 @@ public sealed class BallMarker : ScriptBehaviour
         _ball ??= ball?.GetComponent<RocketBall>();
         if (ball is null || _ball is null) return;
         var centre = ball.WorldPosition;
-        // Ignore the ball itself; only the floor or goal floor below counts.
-        var hasFloor = Physics.RaycastTagged(centre, -Vector3.UnitY, maximumHeight + _ball.Radius, "ground", ball, out var hit);
-        var height = hasFloor ? hit.Distance - _ball.Radius : maximumHeight;
-        var visible = hasFloor && height > 0.4f && ball.Active;
+        var visible = ball.Active && centre.Y < ArenaLayout.CeilingHeight + 2.0f && OverFloor(centre);
         if (GameObject.Active != visible) GameObject.Active = visible;
         if (!visible) return;
 
-        var closeness = 1.0f - Math.Clamp(height / maximumHeight, 0.0f, 1.0f);
-        GameObject.WorldPosition = hit.Point + Vector3.UnitY * surfaceOffset;
-        var footprint = 0.55f + 0.45f * closeness;
-        GameObject.Scale = new Vector3(_baseScale.X * footprint, _baseScale.Y, _baseScale.Z * footprint);
-        if (_mesh is not null) _mesh.Emission = _baseEmission * (0.35f + 0.65f * closeness);
+        GameObject.WorldPosition = new Vector3(centre.X, surfaceOffset, centre.Z);
+        var diameter = 2.0f * _ball.Radius;
+        GameObject.Scale = new Vector3(diameter, _thickness, diameter);
+    }
+
+    /// <summary>Whether (x, z) is over the flat pitch or a goal's floor.</summary>
+    private static bool OverFloor(Vector3 position)
+    {
+        var x = MathF.Abs(position.X);
+        var z = MathF.Abs(position.Z);
+        if (z < ArenaLayout.GoalHalfWidth && x < ArenaLayout.GoalLine + ArenaLayout.GoalDepth) return true;
+        var dx = MathF.Max(x - (ArenaLayout.FloorHalfLength - ArenaLayout.CornerRadius), 0.0f);
+        var dz = MathF.Max(z - (ArenaLayout.FloorHalfWidth - ArenaLayout.CornerRadius), 0.0f);
+        return dx * dx + dz * dz <= ArenaLayout.CornerRadius * ArenaLayout.CornerRadius;
     }
 }

@@ -672,7 +672,7 @@ MATERIALS = {
     "BallCore": dict(color="0.05,0.06,0.08,1", metallic=0.2, roughness=0.5),
     "BallPanels": dict(color="0.86,0.88,0.92,1", metallic=0.1, roughness=0.35),
     "BallAccents": dict(color="0.2,0.85,1,1", metallic=0.1, roughness=0.3, emission="0.25,1.1,1.6"),
-    "BallMarker": dict(color="1,1,1,0.55", roughness=1.0, emission="0.9,0.9,1", blend=True, shadow=False),
+    "BallMarker": dict(color="1,1,1,0.2", roughness=1.0, emission="0.18,0.2,0.24", blend=True, shadow=False),
     # Set dressing: shadowless so the scenery never darkens the pitch.
     "StandConcrete": dict(color="0.2,0.21,0.24,1", roughness=0.85, shadow=False),
     "StandSeatsBlue": dict(color="0.04,0.16,0.5,1", roughness=0.55, shadow=False),

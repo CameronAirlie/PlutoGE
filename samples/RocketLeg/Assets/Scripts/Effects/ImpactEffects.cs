@@ -133,7 +133,7 @@ public static class ImpactEffects
                 var entity = GameObject.Create($"{effect} {index + 1}", _root);
                 var particles = entity?.AddComponent<ParticleSystemComponent>();
                 if (entity is null || particles is null) break;
-                particles.ParticleSystemAsset = $"project://Effects/{effect}.plutoparticles";
+                particles.ParticleSystemAsset = EffectAssets.Path(effect);
                 particles.Stop();
                 pool.Emitters.Add((entity, particles));
             }

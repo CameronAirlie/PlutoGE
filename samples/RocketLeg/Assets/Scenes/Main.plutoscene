@@ -1277,7 +1277,7 @@ PROPERTY	Blocks Audio	4	true	0
 END_COMPONENT
 COMPONENT	1005	MeshComponent	1
 PROPERTY	Static	4	true	0
-PROPERTY	Visible	4	false	0
+PROPERTY	Visible	4	true	0
 PROPERTY	SubmeshIndex	1	-1	0
 PROPERTY	SubmeshCount	1	1	0
 PROPERTY	ModelAssetId	2	ced5d715f340732b2ce83e28d85f270a	0

@@ -116,14 +116,17 @@ panel.
 | Switch the followed car | Tab | |
 
 - **Car cam** sits behind the car along the surface it drives on, so it stays
-  behind the car up and down the walls too. The view stays level on the floor,
-  ramps and in the air (the car's body roll, powerslides, landings and flips
-  never tilt or spin it); only on steep banks and walls does it roll with the
-  car, and that can be turned off (**Roll on walls**). In the air the camera
-  turns at most 220° a second, so spins and flips swing it round rather than
-  whip it.
+  behind the car up and down the walls too. It never rolls: the horizon stays
+  level on the floor, the walls and in the air. On the ground it follows the
+  car's nose; in the air it faces the direction of travel, so air rolls, spins
+  and flips leave the view alone until the car lands. Like the real thing, the
+  camera may pass outside the arena: the walls and ceiling are one-sided, so
+  they disappear from outside rather than pushing the camera in close. It stops
+  2.3 m behind the net, short of the stands.
 - **Ball cam** swings round the car (never through it) so the car is between
-  the camera and the ball, backing off as the ball climbs. The kickoff starts
+  the camera and the ball, backing off as the ball climbs. It works across the
+  arena rather than along the car's surface, so with the car on a wall the
+  camera goes behind the net and looks through it at the car and the ball. The kickoff starts
   in ball cam or car cam per the settings.
 - **Rear view** looks back past the car's nose while held. **Swivel** orbits the
   camera round the car and springs back when the stick is released.
@@ -200,7 +203,7 @@ A new camera angle is an `IReplayShot`, and different pacing is a
 
 ## Scene structure
 
-- A panelled physics ball (2.86 m across, RL's 91.25 uu radius) with a ground marker under it
+- A panelled physics ball (2.86 m across, RL's 91.25 uu radius) with a faint ball-sized circle on the pitch under it (its x/z), hidden over the banks and walls
 - Two rigidbody cars with a generated low-poly body, glass, trim, spinning and
   steering wheels, a team-coloured boost flame and a supersonic trail. Each car picks one of RL's six
   hitbox types with its `hitbox` field (Octane, Dominus, Plank, Breakout, Hybrid, Merc; `Car/CarHitbox.cs`),
@@ -215,6 +218,9 @@ A new camera angle is an `IReplayShot`, and different pacing is a
   away in front of each goal; curved cheek plates close the cut's sides flush
   with the bank, and a glowing team frame outlines the mouth in the end wall.
 - Seven-metre concave floor/ceiling banks and 12 m rounded plan-view corners
+- Walls and ceiling of translucent diamond netting (`Shaders/ArenaNet.plutoshadergraph`: the
+  `Textures/ArenaNet.png` net projected from world position, since the shell mesh has no UVs),
+  one-sided so it vanishes when the camera is outside the arena
 - Team-tinted field halves, field markings, and emissive trim strips along each
   team's half of the walls
 - Stadium scenery outside the glass (the `Set Dressing` group): a two-tier

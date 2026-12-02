@@ -68,7 +68,7 @@ public sealed class CarVisuals : ScriptBehaviour
         if (_boostFlame is not null)
         {
             // The team's flame glows in its own colour (a particle's glow comes from its material).
-            _boostFlame.ParticleSystemAsset = $"project://Effects/BoostFlame{_car.Team}.plutoparticles";
+            _boostFlame.ParticleSystemAsset = EffectAssets.ForTeam("BoostFlame", _car.Team);
             // A white-hot core inside the flame and smoke trailing behind, made here so the scene needs no edits.
             _boostCore = AddBoostLayer("Boost Core", "BoostCore", Vector3.Zero);
             _boostSmoke = AddBoostLayer("Boost Smoke", "BoostSmoke", new Vector3(0.0f, 0.25f, 0.0f));
@@ -193,7 +193,7 @@ public sealed class CarVisuals : ScriptBehaviour
         entity.Position = localPosition;
         entity.RotationQuaternion = Quaternion.Identity;
         var particles = entity.GetComponent<ParticleSystemComponent>() ?? entity.AddComponent<ParticleSystemComponent>();
-        if (particles is not null) particles.ParticleSystemAsset = $"project://Effects/{effect}.plutoparticles";
+        if (particles is not null) particles.ParticleSystemAsset = EffectAssets.Path(effect);
         return particles;
     }
 

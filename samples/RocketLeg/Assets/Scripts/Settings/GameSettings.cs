@@ -70,8 +70,6 @@ public sealed class GameSettings
     public float CameraTransitionSpeed { get; set; } = 1.2f;
     public BallCamMode BallCamMode { get; set; } = BallCamMode.Toggle;
     public bool CameraShake { get; set; } = true;
-    /// <summary>The view rolls with the car on steep banks and walls (it stays level everywhere else).</summary>
-    public bool CameraRollOnWalls { get; set; } = true;
 
     public bool ShowControlsOnStart { get; set; } = true;
 

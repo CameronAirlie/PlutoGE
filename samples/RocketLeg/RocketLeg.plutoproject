@@ -70,18 +70,18 @@ ASSET	project://Effects/SupersonicTrail.plutoparticles	739	Particle System
 ASSET	project://Input/RocketLeg.plutoinput	10608	Input Mapping
 ASSET	project://Lightmaps/Main.plutolightmap	29773216	Unknown
 ASSET	project://Managed/PlutoGE.ScriptCore.deps.json	446	Unknown
-ASSET	project://Managed/PlutoGE.ScriptCore.dll	560640	Assembly
-ASSET	project://Managed/PlutoGE.ScriptCore.pdb	178944	Unknown
+ASSET	project://Managed/PlutoGE.ScriptCore.dll	562688	Assembly
+ASSET	project://Managed/PlutoGE.ScriptCore.pdb	179976	Unknown
 ASSET	project://Managed/PlutoGE.ScriptCore.runtimeconfig.json	369	Unknown
-ASSET	project://Managed/PlutoGE.ScriptCore.xml	184090	Unknown
+ASSET	project://Managed/PlutoGE.ScriptCore.xml	184700	Unknown
 ASSET	project://Managed/RocketLeg.Scripts.deps.json	862	Unknown
-ASSET	project://Managed/RocketLeg.Scripts.dll	281600	Assembly
-ASSET	project://Managed/RocketLeg.Scripts.pdb	90116	Unknown
+ASSET	project://Managed/RocketLeg.Scripts.dll	294400	Assembly
+ASSET	project://Managed/RocketLeg.Scripts.pdb	105928	Unknown
 ASSET	project://Materials/Arena.plutomaterial	649	Material
 ASSET	project://Materials/Ball.plutomaterial	645	Material
 ASSET	project://Materials/BallAccents.plutomaterial	200	Material
 ASSET	project://Materials/BallCore.plutomaterial	197	Material
-ASSET	project://Materials/BallMarker.plutomaterial	187	Material
+ASSET	project://Materials/BallMarker.plutomaterial	196	Material
 ASSET	project://Materials/BallPanels.plutomaterial	198	Material
 ASSET	project://Materials/BigScreen.plutomaterial	201	Material
 ASSET	project://Materials/Blue.plutomaterial	650	Material
@@ -120,12 +120,12 @@ ASSET	project://Materials/Rim.plutomaterial	198	Material
 ASSET	project://Materials/RoofSteel.plutomaterial	190	Material
 ASSET	project://Materials/SceneTint.plutomaterial	105	Material
 ASSET	project://Materials/ScrollingTexture.plutomaterial	113	Material
-ASSET	project://Materials/Skyline.plutomaterial	198	Material
-ASSET	project://Materials/SkylineWindows.plutomaterial	198	Material
-ASSET	project://Materials/StadiumGlass.plutomaterial	1029	Material
-ASSET	project://Materials/StandConcrete.plutomaterial	196	Material
-ASSET	project://Materials/StandSeatsBlue.plutomaterial	196	Material
-ASSET	project://Materials/StandSeatsOrange.plutomaterial	196	Material
+ASSET	project://Materials/Skyline.plutomaterial	189	Material
+ASSET	project://Materials/SkylineWindows.plutomaterial	189	Material
+ASSET	project://Materials/StadiumGlass.plutomaterial	1077	Material
+ASSET	project://Materials/StandConcrete.plutomaterial	187	Material
+ASSET	project://Materials/StandSeatsBlue.plutomaterial	187	Material
+ASSET	project://Materials/StandSeatsOrange.plutomaterial	187	Material
 ASSET	project://Materials/TV.plutomaterial	690	Material
 ASSET	project://Materials/Toon.plutomaterial	118	Material
 ASSET	project://Materials/TrimBlue.plutomaterial	196	Material
@@ -220,28 +220,29 @@ ASSET	project://Models/SetSkyline.glb	22920	Model
 ASSET	project://Models/SetSkylineWindows.glb	33128	Model
 ASSET	project://Models/SetStandsConcrete.glb	465992	Model
 ASSET	project://PostProcessing/main.plutopostprocess	5941	Post Process Preset
-ASSET	project://Scenes/Main.plutoscene	14821859	Scene
-ASSET	project://Scenes/MainMenu.plutoscene	5432	Scene
-ASSET	project://Scripts/Arena/BoostPad.cs	4839	Script
-ASSET	project://Scripts/Ball/BallMarker.cs	2193	Script
+ASSET	project://Scenes/Main.plutoscene	14818895	Scene
+ASSET	project://Scenes/MainMenu.plutoscene	5297	Scene
+ASSET	project://Scripts/Arena/BoostPad.cs	4975	Script
+ASSET	project://Scripts/Ball/BallMarker.cs	2245	Script
 ASSET	project://Scripts/Ball/GoalExplosion.cs	4247	Script
 ASSET	project://Scripts/Ball/RocketBall.cs	11530	Script
-ASSET	project://Scripts/Camera/CameraMath.cs	4195	Script
-ASSET	project://Scripts/Camera/CameraShake.cs	1668	Script
-ASSET	project://Scripts/Camera/RocketChaseCamera.cs	24959	Script
-ASSET	project://Scripts/Car/ActionMapCarInput.cs	1936	Script
+ASSET	project://Scripts/Camera/CameraMath.cs	4277	Script
+ASSET	project://Scripts/Camera/CameraShake.cs	1709	Script
+ASSET	project://Scripts/Camera/RocketChaseCamera.cs	25441	Script
+ASSET	project://Scripts/Car/ActionMapCarInput.cs	1986	Script
 ASSET	project://Scripts/Car/ArcadeCarController.cs	66823	Script
 ASSET	project://Scripts/Car/CarHandling.cs	12563	Script
 ASSET	project://Scripts/Car/CarHitbox.cs	3294	Script
 ASSET	project://Scripts/Car/CarInput.cs	2469	Script
 ASSET	project://Scripts/Car/CarSimulationState.cs	2465	Script
 ASSET	project://Scripts/Car/CarStatus.cs	1725	Script
-ASSET	project://Scripts/Car/CarVisuals.cs	12050	Script
+ASSET	project://Scripts/Car/CarVisuals.cs	12019	Script
 ASSET	project://Scripts/Core/ArenaLayout.cs	4148	Script
 ASSET	project://Scripts/Core/Gravity.cs	592	Script
 ASSET	project://Scripts/Core/PlayerInputGate.cs	805	Script
 ASSET	project://Scripts/Core/Team.cs	753	Script
-ASSET	project://Scripts/Effects/ImpactEffects.cs	8222	Script
+ASSET	project://Scripts/Effects/EffectAssets.cs	2441	Script
+ASSET	project://Scripts/Effects/ImpactEffects.cs	8203	Script
 ASSET	project://Scripts/Match/GoalPrediction.cs	1918	Script
 ASSET	project://Scripts/Match/IMatchState.cs	885	Script
 ASSET	project://Scripts/Match/KickoffLayout.cs	2127	Script
@@ -273,15 +274,15 @@ ASSET	project://Scripts/Session/IArenaMode.cs	2896	Script
 ASSET	project://Scripts/Session/LaunchOptions.cs	2093	Script
 ASSET	project://Scripts/Session/LocalArenaMode.cs	1810	Script
 ASSET	project://Scripts/Session/PlayerRoster.cs	3437	Script
-ASSET	project://Scripts/Session/SessionRequest.cs	2965	Script
-ASSET	project://Scripts/Settings/GameSettings.cs	3618	Script
-ASSET	project://Scripts/Settings/SettingsApplier.cs	3977	Script
-ASSET	project://Scripts/Settings/SettingsCatalog.cs	11358	Script
-ASSET	project://Scripts/Settings/SettingsService.cs	2693	Script
-ASSET	project://Scripts/UI/BannerView.cs	2936	Script
-ASSET	project://Scripts/UI/BoostMeterView.cs	3314	Script
-ASSET	project://Scripts/UI/CameraTagView.cs	1598	Script
-ASSET	project://Scripts/UI/EventFeedView.cs	2222	Script
+ASSET	project://Scripts/Session/SessionRequest.cs	3049	Script
+ASSET	project://Scripts/Settings/GameSettings.cs	3700	Script
+ASSET	project://Scripts/Settings/SettingsApplier.cs	4070	Script
+ASSET	project://Scripts/Settings/SettingsCatalog.cs	11552	Script
+ASSET	project://Scripts/Settings/SettingsService.cs	2770	Script
+ASSET	project://Scripts/UI/BannerView.cs	3016	Script
+ASSET	project://Scripts/UI/BoostMeterView.cs	3385	Script
+ASSET	project://Scripts/UI/CameraTagView.cs	1642	Script
+ASSET	project://Scripts/UI/EventFeedView.cs	2281	Script
 ASSET	project://Scripts/UI/HelpPanelView.cs	2617	Script
 ASSET	project://Scripts/UI/HudText.cs	429	Script
 ASSET	project://Scripts/UI/Kit/HudNode.cs	8251	Script
@@ -294,10 +295,10 @@ ASSET	project://Scripts/UI/Menus/MenuPage.cs	2859	Script
 ASSET	project://Scripts/UI/Menus/PauseMenu.cs	7744	Script
 ASSET	project://Scripts/UI/Menus/SettingsPage.cs	6024	Script
 ASSET	project://Scripts/UI/ReplayHudView.cs	2589	Script
-ASSET	project://Scripts/UI/RocketLegHud.cs	7544	Script
-ASSET	project://Scripts/UI/ScoreboardView.cs	3266	Script
-ASSET	project://Scripts/UI/SessionLineView.cs	1870	Script
-ASSET	project://Shaders/ArenaNet.plutoshadergraph	1943	Shader Graph
+ASSET	project://Scripts/UI/RocketLegHud.cs	7728	Script
+ASSET	project://Scripts/UI/ScoreboardView.cs	3333	Script
+ASSET	project://Scripts/UI/SessionLineView.cs	1913	Script
+ASSET	project://Shaders/ArenaNet.plutoshadergraph	1990	Shader Graph
 ASSET	project://Shaders/DynamicWaves.plutoshadergraph	719	Shader Graph
 ASSET	project://Shaders/LayeredRim.plutoshadergraph	259	Shader Graph
 ASSET	project://Shaders/Outline.plutoshadergraph	234	Shader Graph

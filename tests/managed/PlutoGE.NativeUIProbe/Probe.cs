@@ -19,6 +19,7 @@ public sealed class UIProbe : ScriptBehaviour
     [SerializedField] public float DropX = -1.0f;
     [SerializedField] public float DropY = -1.0f;
     [SerializedField] public int UnsubscribedCalls;
+    [SerializedField] public int ButtonClicks;
 
     private readonly ObservableValue<float> _volume = new(0.0f);
     private IDisposable? _binding;
@@ -52,6 +53,11 @@ public sealed class UIProbe : ScriptBehaviour
                 && GameObject.Find("Slider")!.GetComponent<UIShapeComponent>()?.Exists == true;
 
             SetUpDragAndDrop();
+            SetUpButton();
+            // The button wrappers above are gone; their handlers must not go with them.
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
             HierarchyWorks = BuildFromCode(GameObject.Find("Canvas") ?? throw new InvalidOperationException("No canvas entity"));
         }
         catch (Exception exception)
@@ -79,6 +85,16 @@ public sealed class UIProbe : ScriptBehaviour
         Action<UIEventData> removed = _ => UnsubscribedCalls++;
         UI.Subscribe(slot.EntityId, UIEventType.Drop, removed, removed);
         UI.Unsubscribe(slot.EntityId, UIEventType.Drop, removed);
+    }
+
+    // Subscribes through a wrapper that is dropped straight away, as code-built menus do.
+    private void SetUpButton()
+    {
+        var button = GameObject.Find("Button")?.GetComponent<UIButtonComponent>() ?? throw new InvalidOperationException("No button");
+        button.Clicked += () => ButtonClicks++;
+        Action removed = () => UnsubscribedCalls++;
+        button.Clicked += removed;
+        button.Clicked -= removed;
     }
 
     // Creates a panel with two labels under the canvas, reorders and reparents them, and reads the tree back.

@@ -200,6 +200,17 @@ public sealed class RocketBall : ScriptBehaviour
         }
     }
 
+    /// <summary>Dust and sparks where the ball bounces off the arena (cars report their own touches).</summary>
+    public override void OnCollisionEnter(Collision collision)
+    {
+        base.OnCollisionEnter(collision);
+        var other = collision.Other;
+        if (other.HasTag("car") || other.HasTag("ball")) return;
+        var velocity = IsPuppet ? _body?.Velocity ?? Vector3.Zero : _lastVelocity;
+        var speed = ImpactEffects.ClosingSpeed(velocity, Vector3.Zero, collision.Normal, collision.Impulse, _body?.Mass ?? 0.0f);
+        ImpactEffects.BallHitArena(GameObject.EntityId, other.EntityId, collision.Point, collision.Normal, speed);
+    }
+
     public override void OnCollisionEnter(GameObject other)
     {
         if (IsReplica || IsPuppet || _body is null || _body.IsKinematic || !other.HasTag("car")) return;

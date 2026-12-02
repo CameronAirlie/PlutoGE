@@ -1,0 +1,10 @@
+Color=1,1,1,1
+SurfaceType=Standard
+AlphaMode=Blend
+CastsShadow=false
+TwoSided=true
+Metallic=0
+Roughness=1
+Emission=4.6,1.2,0.08
+AlbedoTexture=project://Textures/FxSoftGlow.png
+ShaderGraph=engine://builtin/shadergraph/default-lit

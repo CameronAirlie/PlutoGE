@@ -264,6 +264,20 @@ groups) and invalidates the baked lighting. To change only meshes, run it with
 replaces just the entities tagged `set-dressing`. Re-bake lighting after changing
 any static arena geometry.
 
+## Effects
+
+Boost is a team-coloured flame of glowing streaks around a white-hot core, with thin smoke trailing behind
+(`CarVisuals` adds the core and smoke under each car's `Boost Flame`). A goal sets off a flash, a fireball and
+sparks in the scorer's colour, lit smoke and drifting embers (`Ball/GoalExplosion.cs`). Hard hits throw sparks,
+dust and a flash: cars on the arena, cars on cars, and cars on the ball (a burst in the toucher's colour), reported
+by `CarVisuals`, and the ball on the arena, reported by `RocketBall`. `Effects/ImpactEffects.cs` holds the
+thresholds and pools the emitters. Goal replays move bodies kinematically and can raise fewer contacts, so they
+may show fewer impacts than live play.
+
+The effects, their glow materials (`Materials/Fx*`) and soft sprite textures (`Textures/Fx*`) come from
+`python samples/RocketLeg/generate_effects.py` (numpy and Pillow). It keeps asset IDs but overwrites edits made to
+those files in the editor, so tune the values in the script.
+
 ## HUD
 
 The HUD is built in code with the native UI (`Scripts/UI`) on the `HUD`

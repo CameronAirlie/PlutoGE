@@ -1,0 +1,10 @@
+Color=1,1,1,1
+SurfaceType=Standard
+AlphaMode=Blend
+CastsShadow=false
+TwoSided=true
+Metallic=0
+Roughness=1
+Emission=0,0,0
+AlbedoTexture=project://Textures/FxSmokePuff.png
+ShaderGraph=engine://builtin/shadergraph/default-lit

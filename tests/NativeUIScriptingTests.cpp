@@ -73,6 +73,8 @@ try
     auto *tile = box("Tile", {400, 300});
     auto *slot = box("Slot", {600, 300});
     slot->CreateComponent<scene::UIDropTargetComponent>();
+    // A button whose handlers the probe adds through a wrapper it then drops.
+    box("Button", {400, 100})->CreateComponent<scene::UIButtonComponent>();
     auto *owner = scene.AddEntity(std::make_unique<scene::Entity>(scene::EntityConfig{.name = "ScriptOwner"}));
 
     engine.SetScene(&scene);
@@ -138,6 +140,15 @@ try
             "Drop position is wrong: " + std::to_string(Field<float>(values, "DropX")) + ", " +
                 std::to_string(Field<float>(values, "DropY")));
     Require(Field<int32_t>(values, "UnsubscribedCalls") == 0, "An unsubscribed UIEventData handler still ran");
+
+    // Click the button after the probe's wrapper was collected: exactly one click.
+    pointer({425, 125}, {0, 0}, true, true, false);
+    pointer({425, 125}, {0, 0}, false, false, true);
+    pointer({425, 125}, {0, 0}, false, false, false);
+    values = instance->GetFieldValuesSnapshot();
+    Require(Field<int32_t>(values, "ButtonClicks") == 1, "Expected one Clicked from a dropped button wrapper, got " +
+            std::to_string(Field<int32_t>(values, "ButtonClicks")));
+    Require(Field<int32_t>(values, "UnsubscribedCalls") == 0, "An unsubscribed Clicked handler still ran");
 
     instance->OnDestroy();
     instance.reset();

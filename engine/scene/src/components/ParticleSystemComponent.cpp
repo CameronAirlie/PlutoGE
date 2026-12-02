@@ -544,12 +544,12 @@ namespace PlutoGE::scene
         // never carried by it: the renderer wraps it around each camera.
         if (m_simulationSpace == ParticleSimulationSpace::CameraVolume)
             return;
+        // SpawnCpuParticlesAt already placed and aimed them through the emitter's world transform; a local system's
+        // particles then ride along with the emitter.
         const auto transform = owner->GetWorldTransform();
         for (int emitted = 0; emitted < std::min(count, m_maxParticles); ++emitted)
         {
             auto &particle = m_cpuParticles[static_cast<std::size_t>((first + emitted) % m_maxParticles)];
-            particle.position = glm::vec3(transform * glm::vec4(particle.position - origin, 1));
-            particle.velocity = glm::mat3(transform) * particle.velocity;
             particle.followsEmitter = m_simulationSpace == ParticleSimulationSpace::Local;
         }
         m_cpuEmitterTransform = transform;

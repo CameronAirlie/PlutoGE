@@ -33,6 +33,9 @@ public sealed class CarVisuals : ScriptBehaviour
     private readonly float[] _wheelSpin = new float[ArcadeCarController.WheelCount];
     private MeshComponent? _exhaust;
     private ParticleSystemComponent? _boostFlame;
+    private ParticleSystemComponent? _boostCore;
+    private ParticleSystemComponent? _boostSmoke;
+    private RigidbodyComponent? _body;
     private ParticleSystemComponent? _supersonicTrail;
     private ParticleSystemComponent? _demolitionBurst;
     private Vector3 _exhaustIdleEmission;
@@ -61,9 +64,19 @@ public sealed class CarVisuals : ScriptBehaviour
         _demolitionBurst = demolitionEffect?.GetComponent<ParticleSystemComponent>();
 
         _flameColour = _car.Team == Team.Blue ? new Vector3(0.35f, 0.75f, 1.0f) : new Vector3(1.0f, 0.55f, 0.12f);
-        if (_boostFlame is not null) _boostFlame.StartColor = _flameColour;
+        _body = GameObject.GetComponent<RigidbodyComponent>();
+        if (_boostFlame is not null)
+        {
+            // The team's flame glows in its own colour (a particle's glow comes from its material).
+            _boostFlame.ParticleSystemAsset = $"project://Effects/BoostFlame{_car.Team}.plutoparticles";
+            // A white-hot core inside the flame and smoke trailing behind, made here so the scene needs no edits.
+            _boostCore = AddBoostLayer("Boost Core", "BoostCore", Vector3.Zero);
+            _boostSmoke = AddBoostLayer("Boost Smoke", "BoostSmoke", new Vector3(0.0f, 0.25f, 0.0f));
+        }
         if (_exhaust is not null) _exhaustIdleEmission = _exhaust.Emission;
         _boostFlame?.Stop();
+        _boostCore?.Stop();
+        _boostSmoke?.Stop();
         _supersonicTrail?.Stop();
         _car.Demolished += OnDemolished;
         _car.PresentationReset += OnPresentationReset;
@@ -106,6 +119,8 @@ public sealed class CarVisuals : ScriptBehaviour
         _lastDrivenPosition = GameObject.WorldPosition;
         _flameOn = _trailOn = false;
         _boostFlame?.Stop();
+        _boostCore?.Stop();
+        _boostSmoke?.Stop();
         _supersonicTrail?.Stop();
         if (_exhaust is not null) _exhaust.Emission = _exhaustIdleEmission;
     }
@@ -153,8 +168,11 @@ public sealed class CarVisuals : ScriptBehaviour
     {
         if (_flameOn == on) return;
         _flameOn = on;
-        if (on) _boostFlame?.Play();
-        else _boostFlame?.Stop(clear: false);
+        foreach (var layer in new[] { _boostFlame, _boostCore, _boostSmoke })
+        {
+            if (on) layer?.Play();
+            else layer?.Stop(clear: false);
+        }
         if (_exhaust is not null) _exhaust.Emission = on ? _flameColour * 6.0f : _exhaustIdleEmission;
     }
 
@@ -164,6 +182,50 @@ public sealed class CarVisuals : ScriptBehaviour
         _trailOn = on;
         if (on) _supersonicTrail?.Play();
         else _supersonicTrail?.Stop(clear: false);
+    }
+
+    /// <summary>A child of the boost flame (so it points the same way) playing <paramref name="effect"/>.</summary>
+    private ParticleSystemComponent? AddBoostLayer(string name, string effect, Vector3 localPosition)
+    {
+        var flame = _boostFlame!.GameObject;
+        var entity = flame.FindChild(name) ?? GameObject.Create(name, flame);
+        if (entity is null) return null;
+        entity.Position = localPosition;
+        entity.RotationQuaternion = Quaternion.Identity;
+        var particles = entity.GetComponent<ParticleSystemComponent>() ?? entity.AddComponent<ParticleSystemComponent>();
+        if (particles is not null) particles.ParticleSystemAsset = $"project://Effects/{effect}.plutoparticles";
+        return particles;
+    }
+
+    /// <summary>Sparks and dust where the car body hits the arena, another car or the ball.</summary>
+    public override void OnCollisionEnter(Collision collision)
+    {
+        if (_car is null || _wreckHidden) return;
+        var other = collision.Other;
+        // A simulating car knows its velocity from before the solver; replicas and replays carry theirs in the status.
+        var velocity = _car.IsReplica || _car.IsPuppet ? _car.PresentedStatus.Velocity : _car.PreContactVelocity;
+        var mass = _body?.Mass ?? 0.0f;
+        if (other.HasTag("car"))
+        {
+            var otherCar = other.GetComponent<ArcadeCarController>();
+            if (otherCar is null || otherCar.IsDemolished) return;
+            var otherVelocity = otherCar.IsReplica || otherCar.IsPuppet ? otherCar.PresentedStatus.Velocity : otherCar.PreContactVelocity;
+            var speed = ImpactEffects.ClosingSpeed(velocity, otherVelocity, collision.Normal, collision.Impulse, mass);
+            ImpactEffects.CarHitCar(GameObject.EntityId, other.EntityId, collision.Point, collision.Normal, speed);
+        }
+        else if (other.HasTag("ball"))
+        {
+            var ballVelocity = other.GetComponent<RocketBall>()?.PreContactVelocity ?? Vector3.Zero;
+            // The ball has already been knocked away from the car: judge the hit by the car's approach alone.
+            var speed = MathF.Max(-Vector3.Dot(velocity, collision.Normal),
+                                  ImpactEffects.ClosingSpeed(velocity, ballVelocity, collision.Normal, 0.0f, 0.0f));
+            ImpactEffects.CarHitBall(GameObject.EntityId, other.EntityId, _car.Team, collision.Point, collision.Normal, speed);
+        }
+        else
+        {
+            var speed = ImpactEffects.ClosingSpeed(velocity, Vector3.Zero, collision.Normal, collision.Impulse, mass);
+            ImpactEffects.CarHitArena(GameObject.EntityId, other.EntityId, collision.Point, collision.Normal, speed);
+        }
     }
 
     private void OnDemolished(ArcadeCarController attacker)

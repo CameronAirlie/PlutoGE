@@ -187,9 +187,8 @@ namespace PlutoGE::scene::lightmap
                         sky.Add(direction, false);
                         continue;
                     }
-                    const auto hit = bake::TraceScene(origin, direction, std::numeric_limits<float>::max(), *m_input.triangles,
-                                                      *m_input.acceleration, m_input.textures);
-                    sky.Add(direction, !hit.has_value());
+                    sky.Add(direction, !bake::TraceOcclusion(origin, direction, std::numeric_limits<float>::max(),
+                                                             *m_input.triangles, *m_input.acceleration, m_input.textures));
                 }
                 return sky.Result();
             }

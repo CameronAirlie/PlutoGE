@@ -38,6 +38,17 @@ namespace PlutoGE::assets
         bool renderRuntimeUI = false;
     };
 
+    // Editor-only: where the viewport camera was in one scene (EDITOR_SCENE_CAMERA in the editor state file).
+    struct ProjectEditorSceneCamera
+    {
+        std::string scene;
+        float positionX = 0.0f;
+        float positionY = 0.0f;
+        float positionZ = 0.0f;
+        float yawDegrees = 0.0f;
+        float pitchDegrees = 0.0f;
+    };
+
     struct ProjectPostProcessParameter
     {
         std::string name;
@@ -123,6 +134,10 @@ namespace PlutoGE::assets
         ProjectEditorCameraSettings editorCamera;
         std::string editorCameraPostProcessPreset;
         std::vector<ProjectPostProcessEffect> editorCameraPostProcessEffects;
+        // Editor-only (per-user state file): the scene the editor reopens, and the camera per scene.
+        // Exported games always start in startupScene.
+        std::string editorLastScene;
+        std::vector<ProjectEditorSceneCamera> editorSceneCameras;
         std::vector<ProjectAssetEntry> assetEntries;
 
         [[nodiscard]] render::rhi::TemporalUpscalerOptions GetTemporalUpscalerOptions() const noexcept;
@@ -161,6 +176,8 @@ namespace PlutoGE::assets
         static std::vector<std::string> GetBuiltinAssetReferences();
 
         bool Save(std::string *errorMessage = nullptr) const;
+        // Writes only the per-user editor state file; the shared manifest is untouched.
+        bool SaveEditorState() const;
         void RefreshAssetRegistry();
         // Per-user editor state (camera, font) beside the manifest: <root>/.plutoge-editor/<name>.editor-state.
         [[nodiscard]] static std::filesystem::path GetEditorStatePath(const std::filesystem::path &manifestPath);

@@ -66,6 +66,24 @@ int main()
         auto migrated = assets::Project::Load(manifestPath, &error);
         Require(migrated && migrated->GetManifest().editorCamera.positionX == 1.0f, "Migrated editor state lost");
 
+        // The editor reopens the last scene at its own camera; neither touches the shared project file.
+        const auto manifestBeforeSceneState = ReadFile(manifestPath);
+        migrated->GetManifest().editorLastScene = "project://Scenes/Level Two.plutoscene";
+        migrated->GetManifest().editorSceneCameras.push_back(
+            {.scene = "project://Scenes/Level Two.plutoscene", .positionX = 4.5f, .positionY = -2.0f, .positionZ = 9.0f,
+             .yawDegrees = 90.0f, .pitchDegrees = -30.0f});
+        Require(migrated->SaveEditorState(), "SaveEditorState failed");
+        Require(ReadFile(manifestPath) == manifestBeforeSceneState, "SaveEditorState rewrote the shared project file");
+        auto sceneState = assets::Project::Load(manifestPath, &error);
+        Require(sceneState && sceneState->GetManifest().editorLastScene == "project://Scenes/Level Two.plutoscene" &&
+                    sceneState->GetManifest().editorSceneCameras.size() == 1,
+                "Last scene / scene cameras did not round-trip");
+        const auto &sceneCamera = sceneState->GetManifest().editorSceneCameras.front();
+        Require(sceneCamera.scene == "project://Scenes/Level Two.plutoscene" && sceneCamera.positionX == 4.5f &&
+                    sceneCamera.positionY == -2.0f && sceneCamera.positionZ == 9.0f && sceneCamera.yawDegrees == 90.0f &&
+                    sceneCamera.pitchDegrees == -30.0f,
+                "Scene camera values did not round-trip");
+
         // Build settings are shared project settings.
         migrated->GetManifest().buildShipping = true;
         migrated->GetManifest().buildOutput = "Build/My Game.exe";

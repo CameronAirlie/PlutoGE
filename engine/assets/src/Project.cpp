@@ -1080,6 +1080,25 @@ namespace PlutoGE::assets
                 continue;
             }
 
+            if (tokens[0] == "EDITOR_LAST_SCENE" && tokens.size() >= 2)
+            {
+                manifest.editorLastScene = tokens[1];
+                continue;
+            }
+
+            if (tokens[0] == "EDITOR_SCENE_CAMERA" && tokens.size() >= 7)
+            {
+                ProjectEditorSceneCamera sceneCamera;
+                sceneCamera.scene = tokens[1];
+                ParseFloat(tokens[2], sceneCamera.positionX);
+                ParseFloat(tokens[3], sceneCamera.positionY);
+                ParseFloat(tokens[4], sceneCamera.positionZ);
+                ParseFloat(tokens[5], sceneCamera.yawDegrees);
+                ParseFloat(tokens[6], sceneCamera.pitchDegrees);
+                manifest.editorSceneCameras.push_back(std::move(sceneCamera));
+                continue;
+            }
+
             if (tokens[0] == "EDITOR_CAMERA_EFFECT" && tokens.size() >= 3)
             {
                 ProjectPostProcessEffect effect;
@@ -1264,6 +1283,72 @@ namespace PlutoGE::assets
         return ProjectAssetType::Unknown;
     }
 
+    namespace
+    {
+        // Personal editor state goes to its own file so camera moves do not change the shared project file.
+        std::string BuildEditorStateText(const ProjectManifest &manifest)
+        {
+            std::ostringstream output;
+            output << "EDITOR_FONT_SIZE\t" << std::clamp(manifest.editorFontSize, 10.0f, 24.0f) << '\n';
+            output << "EDITOR_FONT\t" << EscapeText(manifest.editorFont) << '\n';
+            output << "EDITOR_CAMERA_POSITION\t"
+                   << manifest.editorCamera.positionX << '\t'
+                   << manifest.editorCamera.positionY << '\t'
+                   << manifest.editorCamera.positionZ << '\n';
+            output << "EDITOR_CAMERA_SPEED\t" << std::clamp(manifest.editorCamera.moveSpeed, 0.1f, 1000.0f) << '\n';
+            output << "EDITOR_CAMERA_RUNTIME_UI\t" << (manifest.editorCamera.renderRuntimeUI ? 1 : 0) << '\n';
+            output << "EDITOR_CAMERA_ROTATION\t"
+                   << manifest.editorCamera.yawDegrees << '\t'
+                   << manifest.editorCamera.pitchDegrees << '\n';
+            output << "EDITOR_CAMERA_LENS\t"
+                   << manifest.editorCamera.fovY << '\t'
+                   << manifest.editorCamera.nearPlane << '\t'
+                   << manifest.editorCamera.farPlane << '\n';
+            output << "EDITOR_CAMERA_POST_PROCESS_PRESET\t" << EscapeText(manifest.editorCameraPostProcessPreset) << '\n';
+            for (std::size_t effectIndex = 0; effectIndex < manifest.editorCameraPostProcessEffects.size(); ++effectIndex)
+            {
+                const auto &effect = manifest.editorCameraPostProcessEffects[effectIndex];
+                output << "EDITOR_CAMERA_EFFECT\t"
+                       << EscapeText(effect.typeName) << '\t'
+                       << (effect.enabled ? 1 : 0) << '\n';
+
+                for (const auto &parameter : effect.parameters)
+                {
+                    output << "EDITOR_CAMERA_EFFECT_PARAM\t"
+                           << effectIndex << '\t'
+                           << EscapeText(parameter.name) << '\t'
+                           << parameter.type << '\t'
+                           << EscapeText(parameter.value) << '\n';
+                }
+            }
+            if (!manifest.editorLastScene.empty())
+                output << "EDITOR_LAST_SCENE\t" << EscapeText(manifest.editorLastScene) << '\n';
+            for (const auto &sceneCamera : manifest.editorSceneCameras)
+            {
+                if (sceneCamera.scene.empty())
+                    continue;
+                output << "EDITOR_SCENE_CAMERA\t" << EscapeText(sceneCamera.scene) << '\t'
+                       << sceneCamera.positionX << '\t' << sceneCamera.positionY << '\t' << sceneCamera.positionZ << '\t'
+                       << sceneCamera.yawDegrees << '\t' << sceneCamera.pitchDegrees << '\n';
+            }
+            return output.str();
+        }
+    }
+
+    bool Project::SaveEditorState() const
+    {
+        if (!m_persistEditorState)
+            return true;
+        const auto editorStatePath = GetEditorStatePath(m_manifestPath);
+        std::error_code directoryError;
+        std::filesystem::create_directories(editorStatePath.parent_path(), directoryError);
+        std::ofstream editorOutput(editorStatePath, std::ios::out | std::ios::trunc);
+        if (!editorOutput.is_open())
+            return false;
+        editorOutput << BuildEditorStateText(m_manifest);
+        return static_cast<bool>(editorOutput);
+    }
+
     bool Project::Save(std::string *errorMessage) const
     {
         if (m_manifest.assetPipelineVersion < 1 || m_manifest.assetPipelineVersion > kMaximumProjectVersion)
@@ -1345,51 +1430,7 @@ namespace PlutoGE::assets
         if (m_manifest.runtimeDynamicResolution)
             output << "RUNTIME_DYNAMIC_RESOLUTION\t1\t" << m_manifest.runtimeDynamicResolutionTargetFps << '\t'
                    << m_manifest.runtimeDynamicResolutionMinimumScale << '\n';
-        // Personal editor state goes to its own file so camera moves do not change the shared project file.
-        std::ostringstream editorState;
-        {
-        auto &output = editorState;
-        output << "EDITOR_FONT_SIZE\t" << std::clamp(m_manifest.editorFontSize, 10.0f, 24.0f) << '\n';
-        output << "EDITOR_FONT\t" << EscapeText(m_manifest.editorFont) << '\n';
-        output << "EDITOR_CAMERA_POSITION\t"
-               << m_manifest.editorCamera.positionX << '\t'
-               << m_manifest.editorCamera.positionY << '\t'
-               << m_manifest.editorCamera.positionZ << '\n';
-        output << "EDITOR_CAMERA_SPEED\t" << std::clamp(m_manifest.editorCamera.moveSpeed, 0.1f, 1000.0f) << '\n';
-        output << "EDITOR_CAMERA_RUNTIME_UI\t" << (m_manifest.editorCamera.renderRuntimeUI ? 1 : 0) << '\n';
-        output << "EDITOR_CAMERA_ROTATION\t"
-               << m_manifest.editorCamera.yawDegrees << '\t'
-               << m_manifest.editorCamera.pitchDegrees << '\n';
-        output << "EDITOR_CAMERA_LENS\t"
-               << m_manifest.editorCamera.fovY << '\t'
-               << m_manifest.editorCamera.nearPlane << '\t'
-               << m_manifest.editorCamera.farPlane << '\n';
-        output << "EDITOR_CAMERA_POST_PROCESS_PRESET\t" << EscapeText(m_manifest.editorCameraPostProcessPreset) << '\n';
-        for (std::size_t effectIndex = 0; effectIndex < m_manifest.editorCameraPostProcessEffects.size(); ++effectIndex)
-        {
-            const auto &effect = m_manifest.editorCameraPostProcessEffects[effectIndex];
-            output << "EDITOR_CAMERA_EFFECT\t"
-                   << EscapeText(effect.typeName) << '\t'
-                   << (effect.enabled ? 1 : 0) << '\n';
-
-            for (const auto &parameter : effect.parameters)
-            {
-                output << "EDITOR_CAMERA_EFFECT_PARAM\t"
-                       << effectIndex << '\t'
-                       << EscapeText(parameter.name) << '\t'
-                       << parameter.type << '\t'
-                       << EscapeText(parameter.value) << '\n';
-            }
-        }
-        }
-        if (m_persistEditorState)
-        {
-            const auto editorStatePath = GetEditorStatePath(m_manifestPath);
-            std::error_code directoryError;
-            std::filesystem::create_directories(editorStatePath.parent_path(), directoryError);
-            std::ofstream editorOutput(editorStatePath, std::ios::out | std::ios::trunc);
-            editorOutput << editorState.str();
-        }
+        SaveEditorState();
         for (const auto &assetEntry : m_manifest.assetEntries)
         {
             output << "ASSET\t"

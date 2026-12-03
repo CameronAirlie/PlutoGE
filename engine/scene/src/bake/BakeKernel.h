@@ -147,24 +147,33 @@ namespace PlutoGE::scene::bake
         glm::vec3 maxBounds{std::numeric_limits<float>::lowest()};
     };
 
+    // 32 bytes. Interior nodes (triangleCount 0) keep their children side by side at leftOrFirst and leftOrFirst + 1;
+    // leaves list triangleCount triangles from leftOrFirst in BakeAccelerationStructure::triangles.
     struct BakeBvhNode
     {
-        BakeAabb bounds;
-        int leftChild = -1;
-        int rightChild = -1;
-        std::size_t startIndex = 0;
-        std::size_t triangleCount = 0;
-
-        bool IsLeaf() const
-        {
-            return leftChild < 0 && rightChild < 0;
-        }
+        glm::vec3 minBounds{0.0f};
+        std::int32_t leftOrFirst = 0;
+        glm::vec3 maxBounds{0.0f};
+        std::int32_t triangleCount = 0;
     };
 
+    // What the intersection test reads, in leaf order, so traversal stays in a compact array.
+    struct BakeBvhTriangle
+    {
+        static constexpr std::uint32_t CastsShadow = 1u;
+        static constexpr std::uint32_t AlphaMasked = 2u;
+        glm::vec3 vertex0{0.0f};
+        glm::vec3 edgeA{0.0f};
+        glm::vec3 edgeB{0.0f};
+        std::uint32_t index = 0; // into the BakeTriangle list
+        std::uint32_t flags = 0;
+    };
+
+    // Binned-SAH bounding volume hierarchy over the bake's triangles.
     struct BakeAccelerationStructure
     {
-        std::vector<std::size_t> triangleIndices;
         std::vector<BakeBvhNode> nodes;
+        std::vector<BakeBvhTriangle> triangles;
     };
 
     struct CpuTextureData
@@ -197,6 +206,12 @@ namespace PlutoGE::scene::bake
                                      const std::vector<BakeTriangle> &triangles,
                                      const BakeAccelerationStructure &acceleration,
                                      const TextureCache *textureCache = nullptr, bool shadowRay = false);
+
+    // Whether anything accepted (as TraceScene accepts hits) lies within maxDistance. Stops at the first hit, so
+    // shadow and sky visibility rays should use it rather than TraceScene.
+    bool TraceOcclusion(const glm::vec3 &origin, const glm::vec3 &direction, float maxDistance,
+                        const std::vector<BakeTriangle> &triangles, const BakeAccelerationStructure &acceleration,
+                        const TextureCache *textureCache = nullptr, bool shadowRay = false);
 
     // The way from a point to a light: the direction towards it, how far shadow rays go and its distance and cone
     // falloff (zero when the point is out of its range).

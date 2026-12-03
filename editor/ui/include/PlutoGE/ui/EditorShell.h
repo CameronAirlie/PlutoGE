@@ -423,6 +423,11 @@ namespace PlutoGE::ui
         std::filesystem::path GetEditorScriptCoreAssemblyPath() const;
         bool EnsureProjectScriptBuildScaffold(std::string *errorMessage = nullptr);
         bool SaveProjectManifest(std::string *errorMessage = nullptr);
+        // Per-user editor state: the camera per scene and the scene reopened with the project.
+        std::string GetEditorSceneReference(const std::filesystem::path &scenePath) const;
+        void RememberSceneEditorCamera();
+        void RestoreSceneEditorCamera(const std::filesystem::path &scenePath);
+        void PersistEditorState();
         void UpdateWindowTitle();
         void ResetSelection();
         enum class SceneHistorySync { Resynchronize, Deferred };

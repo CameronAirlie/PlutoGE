@@ -1454,6 +1454,75 @@ namespace PlutoGE::ui
         return m_project->Save(errorMessage);
     }
 
+    std::string EditorShell::GetEditorSceneReference(const std::filesystem::path &scenePath) const
+    {
+        // Only saved scenes inside the project are remembered; prefab editing sessions are not scenes to reopen.
+        if (!m_project || IsRuntimeExportProject() || scenePath.empty() || IsPrefabEditingPath(scenePath))
+            return {};
+        std::string reference = m_project->MakeAssetReference(scenePath);
+        return assets::Project::IsProjectAssetReference(reference) ? reference : std::string{};
+    }
+
+    void EditorShell::RememberSceneEditorCamera()
+    {
+        if (!m_scene)
+            return;
+        const std::string reference = GetEditorSceneReference(m_scene->GetFilePath());
+        if (reference.empty())
+            return;
+        auto &cameras = m_project->GetManifest().editorSceneCameras;
+        auto it = std::find_if(cameras.begin(), cameras.end(),
+                               [&reference](const assets::ProjectEditorSceneCamera &camera) { return camera.scene == reference; });
+        if (it == cameras.end())
+            it = cameras.insert(cameras.end(), assets::ProjectEditorSceneCamera{.scene = reference});
+        it->positionX = m_editorCamera.position.x;
+        it->positionY = m_editorCamera.position.y;
+        it->positionZ = m_editorCamera.position.z;
+        it->yawDegrees = m_editorCamera.yawDegrees;
+        it->pitchDegrees = m_editorCamera.pitchDegrees;
+    }
+
+    void EditorShell::RestoreSceneEditorCamera(const std::filesystem::path &scenePath)
+    {
+        const std::string reference = GetEditorSceneReference(scenePath);
+        if (reference.empty())
+            return;
+        auto &manifest = m_project->GetManifest();
+        manifest.editorLastScene = reference;
+        const auto &cameras = manifest.editorSceneCameras;
+        const auto it = std::find_if(cameras.begin(), cameras.end(),
+                                     [&reference](const assets::ProjectEditorSceneCamera &camera) { return camera.scene == reference; });
+        if (it == cameras.end())
+            return;
+        m_editorCamera.position = glm::vec3(it->positionX, it->positionY, it->positionZ);
+        m_editorCamera.yawDegrees = it->yawDegrees;
+        m_editorCamera.pitchDegrees = it->pitchDegrees;
+        m_editorCamera.hasPerspectivePosition = false;
+        m_editorCamera.flyTarget.reset();
+    }
+
+    void EditorShell::PersistEditorState()
+    {
+        if (!m_project || IsRuntimeExportProject())
+            return;
+        RememberSceneEditorCamera();
+        auto &manifest = m_project->GetManifest();
+        if (m_scene)
+        {
+            // Scenes saved under a new path since they were opened are reopened from that path.
+            std::string openScene = GetEditorSceneReference(m_scene->GetFilePath());
+            if (!openScene.empty())
+                manifest.editorLastScene = std::move(openScene);
+        }
+        manifest.editorCamera = BuildProjectEditorCameraSettings(m_editorCamera);
+        manifest.editorCameraPostProcessPreset = m_editorCamera.GetPostProcessPresetAssetReference();
+        manifest.editorCameraPostProcessEffects = manifest.editorCameraPostProcessPreset.empty()
+                                                      ? BuildProjectEditorPostProcessEffects(m_editorCamera)
+                                                      : std::vector<assets::ProjectPostProcessEffect>{};
+        if (!m_project->SaveEditorState())
+            Log(ConsoleSeverity::Warning, "Could not write the editor state file.");
+    }
+
     bool EditorShell::CreateScriptAsset(std::string_view requestedName,
                                         std::string *createdClassName,
                                         std::string *errorMessage)
@@ -2680,7 +2749,10 @@ namespace PlutoGE::ui
         if (!IsPrefabEditingPath(scenePath))
             scene::Prefab::AdoptFingerprints(*loadedScene);
 
+        RememberSceneEditorCamera();
         SetScene(std::move(loadedScene));
+        RestoreSceneEditorCamera(scenePath);
+        PersistEditorState();
         m_prefabReturnScenePath = std::move(returnScenePath);
         m_sceneHistory.Clear();
         MarkSceneClean();
@@ -2884,6 +2956,8 @@ namespace PlutoGE::ui
             return true;
         }
 
+        // Keep the outgoing project's camera and open scene before it is replaced.
+        PersistEditorState();
         m_project = std::move(loadedProject);
         m_activeMaterialAssetReference.clear();
         m_activeLoadingScreenAssetReference.clear();
@@ -2922,12 +2996,30 @@ namespace PlutoGE::ui
         timing.Stage("settings and script assembly");
         stage.emplace("Startup scene deserialization");
         std::unique_ptr<scene::Scene> loadedScene;
-        if (!manifest.startupScene.empty())
+        std::string loadedScenePath;
+        // The editor reopens the scene that was open last; exported games always start in the startup scene.
+        if (!IsRuntimeExportProject() && !manifest.editorLastScene.empty())
+        {
+            const std::string lastScenePath = m_engine.GetAssetManager().ResolveAssetPath(manifest.editorLastScene);
+            std::error_code existsError;
+            if (!lastScenePath.empty() && std::filesystem::is_regular_file(lastScenePath, existsError))
+            {
+                std::string lastSceneError;
+                loadedScene = scene::SceneSerializer::Load(lastScenePath, &lastSceneError);
+                if (loadedScene)
+                    loadedScenePath = lastScenePath;
+                else
+                    Log(ConsoleSeverity::Warning, "Could not reopen the last scene; opening the startup scene. " + lastSceneError);
+            }
+        }
+        if (!loadedScene && !manifest.startupScene.empty())
         {
             const std::string startupScenePath = m_engine.GetAssetManager().ResolveAssetPath(manifest.startupScene);
             if (!startupScenePath.empty() && std::filesystem::exists(startupScenePath))
             {
                 loadedScene = scene::SceneSerializer::Load(startupScenePath, &errorMessage);
+                if (loadedScene)
+                    loadedScenePath = startupScenePath;
             }
         }
 
@@ -2936,6 +3028,7 @@ namespace PlutoGE::ui
         if (loadedScene)
         {
             SetScene(std::move(loadedScene));
+            RestoreSceneEditorCamera(loadedScenePath);
             m_statusMessage = "Opened project: " + manifest.name;
         }
         else
@@ -2993,6 +3086,7 @@ namespace PlutoGE::ui
         // OpenGL default would otherwise switch both viewports away from a
         // Vulkan host without recreating its window and render device.
         createdProject->GetManifest().graphicsApi = m_engine.GetConfig().graphicsApi;
+        PersistEditorState();
         m_project = std::move(createdProject);
         m_activeMaterialAssetReference.clear();
         m_activeLoadingScreenAssetReference.clear();
@@ -3088,6 +3182,12 @@ namespace PlutoGE::ui
         }
 
         timing.Stage("scene save");
+        // The scene may have just been given a path; remember it and its camera with the editor state.
+        if (m_scene && !GetEditorSceneReference(m_scene->GetFilePath()).empty())
+        {
+            RememberSceneEditorCamera();
+            manifest.editorLastScene = GetEditorSceneReference(m_scene->GetFilePath());
+        }
         std::string errorMessage;
         if (m_scene && m_project->IsInAssetDirectory(m_scene->GetFilePath()) &&
             !m_project->RefreshAssetEntry(m_scene->GetFilePath(), &errorMessage))
@@ -4658,6 +4758,7 @@ namespace PlutoGE::ui
                 {
                     if (ConfirmContinueWithUnsavedChanges())
                     {
+                        RememberSceneEditorCamera();
                         SetScene(CreateEmptyScene());
                         m_sceneHistory.Clear();
                         MarkSceneDirty();
@@ -6095,6 +6196,7 @@ namespace PlutoGE::ui
             m_activeBakeTask->Cancel();
             m_activeBakeTask.reset();
         }
+        PersistEditorState();
         m_entitySelection.Clear();
         m_selectedEntity = nullptr;
         m_engine.SetScene(nullptr);

@@ -231,92 +231,173 @@ namespace PlutoGE::scene::bake
         return (triangle.worldPositions[0] + triangle.worldPositions[1] + triangle.worldPositions[2]) / 3.0f;
     }
 
-    bool IntersectBounds(const BakeAabb &bounds, const glm::vec3 &origin, const glm::vec3 &inverseDirection, float maxDistance)
+    namespace
     {
-        const glm::vec3 t0 = (bounds.minBounds - origin) * inverseDirection;
-        const glm::vec3 t1 = (bounds.maxBounds - origin) * inverseDirection;
-        const glm::vec3 tMin = glm::min(t0, t1);
-        const glm::vec3 tMax = glm::max(t0, t1);
+        constexpr int kBvhMaxDepth = 60;          // below the traversal stack's 64 entries
+        constexpr std::int32_t kBvhMaxLeafTriangles = 4;
+        constexpr int kBvhSahBins = 12;
 
-        const float entryDistance = glm::max(glm::max(tMin.x, tMin.y), glm::max(tMin.z, 0.0f));
-        const float exitDistance = glm::min(glm::min(tMax.x, tMax.y), glm::min(tMax.z, maxDistance));
-        return exitDistance >= entryDistance;
-    }
-
-    int BuildBvhNodeRecursive(BakeAccelerationStructure &acceleration,
-                              const std::vector<BakeTriangle> &triangles,
-                              std::size_t startIndex,
-                              std::size_t endIndex)
-    {
-        const int nodeIndex = static_cast<int>(acceleration.nodes.size());
-        acceleration.nodes.emplace_back();
-        auto &node = acceleration.nodes.back();
-        node.startIndex = startIndex;
-        node.triangleCount = endIndex - startIndex;
-
-        BakeAabb centroidBounds;
-        for (std::size_t index = startIndex; index < endIndex; ++index)
+        float SurfaceArea(const BakeAabb &bounds)
         {
-            const auto triangleIndex = acceleration.triangleIndices[index];
-            const auto triangleBounds = ComputeTriangleBounds(triangles[triangleIndex]);
-            ExpandBounds(node.bounds, triangleBounds.minBounds);
-            ExpandBounds(node.bounds, triangleBounds.maxBounds);
-            ExpandBounds(centroidBounds, ComputeTriangleCentroid(triangles[triangleIndex]));
+            const glm::vec3 extent = glm::max(bounds.maxBounds - bounds.minBounds, glm::vec3(0.0f));
+            return 2.0f * (extent.x * extent.y + extent.y * extent.z + extent.z * extent.x);
         }
 
-        constexpr std::size_t kMaxLeafTriangleCount = 8;
-        if (node.triangleCount <= kMaxLeafTriangleCount)
+        struct BuildItem
         {
-            return nodeIndex;
-        }
+            BakeAabb bounds;
+            glm::vec3 centroid{0.0f};
+            std::uint32_t triangle = 0;
+        };
 
-        const glm::vec3 centroidExtent = centroidBounds.maxBounds - centroidBounds.minBounds;
-        int splitAxis = 0;
-        if (centroidExtent.y > centroidExtent.x && centroidExtent.y >= centroidExtent.z)
+        // Binned surface area heuristic: splits where the expected cost of tracing the two halves is lowest, so the
+        // huge floor and wall triangles do not share nodes with thousands of small crowd or seat triangles.
+        void BuildBvhNode(std::vector<BakeBvhNode> &nodes, std::vector<BuildItem> &items, std::int32_t nodeIndex,
+                          std::uint32_t begin, std::uint32_t end, int depth)
         {
-            splitAxis = 1;
-        }
-        else if (centroidExtent.z > centroidExtent.x && centroidExtent.z >= centroidExtent.y)
-        {
-            splitAxis = 2;
-        }
-
-        if (centroidExtent[splitAxis] <= 1e-6f)
-        {
-            return nodeIndex;
-        }
-
-        const std::size_t midIndex = startIndex + (node.triangleCount / 2);
-        std::nth_element(
-            acceleration.triangleIndices.begin() + static_cast<std::ptrdiff_t>(startIndex),
-            acceleration.triangleIndices.begin() + static_cast<std::ptrdiff_t>(midIndex),
-            acceleration.triangleIndices.begin() + static_cast<std::ptrdiff_t>(endIndex),
-            [&triangles, splitAxis](std::size_t lhs, std::size_t rhs)
+            BakeAabb bounds, centroidBounds;
+            for (std::uint32_t index = begin; index < end; ++index)
             {
-                return ComputeTriangleCentroid(triangles[lhs])[splitAxis] < ComputeTriangleCentroid(triangles[rhs])[splitAxis];
-            });
+                ExpandBounds(bounds, items[index].bounds.minBounds);
+                ExpandBounds(bounds, items[index].bounds.maxBounds);
+                ExpandBounds(centroidBounds, items[index].centroid);
+            }
+            const std::uint32_t count = end - begin;
+            auto makeLeaf = [&]
+            {
+                auto &node = nodes[static_cast<std::size_t>(nodeIndex)];
+                node.minBounds = bounds.minBounds;
+                node.maxBounds = bounds.maxBounds;
+                node.leftOrFirst = static_cast<std::int32_t>(begin);
+                node.triangleCount = static_cast<std::int32_t>(count);
+            };
+            if (count <= static_cast<std::uint32_t>(kBvhMaxLeafTriangles) || depth >= kBvhMaxDepth)
+                return makeLeaf();
 
-        node.leftChild = BuildBvhNodeRecursive(acceleration, triangles, startIndex, midIndex);
-        node.rightChild = BuildBvhNodeRecursive(acceleration, triangles, midIndex, endIndex);
-        node.triangleCount = 0;
-        return nodeIndex;
+            int bestAxis = -1, bestSplit = 0;
+            float bestCost = std::numeric_limits<float>::max();
+            const glm::vec3 centroidExtent = centroidBounds.maxBounds - centroidBounds.minBounds;
+            for (int axis = 0; axis < 3; ++axis)
+            {
+                if (centroidExtent[axis] <= 1e-6f)
+                    continue;
+                BakeAabb binBounds[kBvhSahBins];
+                std::uint32_t binCounts[kBvhSahBins]{};
+                const float scale = kBvhSahBins / centroidExtent[axis];
+                for (std::uint32_t index = begin; index < end; ++index)
+                {
+                    const int bin = std::min(kBvhSahBins - 1,
+                        static_cast<int>((items[index].centroid[axis] - centroidBounds.minBounds[axis]) * scale));
+                    ++binCounts[bin];
+                    ExpandBounds(binBounds[bin], items[index].bounds.minBounds);
+                    ExpandBounds(binBounds[bin], items[index].bounds.maxBounds);
+                }
+                float rightArea[kBvhSahBins]{};
+                std::uint32_t rightCount[kBvhSahBins]{};
+                BakeAabb accumulated;
+                std::uint32_t accumulatedCount = 0;
+                for (int bin = kBvhSahBins - 1; bin > 0; --bin)
+                {
+                    accumulatedCount += binCounts[bin];
+                    if (binCounts[bin])
+                    {
+                        ExpandBounds(accumulated, binBounds[bin].minBounds);
+                        ExpandBounds(accumulated, binBounds[bin].maxBounds);
+                    }
+                    rightArea[bin] = accumulatedCount ? SurfaceArea(accumulated) : 0.0f;
+                    rightCount[bin] = accumulatedCount;
+                }
+                accumulated = BakeAabb{};
+                accumulatedCount = 0;
+                for (int split = 1; split < kBvhSahBins; ++split)
+                {
+                    accumulatedCount += binCounts[split - 1];
+                    if (binCounts[split - 1])
+                    {
+                        ExpandBounds(accumulated, binBounds[split - 1].minBounds);
+                        ExpandBounds(accumulated, binBounds[split - 1].maxBounds);
+                    }
+                    if (!accumulatedCount || !rightCount[split])
+                        continue;
+                    const float cost = SurfaceArea(accumulated) * static_cast<float>(accumulatedCount) +
+                                       rightArea[split] * static_cast<float>(rightCount[split]);
+                    if (cost < bestCost)
+                    {
+                        bestCost = cost;
+                        bestAxis = axis;
+                        bestSplit = split;
+                    }
+                }
+            }
+
+            std::uint32_t middle = begin;
+            if (bestAxis >= 0)
+            {
+                // Relative to tracing every triangle here (traversal step cost ~1, triangle test cost ~1).
+                const float leafCost = SurfaceArea(bounds) * static_cast<float>(count);
+                if (count <= 16 && bestCost + SurfaceArea(bounds) >= leafCost)
+                    return makeLeaf();
+                const float scale = kBvhSahBins / centroidExtent[bestAxis];
+                const float splitMin = centroidBounds.minBounds[bestAxis];
+                middle = static_cast<std::uint32_t>(std::partition(items.begin() + begin, items.begin() + end,
+                    [&](const BuildItem &item) {
+                        return std::min(kBvhSahBins - 1, static_cast<int>((item.centroid[bestAxis] - splitMin) * scale)) < bestSplit;
+                    }) - items.begin());
+            }
+            if (middle == begin || middle == end)
+            {
+                // All centroids coincide (or binning failed): split by count so traversal still subdivides.
+                const int axis = centroidExtent.x >= centroidExtent.y && centroidExtent.x >= centroidExtent.z ? 0
+                               : centroidExtent.y >= centroidExtent.z ? 1 : 2;
+                middle = begin + count / 2;
+                std::nth_element(items.begin() + begin, items.begin() + middle, items.begin() + end,
+                                 [axis](const BuildItem &a, const BuildItem &b) { return a.centroid[axis] < b.centroid[axis]; });
+            }
+
+            const auto left = static_cast<std::int32_t>(nodes.size());
+            nodes.emplace_back();
+            nodes.emplace_back();
+            {
+                auto &node = nodes[static_cast<std::size_t>(nodeIndex)];
+                node.minBounds = bounds.minBounds;
+                node.maxBounds = bounds.maxBounds;
+                node.leftOrFirst = left;
+                node.triangleCount = 0;
+            }
+            BuildBvhNode(nodes, items, left, begin, middle, depth + 1);
+            BuildBvhNode(nodes, items, left + 1, middle, end, depth + 1);
+        }
     }
 
     BakeAccelerationStructure BuildAccelerationStructure(const std::vector<BakeTriangle> &triangles)
     {
         BakeAccelerationStructure acceleration;
-        acceleration.triangleIndices.resize(triangles.size());
-        for (std::size_t triangleIndex = 0; triangleIndex < triangles.size(); ++triangleIndex)
+        if (triangles.empty())
+            return acceleration;
+        std::vector<BuildItem> items(triangles.size());
+        for (std::size_t index = 0; index < triangles.size(); ++index)
         {
-            acceleration.triangleIndices[triangleIndex] = triangleIndex;
+            items[index].bounds = ComputeTriangleBounds(triangles[index]);
+            items[index].centroid = ComputeTriangleCentroid(triangles[index]);
+            items[index].triangle = static_cast<std::uint32_t>(index);
         }
+        acceleration.nodes.reserve(triangles.size() * 2);
+        acceleration.nodes.emplace_back();
+        BuildBvhNode(acceleration.nodes, items, 0, 0, static_cast<std::uint32_t>(items.size()), 0);
 
-        if (!triangles.empty())
+        // Triangles in leaf order, holding only what the intersection test reads.
+        acceleration.triangles.resize(items.size());
+        for (std::size_t index = 0; index < items.size(); ++index)
         {
-            acceleration.nodes.reserve(triangles.size() * 2);
-            BuildBvhNodeRecursive(acceleration, triangles, 0, triangles.size());
+            const auto &source = triangles[items[index].triangle];
+            auto &triangle = acceleration.triangles[index];
+            triangle.vertex0 = source.worldPositions[0];
+            triangle.edgeA = source.worldPositions[1] - source.worldPositions[0];
+            triangle.edgeB = source.worldPositions[2] - source.worldPositions[0];
+            triangle.index = items[index].triangle;
+            triangle.flags = (source.castsShadow ? BakeBvhTriangle::CastsShadow : 0u) |
+                             (source.alphaMode == render::AlphaMode::Mask ? BakeBvhTriangle::AlphaMasked : 0u);
         }
-
         return acceleration;
     }
 
@@ -353,46 +434,130 @@ namespace PlutoGE::scene::bake
         outBitangent = glm::normalize(glm::cross(normal, outTangent));
     }
 
-    bool IntersectTriangle(const glm::vec3 &origin,
-                           const glm::vec3 &direction,
-                           const BakeTriangle &triangle,
-                           float maxDistance,
-                           float &outDistance,
-                           glm::vec3 &outBarycentric)
+    namespace
     {
-        const glm::vec3 edgeA = triangle.worldPositions[1] - triangle.worldPositions[0];
-        const glm::vec3 edgeB = triangle.worldPositions[2] - triangle.worldPositions[0];
-        const glm::vec3 p = glm::cross(direction, edgeB);
-        const float determinant = glm::dot(edgeA, p);
-        if (std::abs(determinant) < 1e-8f)
+        // Möller-Trumbore with the edges precomputed at build time: the same operations, so the same hits, as testing
+        // the source triangle.
+        bool IntersectTriangle(const glm::vec3 &origin, const glm::vec3 &direction, const BakeBvhTriangle &triangle,
+                               float maxDistance, float &outDistance, glm::vec3 &outBarycentric)
         {
-            return false;
+            const glm::vec3 p = glm::cross(direction, triangle.edgeB);
+            const float determinant = glm::dot(triangle.edgeA, p);
+            if (std::abs(determinant) < 1e-8f)
+                return false;
+            const float invDeterminant = 1.0f / determinant;
+            const glm::vec3 s = origin - triangle.vertex0;
+            const float u = glm::dot(s, p) * invDeterminant;
+            if (u < 0.0f || u > 1.0f)
+                return false;
+            const glm::vec3 q = glm::cross(s, triangle.edgeA);
+            const float v = glm::dot(direction, q) * invDeterminant;
+            if (v < 0.0f || u + v > 1.0f)
+                return false;
+            const float distance = glm::dot(triangle.edgeB, q) * invDeterminant;
+            if (distance <= kMinRayHitDistance || distance >= maxDistance)
+                return false;
+            outDistance = distance;
+            outBarycentric = glm::vec3(1.0f - u - v, u, v);
+            return true;
         }
 
-        const float invDeterminant = 1.0f / determinant;
-        const glm::vec3 s = origin - triangle.worldPositions[0];
-        const float u = glm::dot(s, p) * invDeterminant;
-        if (u < 0.0f || u > 1.0f)
+        // Entry distance into the node's box, or infinity when the ray misses it within maxDistance.
+        float IntersectNode(const BakeBvhNode &node, const glm::vec3 &origin, const glm::vec3 &inverseDirection, float maxDistance)
         {
-            return false;
+            const glm::vec3 t0 = (node.minBounds - origin) * inverseDirection;
+            const glm::vec3 t1 = (node.maxBounds - origin) * inverseDirection;
+            const glm::vec3 tMin = glm::min(t0, t1);
+            const glm::vec3 tMax = glm::max(t0, t1);
+            const float entry = glm::max(glm::max(tMin.x, tMin.y), glm::max(tMin.z, 0.0f));
+            const float exit = glm::min(glm::min(tMax.x, tMax.y), glm::min(tMax.z, maxDistance));
+            return exit >= entry ? entry : std::numeric_limits<float>::infinity();
         }
 
-        const glm::vec3 q = glm::cross(s, edgeA);
-        const float v = glm::dot(direction, q) * invDeterminant;
-        if (v < 0.0f || u + v > 1.0f)
+        glm::vec3 InverseDirection(const glm::vec3 &direction)
         {
-            return false;
+            return glm::vec3(
+                std::abs(direction.x) > 1e-8f ? 1.0f / direction.x : std::copysign(1e30f, direction.x == 0.0f ? 1.0f : direction.x),
+                std::abs(direction.y) > 1e-8f ? 1.0f / direction.y : std::copysign(1e30f, direction.y == 0.0f ? 1.0f : direction.y),
+                std::abs(direction.z) > 1e-8f ? 1.0f / direction.z : std::copysign(1e30f, direction.z == 0.0f ? 1.0f : direction.z));
         }
 
-        const float distance = glm::dot(edgeB, q) * invDeterminant;
-        if (distance <= kMinRayHitDistance || distance >= maxDistance)
+        // Walks the BVH nearer child first. anyHit stops at the first accepted hit (visibility rays); otherwise the
+        // closest accepted hit is kept. Acceptance matches the original: shadow rays skip triangles that cast no
+        // shadow, and with a texture cache masked triangles are alpha tested.
+        template <bool AnyHit>
+        bool Traverse(const glm::vec3 &origin, const glm::vec3 &direction, float maxDistance,
+                      const std::vector<BakeTriangle> &triangles, const BakeAccelerationStructure &acceleration,
+                      const TextureCache *textureCache, bool shadowRay, RayHit *outHit)
         {
-            return false;
+            if (acceleration.nodes.empty())
+                return false;
+            const glm::vec3 inverseDirection = InverseDirection(direction);
+            float closest = maxDistance;
+            bool found = false;
+            const BakeBvhNode *nodes = acceleration.nodes.data();
+            if (IntersectNode(nodes[0], origin, inverseDirection, closest) == std::numeric_limits<float>::infinity())
+                return false;
+            std::int32_t stack[64];
+            int stackSize = 0;
+            std::int32_t current = 0;
+            for (;;)
+            {
+                const BakeBvhNode &node = nodes[current];
+                if (node.triangleCount > 0)
+                {
+                    const auto first = static_cast<std::size_t>(node.leftOrFirst);
+                    for (std::size_t index = first; index < first + static_cast<std::size_t>(node.triangleCount); ++index)
+                    {
+                        const auto &triangle = acceleration.triangles[index];
+                        if (shadowRay && !(triangle.flags & BakeBvhTriangle::CastsShadow))
+                            continue;
+                        float distance = 0.0f;
+                        glm::vec3 barycentric{0.0f};
+                        if (!IntersectTriangle(origin, direction, triangle, closest, distance, barycentric))
+                            continue;
+                        if ((triangle.flags & BakeBvhTriangle::AlphaMasked) && textureCache &&
+                            SampleTriangleAlpha(triangles[triangle.index], barycentric, *textureCache) <
+                                triangles[triangle.index].alphaCutoff)
+                            continue;
+                        found = true;
+                        if constexpr (AnyHit)
+                            return true;
+                        closest = distance;
+                        outHit->distance = distance;
+                        outHit->triangleIndex = triangle.index;
+                        outHit->barycentric = barycentric;
+                    }
+                }
+                else
+                {
+                    std::int32_t nearChild = node.leftOrFirst, farChild = node.leftOrFirst + 1;
+                    float nearChildEntry = IntersectNode(nodes[nearChild], origin, inverseDirection, closest);
+                    float farChildEntry = IntersectNode(nodes[farChild], origin, inverseDirection, closest);
+                    if (farChildEntry < nearChildEntry)
+                    {
+                        std::swap(nearChild, farChild);
+                        std::swap(nearChildEntry, farChildEntry);
+                    }
+                    if (nearChildEntry != std::numeric_limits<float>::infinity())
+                    {
+                        if (farChildEntry != std::numeric_limits<float>::infinity())
+                            stack[stackSize++] = farChild;
+                        current = nearChild;
+                        continue;
+                    }
+                }
+                // Pop, skipping nodes a closer hit has since ruled out.
+                for (;;)
+                {
+                    if (stackSize == 0)
+                        return found;
+                    current = stack[--stackSize];
+                    if (AnyHit || IntersectNode(nodes[current], origin, inverseDirection, closest) != std::numeric_limits<float>::infinity())
+                        break;
+                }
+            }
         }
-
-        outDistance = distance;
-        outBarycentric = glm::vec3(1.0f - u - v, u, v);
-        return true;
     }
 
     std::optional<RayHit> TraceScene(const glm::vec3 &origin,
@@ -403,74 +568,21 @@ namespace PlutoGE::scene::bake
                                      const std::unordered_map<render::Texture *, CpuTextureData> *textureCache,
                                      bool shadowRay)
     {
-        if (acceleration.nodes.empty())
-        {
+        RayHit hit;
+        if (!Traverse<false>(origin, direction, maxDistance, triangles, acceleration, textureCache, shadowRay, &hit))
             return std::nullopt;
-        }
+        return hit;
+    }
 
-        std::optional<RayHit> closestHit;
-        float closestDistance = maxDistance;
-        const glm::vec3 inverseDirection(
-            std::abs(direction.x) > 1e-8f ? 1.0f / direction.x : std::copysign(1e30f, direction.x == 0.0f ? 1.0f : direction.x),
-            std::abs(direction.y) > 1e-8f ? 1.0f / direction.y : std::copysign(1e30f, direction.y == 0.0f ? 1.0f : direction.y),
-            std::abs(direction.z) > 1e-8f ? 1.0f / direction.z : std::copysign(1e30f, direction.z == 0.0f ? 1.0f : direction.z));
-
-        std::vector<int> nodeStack;
-        nodeStack.push_back(0);
-
-        while (!nodeStack.empty())
-        {
-            const int nodeIndex = nodeStack.back();
-            nodeStack.pop_back();
-            const auto &node = acceleration.nodes[static_cast<std::size_t>(nodeIndex)];
-            if (!IntersectBounds(node.bounds, origin, inverseDirection, closestDistance))
-            {
-                continue;
-            }
-
-            if (node.IsLeaf())
-            {
-                for (std::size_t triangleOffset = 0; triangleOffset < node.triangleCount; ++triangleOffset)
-                {
-                    const auto triangleIndex = acceleration.triangleIndices[node.startIndex + triangleOffset];
-                    if (shadowRay && !triangles[triangleIndex].castsShadow)
-                    {
-                        continue;
-                    }
-                    float hitDistance = 0.0f;
-                    glm::vec3 barycentric{0.0f};
-                    if (!IntersectTriangle(origin, direction, triangles[triangleIndex], closestDistance, hitDistance, barycentric))
-                    {
-                        continue;
-                    }
-                    if (triangles[triangleIndex].alphaMode == render::AlphaMode::Mask &&
-                        textureCache &&
-                        SampleTriangleAlpha(triangles[triangleIndex], barycentric, *textureCache) < triangles[triangleIndex].alphaCutoff)
-                    {
-                        continue;
-                    }
-
-                    closestDistance = hitDistance;
-                    closestHit = RayHit{
-                        .distance = hitDistance,
-                        .triangleIndex = triangleIndex,
-                        .barycentric = barycentric,
-                    };
-                }
-                continue;
-            }
-
-            if (node.leftChild >= 0)
-            {
-                nodeStack.push_back(node.leftChild);
-            }
-            if (node.rightChild >= 0)
-            {
-                nodeStack.push_back(node.rightChild);
-            }
-        }
-
-        return closestHit;
+    bool TraceOcclusion(const glm::vec3 &origin,
+                        const glm::vec3 &direction,
+                        float maxDistance,
+                        const std::vector<BakeTriangle> &triangles,
+                        const BakeAccelerationStructure &acceleration,
+                        const TextureCache *textureCache,
+                        bool shadowRay)
+    {
+        return Traverse<true>(origin, direction, maxDistance, triangles, acceleration, textureCache, shadowRay, nullptr);
     }
 
     BakeLightPath ResolveBakeLightPath(const BakeLight &light, const glm::vec3 &position, float rayEpsilon)
@@ -515,7 +627,7 @@ namespace PlutoGE::scene::bake
             ? std::clamp(directShadowSampleCount, 1, 256)
             : 1;
         if (shadowRayCount == 1)
-            return TraceScene(rayOrigin, path.direction, path.maxDistance, triangles, acceleration, &textureCache, honourShadowOptOut).has_value()
+            return TraceOcclusion(rayOrigin, path.direction, path.maxDistance, triangles, acceleration, &textureCache, honourShadowOptOut)
                        ? 0.0f
                        : 1.0f;
         glm::vec3 tangent{0.0f};
@@ -529,7 +641,7 @@ namespace PlutoGE::scene::bake
             const float angle = static_cast<float>(rayIndex) * 2.39996322973f;
             const glm::vec3 shadowDirection = glm::normalize(
                 path.direction + (tangent * std::cos(angle) + bitangent * std::sin(angle)) * (angularRadius * unitRadius));
-            if (!TraceScene(rayOrigin, shadowDirection, path.maxDistance, triangles, acceleration, &textureCache, honourShadowOptOut).has_value())
+            if (!TraceOcclusion(rayOrigin, shadowDirection, path.maxDistance, triangles, acceleration, &textureCache, honourShadowOptOut))
                 ++visibleRayCount;
         }
         return static_cast<float>(visibleRayCount) / static_cast<float>(shadowRayCount);

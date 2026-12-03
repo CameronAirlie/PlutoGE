@@ -15,6 +15,7 @@
 #include "PlutoGE/scene/components/LightComponent.h"
 #include "PlutoGE/scene/components/MeshComponent.h"
 #include "PlutoGE/scene/components/PhysicalSkyComponent.h"
+#include "../engine/scene/src/bake/BakeKernel.h"
 
 #include <glm/gtc/packing.hpp>
 
@@ -445,6 +446,71 @@ namespace
         std::cout << "PASS stretched floor texel density\n";
     }
 
+    // The bake's BVH returns what an exhaustive search returns: the closest hit's distance, and for occlusion queries
+    // whether anything accepted lies within range, over tiny and huge triangles together and with shadow opt-outs.
+    void CheckBakeBvhMatchesBruteForce()
+    {
+        std::mt19937 random(1234);
+        std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+        const auto point = [&](float extent) { return glm::vec3(unit(random), unit(random), unit(random)) * extent - extent * 0.5f; };
+        std::vector<scene::bake::BakeTriangle> triangles(600);
+        for (std::size_t index = 0; index < triangles.size(); ++index)
+        {
+            const float size = index % 10 == 0 ? 120.0f : index % 3 == 0 ? 4.0f : 0.3f;
+            const glm::vec3 centre = point(80.0f);
+            for (auto &corner : triangles[index].worldPositions)
+                corner = centre + point(size);
+            triangles[index].castsShadow = index % 4 != 0;
+        }
+        const auto acceleration = scene::bake::BuildAccelerationStructure(triangles);
+        const auto bruteForce = [&](const glm::vec3 &origin, const glm::vec3 &direction, float maxDistance, bool shadowRay)
+        {
+            float closest = maxDistance;
+            bool found = false;
+            for (const auto &triangle : triangles)
+            {
+                if (shadowRay && !triangle.castsShadow) continue;
+                const glm::vec3 e1 = triangle.worldPositions[1] - triangle.worldPositions[0];
+                const glm::vec3 e2 = triangle.worldPositions[2] - triangle.worldPositions[0];
+                const glm::vec3 p = glm::cross(direction, e2);
+                const float det = glm::dot(e1, p);
+                if (std::abs(det) < 1e-8f) continue;
+                const glm::vec3 s = origin - triangle.worldPositions[0];
+                const float u = glm::dot(s, p) / det;
+                if (u < 0.0f || u > 1.0f) continue;
+                const glm::vec3 q = glm::cross(s, e1);
+                const float v = glm::dot(direction, q) / det;
+                if (v < 0.0f || u + v > 1.0f) continue;
+                const float t = glm::dot(e2, q) / det;
+                if (t <= scene::bake::kMinRayHitDistance || t >= closest) continue;
+                closest = t;
+                found = true;
+            }
+            return found ? std::optional<float>(closest) : std::nullopt;
+        };
+        int hits = 0;
+        for (int ray = 0; ray < 4000; ++ray)
+        {
+            const glm::vec3 origin = point(90.0f);
+            const glm::vec3 direction = glm::normalize(point(2.0f) + glm::vec3(1e-3f));
+            const float maxDistance = ray % 2 ? std::numeric_limits<float>::max() : 5.0f + unit(random) * 60.0f;
+            const bool shadowRay = ray % 3 == 0;
+            const auto expected = bruteForce(origin, direction, maxDistance, shadowRay);
+            const auto hit = scene::bake::TraceScene(origin, direction, maxDistance, triangles, acceleration, nullptr, shadowRay);
+            Require(expected.has_value() == hit.has_value(), "BVH and brute force disagree on a hit for ray " + std::to_string(ray));
+            if (hit)
+            {
+                ++hits;
+                Require(std::abs(hit->distance - *expected) <= 1e-4f * std::max(1.0f, *expected),
+                        "BVH closest hit " + std::to_string(hit->distance) + " is not the nearest " + std::to_string(*expected));
+            }
+            Require(scene::bake::TraceOcclusion(origin, direction, maxDistance, triangles, acceleration, nullptr, shadowRay) ==
+                        expected.has_value(), "BVH occlusion disagrees with brute force for ray " + std::to_string(ray));
+        }
+        Require(hits > 400, "Too few rays hit the test triangles to check the BVH: " + std::to_string(hits));
+        std::cout << "PASS bake BVH matches brute force\n";
+    }
+
     // Lightmap Scale sets a mesh's density relative to the scene's; 0 leaves it out of the atlas but in the bake.
     void CheckLightmapScale()
     {
@@ -575,6 +641,7 @@ int main()
         CheckBakePersistence();
         CheckStretchedFloorDensity();
         CheckLightmapScale();
+        CheckBakeBvhMatchesBruteForce();
         CheckUnusableTargetsReported();
         CheckMixedShadowsSetting();
         CheckShadowmaskBake();

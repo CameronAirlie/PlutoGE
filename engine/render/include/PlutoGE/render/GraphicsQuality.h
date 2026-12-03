@@ -2,6 +2,7 @@
 
 #include "PlutoGE/render/BasicRenderer.h"
 #include "PlutoGE/render/QualityDetail.h"
+#include "PlutoGE/render/TextureResolution.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -38,12 +39,19 @@ namespace PlutoGE::render
         static constexpr std::uint32_t MinGiRays = 32, MaxGiRays = 256;
         static constexpr std::uint32_t MinCloudSteps = 8, MaxCloudSteps = 128;
         static constexpr float MinCloudResolution = 0.25f, MinParticleDensity = 0.1f;
+        static constexpr std::uint32_t MinPointShadowResolution = 128, MaxPointShadowResolution = 512;
+        static constexpr std::uint32_t MinBloomPasses = 1, MaxBloomPasses = 8;
+        // DepthOfFieldQuality and MotionBlurQuality: Balanced, High, Cinematic.
+        static constexpr std::uint32_t MaxEffectQualityLevel = 2;
+        static constexpr std::uint32_t MinSsgiSteps = 4, MaxSsgiSteps = 32, MinSsgiRays = 1, MaxSsgiRays = 4;
+        static constexpr std::uint32_t MinVctCones = 1, MaxVctCones = 6;
+        static constexpr float MinVctTraceResolution = 0.25f;
 
         bool enabled = false;
 
-        // Textures. Detail caps the finest mip level material textures sample (0.5 skips the full-resolution level):
-        // softer textures and less texture bandwidth, not less memory (every level stays resident). Anisotropy caps
-        // material samplers' anisotropic filtering.
+        // Textures. Detail is the share of material textures' resolution uploaded (TextureResolutionPolicy: 0.5 drops
+        // each texture's largest mip level, a quarter of its memory). Anisotropy caps material samplers' anisotropic
+        // filtering.
         float textureDetail = 1.0f;
         std::uint32_t anisotropicFiltering = MaxAnisotropy;
 
@@ -60,6 +68,8 @@ namespace PlutoGE::render
         bool cascadedShadows = false;
         // Spot lights' virtual shadow map resolution (BasicLighting::virtualShadowSpotResolution).
         std::uint32_t spotShadowResolution = MaxSpotShadowResolution;
+        // Point lights' cube-face resolution in the point shadow atlas (BasicLighting::pointShadowResolution).
+        std::uint32_t pointShadowResolution = MaxPointShadowResolution;
         // Screen-space contact shadows from the sun and local lights.
         bool contactShadows = true;
         // Traced shadows: local lights without a shadow map tested against the world (walls, floors, terrain) so their
@@ -76,6 +86,11 @@ namespace PlutoGE::render
         bool globalIllumination = true;
         // DDGI rays per probe. A change rebuilds the probe volume, which then converges afresh.
         std::uint32_t giRays = MaxGiRays;
+        // Screen-space GI march steps and rays per pixel; voxel cone tracing GI's cones and trace resolution share.
+        std::uint32_t ssgiSteps = MaxSsgiSteps;
+        std::uint32_t ssgiRays = MaxSsgiRays;
+        std::uint32_t vctCones = MaxVctCones;
+        float vctTraceResolution = 1.0f;
         bool reflections = true;
         std::uint32_t reflectionSteps = MaxReflectionSteps;
         // Volumetric clouds. Fog is not skipped by any tier: the fog ceilings make it cheaper instead.
@@ -92,13 +107,18 @@ namespace PlutoGE::render
         float fogResolution = 1.0f;
         float fogFroxelDetail = 1.0f;
 
-        // Effects: the share of each particle system's particles drawn (a stable subset; the simulation is unchanged).
+        // Effects: the share of each particle system's emission (Scene::SimulationDetail), so fewer particles are both
+        // simulated and drawn.
         float particleDensity = 1.0f;
 
-        // Post-processing.
+        // Post-processing: switches, bloom's downsample passes, and depth of field's and motion blur's quality levels
+        // (0 Balanced, 1 High, 2 Cinematic).
         bool bloom = true;
+        std::uint32_t bloomPasses = MaxBloomPasses;
         bool depthOfField = true;
+        std::uint32_t depthOfFieldQuality = MaxEffectQualityLevel;
         bool motionBlur = true;
+        std::uint32_t motionBlurQuality = MaxEffectQualityLevel;
 
         // Vegetation. Foliage detail caps BasicLighting::foliageDetail: below 1, instanced foliage takes coarser LODs,
         // and hands over to its impostors, from nearer. Terrain layers may use stochastic anti-tiling, which fetches
@@ -127,6 +147,7 @@ namespace PlutoGE::render
                 lighting.shadowCasterDistance = std::min(lighting.shadowCasterDistance, shadowDistance);
             if (cascadedShadows) lighting.shadowMethod = ShadowMethod::Cascaded;
             lighting.virtualShadowSpotResolution = std::min(lighting.virtualShadowSpotResolution, spotShadowResolution);
+            lighting.pointShadowResolution = std::min(lighting.pointShadowResolution, pointShadowResolution);
             lighting.foliageDetail = std::min(lighting.foliageDetail, foliageDetail);
             lighting.drawDistanceScale = std::min(lighting.drawDistanceScale, drawDistance);
             if (!contactShadows) lighting.contactShadowLength = 0.0f;
@@ -154,6 +175,23 @@ namespace PlutoGE::render
             case BasicPostProcessEffectType::DDGI: // quality: blended rays per probe (EncodeDdgiPacket)
                 effect.quality = std::min(effect.quality, giRays);
                 break;
+            case BasicPostProcessEffectType::SSGI: // quality: march steps; lane 1.x: rays per pixel (AdaptSsgi)
+                effect.quality = std::min(effect.quality, ssgiSteps);
+                effect.parameters[1].x = std::min(effect.parameters[1].x, static_cast<float>(ssgiRays));
+                break;
+            case BasicPostProcessEffectType::VCTGI: // quality: cones; lane 2.z: trace resolution divisor (AdaptVctgi)
+                effect.quality = std::min(effect.quality, vctCones);
+                effect.parameters[2].z = std::max(effect.parameters[2].z, static_cast<float>(ResolutionDivisor(vctTraceResolution)));
+                break;
+            case BasicPostProcessEffectType::Bloom: // quality: downsample passes (AdaptBloom)
+                effect.quality = std::min(effect.quality, bloomPasses);
+                break;
+            case BasicPostProcessEffectType::DepthOfField: // quality: DepthOfFieldQuality
+                effect.quality = std::min(effect.quality, depthOfFieldQuality);
+                break;
+            case BasicPostProcessEffectType::MotionBlur: // quality: MotionBlurQuality
+                effect.quality = std::min(effect.quality, motionBlurQuality);
+                break;
             case BasicPostProcessEffectType::VolumetricCloud:
             {
                 // quality: primary steps in bits 0-7, light steps above them (SceneEnvironment).
@@ -179,14 +217,25 @@ namespace PlutoGE::render
             return {meshDetail, drawDistance};
         }
 
+        // Device-wide: renderers sharing a device share their material textures (RhiSceneRenderer).
+        [[nodiscard]] TextureResolutionPolicy GetTextureResolution() const noexcept
+        {
+            return enabled ? TextureResolutionPolicy::FromDetail(textureDetail) : TextureResolutionPolicy{};
+        }
+
         [[nodiscard]] MaterialSampling GetMaterialSampling() const noexcept
         {
             if (!enabled) return {};
-            return {std::max(-std::log2(textureDetail), 0.0f), static_cast<float>(anisotropicFiltering)};
+            return {.maxAnisotropy = static_cast<float>(anisotropicFiltering)};
         }
 
-        // The share of a particle system's particles drawn, and the distance beyond which decals are not.
-        [[nodiscard]] float ParticleDensity() const noexcept { return enabled ? particleDensity : 1.0f; }
+        // What the scene simulates (hosts pass it to Scene::SetSimulationDetail each frame).
+        [[nodiscard]] SimulationDetail GetSimulationDetail() const noexcept
+        {
+            return {.particleEmission = enabled ? particleDensity : 1.0f};
+        }
+
+        // The distance beyond which decals are not drawn.
         [[nodiscard]] float DecalDistance() const noexcept
         {
             return enabled && decalDistance < MaxDecalDistance ? decalDistance : std::numeric_limits<float>::infinity();

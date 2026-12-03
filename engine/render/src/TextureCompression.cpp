@@ -236,6 +236,15 @@ namespace PlutoGE::render
         return false;
     }
 
+    std::vector<std::byte> HalveRgba8Level(std::span<const std::byte> rgba8, std::uint32_t width, std::uint32_t height,
+                                           bool srgb)
+    {
+        std::vector<std::byte> chain(rgba8.begin(), rgba8.end());
+        AppendHalvedLevel(chain, 0, width, height, srgb);
+        chain.erase(chain.begin(), chain.begin() + static_cast<std::ptrdiff_t>(rgba8.size()));
+        return chain;
+    }
+
     std::vector<std::byte> BuildTextureMipChain(std::span<const std::byte> rgba8, std::uint32_t width, std::uint32_t height,
                                                 TextureSemantic semantic, bool srgb)
     {

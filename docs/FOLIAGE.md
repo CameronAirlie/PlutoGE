@@ -444,7 +444,8 @@ square of the detail. Engine tiers: Low 0.6, Medium 0.75, High and Ultra 1. A pr
 On Verdant at 1080p Low (Vega 8), 0.6 takes the opaque triangles from 2.27 M to 1.68 M and scene GPU time from 62 to
 52 ms. Below 0.6 little more is saved (1.5 M at 0.35): the rest is instances already at their last LOD and
 non-foliage geometry. Leaf-card LODs lose coverage as they thin (handover E3), so mid-distance canopies look sparser
-at 0.5 and below. The benchmark's `--foliage-detail=<value>` replaces the selected tier's value for comparisons.
+at 0.5 and below. The benchmark's `--foliage-detail=<value>` (or `--quality-setting=foliageDetail=<value>`) replaces the selected tier's
+value for comparisons.
 
 **LOD Distance Scale** (`FoliageTypeAsset::lodDistanceScale`, in the Inspector per foliage type; `render/LodDistanceScale.h`)
 multiplies the same projected radius for one type, so at 2 its LOD switches and impostor hand-over all happen twice

@@ -301,6 +301,23 @@ namespace PlutoGE::render
         m_reusedSkinningFrame = std::pair{source.m_skinningFrame, source.m_skinningHistoryEpoch};
     }
 
+    void RhiSceneRenderer::ApplyTextureResolution(const TextureResolutionPolicy &policy)
+    {
+        if (!m_textureCache || m_textureCache->resolution == policy)
+            return;
+        auto &cache = *m_textureCache;
+        cache.resolution = policy;
+        // Retired, not destroyed: renderers sharing the device may still hold them (TextureCache::retired).
+        for (auto *uploads : {&cache.srgb, &cache.linear, &cache.normal})
+            std::erase_if(*uploads, [&](auto &item) {
+                if (item.second.keepUncompressed)
+                    return false;
+                cache.retired.push_back({std::move(item.second.texture), cache.residencyRevision + 1});
+                return true;
+            });
+        ++cache.residencyRevision;
+    }
+
     void RhiSceneRenderer::InvalidateAssetCache()
     {
         if (m_normalMipJob.valid())
@@ -534,6 +551,11 @@ namespace PlutoGE::render
             else ++model;
         }
 
+        if (m_pendingTextureResolution)
+        {
+            ApplyTextureResolution(*m_pendingTextureResolution);
+            m_pendingTextureResolution.reset();
+        }
         // Revisions are checked without reading texture pixels. Remove expired
         // keys before dereferencing them; identity also handles address reuse.
         m_textureCache->terrainLayers.Collect();
@@ -558,6 +580,10 @@ namespace PlutoGE::render
                             pixels.data() + (static_cast<std::size_t>(rect->y + y) * source.GetWidth() + rect->x) * 4, row);
             const rhi::TextureRegion target{static_cast<std::uint32_t>(rect->x), static_cast<std::uint32_t>(rect->y),
                                             static_cast<std::uint32_t>(rect->width), static_cast<std::uint32_t>(rect->height)};
+            // An upload without its largest levels (TextureResolutionPolicy) is not at the source's size: upload it again.
+            for (auto *cache : {&m_textureCache->srgb, &m_textureCache->linear})
+                if (const auto found = cache->find(&source); found != cache->end() && found->second.droppedLevels > 0)
+                    return false;
             for (auto *cache : {&m_textureCache->srgb, &m_textureCache->linear})
                 if (const auto found = cache->find(&source); found != cache->end() && !m_device->UpdateTexture(found->second.Get(), target, region))
                     return false;
@@ -581,6 +607,14 @@ namespace PlutoGE::render
             ++m_textureCache->residencyRevision;
             return true;
         });
+        // Material uploads take the device's texture resolution (TextureResolutionPolicy); exact uses keep every level.
+        const auto dropMaterialLevels = [&](MipChain chain) {
+            const auto drop = m_textureCache->resolution.LevelsToDrop(chain.width, chain.height, chain.levels);
+            return DropMipLevels(std::move(chain), drop);
+        };
+        const auto dropLevelsFor = [&](TextureUse use, MipChain chain) {
+            return use == TextureUse::Compressible ? dropMaterialLevels(std::move(chain)) : chain;
+        };
         if (m_normalMipJob.valid() &&
             m_normalMipJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
         {
@@ -594,12 +628,16 @@ namespace PlutoGE::render
                 !m_textureCache->normal.contains(m_pendingNormalSource))
             {
                 ++m_timingStats.textureUploadCount;
+                const auto fullLevels = rhi::FullMipLevelCount(m_pendingNormalWidth, m_pendingNormalHeight);
+                const auto chain = dropMaterialLevels({rhi::Format::R8G8B8A8Unorm, m_pendingNormalWidth,
+                    m_pendingNormalHeight, fullLevels, std::move(pixels)});
                 rhi::Texture uploaded(*m_device, m_device->CreateTexture(
-                    {m_pendingNormalWidth, m_pendingNormalHeight, rhi::Format::R8G8B8A8Unorm,
-                     rhi::TextureUsage::Sampled, "Scene normal", false, 1, false, 0, true, true}, pixels));
+                    {chain.width, chain.height, rhi::Format::R8G8B8A8Unorm,
+                     rhi::TextureUsage::Sampled, "Scene normal", false, 1, false, 0, true, true}, chain.data));
                 if (uploaded)
                 {
-                    m_textureCache->normal.emplace(m_pendingNormalSource, CachedTexture{std::move(uploaded)});
+                    m_textureCache->normal.emplace(m_pendingNormalSource,
+                        CachedTexture{std::move(uploaded), rhi::Format::R8G8B8A8Unorm, false, false, fullLevels - chain.levels});
                     ++m_textureCache->residencyRevision;
                 }
             }
@@ -618,15 +656,23 @@ namespace PlutoGE::render
                 return m_textureCache->linear;
             }
         };
+        // Compressed chains are only material uploads, so they take the device's resolution: the stored chain (encoded
+        // now, cached on disk or cooked) keeps every level, and the upload leaves the largest out.
         const auto createCompressedTexture = [&](const EncodedTexture &encoded, const char *debugName) -> std::optional<CachedTexture> {
-            rhi::TextureDescriptor descriptor{encoded.width, encoded.height, encoded.format, rhi::TextureUsage::Sampled, debugName};
-            descriptor.mipLevels = encoded.mipLevels;
+            const auto drop = m_textureCache->resolution.LevelsToDrop(encoded.width, encoded.height, encoded.mipLevels);
+            MipChain dropped;
+            if (drop > 0)
+                dropped = DropMipLevels({encoded.format, encoded.width, encoded.height, encoded.mipLevels, encoded.data}, drop);
+            const bool reduced = drop > 0 && dropped.levels + drop == encoded.mipLevels;
+            rhi::TextureDescriptor descriptor{reduced ? dropped.width : encoded.width, reduced ? dropped.height : encoded.height,
+                                              encoded.format, rhi::TextureUsage::Sampled, debugName};
+            descriptor.mipLevels = reduced ? dropped.levels : encoded.mipLevels;
             descriptor.mipmapsProvided = true;
             try
             {
-                rhi::Texture texture(*m_device, m_device->CreateTexture(descriptor, encoded.data));
+                rhi::Texture texture(*m_device, m_device->CreateTexture(descriptor, reduced ? dropped.data : encoded.data));
                 if (texture)
-                    return CachedTexture{std::move(texture), encoded.format};
+                    return CachedTexture{std::move(texture), encoded.format, false, false, reduced ? drop : 0u};
             }
             catch (const std::exception &)
             {
@@ -703,7 +749,7 @@ namespace PlutoGE::render
             if (const auto cached = cache.find(source); cached != cache.end())
             {
                 auto &entry = cached->second;
-                if (use == TextureUse::Compressible || !rhi::IsBlockCompressed(entry.format))
+                if (use == TextureUse::Compressible || (!rhi::IsBlockCompressed(entry.format) && entry.droppedLevels == 0))
                 {
                     entry.keepUncompressed |= use == TextureUse::Exact;
                     // An encode the pending budget deferred is queued once earlier ones have finished.
@@ -720,7 +766,8 @@ namespace PlutoGE::render
                     settle(*source, entry);
                     return entry.Get();
                 }
-                // An exact use needs the RGBA8 texels: replace the compressed upload and keep it uncompressed.
+                // An exact use needs the full-resolution RGBA8 texels: replace a compressed or reduced upload and keep it
+                // uncompressed.
                 retire(entry);
                 cache.erase(cached);
                 ++m_textureCache->residencyRevision;
@@ -783,15 +830,16 @@ namespace PlutoGE::render
                 const auto width = static_cast<std::uint32_t>(source->GetWidth());
                 const auto height = static_cast<std::uint32_t>(source->GetHeight());
                 const auto levels = 1u + static_cast<unsigned>(std::floor(std::log2(std::max(width, height))));
-                pixels = rhi::BuildNormalMipmaps(pixels, width, height, levels);
+                const auto chain = dropLevelsFor(use, {format, width, height, levels,
+                                                       rhi::BuildNormalMipmaps(pixels, width, height, levels)});
                 rhi::Texture uploaded(*m_device,
-                                      m_device->CreateTexture({width, height, format, rhi::TextureUsage::Sampled,
+                                      m_device->CreateTexture({chain.width, chain.height, format, rhi::TextureUsage::Sampled,
                                                                debugName, false, 1, false, 0, true, true},
-                                                              pixels));
+                                                              chain.data));
                 if (!uploaded)
                     return {};
                 const auto &stored = cache.emplace(source, CachedTexture{std::move(uploaded), format, keepUncompressed,
-                                                                         compressionDecided}).first->second;
+                                                                         compressionDecided, levels - chain.levels}).first->second;
                 settle(*source, stored);
                 return stored.Get();
             }
@@ -814,15 +862,22 @@ namespace PlutoGE::render
             core::CpuScope uploadScope("Texture creation and mipmaps", core::CpuCategory::Rendering);
             const auto uploadStart = std::chrono::steady_clock::now();
             ++m_timingStats.textureUploadCount;
+            auto uploadWidth = static_cast<std::uint32_t>(source->GetWidth());
+            auto uploadHeight = static_cast<std::uint32_t>(source->GetHeight());
+            const auto drop = use == TextureUse::Compressible
+                ? m_textureCache->resolution.LevelsToDrop(uploadWidth, uploadHeight, rhi::FullMipLevelCount(uploadWidth, uploadHeight))
+                : 0u;
+            if (drop > 0)
+                pixels = DownsampleRgba8(std::move(pixels), uploadWidth, uploadHeight, drop, format == rhi::Format::R8G8B8A8Srgb);
             rhi::Texture uploaded(*m_device, m_device->CreateTexture(
-                                                 {static_cast<std::uint32_t>(source->GetWidth()), static_cast<std::uint32_t>(source->GetHeight()),
+                                                 {uploadWidth, uploadHeight,
                                                   format, rhi::TextureUsage::Sampled, debugName, false, 1, false, 0, normalMap},
                                                  pixels));
             m_timingStats.textureUploadMs += millisecondsBetween(uploadStart, std::chrono::steady_clock::now());
             if (!uploaded)
                 return {};
             const auto &stored = cache.emplace(source, CachedTexture{std::move(uploaded), format, keepUncompressed,
-                                                                     compressionDecided}).first->second;
+                                                                     compressionDecided, drop}).first->second;
             settle(*source, stored);
             return stored.Get();
         };
@@ -2349,13 +2404,9 @@ namespace PlutoGE::render
                 // selection. Scratch capacity survives across emitters and frames.
                 auto &sorted = m_sortedParticles;
                 sorted.clear();
-                const auto &particles = system->GetCpuParticles();
-                const float particleDensity = m_graphicsQuality.ParticleDensity();
-                for (const auto &particle : particles)
+                for (const auto &particle : system->GetCpuParticles())
                 {
                     if (!particle.active || particle.age >= particle.lifetime)
-                        continue;
-                    if (!KeepsParticle(static_cast<std::uint32_t>(&particle - particles.data()), particleDensity))
                         continue;
                     const glm::vec3 position = drawnPosition(particle);
                     if (viewOpacity(position) <= 0.0f)

@@ -6,6 +6,8 @@
 #include "PlutoGE/render/TextureCompression.h"
 #include "PlutoGE/render/TextureCooking.h"
 #include "PlutoGE/render/rhi/FormatInfo.h"
+#include "PlutoGE/render/TextureResolution.h"
+#include <limits>
 
 #include <array>
 #include <chrono>
@@ -261,6 +263,54 @@ namespace
     }
 }
 
+// Material texture resolution (TextureResolution.h): how many levels a texture drops, and dropping them from each kind of
+// upload.
+void CheckTextureResolution()
+{
+    using PlutoGE::render::TextureResolutionPolicy;
+    Require(TextureResolutionPolicy::FromDetail(1.0f).droppedLevels == 0 &&
+                TextureResolutionPolicy::FromDetail(0.5f).droppedLevels == 1 &&
+                TextureResolutionPolicy::FromDetail(0.25f).droppedLevels == 2 &&
+                TextureResolutionPolicy::FromDetail(std::numeric_limits<float>::quiet_NaN()).droppedLevels == 0,
+            "Detail shares map to dropped levels");
+    TextureResolutionPolicy two;
+    two.droppedLevels = 2;
+    Require(two.LevelsToDrop(2048, 1024, 12) == 2, "A large texture drops both levels");
+    Require(two.LevelsToDrop(256, 256, 9) == 1, "Dropping stops at the minimum size (128)");
+    Require(two.LevelsToDrop(128, 64, 8) == 0 && two.LevelsToDrop(4096, 4096, 1) == 0,
+            "Small textures and single levels keep everything");
+
+    // A BC1 chain of 64x32: dropping two levels leaves the 16x8 chain's bytes, which are the original's tail.
+    const auto format = rhi::Format::BC1RgbaUnorm;
+    const auto levels = rhi::FullMipLevelCount(64, 32);
+    PlutoGE::render::MipChain chain{format, 64, 32, levels, {}};
+    chain.data.resize(rhi::TextureChainByteSize(format, 64, 32, levels));
+    for (std::size_t i = 0; i < chain.data.size(); ++i)
+        chain.data[i] = std::byte(i & 0xFF);
+    const auto original = chain.data;
+    const auto dropped = PlutoGE::render::DropMipLevels(chain, 2);
+    Require(dropped.width == 16 && dropped.height == 8 && dropped.levels == levels - 2 &&
+                dropped.data.size() == rhi::TextureChainByteSize(format, 16, 8, levels - 2) &&
+                std::equal(dropped.data.begin(), dropped.data.end(), original.end() - dropped.data.size()),
+            "Dropping levels keeps the smaller levels' bytes");
+    Require(PlutoGE::render::DropMipLevels(chain, 99).levels == 1, "Dropping always leaves one level");
+    auto broken = chain;
+    broken.data.pop_back();
+    Require(PlutoGE::render::DropMipLevels(broken, 1).width == 64, "A chain whose bytes do not match is left alone");
+
+    // RGBA8 level 0: halved twice matches the mip chain's third level, exactly as the mip builder makes it.
+    std::vector<std::byte> pixels(64 * 32 * 4);
+    for (std::size_t i = 0; i < pixels.size(); ++i)
+        pixels[i] = std::byte((i * 37) & 0xFF);
+    const auto mipChain = BuildTextureMipChain(pixels, 64, 32, TextureSemantic::Color, true);
+    std::uint32_t width = 64, height = 32;
+    const auto quarter = PlutoGE::render::DownsampleRgba8(pixels, width, height, 2, true);
+    const auto offset = rhi::TextureChainByteSize(rhi::Format::R8G8B8A8Unorm, 64, 32, 2);
+    Require(width == 16 && height == 8 && quarter.size() == 16 * 8 * 4 &&
+                std::equal(quarter.begin(), quarter.end(), mipChain.begin() + static_cast<std::ptrdiff_t>(offset)),
+            "Downsampling matches the sRGB mip chain");
+}
+
 int main()
 {
     try
@@ -270,6 +320,7 @@ int main()
         CheckEncoding();
         CheckStoreAndQueue();
         CheckCookedLayer();
+        CheckTextureResolution();
         CheckPolicy(); // Last: it registers a fake BC7 encoder.
         std::cout << "Texture compression tests passed\n";
         return 0;

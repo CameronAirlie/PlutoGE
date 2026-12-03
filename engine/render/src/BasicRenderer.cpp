@@ -2370,9 +2370,28 @@ namespace PlutoGE::render
         if (m_pointShadowColor)
             return;
         m_pointShadowColor = rhi::Texture(*m_device, m_device->CreateTexture(
-            {3072, 2048, rhi::Format::R32Float, rhi::TextureUsage::ColorAttachment, "Point shadow atlas", true}));
+            {PointShadowAtlasWidth(), PointShadowAtlasHeight(), rhi::Format::R32Float, rhi::TextureUsage::ColorAttachment,
+             "Point shadow atlas", true}));
         m_pointShadowDepth = rhi::Texture(*m_device, m_device->CreateTexture(
-            {3072, 2048, rhi::Format::D32Float, rhi::TextureUsage::DepthStencilAttachment, "Point shadow depth", true}));
+            {PointShadowAtlasWidth(), PointShadowAtlasHeight(), rhi::Format::D32Float,
+             rhi::TextureUsage::DepthStencilAttachment, "Point shadow depth", true}));
+    }
+
+    void BasicRenderer::ApplyPointShadowResolution(std::uint32_t requested)
+    {
+        const auto clamped = std::clamp(requested, 128u, 512u);
+        const auto size = std::uint32_t(1) << static_cast<std::uint32_t>(std::floor(std::log2(static_cast<double>(clamped))));
+        if (size == m_pointShadowFaceSize)
+            return;
+        m_pointShadowFaceSize = size;
+        m_pointShadowColor.Reset();
+        m_pointShadowDepth.Reset();
+        m_pointShadowStaticColor.Reset();
+        m_pointShadowStaticDepth.Reset();
+        // The whole-atlas key and every face's cache describe the old atlas.
+        m_pointShadowCacheValid = false;
+        for (auto &face : m_pointShadowFaces) face.Reset();
+        if (m_pointShadowLayers) m_pointShadowLayers->Invalidate();
     }
 
     void BasicRenderer::EnsureShadowTargets(const BasicLighting &lighting)
@@ -2492,6 +2511,7 @@ namespace PlutoGE::render
             throw std::logic_error("BasicRenderer must be initialized and resized before rendering");
         // Before any material is bound; recreated only when the bias changes.
         ApplyMaterialMipLodBias(TemporalMipLodBias(postProcessEffects));
+        ApplyPointShadowResolution(lighting.pointShadowResolution);
         UploadFogTerrainShadow();
 
         m_inverseViewProjection = glm::inverse(viewProjection);
@@ -2863,7 +2883,8 @@ namespace PlutoGE::render
         };
         const auto [pointCount, spotCount, rectCount] = PackLocalLightCounts(lighting);
         frameParameters.pointParameters = {static_cast<float>(pointCount + spotCount + rectCount),
-                                           m_device->GetApi() == rhi::GraphicsApi::Vulkan ? 1.0f : 0.0f, 512.0f,
+                                           m_device->GetApi() == rhi::GraphicsApi::Vulkan ? 1.0f : 0.0f,
+                                           static_cast<float>(m_pointShadowFaceSize),
                                            static_cast<float>(geometryMode)};
         for (std::size_t i = 0; i < lighting.iblCaptures.size(); ++i)
         {
@@ -3707,15 +3728,17 @@ namespace PlutoGE::render
                 EnsurePointShadowAtlas();
                 m_pointShadowResources.resize(shadowDraws.size());
                 std::vector<bool> prepared(shadowDraws.size(), false);
-                const auto faceRegion = [](std::size_t face)
+                const auto faceSize = m_pointShadowFaceSize;
+                const auto faceRegion = [faceSize](std::size_t face)
                 {
-                    return rhi::Scissor{static_cast<std::int32_t>((face % 6) * 512),
-                                        static_cast<std::int32_t>((face / 6) * 512), 512, 512};
+                    return rhi::Scissor{static_cast<std::int32_t>((face % 6) * faceSize),
+                                        static_cast<std::int32_t>((face / 6) * faceSize), faceSize, faceSize};
                 };
                 const auto setFaceViewport = [&](std::size_t face)
                 {
-                    commands.SetViewport(
-                        {static_cast<float>((face % 6) * 512), static_cast<float>((face / 6) * 512), 512, 512});
+                    commands.SetViewport({static_cast<float>((face % 6) * faceSize),
+                                          static_cast<float>((face / 6) * faceSize), static_cast<float>(faceSize),
+                                          static_cast<float>(faceSize)});
                     commands.SetScissor(faceRegion(face));
                 };
                 const auto recordPointCasters = [&](std::size_t face, std::span<const std::size_t> drawIndices)
@@ -3891,17 +3914,19 @@ namespace PlutoGE::render
                     if (!m_pointShadowStaticColor || !m_pointShadowStaticDepth)
                     {
                         m_pointShadowStaticColor = rhi::Texture(*m_device, m_device->CreateTexture(
-                            {3072, 2048, rhi::Format::R32Float, rhi::TextureUsage::ColorAttachment, "Point shadow static atlas", true}));
+                            {PointShadowAtlasWidth(), PointShadowAtlasHeight(), rhi::Format::R32Float,
+                             rhi::TextureUsage::ColorAttachment, "Point shadow static atlas", true}));
                         m_pointShadowStaticDepth = rhi::Texture(*m_device, m_device->CreateTexture(
-                            {3072, 2048, rhi::Format::D32Float, rhi::TextureUsage::DepthStencilAttachment, "Point shadow static depth", true}));
+                            {PointShadowAtlasWidth(), PointShadowAtlasHeight(), rhi::Format::D32Float,
+                             rhi::TextureUsage::DepthStencilAttachment, "Point shadow static depth", true}));
                         m_pointShadowLayers->Invalidate();
                     }
                     commands.BeginGpuScope("RHI Point Shadows / Static layer");
                     rhi::RenderingInfo staticInfo;
                     staticInfo.colorAttachments = {m_pointShadowStaticColor.Get()};
                     staticInfo.depthAttachment = m_pointShadowStaticDepth.Get();
-                    staticInfo.width = 3072;
-                    staticInfo.height = 2048;
+                    staticInfo.width = PointShadowAtlasWidth();
+                    staticInfo.height = PointShadowAtlasHeight();
                     staticInfo.clearColor = staticInfo.clearDepth = false;
                     commands.BeginRendering(staticInfo);
                     for (std::size_t face = 0; face < pointShadowCount * 6; ++face)
@@ -3920,8 +3945,8 @@ namespace PlutoGE::render
                 rhi::RenderingInfo info;
                 info.colorAttachments = {m_pointShadowColor.Get()};
                 info.depthAttachment = m_pointShadowDepth.Get();
-                info.width = 3072;
-                info.height = 2048;
+                info.width = PointShadowAtlasWidth();
+                info.height = PointShadowAtlasHeight();
                 info.clearColorValue[0] = 1;
                 info.clearDepthValue = 1;
                 info.clearColor = info.clearDepth = !regionalPointClear;

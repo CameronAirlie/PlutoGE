@@ -348,13 +348,15 @@ void main() { outputColor = vec4(vertexColor, 1.0); auxiliaryColor = vec4(1.0 - 
         }
         if (argc > 1 && std::string_view(argv[1]) == "--source-texture-refresh")
         {
-            CheckSourceTextureRefreshRendering(device, shaders, [&](auto texture, unsigned width, unsigned height)
+            const auto readGl = [&](auto texture, unsigned width, unsigned height)
             {
                 std::vector<std::byte> pixels(width * height * 4);
                 glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(device.GetTextureNativeHandle(texture)));
                 glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
                 return pixels;
-            });
+            };
+            CheckSourceTextureRefreshRendering(device, shaders, readGl);
+            CheckTextureResolutionRendering(device, shaders, readGl);
             return 0;
         }
         if (argc > 1 && std::string_view(argv[1]) == "--mesh-replacement")

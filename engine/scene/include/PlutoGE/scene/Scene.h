@@ -2,6 +2,7 @@
 
 #include <functional>
 #include "PlutoGE/scene/BakedProbeVolume.h"
+#include "PlutoGE/render/QualityDetail.h"
 #include <array>
 
 #include "PlutoGE/assets/SurfaceResponseAsset.h"
@@ -156,6 +157,10 @@ namespace PlutoGE::scene
         std::vector<ComponentTiming> scriptLateUpdateTimings;
     };
 
+    // Player quality ceilings on what the scene simulates (render/QualityDetail.h). Hosts set them each frame from the
+    // graphics quality (render::GraphicsQuality::GetSimulationDetail); the defaults simulate as authored.
+    using SimulationDetail = render::SimulationDetail;
+
     class Scene
     {
     public:
@@ -226,6 +231,9 @@ namespace PlutoGE::scene
         [[nodiscard]] bool IsRuntimeStarted() const { return m_runtimeStarted; }
         void SetTimeScale(float timeScale);
         [[nodiscard]] float GetTimeScale() const { return m_timeScale; }
+        // Values outside (0, 1] or not finite are taken as 1.
+        void SetSimulationDetail(const SimulationDetail &detail);
+        [[nodiscard]] const SimulationDetail &GetSimulationDetail() const { return m_simulationDetail; }
         // A paused runtime keeps submitting rendering from Update but runs no
         // scripts, UI, physics, animation or audio. StepRuntime advances exactly
         // one kRuntimeStepSeconds frame on the next Update while paused.
@@ -512,6 +520,7 @@ namespace PlutoGE::scene
         bool m_runtimePaused = false;
         bool m_runtimeStepPending = false;
         float m_timeScale = 1.0f;
+        SimulationDetail m_simulationDetail;
         float m_shaderTime = 0.0f;
         float m_physicsTimeAccumulator = 0.0f;
         SceneUpdateTimingStats m_updateTimingStats;

@@ -246,6 +246,45 @@ namespace
     }
 }
 
+// Graphics quality's particle density reaches the simulation (Scene::SimulationDetail): emission over time and bursts
+// scale, a burst keeps at least one particle, and the scene clamps what it is given.
+void CheckSimulationDetail()
+{
+    Require(scene::ParticleSystemComponent::ScaledBurstCount(40, 0.25f) == 10 &&
+                scene::ParticleSystemComponent::ScaledBurstCount(3, 0.1f) == 1 &&
+                scene::ParticleSystemComponent::ScaledBurstCount(0, 0.5f) == 0 &&
+                scene::ParticleSystemComponent::ScaledBurstCount(7, 1.0f) == 7 &&
+                scene::ParticleSystemComponent::ScaledBurstCount(7, 0.0f) == 7,
+            "Bursts scale, keep one particle, and ignore shares outside (0, 1)");
+    const auto emitted = [](float share)
+    {
+        scene::Scene world;
+        world.SetSimulationDetail({.particleEmission = share});
+        auto *entity = world.AddEntity(std::make_unique<scene::Entity>());
+        auto *system = entity->CreateComponent<scene::ParticleSystemComponent>();
+        assets::ParticleSystemAsset asset;
+        asset.playOnAwake = false;
+        asset.looping = true;
+        asset.emissionRateOverTime = 100.0f;
+        asset.startLifetime = 100.0f;
+        asset.maxParticles = 1000;
+        system->ApplyParticleSystemAsset(asset);
+        UseCpuSimulation(*system, {0.0f, 0.0f, 0.0f});
+        system->Play();
+        for (int step = 0; step < 50; ++step)
+            system->Update(0.02f);
+        return LiveParticles(*system);
+    };
+    const int full = emitted(1.0f), quarter = emitted(0.25f);
+    Require(full >= 95 && full <= 101, "A second at 100 per second emits about 100: " + std::to_string(full));
+    Require(quarter >= 22 && quarter <= 26, "A quarter share emits a quarter: " + std::to_string(quarter));
+    scene::Scene world;
+    world.SetSimulationDetail({.particleEmission = std::numeric_limits<float>::quiet_NaN()});
+    Require(world.GetSimulationDetail().particleEmission == 1.0f, "A non-finite share is taken as 1");
+    world.SetSimulationDetail({.particleEmission = 3.0f});
+    Require(world.GetSimulationDetail().particleEmission == 1.0f, "A share above 1 never raises emission");
+}
+
 int main()
 try
 {
@@ -255,6 +294,7 @@ try
     CheckAssetRoundTrip();
     CheckCameraVolumeSpawnAndPrewarm();
     CheckSceneWindScale();
+    CheckSimulationDetail();
     std::cout << "AirborneParticleTests passed\n";
     return 0;
 }

@@ -5,16 +5,19 @@
 #include <vector>
 #include <cmath>
 #include <limits>
+#include <source_location>
 #include <stdexcept>
+#include <iostream>
 
 using namespace PlutoGE::render;
 
-static void Check(bool condition)
+static void Check(bool condition, std::source_location where = std::source_location::current())
 {
-    if (!condition) throw std::runtime_error("Graphics quality contract failed");
+    if (!condition)
+        throw std::runtime_error("Graphics quality contract failed at line " + std::to_string(where.line()));
 }
 
-int main()
+static void Run()
 {
     const GraphicsQuality authored;
     Check(!authored.enabled && authored.Allows(BasicPostProcessEffectType::VCTGI));
@@ -108,10 +111,11 @@ int main()
         capped = fog;
         disabled.Apply(capped);
         Check(capped.quality == 32 && disabled.FogFroxelDetail() == 1.0f);
-        BasicPostProcessEffect bloom{BasicPostProcessEffectType::Bloom};
-        bloom.quality = 32;
-        low.Apply(bloom);
-        Check(bloom.quality == 32);
+        // Effects without a ceiling keep their quality.
+        BasicPostProcessEffect toneMapping{BasicPostProcessEffectType::ToneMapping};
+        toneMapping.quality = 32;
+        low.Apply(toneMapping);
+        Check(toneMapping.quality == 32);
         // A third of the resolution traces at a third.
         auto third = low;
         third.fogResolution = 0.34f;
@@ -196,12 +200,16 @@ int main()
             GraphicsQuality target;
             Check(!ParseGraphicsQuality(bad, target, UnknownGraphicsQualityKeys::Ignore));
         }
-        // One description line per setting, thirteen fields each.
+        // One description line per setting, fourteen fields each; a Choice lists its level names.
         const auto description = DescribeGraphicsQualitySettings();
         Check(static_cast<std::size_t>(std::count(description.begin(), description.end(), '\n')) ==
               GetGraphicsQualitySettings().size());
         const auto firstLine = description.substr(0, description.find('\n'));
-        Check(std::count(firstLine.begin(), firstLine.end(), '\t') == 12);
+        Check(std::count(firstLine.begin(), firstLine.end(), '\t') == 13);
+        Check(description.find("\tBalanced|High|Cinematic\n") != std::string::npos);
+        const auto *dofQuality = FindGraphicsQualitySetting("depthOfFieldQuality");
+        Check(dofQuality && dofQuality->kind == GraphicsQualityKind::Choice && dofQuality->Format(1) == "High" &&
+              dofQuality->max == 2.0);
     }
     // Effect ceilings: sample counts and trace resolution cap, never raise, and leave other lanes alone.
     {
@@ -220,6 +228,25 @@ int main()
         const auto cloud = capped(BasicPostProcessEffectType::VolumetricCloud, 64u | (6u << 8u), 2);
         Check((cloud.quality & 0xFFu) == 16u && (cloud.quality >> 8u) == 6u && cloud.volumetricResolutionDivisor == 4);
         Check(capped(BasicPostProcessEffectType::TAA, 77).quality == 77);
+        // SSGI: steps and rays per pixel (lane 1.x); VCT: cones and the trace divisor (lane 2.z), never finer.
+        BasicPostProcessEffect ssgi{BasicPostProcessEffectType::SSGI};
+        ssgi.quality = 16;
+        ssgi.parameters[1].x = 2;
+        low.Apply(ssgi);
+        Check(ssgi.quality == 8 && ssgi.parameters[1].x == 1.0f);
+        BasicPostProcessEffect vct{BasicPostProcessEffectType::VCTGI};
+        vct.quality = 5;
+        vct.parameters[2].z = 2;
+        low.Apply(vct);
+        Check(vct.quality == 3 && vct.parameters[2].z == 4.0f);
+        // Bloom passes and the depth-of-field and motion-blur quality levels.
+        Check(capped(BasicPostProcessEffectType::Bloom, 6).quality == 3);
+        Check(capped(BasicPostProcessEffectType::DepthOfField, 2).quality == 0 &&
+              capped(BasicPostProcessEffectType::MotionBlur, 1).quality == 0);
+        BasicPostProcessEffect blur{BasicPostProcessEffectType::MotionBlur};
+        blur.quality = 2;
+        GraphicsQuality::FromPreset(GraphicsPreset::High).Apply(blur);
+        Check(blur.quality == 1);
         BasicPostProcessEffect ultraPacket{BasicPostProcessEffectType::SSAO};
         ultraPacket.quality = 32;
         GraphicsQuality::FromPreset(GraphicsPreset::Ultra).Apply(ultraPacket);
@@ -239,25 +266,22 @@ int main()
               low.GetViewDetail().drawDistanceScale == low.drawDistance);
         Check(authored.GetMaterialSampling() == MaterialSampling{});
         const auto sampling = low.GetMaterialSampling();
-        Check(std::abs(sampling.minLod - 1.0f) < 1e-6f && sampling.maxAnisotropy == 2.0f);
+        Check(sampling.minLod == 0.0f && sampling.maxAnisotropy == 2.0f);
+        Check(authored.GetTextureResolution() == TextureResolutionPolicy{} && low.GetTextureResolution().droppedLevels == 1);
         auto quarter = low;
         quarter.textureDetail = 0.25f;
-        Check(std::abs(quarter.GetMaterialSampling().minLod - 2.0f) < 1e-6f);
+        Check(quarter.GetTextureResolution().droppedLevels == 2);
 
-        Check(authored.ParticleDensity() == 1.0f && low.ParticleDensity() == low.particleDensity);
+        Check(authored.GetSimulationDetail().particleEmission == 1.0f &&
+              low.GetSimulationDetail().particleEmission == low.particleDensity);
+        lighting = source;
+        low.Apply(lighting);
+        Check(lighting.pointShadowResolution == 256);
+        lighting = source;
+        GraphicsQuality::FromPreset(GraphicsPreset::Ultra).Apply(lighting);
+        Check(lighting.pointShadowResolution == source.pointShadowResolution);
         Check(!std::isfinite(authored.DecalDistance()) && low.DecalDistance() == 40.0f &&
               !std::isfinite(GraphicsQuality::FromPreset(GraphicsPreset::High).DecalDistance()));
-        // The particle subset is the requested share, the same slots every time, and nested: what half keeps, a
-        // quarter's slots are among.
-        int kept = 0, nested = 0;
-        for (std::uint32_t slot = 0; slot < 100000; ++slot)
-        {
-            const bool half = KeepsParticle(slot, 0.5f);
-            kept += half ? 1 : 0;
-            if (KeepsParticle(slot, 0.25f) && !half) ++nested;
-            Check(KeepsParticle(slot, 1.0f) && half == KeepsParticle(slot, 0.5f));
-        }
-        Check(kept > 49000 && kept < 51000 && nested == 0);
     }
     auto custom = low;
     custom.reflections = true;
@@ -287,4 +311,19 @@ int main()
     Check(!custom.IsValid());
     custom = low; custom.grassDistance = 1.01f;
     Check(!custom.IsValid());
+}
+
+int main()
+{
+    try
+    {
+        Run();
+        std::cout << "Graphics quality tests passed\n";
+        return 0;
+    }
+    catch (const std::exception &error)
+    {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
 }

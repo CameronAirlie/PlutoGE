@@ -421,6 +421,38 @@ void CheckShadowFiltering(PlutoGE::render::BasicRenderer &renderer, ReadPixels r
     pointFrame();
     if (renderer.GetFrameStats().pointShadowAtlasCacheHits != 1)
         throw std::runtime_error("Empty point atlas was not cached");
+    // Face resolution (BasicLighting::pointShadowResolution, capped by GraphicsQuality::pointShadowResolution): a
+    // change rebuilds the atlas at the new size, the shadow still falls, and returning to 512 restores the image.
+    {
+        const auto red = [](const auto &pixels)
+        {
+            std::uint64_t sum = 0;
+            for (std::size_t i = 0; i < pixels.size(); i += 4) sum += static_cast<std::uint8_t>(pixels[i]);
+            return sum;
+        };
+        // Back to the opening layout, the caster between the light and the receiver.
+        caster.model = glm::translate(glm::mat4(1), glm::vec3(0, 0, .7f));
+        caster.alphaMode = 0;
+        caster.shaderGraphProgram = nullptr;
+        lighting.pointLights[0].position = {0, 0, 1.2f};
+        const auto unshadowed = red(pointFrame());
+        caster.castsShadow = true;
+        const auto fullResolution = pointFrame();
+        lighting.pointShadowResolution = 256;
+        const auto reduced = pointFrame();
+        if (renderer.GetFrameStats().pointShadowAtlasUpdates != 1 || !renderer.GetFrameStats().pointShadowDraws)
+            throw std::runtime_error("A point shadow resolution change did not rebuild the atlas (updates " +
+                                     std::to_string(renderer.GetFrameStats().pointShadowAtlasUpdates) + ", draws " +
+                                     std::to_string(renderer.GetFrameStats().pointShadowDraws) + ", static faces " +
+                                     std::to_string(renderer.GetFrameStats().pointShadowStaticFaceUpdates) + ")");
+        if (red(reduced) >= unshadowed || red(fullResolution) >= unshadowed)
+            throw std::runtime_error("Point shadows at 256 texels per face did not darken the receiver (unshadowed " +
+                                     std::to_string(unshadowed) + ", 512 " + std::to_string(red(fullResolution)) +
+                                     ", 256 " + std::to_string(red(reduced)) + ")");
+        lighting.pointShadowResolution = 512;
+        if (pointFrame() != fullResolution)
+            throw std::runtime_error("Returning to 512 texels per face did not restore the point shadow image");
+    }
     // Update one cube face while retaining an independently populated opposite
     // face. Compare both retained and updated content with a full refresh.
     lighting = BasicLighting{};

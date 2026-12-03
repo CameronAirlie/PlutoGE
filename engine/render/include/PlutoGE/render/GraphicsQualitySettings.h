@@ -59,6 +59,7 @@ namespace PlutoGE::render
         Resolution, // power of two
         Distance,   // world units, edited logarithmically
         Scale,      // share of authored values, shown as a percentage
+        Choice,     // one of the named levels in GraphicsQualitySetting::choices, stored as its index
     };
 
     [[nodiscard]] constexpr std::string_view GraphicsQualityKindName(GraphicsQualityKind kind) noexcept
@@ -70,6 +71,7 @@ namespace PlutoGE::render
         case GraphicsQualityKind::Resolution: return "Resolution";
         case GraphicsQualityKind::Distance: return "Distance";
         case GraphicsQualityKind::Scale: return "Scale";
+        case GraphicsQualityKind::Choice: return "Choice";
         }
         return "Count";
     }
@@ -103,6 +105,8 @@ namespace PlutoGE::render
         GraphicsQualityCost cost = GraphicsQualityCost::RisesWithValue;
         // Shown after Count and Resolution values ("x" for anisotropy).
         std::string_view unit = {};
+        // A Choice's level names, from index 0 (min) to max.
+        std::span<const std::string_view> choices = {};
 
         [[nodiscard]] double Get(const GraphicsQuality &quality) const
         {
@@ -157,6 +161,13 @@ namespace PlutoGE::render
             case GraphicsQualityKind::Scale:
                 std::snprintf(text, sizeof(text), "%.0f%%", value * 100.0);
                 break;
+            case GraphicsQualityKind::Choice:
+            {
+                const auto index = static_cast<std::size_t>(std::llround((std::max)(value, 0.0)));
+                if (index < choices.size()) return std::string(choices[index]);
+                std::snprintf(text, sizeof(text), "%.0f", value);
+                break;
+            }
             }
             return text;
         }
@@ -182,14 +193,28 @@ namespace PlutoGE::render
             return {id, label, description, group, Toggle, member, 0.0, 1.0, tiers, cost};
         }
 
+        // A setting picking one of named levels, stored as the level's index.
+        inline GraphicsQualitySetting Choose(std::string_view id, std::string_view label, std::string_view description,
+                                             GraphicsQualityGroup group, std::uint32_t Q::*member,
+                                             std::span<const std::string_view> choices, Tiers tiers)
+        {
+            GraphicsQualitySetting setting{id, label, description, group, Choice, member, 0.0,
+                                           static_cast<double>(choices.size() - 1), tiers};
+            setting.choices = choices;
+            return setting;
+        }
+
+        // DepthOfFieldQuality and MotionBlurQuality.
+        inline constexpr std::array<std::string_view, 3> EffectQualityLevels{"Balanced", "High", "Cinematic"};
+
         inline const auto &SettingsTable()
         {
             static const std::array table{
                 // Textures
                 GraphicsQualitySetting{"textureDetail", "Texture detail",
-                    "Caps the finest detail material textures are sampled at: 50% skips each texture's full-resolution "
-                    "level, 25% the next too. Textures look softer and read less memory bandwidth; their GPU memory is "
-                    "unchanged.",
+                    "Share of material textures' resolution uploaded: 50% drops each texture's largest level, using a "
+                    "quarter of the GPU memory, 25% the next level too. Textures under 256 texels keep full "
+                    "resolution. A change uploads every material texture again.",
                     Textures, Scale, &Q::textureDetail, Q::MinTextureDetail, 1.0, {0.5, 1.0, 1.0, 1.0}},
                 GraphicsQualitySetting{"anisotropicFiltering", "Anisotropic filtering",
                     "Caps material textures' anisotropic filtering, which keeps surfaces at glancing angles (floors, "
@@ -232,6 +257,11 @@ namespace PlutoGE::render
                     "shadow pages. Point light shadows are unchanged.",
                     Shadows, Resolution, &Q::spotShadowResolution, double(Q::MinSpotShadowResolution),
                     double(Q::MaxSpotShadowResolution), {512, 1024, 2048, 2048}},
+                GraphicsQualitySetting{"pointShadowResolution", "Point light shadows",
+                    "Caps the size of each face of a point light's shadow cube. Lower is blurrier and renders and "
+                    "stores less; a change rebuilds the point shadow atlas.",
+                    Shadows, Resolution, &Q::pointShadowResolution, double(Q::MinPointShadowResolution),
+                    double(Q::MaxPointShadowResolution), {256, 512, 512, 512}},
                 Allow("contactShadows", "Contact shadows",
                     "Allows screen-space contact shadows from the sun and local lights.", Shadows, &Q::contactShadows,
                     {0, 1, 1, 1}),
@@ -256,6 +286,18 @@ namespace PlutoGE::render
                     "Caps the rays each DDGI probe traces per update. Fewer converge more slowly and flicker more under "
                     "moving light. A change restarts the probes.",
                     Lighting, Count, &Q::giRays, double(Q::MinGiRays), double(Q::MaxGiRays), {64, 96, 256, 256}},
+                GraphicsQualitySetting{"ssgiSteps", "Screen-space GI steps",
+                    "Caps the steps each screen-space GI ray marches; fewer miss thin and distant bounce light.",
+                    Lighting, Count, &Q::ssgiSteps, double(Q::MinSsgiSteps), double(Q::MaxSsgiSteps), {8, 12, 32, 32}},
+                GraphicsQualitySetting{"ssgiRays", "Screen-space GI rays",
+                    "Caps screen-space GI's rays per pixel; fewer are noisier before its temporal filter settles.",
+                    Lighting, Count, &Q::ssgiRays, double(Q::MinSsgiRays), double(Q::MaxSsgiRays), {1, 1, 4, 4}},
+                GraphicsQualitySetting{"vctCones", "Voxel GI cones",
+                    "Caps the cones voxel cone tracing GI traces per pixel; fewer give blotchier indirect light.",
+                    Lighting, Count, &Q::vctCones, double(Q::MinVctCones), double(Q::MaxVctCones), {3, 4, 6, 6}},
+                GraphicsQualitySetting{"vctTraceResolution", "Voxel GI resolution",
+                    "Caps the share of the view voxel cone tracing GI is traced at (rounded to a whole divisor).",
+                    Lighting, Scale, &Q::vctTraceResolution, Q::MinVctTraceResolution, 1.0, {0.25, 0.25, 1.0, 1.0}},
                 Allow("reflections", "Screen-space reflections",
                     "Allows SSR; material environment reflections and reflection captures remain.", Lighting,
                     &Q::reflections, {0, 0, 1, 1}),
@@ -289,16 +331,26 @@ namespace PlutoGE::render
                     Fog, Scale, &Q::fogFroxelDetail, Q::MinFogFroxelDetail, 1.0, {0.5, 0.5, 1.0, 1.0}},
                 // Effects
                 GraphicsQualitySetting{"particleDensity", "Particle density",
-                    "Share of each particle system's particles drawn, a stable subset, so overlapping smoke and sparks "
-                    "cost less to fill. The simulation is unchanged.",
+                    "Share of each particle system's emission, over time and in bursts (at least one particle per "
+                    "burst): fewer particles to simulate and to fill. Lifetimes and motion stay as authored.",
                     Effects, Scale, &Q::particleDensity, Q::MinParticleDensity, 1.0, {0.5, 0.75, 1.0, 1.0}},
                 // Post-processing
                 Allow("bloom", "Bloom and lens flare", "Allows bloom and lens flare.", PostProcessing, &Q::bloom,
                     {0, 1, 1, 1}),
+                GraphicsQualitySetting{"bloomPasses", "Bloom passes",
+                    "Caps bloom's downsample passes. Fewer give a tighter, cheaper glow.",
+                    PostProcessing, Count, &Q::bloomPasses, double(Q::MinBloomPasses), double(Q::MaxBloomPasses),
+                    {3, 4, 8, 8}},
                 Allow("depthOfField", "Depth of field", "Allows the depth-of-field effect.", PostProcessing,
                     &Q::depthOfField, {0, 0, 0, 1}),
+                Choose("depthOfFieldQuality", "Depth of field quality",
+                    "Caps the depth-of-field effect's quality level (its sample pattern).", PostProcessing,
+                    &Q::depthOfFieldQuality, EffectQualityLevels, {0, 0, 1, 2}),
                 Allow("motionBlur", "Motion blur", "Allows the motion-blur effect.", PostProcessing, &Q::motionBlur,
                     {0, 0, 0, 1}),
+                Choose("motionBlurQuality", "Motion blur quality",
+                    "Caps the motion-blur effect's quality level (its samples along the motion).", PostProcessing,
+                    &Q::motionBlurQuality, EffectQualityLevels, {0, 0, 1, 2}),
                 // Vegetation
                 Allow("terrainAntiTiling", "Terrain anti-tiling",
                     "Lets terrain layers tile stochastically, which hides repeats but fetches each layer map twice. Off, "
@@ -450,7 +502,8 @@ namespace PlutoGE::render
     }
 
     // One line per setting, tab-separated: id, label, group, kind, min, max, Low, Medium, High, Ultra, cost
-    // ("rises"/"falls"), unit, description. Games build settings menus from it through the scripting bridge.
+    // ("rises"/"falls"), unit, description, and a Choice's level names joined by '|'. Games build settings menus from
+    // it through the scripting bridge.
     [[nodiscard]] inline std::string DescribeGraphicsQualitySettings()
     {
         std::string text;
@@ -471,7 +524,13 @@ namespace PlutoGE::render
             for (const double tier : setting.tiers) { text.push_back('\t'); number(tier); }
             text.append(setting.cost == GraphicsQualityCost::RisesWithValue ? "\trises\t" : "\tfalls\t");
             text.append(setting.unit).push_back('\t');
-            text.append(setting.description).push_back('\n');
+            text.append(setting.description).push_back('\t');
+            for (std::size_t choice = 0; choice < setting.choices.size(); ++choice)
+            {
+                if (choice) text.push_back('|');
+                text.append(setting.choices[choice]);
+            }
+            text.push_back('\n');
         }
         return text;
     }

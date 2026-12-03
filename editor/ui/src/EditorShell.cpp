@@ -4407,6 +4407,7 @@ namespace PlutoGE::ui
                     m_scene->SetRuntimePaused(m_runtimePaused);
                     // Terrain worlds stream around the editor's camera while the game is not running.
                     scene::TerrainWorldComponent::SetEditorViewer(m_editorCamera.position);
+                    m_scene->SetSimulationDetail(m_engine.GetRhiRenderService().GetGraphicsQuality().GetSimulationDetail());
                     m_scene->Update(deltaTime.count());
                     const auto &sceneTimingStats = m_scene->GetUpdateTimingStats();
                     frameTimingStats.scenePreparationMs = sceneTimingStats.preparationMs;

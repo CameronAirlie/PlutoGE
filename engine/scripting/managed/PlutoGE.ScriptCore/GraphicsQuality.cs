@@ -25,8 +25,8 @@ public sealed record GraphicsQuality
     public bool Enabled { get; init; } = true;
 
     // Textures
-    /// <summary>Finest material texture detail sampled (0.25-1): 0.5 skips each texture's full-resolution level.
-    /// Saves bandwidth, not memory.</summary>
+    /// <summary>Share of material textures' resolution uploaded (0.25-1): 0.5 drops each texture's largest level, a
+    /// quarter of its GPU memory. A change uploads every material texture again.</summary>
     [QualitySetting("textureDetail")] public float TextureDetail { get; init; } = 1;
     /// <summary>Anisotropic filtering ceiling for material textures: 1, 2, 4, 8 or 16.</summary>
     [QualitySetting("anisotropicFiltering")] public int AnisotropicFiltering { get; init; } = 16;
@@ -46,6 +46,8 @@ public sealed record GraphicsQuality
     [QualitySetting("cascadedShadows")] public bool CascadedShadows { get; init; }
     /// <summary>Spot lights' virtual shadow map resolution ceiling: 512, 1024 or 2048.</summary>
     [QualitySetting("spotShadowResolution")] public int SpotShadowResolution { get; init; } = 2048;
+    /// <summary>Point lights' shadow cube face size ceiling: 128, 256 or 512.</summary>
+    [QualitySetting("pointShadowResolution")] public int PointShadowResolution { get; init; } = 512;
     /// <summary>Screen-space contact shadows from the sun and local lights.</summary>
     [QualitySetting("contactShadows")] public bool ContactShadows { get; init; } = true;
     /// <summary>Traced shadows: local lights without a shadow map stop at walls, floors and terrain.</summary>
@@ -61,6 +63,14 @@ public sealed record GraphicsQuality
     [QualitySetting("globalIllumination")] public bool GlobalIllumination { get; init; } = true;
     /// <summary>DDGI rays per probe ceiling, 32-256. A change restarts the probes.</summary>
     [QualitySetting("giRays")] public int GiRays { get; init; } = 256;
+    /// <summary>Screen-space GI march steps ceiling, 4-32.</summary>
+    [QualitySetting("ssgiSteps")] public int SsgiSteps { get; init; } = 32;
+    /// <summary>Screen-space GI rays per pixel ceiling, 1-4.</summary>
+    [QualitySetting("ssgiRays")] public int SsgiRays { get; init; } = 4;
+    /// <summary>Voxel cone tracing GI cones ceiling, 1-6.</summary>
+    [QualitySetting("vctCones")] public int VctCones { get; init; } = 6;
+    /// <summary>Share of the view voxel cone tracing GI is traced at, at most (0.25-1).</summary>
+    [QualitySetting("vctTraceResolution")] public float VctTraceResolution { get; init; } = 1;
     [QualitySetting("reflections")] public bool Reflections { get; init; } = true;
     /// <summary>Screen-space reflection march steps ceiling, 8-128.</summary>
     [QualitySetting("reflectionSteps")] public int ReflectionSteps { get; init; } = 128;
@@ -82,13 +92,19 @@ public sealed record GraphicsQuality
     [QualitySetting("fogFroxelDetail")] public float FogFroxelDetail { get; init; } = 1;
 
     // Effects
-    /// <summary>Share of each particle system's particles drawn (0.1-1), a stable subset.</summary>
+    /// <summary>Share of each particle system's emission (0.1-1): fewer particles simulated and drawn.</summary>
     [QualitySetting("particleDensity")] public float ParticleDensity { get; init; } = 1;
 
     // Post-processing
     [QualitySetting("bloom")] public bool Bloom { get; init; } = true;
+    /// <summary>Bloom downsample passes ceiling, 1-8.</summary>
+    [QualitySetting("bloomPasses")] public int BloomPasses { get; init; } = 8;
     [QualitySetting("depthOfField")] public bool DepthOfField { get; init; } = true;
+    /// <summary>Depth of field quality ceiling: 0 Balanced, 1 High, 2 Cinematic.</summary>
+    [QualitySetting("depthOfFieldQuality")] public int DepthOfFieldQuality { get; init; } = 2;
     [QualitySetting("motionBlur")] public bool MotionBlur { get; init; } = true;
+    /// <summary>Motion blur quality ceiling: 0 Balanced, 1 High, 2 Cinematic.</summary>
+    [QualitySetting("motionBlurQuality")] public int MotionBlurQuality { get; init; } = 2;
 
     // Vegetation
     /// <summary>Terrain layers may tile stochastically (each map fetched twice). Off, they tile plainly.</summary>
@@ -214,13 +230,15 @@ public sealed record GraphicsQuality
     }
 }
 
-public enum GraphicsQualitySettingKind { Toggle, Count, Resolution, Distance, Scale }
+public enum GraphicsQualitySettingKind { Toggle, Count, Resolution, Distance, Scale, Choice }
 
 /// <summary>One engine graphics quality setting, as settings menus show it: its stable id, label, group, kind, range,
-/// built-in tier values (Low, Medium, High, Ultra), cost direction, unit and description.</summary>
+/// built-in tier values (Low, Medium, High, Ultra), cost direction, unit, description and, for a Choice, the names of
+/// its levels (index Min to Max).</summary>
 public sealed record GraphicsQualitySettingInfo(
     string Id, string Label, string Group, GraphicsQualitySettingKind Kind, double Min, double Max,
-    IReadOnlyList<double> TierDefaults, bool CostRisesWithValue, string Unit, string Description)
+    IReadOnlyList<double> TierDefaults, bool CostRisesWithValue, string Unit, string Description,
+    IReadOnlyList<string> Choices)
 {
     private static IReadOnlyList<GraphicsQualitySettingInfo>? s_cache;
 
@@ -235,7 +253,7 @@ public sealed record GraphicsQualitySettingInfo(
     }
 
     // DescribeGraphicsQualitySettings: tab-separated id, label, group, kind, min, max, four tiers, cost, unit,
-    // description; one setting per line.
+    // description, choices joined by '|'; one setting per line.
     internal static IReadOnlyList<GraphicsQualitySettingInfo> Parse(string text)
     {
         static double Number(string value) => double.Parse(value, NumberStyles.Float, CultureInfo.InvariantCulture);
@@ -249,7 +267,8 @@ public sealed record GraphicsQualitySettingInfo(
                 Enum.TryParse<GraphicsQualitySettingKind>(fields[3], out var kind) ? kind : GraphicsQualitySettingKind.Count,
                 Number(fields[4]), Number(fields[5]),
                 [Number(fields[6]), Number(fields[7]), Number(fields[8]), Number(fields[9])],
-                fields[10] == "rises", fields[11], fields[12]));
+                fields[10] == "rises", fields[11], fields[12],
+                fields.Length > 13 && fields[13].Length > 0 ? fields[13].Split('|') : []));
         }
         return settings;
     }

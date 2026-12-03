@@ -98,6 +98,22 @@ namespace PlutoGE::ui
                 value = percent / 100.0;
                 return true;
             }
+            case QualityFieldKind::Choice:
+            {
+                bool changed = false;
+                if (ImGui::BeginCombo("##value", field.Format(value).c_str()))
+                {
+                    for (std::size_t choice = 0; choice < field.choices.size(); ++choice)
+                        if (ImGui::Selectable(field.Format(static_cast<double>(choice)).c_str(),
+                                              static_cast<double>(choice) == value))
+                        {
+                            value = static_cast<double>(choice);
+                            changed = true;
+                        }
+                    ImGui::EndCombo();
+                }
+                return changed;
+            }
             }
             return false;
         }

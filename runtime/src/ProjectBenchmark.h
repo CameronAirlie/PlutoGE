@@ -70,8 +70,9 @@ namespace PlutoGE
         // Project graphics tier applied before the scene loads. Frozen captures run
         // no scripts, so without it they render the scene's authored quality.
         std::optional<render::GraphicsPreset> quality;
-        // Replaces that tier's foliage detail (GraphicsQuality::foliageDetail); needs --quality.
-        std::optional<float> foliageDetail;
+        // Replaces settings of that tier, as keyed quality text (GraphicsQualitySettings.h): from each
+        // --quality-setting=<id>=<value>, and --foliage-detail=<value> (foliageDetail). Needs --quality.
+        std::string qualityOverrides;
         // Swings the base camera's yaw by +/- this many degrees over CameraPanPeriodFrames,
         // after the scene update, so temporal reconstruction is measured under motion.
         float cameraPanDegrees = 0.0f;
@@ -108,10 +109,11 @@ namespace PlutoGE
 
         static ProjectBenchmarkOptions Parse(std::span<const char *const> args)
         {
-            if (args.size() < 2 || args.size() > 17) // project, output, two counts and thirteen switches
+            // Project, output, two counts and the switches; --quality-setting repeats, so the bound is generous.
+            if (args.size() < 2 || args.size() > 64)
                 throw std::invalid_argument("Usage: --benchmark-project <project> <output.csv> [frames=600] [warmup=120] [--frozen-render] "
                                             "[--geometry-diagnostic=<mode>|--scalar-shadows] [--capture=<frame.png>] [--serial-render] [--cpu-instance-binning] [--no-instance-batching] [--window=<W>x<H>] [--upscaler=<none|dlss|fsr2>[:<quality>]] "
-                                            "[--quality=low|medium|high|ultra] [--foliage-detail=<0.25..2>] [--camera-pan=<degrees>] [--camera-travel=<metres>] "
+                                            "[--quality=low|medium|high|ultra] [--quality-setting=<id>=<value>]... [--foliage-detail=<0.25..2>] [--camera-pan=<degrees>] [--camera-travel=<metres>] "
                                             "[--disable-effects=<Type>[,<Type>...]|all]");
             ProjectBenchmarkOptions result{args[0], args[1]};
             const auto count = [](std::string_view value, bool allowZero)
@@ -133,6 +135,7 @@ namespace PlutoGE
                 constexpr std::string_view panPrefix = "--camera-pan=";
                 constexpr std::string_view travelPrefix = "--camera-travel=";
                 constexpr std::string_view foliagePrefix = "--foliage-detail=";
+                constexpr std::string_view qualitySettingPrefix = "--quality-setting=";
                 constexpr std::string_view disablePrefix = "--disable-effects=";
                 constexpr std::string_view dynamicResolutionPrefix = "--dynamic-resolution=";
                 constexpr std::string_view windowPrefix = "--window=";
@@ -205,15 +208,20 @@ namespace PlutoGE
                         throw std::invalid_argument("Dynamic resolution target must be a frame rate in [10, 500]");
                     result.dynamicResolutionFps = fps;
                 }
-                else if (value.starts_with(foliagePrefix) && !result.foliageDetail)
+                else if (value.starts_with(foliagePrefix) || value.starts_with(qualitySettingPrefix))
                 {
-                    const auto text = value.substr(foliagePrefix.size());
-                    float detail = 0.0f;
-                    const auto parsed = std::from_chars(text.data(), text.data() + text.size(), detail);
-                    if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() ||
-                        !(detail >= render::MinFoliageDetail && detail <= render::MaxFoliageDetail))
-                        throw std::invalid_argument("Foliage detail must be a number in [0.25, 2]");
-                    result.foliageDetail = detail;
+                    // One "id=value" entry, checked now against the settings table and its range.
+                    const auto entry = value.starts_with(foliagePrefix)
+                        ? "foliageDetail=" + std::string(value.substr(foliagePrefix.size()))
+                        : std::string(value.substr(qualitySettingPrefix.size()));
+                    auto check = render::GraphicsQuality::FromPreset(render::GraphicsPreset::High);
+                    std::string error;
+                    if (!render::ParseGraphicsQuality(entry, check, render::UnknownGraphicsQualityKeys::Reject, &error) ||
+                        entry.find_first_of(" \t;") != std::string::npos)
+                        throw std::invalid_argument(error.empty() ? "Malformed --quality-setting" : error);
+                    if (!check.IsValid())
+                        throw std::invalid_argument("Quality setting out of range: " + entry);
+                    result.qualityOverrides.append(entry).push_back('\t');
                 }
                 else if (value.starts_with(panPrefix) && result.cameraPanDegrees == 0.0f)
                 {
@@ -264,8 +272,8 @@ namespace PlutoGE
                 else if (positional++ == 0) result.frames = count(value, false);
                 else result.warmup = count(value, true);
             }
-            if (result.foliageDetail && !result.quality)
-                throw std::invalid_argument("--foliage-detail replaces a tier's value and requires --quality");
+            if (!result.qualityOverrides.empty() && !result.quality)
+                throw std::invalid_argument("--quality-setting and --foliage-detail replace a tier's values and require --quality");
             if (result.output.extension() != ".csv")
                 throw std::invalid_argument("Benchmark output must have a .csv extension");
             return result;

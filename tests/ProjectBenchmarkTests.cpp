@@ -56,6 +56,28 @@ int main() try
         catch (const std::invalid_argument &) { rejected = true; }
         if (!rejected) throw std::runtime_error("Invalid quality accepted");
     }
+    // Settings of the tier, by id: repeatable, checked against the settings table, and only with --quality.
+    {
+        const std::array settings{"game.plutoproject", "results.csv", "--quality=low", "--quality-setting=textureDetail=1",
+                                  "--quality-setting=bloom=1", "--foliage-detail=0.5"};
+        auto tier = render::GraphicsQuality::FromPreset(render::GraphicsPreset::Low);
+        if (!render::ParseGraphicsQuality(ProjectBenchmarkOptions::Parse(settings).qualityOverrides, tier,
+                                          render::UnknownGraphicsQualityKeys::Reject) ||
+            tier.textureDetail != 1.0f || !tier.bloom || tier.foliageDetail != 0.5f)
+            throw std::runtime_error("Quality settings lost");
+        for (const auto *bad : {"--quality-setting=noSuchSetting=1", "--quality-setting=bloom=2",
+                                "--quality-setting=shadowResolution=100", "--quality-setting=bloom", "--foliage-detail=9"})
+        {
+            bool rejected = false;
+            try { const std::array args{"game.plutoproject", "results.csv", "--quality=low", bad}; ProjectBenchmarkOptions::Parse(args); }
+            catch (const std::invalid_argument &) { rejected = true; }
+            if (!rejected) throw std::runtime_error(std::string("Invalid quality setting accepted: ") + bad);
+        }
+        bool rejected = false;
+        try { const std::array args{"game.plutoproject", "results.csv", "--quality-setting=bloom=1"}; ProjectBenchmarkOptions::Parse(args); }
+        catch (const std::invalid_argument &) { rejected = true; }
+        if (!rejected) throw std::runtime_error("A quality setting was accepted without --quality");
+    }
     if (options.cameraPanDegrees != 0.0f || options.CameraPanOffset(30) != 0.0f) throw std::runtime_error("Camera pans by default");
     const std::array pan{"game.plutoproject", "results.csv", "--camera-pan=10"};
     const auto panOptions = ProjectBenchmarkOptions::Parse(pan);

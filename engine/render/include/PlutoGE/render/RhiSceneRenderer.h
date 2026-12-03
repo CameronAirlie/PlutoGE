@@ -186,7 +186,13 @@ namespace PlutoGE::render
         bool SetGraphicsQuality(const GraphicsQuality &quality) noexcept
         {
             if (!quality.IsValid()) return false;
-            if (m_graphicsQuality != quality) ResetTemporalHistory();
+            if (m_graphicsQuality != quality)
+            {
+                ResetTemporalHistory();
+                // Texture resolution is the device's, shared with every renderer on it: applied once per change
+                // (the latest change wins), never each frame, so views at different tiers do not upload in turn.
+                m_pendingTextureResolution = quality.GetTextureResolution();
+            }
             m_graphicsQuality = quality;
             return true;
         }
@@ -224,6 +230,9 @@ namespace PlutoGE::render
             return m_dynamicResolutionSettings;
         }
         void InvalidateAssetCache();
+        // Sets the device's material texture resolution. A change retires every upload that may have dropped levels,
+        // so materials re-prepare and upload again at the new resolution (exact-use uploads keep theirs).
+        void ApplyTextureResolution(const TextureResolutionPolicy &policy);
         void SetSubmissionLabel(std::string label);
         // BasicRenderer::SetGpuInstanceCulling, kept across Initialize.
         void SetGpuInstanceCulling(bool enabled);
@@ -357,6 +366,8 @@ namespace PlutoGE::render
 
     private:
         GraphicsQuality m_graphicsQuality;
+        // Set when the quality changes; the next Prepare applies it to the device's shared texture cache.
+        std::optional<TextureResolutionPolicy> m_pendingTextureResolution;
         // Which scene lights each frame shades and gives shadow maps (by importance, with hysteresis).
         LocalLightSelector m_localLightSelector;
         RenderingSettings m_renderingSettings;
@@ -472,11 +483,15 @@ namespace PlutoGE::render
           bool keepUncompressed = false;
           // Compression was queued, or decided against, for this upload; otherwise the next compressible use asks.
           bool compressionDecided = false;
+          // Largest mip levels left out of this upload (TextureResolutionPolicy); exact uses need them all.
+          std::uint32_t droppedLevels = 0;
           [[nodiscard]] rhi::TextureHandle Get() const noexcept { return texture.Get(); }
       };
       struct TextureCache
       {
           std::unordered_map<const Texture *, CachedTexture> srgb, linear, normal;
+          // Material texture resolution every upload on the device takes (GraphicsQuality::textureDetail).
+          TextureResolutionPolicy resolution;
           // Shared by every renderer on the device, like the caches it fills.
           std::shared_ptr<RhiTextureCompression> compression;
           // Uploads replaced while renderers on the device may still hold them. Renderers sharing the cache prepare

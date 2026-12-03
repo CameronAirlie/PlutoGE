@@ -120,6 +120,11 @@ namespace PlutoGE::render
                                                                       const TextureCompressionSettings &settings,
                                                                       const SampledFormatQuery &supports);
 
+    // One RGBA8 level halved with a 2x2 box, clamped at odd edges, as the GPU mip generator does: sRGB colour (`srgb`)
+    // averages in linear light, everything else averages its bytes.
+    [[nodiscard]] std::vector<std::byte> HalveRgba8Level(std::span<const std::byte> rgba8, std::uint32_t width,
+                                                         std::uint32_t height, bool srgb);
+
     // The full RGBA8 mip chain of `semantic` texels: sRGB colour averages in linear light, data averages its bytes,
     // tangent normals keep their averaged length (rhi::BuildNormalMipmaps).
     [[nodiscard]] std::vector<std::byte> BuildTextureMipChain(std::span<const std::byte> rgba8, std::uint32_t width,

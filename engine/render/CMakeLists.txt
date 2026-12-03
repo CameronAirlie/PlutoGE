@@ -82,6 +82,7 @@ add_library(PlutoGERender
     src/TextureBlockDecoding.cpp
     src/TextureSourceIndex.cpp
     src/TextureCompression.cpp
+    src/TextureResolution.cpp
     src/CompressedTextureStore.cpp
     src/TextureCompressionQueue.cpp
     src/RhiTextureCompression.cpp

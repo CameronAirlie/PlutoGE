@@ -19,21 +19,18 @@ namespace PlutoGE::render
     // How the renderer samples material textures (BasicRenderer::SetMaterialSampling).
     struct MaterialSampling
     {
-        // The finest mip level sampled: 1 skips the full-resolution level, 2 the next too.
+        // The finest mip level sampled (0 the largest uploaded). Texture detail drops levels at upload instead
+        // (TextureResolutionPolicy), which also saves their memory.
         float minLod = 0.0f;
         float maxAnisotropy = 16.0f;
         bool operator==(const MaterialSampling &) const = default;
     };
 
-    // Whether the particle in pool slot `slot` is drawn at particle density `density` (0-1]: a fixed share of slots
-    // chosen by a hash, so the same particles stay drawn from frame to frame and none flickers.
-    [[nodiscard]] constexpr bool KeepsParticle(std::uint32_t slot, float density) noexcept
+    // Player quality ceilings on what a scene simulates rather than how it is drawn (scene::Scene::SetSimulationDetail).
+    struct SimulationDetail
     {
-        if (!(density < 1.0f)) return true;
-        std::uint32_t hash = slot * 0x9E3779B1u;
-        hash ^= hash >> 16;
-        hash *= 0x85EBCA6Bu;
-        hash ^= hash >> 13;
-        return static_cast<float>(hash >> 8) * (1.0f / 16777216.0f) < density;
-    }
+        // Share of every particle system's emission, over time and in bursts: fewer particles to simulate and draw.
+        float particleEmission = 1.0f;
+        bool operator==(const SimulationDetail &) const = default;
+    };
 }

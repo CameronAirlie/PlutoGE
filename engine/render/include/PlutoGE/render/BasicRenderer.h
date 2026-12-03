@@ -1015,6 +1015,9 @@ namespace PlutoGE::render
         float foliageDetail = 1.0f;
         // Multiplies instanced draws' draw distances (BasicDraw::instanceDrawDistance). GraphicsQuality caps it.
         float drawDistanceScale = 1.0f;
+        // Each shadowed point light's cube-face size in texels (the point shadow atlas is 6 x 4 faces), a power of two
+        // in [MinPointShadowResolution, MaxPointShadowResolution]. A change rebuilds the atlas. GraphicsQuality caps it.
+        std::uint32_t pointShadowResolution = 512;
         // The scene's wind (WindComponent, SceneEnvironment.cpp). Calm by default: draws with a foliage wind response
         // then render exactly as rigid geometry.
         SceneWindSettings wind{};
@@ -1717,6 +1720,12 @@ namespace PlutoGE::render
                                                             std::uint32_t height,
                                                             rhi::Format format = rhi::Format::R16G16B16A16Float);
         void EnsurePointShadowAtlas();
+        // Sizes the point shadow atlas's faces from BasicLighting::pointShadowResolution; a change releases the atlases
+        // and their face caches, so the next point shadow pass rebuilds them at the new size.
+        void ApplyPointShadowResolution(std::uint32_t requested);
+        // The atlas's extent: 6 x 4 faces.
+        [[nodiscard]] std::uint32_t PointShadowAtlasWidth() const noexcept { return m_pointShadowFaceSize * 6; }
+        [[nodiscard]] std::uint32_t PointShadowAtlasHeight() const noexcept { return m_pointShadowFaceSize * 4; }
         void EnsureShadowTargets(const BasicLighting &lighting);
         std::unique_ptr<VirtualShadowMaps> m_virtualShadows;
         VirtualShadowReceivers m_directionalShadowReceivers, m_reusedShadowReceivers;
@@ -2078,6 +2087,7 @@ namespace PlutoGE::render
         std::unique_ptr<PointShadowLayers> m_pointShadowLayers;
         rhi::Texture m_pointShadowStaticColor;
         rhi::Texture m_pointShadowStaticDepth;
+        std::uint32_t m_pointShadowFaceSize = 512;
         struct PointShadowResources
         {
             rhi::Buffer material;

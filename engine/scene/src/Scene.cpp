@@ -3881,6 +3881,12 @@ namespace PlutoGE::scene
         m_updateTimingStats.foliageSubmissionMs = std::chrono::duration<float, std::milli>(submissionEnd - foliageStart).count();
     }
 
+    void Scene::SetSimulationDetail(const SimulationDetail &detail)
+    {
+        const auto share = [](float value) { return std::isfinite(value) && value > 0.0f ? std::min(value, 1.0f) : 1.0f; };
+        m_simulationDetail = {.particleEmission = share(detail.particleEmission)};
+    }
+
     void Scene::RegisterParticleSystemComponent(ParticleSystemComponent *particleSystemComponent)
     {
         if (!particleSystemComponent)

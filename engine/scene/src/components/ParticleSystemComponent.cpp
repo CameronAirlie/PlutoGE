@@ -229,10 +229,14 @@ namespace PlutoGE::scene
         {
             const float previousTime = m_time;
             m_time += step;
+            // The player's particle quality (Scene::SimulationDetail) scales emission; lifetimes, motion and the
+            // particle limit stay as authored.
+            const auto *scene = GetOwner() ? GetOwner()->GetScene() : nullptr;
+            const float emission = scene ? scene->GetSimulationDetail().particleEmission : 1.0f;
 
             if (m_emissionRateOverTime > 0.0f)
             {
-                m_emissionAccumulator += m_emissionRateOverTime * step;
+                m_emissionAccumulator += m_emissionRateOverTime * emission * step;
                 const int emitCount = static_cast<int>(std::floor(m_emissionAccumulator));
                 if (emitCount > 0)
                 {
@@ -243,7 +247,7 @@ namespace PlutoGE::scene
 
             if (m_burstCount > 0 && !m_burstFiredThisCycle && previousTime <= m_burstTime && m_time >= m_burstTime)
             {
-                Emit(m_burstCount);
+                Emit(ScaledBurstCount(m_burstCount, emission));
                 m_burstFiredThisCycle = true;
             }
 

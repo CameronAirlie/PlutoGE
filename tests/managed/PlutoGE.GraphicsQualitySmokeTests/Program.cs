@@ -14,7 +14,8 @@ unsafe class Program
         "fogSteps\tMarch steps\tFog\tCount\t4\t64\t8\t12\t64\t64\trises\t\tCaps fog steps.\n" +
         "fogResolution\tTrace resolution\tFog\tScale\t0.25\t1\t0.25\t0.5\t1\t1\trises\t\tCaps fog resolution.\n" +
         "grassDistance\tGrass distance\tVegetation\tScale\t0.25\t1\t0.5\t0.75\t1\t1\trises\t\tGrass distance share.\n" +
-        "anisotropicFiltering\tAnisotropic filtering\tTextures\tResolution\t1\t16\t2\t4\t8\t16\trises\tx\tAniso.\n";
+        "anisotropicFiltering\tAnisotropic filtering\tTextures\tResolution\t1\t16\t2\t4\t8\t16\trises\tx\tAniso.\t\n" +
+        "motionBlurQuality\tMotion blur quality\tPost-processing\tChoice\t0\t2\t0\t0\t1\t2\trises\t\tLevels.\tBalanced|High|Cinematic\n";
     const string LowPreset =
         "enabled=1\tshadowResolution=512\tshadowCascades=1\tshadowDistance=40\tcascadedShadows=1\tglobalIllumination=0\t" +
         "foliageDetail=0.6\tgrassDensity=0.4\tgrassDistance=0.5\tcontactShadows=0\tfogSteps=8\tfogResolution=0.25\t" +
@@ -60,7 +61,10 @@ unsafe class Program
             (nint)(delegate* unmanaged[Cdecl]<byte*, int, int>)&Set) == 1, "registration");
 
         // Descriptions for settings menus.
-        Check(GraphicsSettings.TryGetQualitySettings(out var settings) && settings.Count == 5, "descriptions");
+        Check(GraphicsSettings.TryGetQualitySettings(out var settings) && settings.Count == 6, "descriptions");
+        var blur = settings.Single(setting => setting.Id == "motionBlurQuality");
+        Check(blur.Kind == GraphicsQualitySettingKind.Choice && blur.Choices.SequenceEqual(["Balanced", "High", "Cinematic"]) &&
+              settings.Single(setting => setting.Id == "fogSteps").Choices.Count == 0, "choices");
         var steps = settings.Single(setting => setting.Id == "fogSteps");
         Check(steps.Label == "March steps" && steps.Group == "Fog" && steps.Kind == GraphicsQualitySettingKind.Count &&
               steps.Min == 4 && steps.Max == 64 && steps.TierDefaults.SequenceEqual([8.0, 12, 64, 64]) &&

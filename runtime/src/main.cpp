@@ -545,8 +545,11 @@ int RunRuntime(int argc, char **argv)
     if (projectBenchmark && projectBenchmark->quality)
     {
         auto quality = engine.GetRhiRenderService().GetGraphicsPreset(*projectBenchmark->quality);
-        if (projectBenchmark->foliageDetail) quality.foliageDetail = *projectBenchmark->foliageDetail;
-        engine.GetRhiRenderService().SetGraphicsQuality(quality);
+        // Each entry was checked on its own when parsed; together they must still make a valid quality.
+        if (!PlutoGE::render::ParseGraphicsQuality(projectBenchmark->qualityOverrides, quality,
+                                                   PlutoGE::render::UnknownGraphicsQualityKeys::Reject) ||
+            !engine.GetRhiRenderService().SetGraphicsQuality(quality))
+            throw std::runtime_error("Benchmark quality settings were rejected");
     }
 
     if (!(projectBenchmark && projectBenchmark->frozenRender) && !project->GetManifest().scriptAssembly.empty())
@@ -747,6 +750,7 @@ int RunRuntime(int argc, char **argv)
                                              viewportInput.pointerInside, viewportInput.logicalViewport);
             // Only the profiler overlay and the benchmark read the per-component and per-script breakdowns.
             scene->SetDetailedTimingEnabled(projectBenchmark.has_value() || runtimeProfiler != nullptr);
+            scene->SetSimulationDetail(engine.GetRhiRenderService().GetGraphicsQuality().GetSimulationDetail());
             scene->Update(projectBenchmark && projectBenchmark->frozenRender ? 0.0f : deltaTime);
         }
         const auto updateEnd = std::chrono::high_resolution_clock::now();

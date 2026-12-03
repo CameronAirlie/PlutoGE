@@ -91,6 +91,14 @@ namespace PlutoGE::scene
         float GetDuration() const { return m_duration; }
         void SetDuration(float duration);
         int GetMaxParticles() const { return m_maxParticles; }
+        // A burst of `count` particles at emission share `emission`: rounded, and at least one while any is authored,
+        // so a single spark still fires.
+        [[nodiscard]] static int ScaledBurstCount(int count, float emission) noexcept
+        {
+            if (count <= 0) return 0;
+            const float scaled = static_cast<float>(count) * (emission > 0.0f && emission < 1.0f ? emission : 1.0f);
+            return scaled < 1.0f ? 1 : static_cast<int>(scaled + 0.5f);
+        }
         void SetMaxParticles(int maxParticles);
         float GetStartLifetime() const { return m_startLifetime; }
         float GetLifetimeVariation() const { return m_lifetimeVariation; }

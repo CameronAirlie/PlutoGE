@@ -829,14 +829,40 @@ namespace PlutoGE::assets
             {
                 continue;
             }
+            if (tokens[0] == "QUALITY_TIER")
+            {
+                // QUALITY_TIER <index> enabled=1 <id>=<value>...: every setting by id (FormatGraphicsQuality). Settings
+                // a record lacks take the tier's engine default; ids since removed are ignored.
+                int index = -1;
+                std::string text, parseError;
+                bool valid = tokens.size() >= 2 && ParseInteger(tokens[1], index) && index >= 0 &&
+                             index < static_cast<int>(render::GraphicsPresetCount);
+                render::GraphicsQuality quality;
+                if (valid)
+                {
+                    quality = render::GraphicsQuality::FromPreset(static_cast<render::GraphicsPreset>(index));
+                    for (std::size_t token = 2; token < tokens.size(); ++token)
+                        text.append(tokens[token]).push_back('\t');
+                    valid = render::ParseGraphicsQuality(text, quality, render::UnknownGraphicsQualityKeys::Ignore,
+                                                         &parseError);
+                }
+                if (!valid || !quality.IsValid())
+                {
+                    SetError(errorMessage, "Invalid QUALITY_TIER record in project manifest" +
+                                               (parseError.empty() ? std::string(".") : ": " + parseError));
+                    return nullptr;
+                }
+                manifest.graphicsQualityPresets.tiers[static_cast<std::size_t>(index)] = quality;
+                continue;
+            }
             if (tokens[0] == "QUALITY_PRESET")
             {
+                // The positional record projects wrote before QUALITY_TIER: fourteen fields, fifteen with foliage
+                // detail, eighteen with contact shadows, grass density and grass distance, nineteen with traced
+                // shadows, twenty with foliage shadow sway, twenty-one with terrain anti-tiling, or twenty-four with the
+                // fog's steps, resolution and froxel detail. Everything a record predates takes the tier's default.
                 int index = -1, enabled = -1, resolution = 0, cascades = 0;
                 float distance = 0;
-                // Fourteen fields, fifteen with foliage detail, eighteen with contact shadows, grass density and
-                // grass distance, nineteen with traced shadows, twenty with foliage shadow sway, twenty-one with
-                // terrain anti-tiling, or twenty-four with the fog's steps, resolution and froxel detail. Fields a
-                // record predates take the tier's engine default.
                 bool valid = tokens.size() == 14 || tokens.size() == 15 || tokens.size() == 18 || tokens.size() == 19 ||
                              tokens.size() == 20 || tokens.size() == 21 || tokens.size() == 24;
                 if (valid)
@@ -847,66 +873,42 @@ namespace PlutoGE::assets
                 render::GraphicsQuality quality;
                 if (valid)
                 {
+                    quality = render::GraphicsQuality::FromPreset(static_cast<render::GraphicsPreset>(index));
                     quality.enabled = enabled != 0;
                     quality.shadowResolution = static_cast<std::uint32_t>(resolution);
                     quality.shadowCascades = static_cast<std::uint32_t>(cascades);
                     quality.shadowDistance = distance;
+                    // Switches at fixed positions: the eight policy flags, then the later single switches.
+                    const auto readFlag = [&](std::size_t token, bool &flag)
+                    {
+                        int value = -1;
+                        if (!ParseInteger(tokens[token], value) || (value != 0 && value != 1)) valid = false;
+                        flag = value == 1;
+                    };
                     const std::array<bool *, 8> flags{&quality.cascadedShadows, &quality.ambientOcclusion,
                         &quality.globalIllumination, &quality.reflections, &quality.volumetrics,
                         &quality.bloom, &quality.depthOfField, &quality.motionBlur};
                     for (std::size_t flag = 0; flag < flags.size(); ++flag)
+                        readFlag(flag + 6, *flags[flag]);
+                    const auto readFloat = [&](std::size_t token, float &value)
+                    { valid = valid && !tokens[token].empty() && ParseFloat(tokens[token], value); };
+                    if (tokens.size() >= 15) readFloat(14, quality.foliageDetail);
+                    if (tokens.size() >= 18)
                     {
-                        int value = -1;
-                        if (!ParseInteger(tokens[flag + 6], value) || (value != 0 && value != 1))
-                            valid = false;
-                        *flags[flag] = value == 1;
+                        readFlag(15, quality.contactShadows);
+                        readFloat(16, quality.grassDensity);
+                        readFloat(17, quality.grassDistance);
                     }
-                    const auto defaults = render::GraphicsQuality::FromPreset(static_cast<render::GraphicsPreset>(index));
-                    quality.foliageDetail = defaults.foliageDetail;
-                    quality.contactShadows = defaults.contactShadows;
-                    quality.tracedShadows = defaults.tracedShadows;
-                    quality.foliageShadowSway = defaults.foliageShadowSway;
-                    quality.terrainAntiTiling = defaults.terrainAntiTiling;
-                    quality.grassDensity = defaults.grassDensity;
-                    quality.grassDistance = defaults.grassDistance;
-                    quality.fogSteps = defaults.fogSteps;
-                    quality.fogResolution = defaults.fogResolution;
-                    quality.fogFroxelDetail = defaults.fogFroxelDetail;
-                    if (valid && tokens.size() >= 15)
-                        valid = !tokens[14].empty() && ParseFloat(tokens[14], quality.foliageDetail);
-                    if (valid && tokens.size() >= 18)
-                    {
-                        int contact = -1;
-                        valid = ParseInteger(tokens[15], contact) && (contact == 0 || contact == 1) &&
-                            !tokens[16].empty() && ParseFloat(tokens[16], quality.grassDensity) &&
-                            !tokens[17].empty() && ParseFloat(tokens[17], quality.grassDistance);
-                        quality.contactShadows = contact == 1;
-                    }
-                    if (valid && tokens.size() >= 19)
-                    {
-                        int traced = -1;
-                        valid = ParseInteger(tokens[18], traced) && (traced == 0 || traced == 1);
-                        quality.tracedShadows = traced == 1;
-                    }
-                    if (valid && tokens.size() >= 20)
-                    {
-                        int sway = -1;
-                        valid = ParseInteger(tokens[19], sway) && (sway == 0 || sway == 1);
-                        quality.foliageShadowSway = sway == 1;
-                    }
-                    if (valid && tokens.size() >= 21)
-                    {
-                        int antiTiling = -1;
-                        valid = ParseInteger(tokens[20], antiTiling) && (antiTiling == 0 || antiTiling == 1);
-                        quality.terrainAntiTiling = antiTiling == 1;
-                    }
-                    if (valid && tokens.size() == 24)
+                    if (tokens.size() >= 19) readFlag(18, quality.tracedShadows);
+                    if (tokens.size() >= 20) readFlag(19, quality.foliageShadowSway);
+                    if (tokens.size() >= 21) readFlag(20, quality.terrainAntiTiling);
+                    if (tokens.size() == 24)
                     {
                         int steps = -1;
-                        valid = ParseInteger(tokens[21], steps) && steps >= 0 &&
-                            !tokens[22].empty() && ParseFloat(tokens[22], quality.fogResolution) &&
-                            !tokens[23].empty() && ParseFloat(tokens[23], quality.fogFroxelDetail);
+                        valid = valid && ParseInteger(tokens[21], steps) && steps >= 0;
                         quality.fogSteps = static_cast<std::uint32_t>(std::max(steps, 0));
+                        readFloat(22, quality.fogResolution);
+                        readFloat(23, quality.fogFroxelDetail);
                     }
                 }
                 if (!valid || !quality.IsValid())
@@ -1401,21 +1403,11 @@ namespace PlutoGE::assets
         output << "SCRIPT_ASSEMBLY\t" << EscapeText(m_manifest.scriptAssembly) << '\n';
         if (!m_manifest.loadingScreen.empty())
             output << "LOADING_SCREEN\t" << EscapeText(m_manifest.loadingScreen) << '\n';
-        const auto previousPrecision = output.precision();
-        output << std::setprecision(std::numeric_limits<float>::max_digits10);
         for (std::size_t index = 0; index < m_manifest.graphicsQualityPresets.tiers.size(); ++index)
         {
-            const auto &q = m_manifest.graphicsQualityPresets.tiers[index];
-            output << "QUALITY_PRESET\t" << index << '\t' << q.enabled << '\t'
-                << q.shadowResolution << '\t' << q.shadowCascades << '\t' << q.shadowDistance << '\t'
-                << q.cascadedShadows << '\t' << q.ambientOcclusion << '\t' << q.globalIllumination << '\t'
-                << q.reflections << '\t' << q.volumetrics << '\t' << q.bloom << '\t'
-                << q.depthOfField << '\t' << q.motionBlur << '\t' << q.foliageDetail << '\t'
-                << q.contactShadows << '\t' << q.grassDensity << '\t' << q.grassDistance << '\t'
-                << q.tracedShadows << '\t' << q.foliageShadowSway << '\t' << q.terrainAntiTiling << '\t'
-                << q.fogSteps << '\t' << q.fogResolution << '\t' << q.fogFroxelDetail << '\n';
+            output << "QUALITY_TIER\t" << index << '\t'
+                   << render::FormatGraphicsQuality(m_manifest.graphicsQualityPresets.tiers[index]) << '\n';
         }
-        output.precision(previousPrecision);
         output << "WINDOW_TITLE\t" << EscapeText(m_manifest.windowTitle) << '\n';
         output << "WINDOW_SIZE\t" << m_manifest.windowWidth << '\t' << m_manifest.windowHeight << '\n';
         output << "VSYNC\t" << (m_manifest.vSyncEnabled ? 1 : 0) << '\n';

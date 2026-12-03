@@ -3998,7 +3998,8 @@ namespace PlutoGE::ui
         const auto cameraData = cameraComponent.GetCameraData(renderExtent.width, renderExtent.height);
         m_gameDebugCamera = cameraData;
         m_hasGameDebugCamera = true;
-        renderScene.PrepareVisibleRenderCommands(cameraData, renderExtent.height);
+        renderScene.PrepareVisibleRenderCommands(cameraData, renderExtent.height,
+            m_rhiRenderService ? m_rhiRenderService->GetGraphicsQuality().GetViewDetail() : render::ViewDetail{});
         auto commands = renderScene.GetVisibleRenderCommandView();
         auto shadowCommands = renderScene.GetSceneRenderCommandView();
         std::span<const render::CameraView> overlays;

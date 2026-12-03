@@ -1990,6 +1990,7 @@ namespace PlutoGE::render
         m_fallbackSampler.Reset();
         for(auto &sampler:m_graphSamplers)sampler.Reset();
         m_materialMipLodBias = 0.0f;
+        m_appliedMaterialSampling = {};
         m_fallbackTexture.Reset();
         m_fallbackNormalTexture.Reset();
         m_fallbackDataTexture.Reset();
@@ -2217,7 +2218,8 @@ namespace PlutoGE::render
 
     void BasicRenderer::ApplyMaterialMipLodBias(float bias)
     {
-        if (m_fallbackSampler && std::abs(bias - m_materialMipLodBias) <= 0.001f)
+        if (m_fallbackSampler && std::abs(bias - m_materialMipLodBias) <= 0.001f &&
+            m_materialSampling == m_appliedMaterialSampling)
             return;
         m_fallbackSampler = rhi::Sampler(*m_device, m_device->CreateSampler(
             {.linearFiltering = true,
@@ -2225,8 +2227,10 @@ namespace PlutoGE::render
              .debugName = "BasicRenderer material sampler",
              .mipFiltering = true,
              .mipLodBias = bias,
-             .maxAnisotropy = 16.0f}));
+             .maxAnisotropy = m_materialSampling.maxAnisotropy,
+             .minLod = m_materialSampling.minLod}));
         m_materialMipLodBias = bias;
+        m_appliedMaterialSampling = m_materialSampling;
         // Bindless materials captured the previous sampler.
         if (m_gpuDriven)
             m_gpuDriven->ResetMaterials(*m_device, MaterialFallbacks());
@@ -3101,7 +3105,8 @@ namespace PlutoGE::render
         // LODs and impostor hand-overs are chosen on the displayed image, as the scene's mesh LODs are
         // (RenderSceneFrontend::UpdateRenderCommandLods): an upscaler's lower render height must not coarsen them.
         const InstanceView instanceView(viewProjection, lighting.cameraPosition, m_postProcessProjection[1][1],
-                                        static_cast<float>(std::max(m_outputHeight, m_height)), lighting.foliageDetail);
+                                        static_cast<float>(std::max(m_outputHeight, m_height)), lighting.foliageDetail,
+                                        lighting.drawDistanceScale);
         if (m_instanceStorage)
         {
             const auto prepare = [&](const BasicDraw &draw)
@@ -3208,7 +3213,8 @@ namespace PlutoGE::render
                     m_occlusion->PrepareIntermediateHierarchy(*m_device, occlusionProjection, m_width, m_height))
                     current = &m_occlusion->IntermediateHierarchy();
                 m_gpuInstanceCulling->Prepare(gpuSources, {viewProjection, lighting.cameraPosition, instanceView.lodProjection,
-                                                           previous, current, &m_foliageWind});
+                                                           previous, current, &m_foliageWind,
+                                                           instanceView.drawDistanceScale});
                 m_gpuInstanceCulling->RecordPhase(commands, 0);
                 m_frameStats.gpuBinnedDraws = gpuSources.size();
                 m_frameStats.gpuBinnedBatches = m_gpuInstanceCulling->BatchCount();

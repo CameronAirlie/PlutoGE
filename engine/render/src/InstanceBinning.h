@@ -39,13 +39,21 @@ namespace PlutoGE::render
         // `projectionScale` is the projection's y scale and `height` the displayed (output) height in pixels. `detail` scales
         // every instance's projected size before LOD selection (BasicLighting::foliageDetail): below 1, instances
         // take coarser LODs, and hand over to their impostors, from nearer.
+        // `drawDistanceScale` multiplies every draw's instance draw distance (BasicLighting::drawDistanceScale).
         InstanceView(const glm::mat4 &viewProjection, const glm::vec3 &camera, float projectionScale, float height,
-                     float detail);
+                     float detail, float drawDistanceScale = 1.0f);
 
         ClipFrustum frustum;
         glm::vec3 camera{0.0f};
         // Pixels per unit of radius over distance, with the detail scale applied.
         float lodProjection = 0.0f;
+        float drawDistanceScale = 1.0f;
+
+        // `draw`'s instance draw distance in this view.
+        [[nodiscard]] float DrawDistance(const BasicDraw &draw) const noexcept
+        {
+            return draw.instanceDrawDistance * drawDistanceScale;
+        }
 
         // Whether any instance of a binned draw can draw: its cluster sphere (BasicDraw::shadowBounds) meets the
         // view's sides and lies within its instance draw distance. Binning skips the others, and the camera passes

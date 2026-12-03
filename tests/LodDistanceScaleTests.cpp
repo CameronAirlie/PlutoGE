@@ -109,6 +109,36 @@ namespace
         Require(clusterLod(2.0f) == 0u, "A distance scale should keep the cluster's fine LOD farther away");
     }
 
+    // A view's quality (GraphicsQuality::GetViewDetail): its LOD scale multiplies every command's, and its draw-distance
+    // share shortens authored draw distances.
+    void TestViewDetail()
+    {
+        auto mesh = TwoLodMesh();
+        const auto prepare = [&](float commandScale, float maxDrawDistance, const render::ViewDetail &detail)
+        {
+            render::RenderCommand command;
+            command.mesh = &mesh;
+            command.worldBounds = {glm::vec3(0.0f, 0.0f, -100.0f), 10.0f};
+            command.lodDistanceScale = commandScale;
+            command.maxDrawDistance = maxDrawDistance;
+            render::RenderSceneFrontend frontend;
+            frontend.SubmitRenderCommand(command);
+            const render::CameraData camera{.view = glm::mat4(1.0f),
+                                            .projection = glm::perspective(glm::radians(60.0f), 1.0f, 0.1f, 1000.0f)};
+            frontend.PrepareVisibleRenderCommands(camera, 720, detail);
+            const auto visible = frontend.GetVisibleRenderCommandView();
+            return visible.empty() ? -1 : static_cast<int>(visible[0].lodIndex);
+        };
+        const float none = std::numeric_limits<float>::max();
+        Require(prepare(2.0f, none, {}) == 0, "Without view detail a scaled cluster keeps its fine LOD");
+        Require(prepare(2.0f, none, {.lodScale = 0.5f}) == 1, "A view LOD scale of 0.5 should undo a command scale of 2");
+        Require(prepare(1.0f, 150.0f, {}) == 1, "A cluster within its draw distance should draw");
+        Require(prepare(1.0f, 150.0f, {.drawDistanceScale = 0.5f}) == -1,
+                "Half the draw distance (75 m) should cull a cluster 100 m away");
+        Require(prepare(1.0f, none, {.drawDistanceScale = 0.25f}) == 1,
+                "A draw without a draw distance should ignore the view's share");
+    }
+
     void TestFoliageType()
     {
         scene::Scene world;
@@ -243,6 +273,7 @@ try
     TestSanitize();
     TestChainSelection();
     TestClusterLod();
+    TestViewDetail();
     TestFoliageType();
     TestFoliageTypeShadows();
     TestFoliageTypeAsset();

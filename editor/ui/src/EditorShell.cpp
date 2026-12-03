@@ -4551,7 +4551,9 @@ namespace PlutoGE::ui
                     editorPostProcessEffects.push_back(effect.get());
                 }
 
-                renderScene.PrepareVisibleRenderCommands(editorCameraData, editorViewportHeight);
+                renderScene.PrepareVisibleRenderCommands(editorCameraData, editorViewportHeight,
+                    m_editorSceneRenderService ? m_editorSceneRenderService->GetGraphicsQuality().GetViewDetail()
+                                               : render::ViewDetail{});
                 viewportPanel->RenderRhiFrame(editorCameraData, renderScene.GetVisibleRenderCommandView(),
                                               renderScene.GetSceneRenderCommandView(),
                                               editorPostProcessEffects);

@@ -841,7 +841,8 @@ int RunRuntime(int argc, char **argv)
             const auto readTexturePixels = [](const PlutoGE::render::Texture &texture) { return texture.CopyRgba8Bytes(); };
             // The base camera draws its frustum- and distance-culled commands at their view LODs; shadows and GI
             // read the camera's whole scene, as the editor's game view does.
-            renderScene.PrepareVisibleRenderCommands(cameraData, static_cast<int>(windowExtents.height));
+            renderScene.PrepareVisibleRenderCommands(cameraData, static_cast<int>(windowExtents.height),
+                                                     engine.GetRhiRenderService().GetGraphicsQuality().GetViewDetail());
             const auto sceneCommands = renderScene.GetSceneRenderCommandView();
             const auto cameraCommands = baseCameraCommandFilter.Apply(*scene, cameraComponent->GetTagFilter(), sceneCommands);
             const auto visibleCommands = baseCameraVisibleFilter.Apply(*scene, cameraComponent->GetTagFilter(),

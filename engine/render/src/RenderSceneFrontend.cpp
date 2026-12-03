@@ -70,6 +70,13 @@ namespace PlutoGE::render
             return projectedRadiusNumerator * projectedRadiusNumerator >= distanceSquared * thresholdSquared;
         }
 
+        // An authored draw distance scaled by the view's draw-distance share; none (0 or the float maximum) stays none.
+        float ScaledDrawDistance(float maxDistance, float scale)
+        {
+            if (maxDistance <= 0.0f || maxDistance == std::numeric_limits<float>::max()) return maxDistance;
+            return maxDistance * scale;
+        }
+
         bool PassesBoundsDistanceCull(const MeshBounds &bounds, const glm::vec3 &cameraPosition, float maxDistance)
         {
             if (maxDistance <= 0.0f || maxDistance == std::numeric_limits<float>::max())
@@ -388,8 +395,10 @@ namespace PlutoGE::render
     }
 
     void RenderSceneFrontend::UpdateRenderCommandLods(const CameraData &cameraData, int viewportHeight,
-                                                      std::span<RenderCommand *const> commands)
+                                                      std::span<RenderCommand *const> commands, const ViewDetail &detail)
     {
+        const auto positive = [](float value) { return std::isfinite(value) && value > 0.0f ? value : 1.0f; };
+        const float lodScale = positive(detail.lodScale), drawDistanceScale = positive(detail.drawDistanceScale);
         const glm::mat4 inverseView = glm::inverse(cameraData.view);
         const glm::vec3 cameraPosition = glm::vec3(inverseView[3]);
         const float projectionScaleY = std::abs(cameraData.projection[1][1]);
@@ -414,7 +423,7 @@ namespace PlutoGE::render
                 const glm::vec3 cameraOffset = command.worldBounds.center - cameraPosition;
                 const float safeDistance = std::sqrt(std::max(glm::dot(cameraOffset, cameraOffset), 0.000001f));
                 const float projectedRadiusPixels = (std::max(command.worldBounds.radius, 0.001f) / safeDistance) * projectionScaleY * halfViewportHeight *
-                                                    SanitizeLodDistanceScale(command.lodDistanceScale);
+                                                    SanitizeLodDistanceScale(command.lodDistanceScale) * lodScale;
                 const auto selection = command.mesh->SelectSubmeshLodWithTransition(
                     command.submeshIndex, projectedRadiusPixels, command.GetMinLodIndex());
                 if (command.lodIndex != selection.index ||
@@ -436,7 +445,7 @@ namespace PlutoGE::render
             }
             const FrustumContainment containment = ClassifyBounds(command.worldBounds, frustumPlanes);
             if (containment != FrustumContainment::Outside &&
-                PassesBoundsDistanceCull(command.worldBounds, cameraPosition, command.maxDrawDistance) &&
+                PassesBoundsDistanceCull(command.worldBounds, cameraPosition, ScaledDrawDistance(command.maxDrawDistance, drawDistanceScale)) &&
                 PassesStaticProjectedSizeCull(command, cameraPosition, projectionScaleY, halfViewportHeight))
             {
                 candidates.emplace_back(commandIndex, containment == FrustumContainment::Inside);
@@ -476,7 +485,8 @@ namespace PlutoGE::render
             m_sceneSortDirty = true;
     }
 
-    void RenderSceneFrontend::PrepareVisibleRenderCommands(const CameraData &cameraData, int viewportHeight)
+    void RenderSceneFrontend::PrepareVisibleRenderCommands(const CameraData &cameraData, int viewportHeight,
+                                                           const ViewDetail &detail)
     {
         core::CpuScope scope("Viewport visibility preparation", core::CpuCategory::Rendering);
         const auto preparationStart = std::chrono::high_resolution_clock::now();
@@ -488,13 +498,15 @@ namespace PlutoGE::render
             ++m_stats.renderCommandSortCount;
         }
         const auto sortEnd = std::chrono::high_resolution_clock::now();
-        UpdateRenderCommandLods(cameraData, viewportHeight, m_sceneCommandRefs);
+        UpdateRenderCommandLods(cameraData, viewportHeight, m_sceneCommandRefs, detail);
         m_visibleCommandRefs.clear();
         m_visibleCommandRefs.reserve(m_sceneCommandRefs.size());
         m_visibleRenderCommands.clear();
         m_visibleRenderCommands.reserve(m_sceneCommandRefs.size());
         const auto frustumPlanes = ExtractFrustumPlanes(cameraData.projection * cameraData.view);
         const glm::vec3 cameraPosition = glm::vec3(glm::inverse(cameraData.view)[3]);
+        const float drawDistanceScale =
+            std::isfinite(detail.drawDistanceScale) && detail.drawDistanceScale > 0.0f ? detail.drawDistanceScale : 1.0f;
         // Instanced candidates cull their instances into pooled scratch arrays, one per candidate in visible order.
         // The culling touches only its own command and scratch, so it runs across the task pool; the visible list is
         // then assembled in candidate order.
@@ -526,7 +538,8 @@ namespace PlutoGE::render
             const auto &[commandIndex, fullyInsideFrustum] = m_visibilityCandidates[instanceCulls[job].candidate];
             const auto &command = *m_sceneCommandRefs[commandIndex];
             instanceCulls[job].visible = CullRenderCommandInstances(
-                command, cameraPosition, command.maxDrawDistance, frustumPlanes, fullyInsideFrustum,
+                command, cameraPosition, ScaledDrawDistance(command.maxDrawDistance, drawDistanceScale), frustumPlanes,
+                fullyInsideFrustum,
                 m_visibleInstanceModelPool[job], m_visiblePreviousInstanceModelPool[job]);
         };
         if (m_parallelVisibility && instanceCulls.size() > 1)

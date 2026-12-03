@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PlutoGE/render/BasicRenderer.h"
+#include "PlutoGE/render/QualityDetail.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -10,11 +11,15 @@ namespace PlutoGE::render
 {
     enum class GraphicsPreset : std::uint32_t { Low, Medium, High, Ultra };
 
-    // Runtime quality ceilings. Authored scene settings remain intact; a preset
-    // never enables an effect that the scene author disabled. No override by default.
+    // Runtime quality ceilings (docs/GraphicsPresets.md). Authored scene settings remain intact; a ceiling never raises
+    // an authored value or enables an effect the scene author disabled. Every member's default is "no cap", which is
+    // also what a disabled policy (`enabled` false) applies.
+    //
+    // The members are described, ranged and given their tier defaults in one table (GraphicsQualitySettings.h): add a
+    // member here, its entry there, and apply it below or where its subsystem is prepared.
     struct GraphicsQuality
     {
-        // Accepted ranges, shared by validation, the editor and the scripting bridge.
+        // Accepted ranges, shared with the settings table.
         static constexpr std::uint32_t MinShadowResolution = 256, MaxShadowResolution = 8192;
         static constexpr std::uint32_t MinShadowCascades = 1, MaxShadowCascades = 4;
         static constexpr float MinShadowDistance = 1.0f, MaxShadowDistance = 10000.0f;
@@ -23,23 +28,38 @@ namespace PlutoGE::render
         static constexpr std::uint32_t WaterReflectionStepsWithoutReflections = 16;
         static constexpr std::uint32_t MinFogSteps = 4, MaxFogSteps = 64;
         static constexpr float MinFogResolution = 0.25f, MinFogFroxelDetail = 0.25f;
+        static constexpr float MinTextureDetail = 0.25f;
+        static constexpr std::uint32_t MinAnisotropy = 1, MaxAnisotropy = 16;
+        static constexpr float MinMeshDetail = 0.25f, MinDrawDistance = 0.25f;
+        static constexpr float MinDecalDistance = 5.0f, MaxDecalDistance = 10000.0f;
+        static constexpr std::uint32_t MinSpotShadowResolution = 512, MaxSpotShadowResolution = 2048;
+        static constexpr std::uint32_t MinAmbientOcclusionSamples = 4, MaxAmbientOcclusionSamples = 32;
+        static constexpr std::uint32_t MinReflectionSteps = 8, MaxReflectionSteps = 128;
+        static constexpr std::uint32_t MinGiRays = 32, MaxGiRays = 256;
+        static constexpr std::uint32_t MinCloudSteps = 8, MaxCloudSteps = 128;
+        static constexpr float MinCloudResolution = 0.25f, MinParticleDensity = 0.1f;
 
         bool enabled = false;
+
+        // Textures. Detail caps the finest mip level material textures sample (0.5 skips the full-resolution level):
+        // softer textures and less texture bandwidth, not less memory (every level stays resident). Anisotropy caps
+        // material samplers' anisotropic filtering.
+        float textureDetail = 1.0f;
+        std::uint32_t anisotropicFiltering = MaxAnisotropy;
+
+        // Geometry (ViewDetail): mesh LOD selection scale, share of authored draw distances, and the distance beyond
+        // which decals are not drawn.
+        float meshDetail = 1.0f;
+        float drawDistance = 1.0f;
+        float decalDistance = MaxDecalDistance;
+
+        // Shadows.
         std::uint32_t shadowResolution = 2048;
         std::uint32_t shadowCascades = 4;
         float shadowDistance = 150.0f;
         bool cascadedShadows = false;
-        bool ambientOcclusion = true;
-        bool globalIllumination = true;
-        bool reflections = true;
-        // Volumetric clouds. Fog is not skipped by any tier: the fog ceilings below make it cheaper instead.
-        bool volumetrics = true;
-        bool bloom = true;
-        bool depthOfField = true;
-        bool motionBlur = true;
-        // Foliage detail ceiling (BasicLighting::foliageDetail): below 1, instanced foliage takes coarser LODs, and
-        // hands over to its impostors, from nearer.
-        float foliageDetail = 1.0f;
+        // Spot lights' virtual shadow map resolution (BasicLighting::virtualShadowSpotResolution).
+        std::uint32_t spotShadowResolution = MaxSpotShadowResolution;
         // Screen-space contact shadows from the sun and local lights.
         bool contactShadows = true;
         // Traced shadows: local lights without a shadow map tested against the world (walls, floors, terrain) so their
@@ -49,13 +69,20 @@ namespace PlutoGE::render
         // shadows hold the rest pose and stay cached: under a dense canopy that sway redraws most visible shadow pages
         // every frame (about 5 ms on an integrated GPU), while the plants themselves still sway.
         bool foliageShadowSway = true;
-        // Terrain layers may use stochastic anti-tiling, which fetches each layer map twice: off, they tile plainly
-        // (about 1.4 ms of a 24 ms frame in SurvivalGame's forest on a Vega 8; repeats show on open ground).
-        bool terrainAntiTiling = true;
-        // Detail grass ceilings, as shares of each layer's authored values: density scales clumps per square metre,
-        // distance scales its draw, full-density and LOD distances together.
-        float grassDensity = 1.0f;
-        float grassDistance = 1.0f;
+
+        // Lighting. Each effect is allowed or skipped, and its sample counts capped.
+        bool ambientOcclusion = true;
+        std::uint32_t ambientOcclusionSamples = MaxAmbientOcclusionSamples;
+        bool globalIllumination = true;
+        // DDGI rays per probe. A change rebuilds the probe volume, which then converges afresh.
+        std::uint32_t giRays = MaxGiRays;
+        bool reflections = true;
+        std::uint32_t reflectionSteps = MaxReflectionSteps;
+        // Volumetric clouds. Fog is not skipped by any tier: the fog ceilings make it cheaper instead.
+        bool volumetrics = true;
+        std::uint32_t cloudSteps = MaxCloudSteps;
+        float cloudResolution = 1.0f;
+
         // Volumetric fog ceilings (docs/FOG.md). The scene's height fog and fog volumes always draw; these cap how
         // many steps each pixel's march takes, the share of the view's resolution the fog is traced at (0.5 is half,
         // 0.25 a quarter) and the share of the froxel grid's resolution along each axis (0.5 lights an eighth of it).
@@ -65,59 +92,30 @@ namespace PlutoGE::render
         float fogResolution = 1.0f;
         float fogFroxelDetail = 1.0f;
 
+        // Effects: the share of each particle system's particles drawn (a stable subset; the simulation is unchanged).
+        float particleDensity = 1.0f;
+
+        // Post-processing.
+        bool bloom = true;
+        bool depthOfField = true;
+        bool motionBlur = true;
+
+        // Vegetation. Foliage detail caps BasicLighting::foliageDetail: below 1, instanced foliage takes coarser LODs,
+        // and hands over to its impostors, from nearer. Terrain layers may use stochastic anti-tiling, which fetches
+        // each layer map twice: off, they tile plainly (about 1.4 ms of a 24 ms frame in SurvivalGame's forest on a
+        // Vega 8). Grass ceilings are shares of each layer's authored values: density scales clumps per square metre,
+        // distance scales its draw, full-density and LOD distances together.
+        float foliageDetail = 1.0f;
+        bool terrainAntiTiling = true;
+        float grassDensity = 1.0f;
+        float grassDistance = 1.0f;
+
         bool operator==(const GraphicsQuality &) const = default;
 
-        [[nodiscard]] bool IsValid() const noexcept
-        {
-            const auto within = [](float value, float low, float high) { return std::isfinite(value) && value >= low && value <= high; };
-            return shadowResolution >= MinShadowResolution && shadowResolution <= MaxShadowResolution &&
-                   shadowCascades >= MinShadowCascades && shadowCascades <= MaxShadowCascades &&
-                   within(shadowDistance, MinShadowDistance, MaxShadowDistance) &&
-                   within(foliageDetail, MinFoliageDetail, MaxFoliageDetail) &&
-                   within(grassDensity, MinGrassDensity, 1.0f) && within(grassDistance, MinGrassDistance, 1.0f) &&
-                   fogSteps >= MinFogSteps && fogSteps <= MaxFogSteps &&
-                   within(fogResolution, MinFogResolution, 1.0f) && within(fogFroxelDetail, MinFogFroxelDetail, 1.0f);
-        }
-
-        [[nodiscard]] static GraphicsQuality FromPreset(GraphicsPreset preset)
-        {
-            GraphicsQuality result;
-            result.enabled = true;
-            switch (preset)
-            {
-            case GraphicsPreset::Low:
-                result.shadowResolution = 512; result.shadowCascades = 1; result.shadowDistance = 40;
-                result.cascadedShadows = true;
-                result.ambientOcclusion = result.globalIllumination = result.reflections = false;
-                result.volumetrics = result.bloom = result.depthOfField = result.motionBlur = false;
-                result.foliageDetail = 0.6f;
-                result.contactShadows = false;
-                result.tracedShadows = false;
-                result.foliageShadowSway = false;
-                result.terrainAntiTiling = false;
-                result.grassDensity = 0.4f; result.grassDistance = 0.5f;
-                result.fogSteps = 8; result.fogResolution = 0.25f; result.fogFroxelDetail = 0.5f;
-                break;
-            case GraphicsPreset::Medium:
-                result.shadowResolution = 1024; result.shadowCascades = 2; result.shadowDistance = 80;
-                result.cascadedShadows = true;
-                result.globalIllumination = result.reflections = result.volumetrics = false;
-                result.depthOfField = result.motionBlur = false;
-                result.foliageDetail = 0.75f;
-                result.grassDensity = 0.7f; result.grassDistance = 0.75f;
-                result.fogSteps = 12; result.fogResolution = 0.5f; result.fogFroxelDetail = 0.5f;
-                break;
-            case GraphicsPreset::High:
-                result.depthOfField = result.motionBlur = false;
-                break;
-            case GraphicsPreset::Ultra:
-                result.shadowResolution = 4096; result.shadowDistance = 300;
-                break;
-            default:
-                throw std::invalid_argument("Unknown graphics preset");
-            }
-            return result;
-        }
+        // Every setting within its range (GraphicsQualitySettings.h).
+        [[nodiscard]] bool IsValid() const noexcept;
+        // A built-in tier: each setting's tier default (GraphicsQualitySetting::tiers), enabled.
+        [[nodiscard]] static GraphicsQuality FromPreset(GraphicsPreset preset);
 
         void Apply(BasicLighting &lighting) const noexcept
         {
@@ -128,7 +126,9 @@ namespace PlutoGE::render
             if (lighting.shadowCasterDistance > 0)
                 lighting.shadowCasterDistance = std::min(lighting.shadowCasterDistance, shadowDistance);
             if (cascadedShadows) lighting.shadowMethod = ShadowMethod::Cascaded;
+            lighting.virtualShadowSpotResolution = std::min(lighting.virtualShadowSpotResolution, spotShadowResolution);
             lighting.foliageDetail = std::min(lighting.foliageDetail, foliageDetail);
+            lighting.drawDistanceScale = std::min(lighting.drawDistanceScale, drawDistance);
             if (!contactShadows) lighting.contactShadowLength = 0.0f;
             // Water keeps its scene reflections without screen-space reflections, traced coarsely.
             if (!reflections) lighting.waterReflectionSteps = std::min(lighting.waterReflectionSteps, WaterReflectionStepsWithoutReflections);
@@ -138,17 +138,59 @@ namespace PlutoGE::render
             if (!terrainAntiTiling) lighting.terrainAntiTiling = false;
         }
 
-        // Caps a VolumetricFog packet (PackHeightFogEffect: steps in `quality`, the trace's resolution divisor); other
-        // packets are left alone. The froxel grid is scaled separately (ScaleFogFroxelDetail).
+        // Caps an effect packet's sample counts and trace resolution. Each type's lanes are as its packer writes them;
+        // types without a ceiling are left alone.
         void Apply(BasicPostProcessEffect &effect) const noexcept
         {
-            if (!enabled || effect.type != BasicPostProcessEffectType::VolumetricFog) return;
-            effect.quality = std::min(effect.quality, fogSteps);
-            const auto divisor = static_cast<std::uint32_t>(std::clamp(std::lround(1.0f / fogResolution), 1l, 4l));
-            effect.volumetricResolutionDivisor = std::max(effect.volumetricResolutionDivisor, divisor);
+            if (!enabled) return;
+            switch (effect.type)
+            {
+            case BasicPostProcessEffectType::SSAO: // quality: kernel samples (AdaptSsao)
+                effect.quality = std::min(effect.quality, ambientOcclusionSamples);
+                break;
+            case BasicPostProcessEffectType::SSR: // quality: ray march steps (AdaptSsr)
+                effect.quality = std::min(effect.quality, reflectionSteps);
+                break;
+            case BasicPostProcessEffectType::DDGI: // quality: blended rays per probe (EncodeDdgiPacket)
+                effect.quality = std::min(effect.quality, giRays);
+                break;
+            case BasicPostProcessEffectType::VolumetricCloud:
+            {
+                // quality: primary steps in bits 0-7, light steps above them (SceneEnvironment).
+                const auto primary = std::min(effect.quality & 0xFFu, cloudSteps);
+                effect.quality = (effect.quality & ~0xFFu) | primary;
+                effect.volumetricResolutionDivisor = std::max(effect.volumetricResolutionDivisor, ResolutionDivisor(cloudResolution));
+                break;
+            }
+            case BasicPostProcessEffectType::VolumetricFog: // PackHeightFogEffect: steps in quality
+                effect.quality = std::min(effect.quality, fogSteps);
+                effect.volumetricResolutionDivisor = std::max(effect.volumetricResolutionDivisor, ResolutionDivisor(fogResolution));
+                break;
+            default:
+                break;
+            }
         }
         // The froxel grid's resolution share this allows (1 without a tier).
         [[nodiscard]] float FogFroxelDetail() const noexcept { return enabled ? fogFroxelDetail : 1.0f; }
+
+        [[nodiscard]] ViewDetail GetViewDetail() const noexcept
+        {
+            if (!enabled) return {};
+            return {meshDetail, drawDistance};
+        }
+
+        [[nodiscard]] MaterialSampling GetMaterialSampling() const noexcept
+        {
+            if (!enabled) return {};
+            return {std::max(-std::log2(textureDetail), 0.0f), static_cast<float>(anisotropicFiltering)};
+        }
+
+        // The share of a particle system's particles drawn, and the distance beyond which decals are not.
+        [[nodiscard]] float ParticleDensity() const noexcept { return enabled ? particleDensity : 1.0f; }
+        [[nodiscard]] float DecalDistance() const noexcept
+        {
+            return enabled && decalDistance < MaxDecalDistance ? decalDistance : std::numeric_limits<float>::infinity();
+        }
 
         // Local lights carry their own contact-shadow length; scale it by this (0 or 1).
         [[nodiscard]] bool AllowsContactShadows() const noexcept { return !enabled || contactShadows; }
@@ -185,5 +227,15 @@ namespace PlutoGE::render
             default: return true;
             }
         }
+
+    private:
+        // A trace resolution share as a whole divisor of the view, 1 to 4.
+        [[nodiscard]] static std::uint32_t ResolutionDivisor(float share) noexcept
+        {
+            return static_cast<std::uint32_t>(std::clamp(std::lround(1.0f / std::max(share, 0.25f)), 1l, 4l));
+        }
     };
 }
+
+// The settings table defines IsValid and FromPreset; including it here keeps them available to every user.
+#include "PlutoGE/render/GraphicsQualitySettings.h"

@@ -220,7 +220,8 @@ namespace PlutoGE::render
                         ? view.wind->MaxDisplacement(draw.foliageWind, chain.boundsCenter.y + chain.boundsRadius)
                         : FoliageWindMaxDisplacement(draw.foliageWind);
                     const float windReach = chain.boundsRadius > 0.0f ? displacement / chain.boundsRadius : 0.0f;
-                    entry.screenRange = {windReach, 0.0f, Finite(draw.instanceDrawDistance), chain.distanceScale};
+                    entry.screenRange = {windReach, 0.0f, Finite(draw.instanceDrawDistance * view.drawDistanceScale),
+                                         chain.distanceScale};
                     for (std::uint32_t k = 0; k < switches.count; ++k)
                     {
                         entry.switches[k / 4][k % 4] = Finite(switches.radius[k]);

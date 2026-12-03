@@ -2135,6 +2135,7 @@ namespace PlutoGE::render
         for (auto &effect : basicEffects)
             m_graphicsQuality.Apply(effect);
         m_renderer->SetFogFroxelDetail(m_graphicsQuality.FogFroxelDetail());
+        m_renderer->SetMaterialSampling(m_graphicsQuality.GetMaterialSampling());
         // Whether static casters can leave the sun's realtime shadow maps depends on what else reads them.
         PlanShadowmask(effectiveLighting, basicEffects);
         m_timingStats.shadowmask = effectiveLighting.bakedLighting.shadowmask;
@@ -2348,9 +2349,13 @@ namespace PlutoGE::render
                 // selection. Scratch capacity survives across emitters and frames.
                 auto &sorted = m_sortedParticles;
                 sorted.clear();
-                for (const auto &particle : system->GetCpuParticles())
+                const auto &particles = system->GetCpuParticles();
+                const float particleDensity = m_graphicsQuality.ParticleDensity();
+                for (const auto &particle : particles)
                 {
                     if (!particle.active || particle.age >= particle.lifetime)
+                        continue;
+                    if (!KeepsParticle(static_cast<std::uint32_t>(&particle - particles.data()), particleDensity))
                         continue;
                     const glm::vec3 position = drawnPosition(particle);
                     if (viewOpacity(position) <= 0.0f)
@@ -2533,10 +2538,20 @@ namespace PlutoGE::render
         std::vector<BasicDecalDraw> decals;
         if (scene && m_sceneEffectsEnabled && scene == core::Engine::GetInstance().GetScene())
         {
+            const float decalDistance = m_graphicsQuality.DecalDistance();
             for (const auto &command : core::Engine::GetInstance().GetRenderScene().GetDecalCommands())
             {
                 if (!command.material || command.tint.a <= 0 || std::abs(glm::determinant(command.model)) < 0.000001f)
                     continue;
+                // The quality's decal distance, to the projector box's nearest reach (its centre less its half
+                // diagonal).
+                if (std::isfinite(decalDistance))
+                {
+                    const float reach = 0.5f * glm::length(glm::vec3(glm::length(glm::vec3(command.model[0])),
+                        glm::length(glm::vec3(command.model[1])), glm::length(glm::vec3(command.model[2]))));
+                    if (glm::length(glm::vec3(command.model[3]) - effectiveLighting.cameraPosition) - reach > decalDistance)
+                        continue;
+                }
                 const auto &config = command.material->ReadConfig();
                 BasicDecalDraw draw;
                 draw.parameters.inverseModel = glm::inverse(command.model);

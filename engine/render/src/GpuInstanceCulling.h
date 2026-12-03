@@ -65,6 +65,8 @@ namespace PlutoGE::render
             // This frame's wind: swaying instances' bounds are padded by its reach. Without it, by the reach of any
             // wind (far looser, which leaves occlusion little to hide).
             const FoliageWindFrame *wind = nullptr;
+            // Multiplies every draw's instance draw distance (InstanceView::drawDistanceScale).
+            float drawDistanceScale = 1.0f;
         };
 
         static constexpr std::uint32_t PhaseCount = 2;

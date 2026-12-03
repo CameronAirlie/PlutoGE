@@ -1,4 +1,8 @@
 #include "PlutoGE/render/GraphicsQuality.h"
+#include <algorithm>
+#include <string>
+#include <string_view>
+#include <vector>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -134,6 +138,126 @@ int main()
         auto froxelDetail = low;
         froxelDetail.fogFroxelDetail = std::numeric_limits<float>::infinity();
         Check(!froxelDetail.IsValid());
+    }
+    // The settings table: unique ids, a valid range holding the "no cap" default and every tier value, and tiers that
+    // reproduce the built-in definitions they replaced.
+    {
+        const GraphicsQuality uncapped;
+        std::vector<std::string_view> ids;
+        for (const auto &setting : GetGraphicsQualitySettings())
+        {
+            Check(std::find(ids.begin(), ids.end(), setting.id) == ids.end());
+            ids.push_back(setting.id);
+            Check(!setting.label.empty() && !setting.description.empty() && setting.min <= setting.max);
+            Check(setting.IsValid(uncapped));
+            for (const double tier : setting.tiers) Check(tier >= setting.min && tier <= setting.max);
+            Check(FindGraphicsQualitySetting(setting.id) == &setting);
+        }
+        Check(FindGraphicsQualitySetting("noSuchSetting") == nullptr);
+        const auto medium = GraphicsQuality::FromPreset(GraphicsPreset::Medium);
+        const auto high = GraphicsQuality::FromPreset(GraphicsPreset::High);
+        const auto ultra = GraphicsQuality::FromPreset(GraphicsPreset::Ultra);
+        Check(low.enabled && low.shadowResolution == 512 && low.shadowCascades == 1 && low.shadowDistance == 40 &&
+              low.cascadedShadows && !low.ambientOcclusion && !low.globalIllumination && !low.reflections &&
+              !low.volumetrics && !low.bloom && !low.depthOfField && !low.motionBlur && low.foliageDetail == 0.6f &&
+              !low.contactShadows && !low.tracedShadows && !low.foliageShadowSway && !low.terrainAntiTiling &&
+              low.grassDensity == 0.4f && low.grassDistance == 0.5f && low.fogSteps == 8);
+        Check(medium.shadowResolution == 1024 && medium.shadowCascades == 2 && medium.shadowDistance == 80 &&
+              medium.cascadedShadows && medium.ambientOcclusion && !medium.globalIllumination && !medium.reflections &&
+              !medium.volumetrics && medium.bloom && !medium.depthOfField && !medium.motionBlur &&
+              medium.foliageDetail == 0.75f && medium.contactShadows && medium.grassDistance == 0.75f);
+        Check(high.shadowResolution == 2048 && !high.cascadedShadows && high.globalIllumination && !high.depthOfField &&
+              high.foliageDetail == 1.0f && high.fogSteps == 64 && high.anisotropicFiltering == 8);
+        Check(ultra.shadowResolution == 4096 && ultra.shadowDistance == 300 && ultra.depthOfField && ultra.motionBlur &&
+              ultra.anisotropicFiltering == 16 && ultra.textureDetail == 1.0f);
+    }
+    // The keyed text form round-trips every setting exactly, ignores or rejects unknown ids, and rejects malformed
+    // entries; settings a text lacks keep their value.
+    {
+        auto odd = GraphicsQuality::FromPreset(GraphicsPreset::Medium);
+        odd.shadowDistance = 123.456789f;
+        odd.grassDensity = 0.1234567f;
+        odd.anisotropicFiltering = 4;
+        odd.contactShadows = false;
+        const auto text = FormatGraphicsQuality(odd);
+        GraphicsQuality parsed;
+        Check(ParseGraphicsQuality(text, parsed, UnknownGraphicsQualityKeys::Reject) && parsed == odd);
+        GraphicsQuality partial = low;
+        Check(ParseGraphicsQuality("shadowDistance=60;bloom=1", partial, UnknownGraphicsQualityKeys::Reject));
+        Check(partial.shadowDistance == 60.0f && partial.bloom && partial.shadowResolution == low.shadowResolution);
+        std::string error;
+        GraphicsQuality scratch;
+        Check(!ParseGraphicsQuality("removedSetting=1", scratch, UnknownGraphicsQualityKeys::Reject, &error) &&
+              error.find("removedSetting") != std::string::npos);
+        Check(ParseGraphicsQuality("removedSetting=1 bloom=0", scratch, UnknownGraphicsQualityKeys::Ignore) && !scratch.bloom);
+        for (const char *bad : {"bloom=2", "bloom=yes", "shadowResolution=12.5", "shadowDistance=", "=1", "bloom",
+                                "shadowDistance=40m", "enabled=3", "fogSteps=-8"})
+        {
+            GraphicsQuality target;
+            Check(!ParseGraphicsQuality(bad, target, UnknownGraphicsQualityKeys::Ignore));
+        }
+        // One description line per setting, thirteen fields each.
+        const auto description = DescribeGraphicsQualitySettings();
+        Check(static_cast<std::size_t>(std::count(description.begin(), description.end(), '\n')) ==
+              GetGraphicsQualitySettings().size());
+        const auto firstLine = description.substr(0, description.find('\n'));
+        Check(std::count(firstLine.begin(), firstLine.end(), '\t') == 12);
+    }
+    // Effect ceilings: sample counts and trace resolution cap, never raise, and leave other lanes alone.
+    {
+        const auto capped = [&](BasicPostProcessEffectType type, std::uint32_t quality, std::uint32_t divisor = 1)
+        {
+            BasicPostProcessEffect effect{type};
+            effect.quality = quality;
+            effect.volumetricResolutionDivisor = divisor;
+            low.Apply(effect);
+            return effect;
+        };
+        Check(capped(BasicPostProcessEffectType::SSAO, 32).quality == 8 && capped(BasicPostProcessEffectType::SSAO, 4).quality == 4);
+        Check(capped(BasicPostProcessEffectType::SSR, 48).quality == 16);
+        Check(capped(BasicPostProcessEffectType::DDGI, 96).quality == 64);
+        // Clouds pack light steps above the primary steps' byte: only the primary steps are capped.
+        const auto cloud = capped(BasicPostProcessEffectType::VolumetricCloud, 64u | (6u << 8u), 2);
+        Check((cloud.quality & 0xFFu) == 16u && (cloud.quality >> 8u) == 6u && cloud.volumetricResolutionDivisor == 4);
+        Check(capped(BasicPostProcessEffectType::TAA, 77).quality == 77);
+        BasicPostProcessEffect ultraPacket{BasicPostProcessEffectType::SSAO};
+        ultraPacket.quality = 32;
+        GraphicsQuality::FromPreset(GraphicsPreset::Ultra).Apply(ultraPacket);
+        Check(ultraPacket.quality == 32);
+    }
+    // Spot shadows, instanced draw distance, view detail, material sampling, particles and decals.
+    {
+        auto lighting = source;
+        lighting.virtualShadowSpotResolution = 2048;
+        low.Apply(lighting);
+        Check(lighting.virtualShadowSpotResolution == 512 && lighting.drawDistanceScale == low.drawDistance);
+        lighting = source;
+        authored.Apply(lighting);
+        Check(lighting.virtualShadowSpotResolution == source.virtualShadowSpotResolution && lighting.drawDistanceScale == 1.0f);
+
+        Check(authored.GetViewDetail() == ViewDetail{} && low.GetViewDetail().lodScale == low.meshDetail &&
+              low.GetViewDetail().drawDistanceScale == low.drawDistance);
+        Check(authored.GetMaterialSampling() == MaterialSampling{});
+        const auto sampling = low.GetMaterialSampling();
+        Check(std::abs(sampling.minLod - 1.0f) < 1e-6f && sampling.maxAnisotropy == 2.0f);
+        auto quarter = low;
+        quarter.textureDetail = 0.25f;
+        Check(std::abs(quarter.GetMaterialSampling().minLod - 2.0f) < 1e-6f);
+
+        Check(authored.ParticleDensity() == 1.0f && low.ParticleDensity() == low.particleDensity);
+        Check(!std::isfinite(authored.DecalDistance()) && low.DecalDistance() == 40.0f &&
+              !std::isfinite(GraphicsQuality::FromPreset(GraphicsPreset::High).DecalDistance()));
+        // The particle subset is the requested share, the same slots every time, and nested: what half keeps, a
+        // quarter's slots are among.
+        int kept = 0, nested = 0;
+        for (std::uint32_t slot = 0; slot < 100000; ++slot)
+        {
+            const bool half = KeepsParticle(slot, 0.5f);
+            kept += half ? 1 : 0;
+            if (KeepsParticle(slot, 0.25f) && !half) ++nested;
+            Check(KeepsParticle(slot, 1.0f) && half == KeepsParticle(slot, 0.5f));
+        }
+        Check(kept > 49000 && kept < 51000 && nested == 0);
     }
     auto custom = low;
     custom.reflections = true;

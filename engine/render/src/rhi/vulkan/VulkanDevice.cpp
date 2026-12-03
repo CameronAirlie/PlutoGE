@@ -5478,6 +5478,7 @@ namespace PlutoGE::render::rhi::vulkan
         info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
         info.addressModeU = info.addressModeV = info.addressModeW = descriptor.repeat ? VK_SAMPLER_ADDRESS_MODE_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
         info.mipLodBias = descriptor.mipLodBias;
+        info.minLod = std::max(descriptor.minLod, 0.0f);
         info.maxLod = VK_LOD_CLAMP_NONE;
         info.maxAnisotropy = descriptor.linearFiltering && descriptor.mipFiltering
             ? std::clamp(descriptor.maxAnisotropy, 1.0f, m_impl->maxSamplerAnisotropy)

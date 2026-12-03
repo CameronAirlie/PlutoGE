@@ -23,6 +23,7 @@
 #include "PlutoGE/render/DeferredCapturePolicy.h"
 #include "PlutoGE/render/DeferredLocalLightPolicy.h"
 #include "PlutoGE/render/FogFroxels.h"
+#include "PlutoGE/render/QualityDetail.h"
 #include "PlutoGE/render/FogTerrainShadow.h"
 #include "PlutoGE/render/OceanParameters.h"
 #include "PlutoGE/render/PhysicalSkyLayout.h"
@@ -1012,6 +1013,8 @@ namespace PlutoGE::render
         // foliage detail: below 1, instances take coarser LODs, and hand over to their impostors, from nearer. Clamped
         // to [MinFoliageDetail, MaxFoliageDetail]. GraphicsQuality caps it per player tier.
         float foliageDetail = 1.0f;
+        // Multiplies instanced draws' draw distances (BasicDraw::instanceDrawDistance). GraphicsQuality caps it.
+        float drawDistanceScale = 1.0f;
         // The scene's wind (WindComponent, SceneEnvironment.cpp). Calm by default: draws with a foliage wind response
         // then render exactly as rigid geometry.
         SceneWindSettings wind{};
@@ -1457,6 +1460,10 @@ namespace PlutoGE::render
         // Scales the froxel grid's resolution along each axis (ScaleFogFroxelDetail) on top of SetFogFroxels; quality
         // tiers set it (GraphicsQuality::fogFroxelDetail). A change starts the volume afresh.
         void SetFogFroxelDetail(float detail);
+        // Material texture sampling: the finest mip level and the anisotropic filtering (quality tiers set it from
+        // GraphicsQuality). A change recreates the material sampler and the bindless materials holding it.
+        void SetMaterialSampling(const MaterialSampling &sampling) noexcept { m_materialSampling = sampling; }
+        [[nodiscard]] const MaterialSampling &GetMaterialSampling() const noexcept { return m_materialSampling; }
         [[nodiscard]] float GetFogFroxelDetail() const noexcept { return m_fogFroxelDetail; }
         [[nodiscard]] const DeferredLocalLightPolicy &GetDeferredLocalLights() const noexcept { return m_deferredLocalLightPolicy; }
         // Records shadows and geometry on worker threads when the device supports it. The output is identical;
@@ -2096,6 +2103,8 @@ namespace PlutoGE::render
         std::uint32_t m_postProcessHeight = 0;
         rhi::TemporalUpscalerOptions m_upscalerOptions;
         float m_materialMipLodBias = 0.0f;
+        // Requested by SetMaterialSampling, and what the material sampler was last built with.
+        MaterialSampling m_materialSampling, m_appliedMaterialSampling;
         bool m_temporalUpscalerEvaluatedLastFrame = false;
         std::uint64_t m_frameIndex = 0;
         glm::mat4 m_inverseViewProjection{1.0f};

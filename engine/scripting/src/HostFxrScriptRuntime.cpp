@@ -1666,50 +1666,38 @@ namespace PlutoGE::scripting
             return 1;
         }
 
-        // Fixed-width wire format; keep in sync with GraphicsQualityNative in ScriptCore.
-        struct GraphicsQualityNative
+        // Graphics quality crosses the bridge as the keyed text of GraphicsQualitySettings.h (FormatGraphicsQuality,
+        // ParseGraphicsQuality), UTF-8 without a terminator, so the layout never depends on the settings' order or
+        // count. Each writer returns the byte length the text needs, writing it only when `capacity` holds it, and -1
+        // on failure; the managed side calls again with a larger buffer.
+        int32_t CopyBridgeText(const std::string &text, uint8_t *buffer, int32_t capacity)
         {
-            uint32_t shadowResolution, shadowCascades;
-            float shadowDistance;
-            uint32_t flags;
-            float foliageDetail, grassDensity, grassDistance;
-            uint32_t fogSteps;
-            float fogResolution, fogFroxelDetail;
-        };
-        static_assert(sizeof(GraphicsQualityNative) == 40);
-        // Flag bits, in GraphicsQualityNative.flags order.
-        constexpr std::array<bool render::GraphicsQuality::*, 13> GraphicsQualityFlags{
-            &render::GraphicsQuality::enabled, &render::GraphicsQuality::cascadedShadows,
-            &render::GraphicsQuality::ambientOcclusion, &render::GraphicsQuality::globalIllumination,
-            &render::GraphicsQuality::reflections, &render::GraphicsQuality::volumetrics,
-            &render::GraphicsQuality::bloom, &render::GraphicsQuality::depthOfField,
-            &render::GraphicsQuality::motionBlur, &render::GraphicsQuality::contactShadows,
-            &render::GraphicsQuality::tracedShadows, &render::GraphicsQuality::foliageShadowSway,
-            &render::GraphicsQuality::terrainAntiTiling};
-        int32_t GetGraphicsQuality(int32_t preset, GraphicsQualityNative *value)
-        {
-            if (!value || preset < -1 || preset > 3) return 0;
-            const auto q = preset == -1 ? core::Engine::GetInstance().GetRhiRenderService().GetGraphicsQuality()
-                : core::Engine::GetInstance().GetRhiRenderService().GetGraphicsPreset(static_cast<render::GraphicsPreset>(preset));
-            uint32_t flags = 0;
-            for (std::size_t bit = 0; bit < GraphicsQualityFlags.size(); ++bit)
-                flags |= uint32_t(q.*GraphicsQualityFlags[bit]) << bit;
-            *value = {q.shadowResolution, q.shadowCascades, q.shadowDistance, flags, q.foliageDetail, q.grassDensity, q.grassDistance,
-                      q.fogSteps, q.fogResolution, q.fogFroxelDetail};
-            return 1;
+            if (text.size() > static_cast<std::size_t>((std::numeric_limits<int32_t>::max)())) return -1;
+            const auto length = static_cast<int32_t>(text.size());
+            if (buffer && capacity >= length) std::memcpy(buffer, text.data(), text.size());
+            return length;
         }
-        int32_t SetGraphicsQuality(const GraphicsQualityNative *value)
+        int32_t DescribeGraphicsQuality(uint8_t *buffer, int32_t capacity)
         {
-            if (!value || (value->flags >> GraphicsQualityFlags.size())) return 0;
-            render::GraphicsQuality q;
-            q.shadowResolution = value->shadowResolution; q.shadowCascades = value->shadowCascades;
-            q.shadowDistance = value->shadowDistance;
-            for (std::size_t bit = 0; bit < GraphicsQualityFlags.size(); ++bit)
-                q.*GraphicsQualityFlags[bit] = (value->flags >> bit & 1u) != 0;
-            q.foliageDetail = value->foliageDetail;
-            q.grassDensity = value->grassDensity; q.grassDistance = value->grassDistance;
-            q.fogSteps = value->fogSteps; q.fogResolution = value->fogResolution; q.fogFroxelDetail = value->fogFroxelDetail;
-            return core::Engine::GetInstance().GetRhiRenderService().SetGraphicsQuality(q) ? 1 : 0;
+            return CopyBridgeText(render::DescribeGraphicsQualitySettings(), buffer, capacity);
+        }
+        int32_t GetGraphicsQuality(int32_t preset, uint8_t *buffer, int32_t capacity)
+        {
+            if (preset < -1 || preset >= static_cast<int32_t>(render::GraphicsPresetCount)) return -1;
+            auto &service = core::Engine::GetInstance().GetRhiRenderService();
+            const auto quality = preset == -1 ? service.GetGraphicsQuality()
+                                              : service.GetGraphicsPreset(static_cast<render::GraphicsPreset>(preset));
+            return CopyBridgeText(render::FormatGraphicsQuality(quality), buffer, capacity);
+        }
+        // Entries the text lacks keep their default ("no cap"); unknown ids or values out of range reject it whole.
+        int32_t SetGraphicsQuality(const uint8_t *text, int32_t length)
+        {
+            if (!text || length < 0) return 0;
+            render::GraphicsQuality quality;
+            if (!render::ParseGraphicsQuality({reinterpret_cast<const char *>(text), static_cast<std::size_t>(length)},
+                                              quality, render::UnknownGraphicsQualityKeys::Reject))
+                return 0;
+            return core::Engine::GetInstance().GetRhiRenderService().SetGraphicsQuality(quality) ? 1 : 0;
         }
 
         int32_t GetDisplayVSync() { return core::Engine::GetInstance().IsVSyncEnabled() ? 1 : 0; }
@@ -4026,7 +4014,7 @@ namespace PlutoGE::scripting
         register_window_api_fn registerProfilingApi = nullptr;
         register_window_api_fn registerPointerApi = nullptr;
         int(PLUTO_HOST_CALL *registerWindowSizeApi)(void *, void *, void *) = nullptr;
-        int(PLUTO_HOST_CALL *registerGraphicsQualityApi)(void *, void *) = nullptr;
+        int(PLUTO_HOST_CALL *registerGraphicsQualityApi)(void *, void *, void *) = nullptr;
         int(PLUTO_HOST_CALL *registerDisplayApi)(void *, void *, void *) = nullptr;
         int(PLUTO_HOST_CALL *registerFramePacingApi)(void *, void *) = nullptr;
         register_scene_api_fn registerSceneApi = nullptr;
@@ -5190,7 +5178,8 @@ namespace PlutoGE::scripting
         }
 
         if (!m_impl->registerGraphicsQualityApi || m_impl->registerGraphicsQualityApi(
-                reinterpret_cast<void *>(&GetGraphicsQuality), reinterpret_cast<void *>(&SetGraphicsQuality)) == 0)
+                reinterpret_cast<void *>(&DescribeGraphicsQuality), reinterpret_cast<void *>(&GetGraphicsQuality),
+                reinterpret_cast<void *>(&SetGraphicsQuality)) == 0)
         {
             setManagedBridgeFailure("RegisterGraphicsQualityApi");
             return false;

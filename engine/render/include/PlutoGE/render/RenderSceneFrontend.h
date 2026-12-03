@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PlutoGE/render/Camera.h"
+#include "PlutoGE/render/QualityDetail.h"
 #include "PlutoGE/render/RenderCommandView.h"
 #include "PlutoGE/render/RenderDebugView.h"
 #include "PlutoGE/render/RetainedRenderScene.h"
@@ -73,8 +74,9 @@ namespace PlutoGE::render
         void RemoveRenderProducer(std::uint64_t producer) { m_retainedScene.Remove(producer); }
         [[nodiscard]] const RetainedRenderScene::Stats &GetRetainedSceneStats() const { return m_retainedScene.GetStats(); }
 
-        // Updates LOD selection and camera visibility for the scene.
-        void PrepareVisibleRenderCommands(const CameraData &cameraData, int viewportHeight);
+        // Updates LOD selection and camera visibility for the scene. `detail` is the view's quality
+        // (GraphicsQuality::GetViewDetail): its LOD scale and draw-distance share.
+        void PrepareVisibleRenderCommands(const CameraData &cameraData, int viewportHeight, const ViewDetail &detail = {});
         // Whether LOD selection and frustum tests run across the shared task pool (on by default; the result is the same).
         void SetParallelVisibilityEnabled(bool enabled) noexcept { m_parallelVisibility = enabled; }
         [[nodiscard]] RenderCommandView GetSceneRenderCommandView();
@@ -92,7 +94,8 @@ namespace PlutoGE::render
 
     private:
         void SynchronizeRenderScene();
-        void UpdateRenderCommandLods(const CameraData &cameraData, int viewportHeight, std::span<RenderCommand *const> commands);
+        void UpdateRenderCommandLods(const CameraData &cameraData, int viewportHeight, std::span<RenderCommand *const> commands,
+                                     const ViewDetail &detail);
         [[nodiscard]] bool IsRenderCommandAcceptedForSubmission(const RenderCommand &command) const;
         void AppendSubmittedCommand(const RenderCommand &command);
 

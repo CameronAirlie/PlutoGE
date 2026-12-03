@@ -22,10 +22,11 @@ namespace PlutoGE::render
     }
 
     InstanceView::InstanceView(const glm::mat4 &viewProjection, const glm::vec3 &camera, float projectionScale,
-                               float height, float detail)
+                               float height, float detail, float drawDistanceScale)
         : frustum(viewProjection), camera(camera),
           lodProjection(std::abs(projectionScale) * 0.5f * height *
-                        (std::isfinite(detail) ? std::clamp(detail, MinFoliageDetail, MaxFoliageDetail) : 1.0f))
+                        (std::isfinite(detail) ? std::clamp(detail, MinFoliageDetail, MaxFoliageDetail) : 1.0f)),
+          drawDistanceScale(std::isfinite(drawDistanceScale) && drawDistanceScale > 0.0f ? drawDistanceScale : 1.0f)
     {
     }
 
@@ -35,7 +36,7 @@ namespace PlutoGE::render
         if (draw.shadowBoundsRadius < 0.0f || !std::isfinite(draw.shadowBoundsRadius))
             return true;
         const glm::vec3 offset = draw.shadowBoundsCenter - camera;
-        const float reach = draw.instanceDrawDistance + draw.shadowBoundsRadius;
+        const float reach = DrawDistance(draw) + draw.shadowBoundsRadius;
         return glm::dot(offset, offset) <= reach * reach &&
                frustum.SidesIntersect(draw.shadowBoundsCenter, draw.shadowBoundsRadius);
     }
@@ -63,7 +64,7 @@ namespace PlutoGE::render
                     const auto sphere = InstanceBounds(chain, models[instance]);
                     const float visibleRadius = sphere.radius * (1.0f + windReach);
                     const glm::vec3 offset = sphere.center - view.camera;
-                    const float reach = draw.instanceDrawDistance + visibleRadius;
+                    const float reach = view.DrawDistance(draw) + visibleRadius;
                     if (glm::dot(offset, offset) > reach * reach || !view.frustum.SidesIntersect(sphere.center, visibleRadius))
                     {
                         ++m_culled[item];

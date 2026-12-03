@@ -3028,7 +3028,7 @@ PROPERTY	Enabled	4	true	0
 PROPERTY	Theme	2	project://UI/Themes/RocketLeg.plutotheme	0
 PROPERTY	Rules	2		0
 END_COMPONENT
-ENTITY	1506	0	0	Height Fog	0.000000,0.000000,0.000000	0.000000,0.000000,0.000000	1.000000,1.000000,1.000000
+ENTITY	1506	0	1	Height Fog	0.000000,0.000000,0.000000	0.000000,0.000000,0.000000	1.000000,1.000000,1.000000
 COMPONENT	1506	HeightFogComponent	1
 PROPERTY	Density	0	1e-04	0
 PROPERTY	Height Falloff	0	0.08	0
@@ -3036,8 +3036,8 @@ PROPERTY	Max Opacity	0	1	0
 PROPERTY	Color	5	1,1,1,1	0
 PROPERTY	Scattering	0	1.8	0
 PROPERTY	Anisotropy	0	-0.06	0
-PROPERTY	Ambient Contribution	0	1	0
-PROPERTY	Directional Contribution	0	6	0
+PROPERTY	Ambient Contribution	0	0.2	0
+PROPERTY	Directional Contribution	0	3.9	0
 PROPERTY	Local Light Contribution	0	1	0
 PROPERTY	Horizon Haze	0	1	0
 PROPERTY	Haze Width	0	4	0

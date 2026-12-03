@@ -5,28 +5,40 @@ public static partial class GraphicsSettings
 {
     public static bool QualitySupported => Native.ScriptBridge.GraphicsQualitySupported;
 
+    /// <summary>Every engine graphics quality setting with its label, range and tier defaults, for building settings
+    /// menus. False when the engine has no quality support.</summary>
+    public static bool TryGetQualitySettings(out IReadOnlyList<GraphicsQualitySettingInfo> settings)
+    {
+        var loaded = GraphicsQualitySettingInfo.Load();
+        settings = loaded ?? [];
+        return loaded != null;
+    }
+
     public static bool TryGetPreset(GraphicsPreset preset, out GraphicsQuality quality)
     {
         if (!Enum.IsDefined(preset)) throw new ArgumentOutOfRangeException(nameof(preset));
-        bool success = Native.ScriptBridge.TryGetGraphicsQuality((int)preset, out var value);
-        quality = success ? GraphicsQuality.FromNative(value) : new GraphicsQuality { Enabled = false };
+        bool success = Native.ScriptBridge.TryGetGraphicsQuality((int)preset, out var text);
+        quality = success ? GraphicsQuality.FromText(text) : new GraphicsQuality { Enabled = false };
         return success;
     }
 
     public static bool TryGetQuality(out GraphicsQuality quality)
     {
-        bool success = Native.ScriptBridge.TryGetGraphicsQuality(-1, out var value);
-        quality = success ? GraphicsQuality.FromNative(value) : new GraphicsQuality { Enabled = false };
+        bool success = Native.ScriptBridge.TryGetGraphicsQuality(-1, out var text);
+        quality = success ? GraphicsQuality.FromText(text) : new GraphicsQuality { Enabled = false };
         return success;
     }
 
     public static bool TryApplyPreset(GraphicsPreset preset) =>
         TryGetPreset(preset, out var quality) && TryApplyQuality(quality);
 
+    /// <summary>Applies <paramref name="quality"/>. Values outside the engine's ranges throw
+    /// ArgumentOutOfRangeException naming the property; false when the engine has no quality support or refuses it.</summary>
     public static bool TryApplyQuality(GraphicsQuality quality)
     {
         ArgumentNullException.ThrowIfNull(quality);
-        return Native.ScriptBridge.TrySetGraphicsQuality(quality.ToNative());
+        var text = quality.ToText(GraphicsQualitySettingInfo.Load());
+        return Native.ScriptBridge.TrySetGraphicsQuality(text);
     }
 
     /// <summary>Restores authored scene quality without changing scene assets.</summary>

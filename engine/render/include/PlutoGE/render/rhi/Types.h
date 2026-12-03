@@ -464,5 +464,7 @@ namespace PlutoGE::render::rhi
         float mipLodBias = 0.0f;
         // Requested filtering ratio; backends clamp to supported limits.
         float maxAnisotropy = 1.0f;
+        // The finest mip level sampled (0 is the full-resolution level).
+        float minLod = 0.0f;
     };
 }

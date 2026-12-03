@@ -5,11 +5,13 @@
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <string>
+#include <string_view>
 
 using namespace PlutoGE;
 namespace
 {
-    void Check(bool value, const char *message)
+    void Check(bool value, const std::string &message)
     { if (!value) throw std::runtime_error(message); }
     struct Scratch
     {
@@ -56,10 +58,20 @@ int main(int argc, char **argv)
             q.fogSteps = 5 + static_cast<unsigned>(i) * 13;
             q.fogResolution = 0.26f + 0.1987654f * static_cast<float>(i);
             q.fogFroxelDetail = 0.27f + 0.1876543f * static_cast<float>(i);
+            q.textureDetail = 0.3f + 0.1111111f * static_cast<float>(i);
+            q.anisotropicFiltering = 1u << i;
+            q.decalDistance = 12.345678f * static_cast<float>(i + 1);
+            q.particleDensity = 0.2f + 0.2f * static_cast<float>(i);
         }
         Check(project->Save(&error), "Custom preset save failed");
         auto loaded = assets::Project::Load(path, &error);
         Check(loaded && loaded->GetManifest().graphicsQualityPresets == presets, "Quality fields or float precision were lost on reload");
+        {
+            const auto text = Read(path);
+            Check(text.find("QUALITY_TIER\t0\tenabled=1\t") != std::string::npos &&
+                      text.find("QUALITY_PRESET") == std::string::npos,
+                  "Tiers should be saved as keyed QUALITY_TIER records");
+        }
         // Runtime/export manifests are copied from the project manifest.
         assets::Project exported(scratch.root / "Game.plutoproject", loaded->GetManifest());
         Check(exported.Save(&error), "Runtime manifest save failed");
@@ -95,10 +107,38 @@ int main(int argc, char **argv)
             "QUALITY_PRESET\t0\t1\t512\t1\t40\t1\t0\t0\t0\t0\t0\t0\t0\t0.6\t0\t0.4\t0.5\t0\t0\t0\t-8\t0.25\t0.5",
             "QUALITY_PRESET\t0\t1\t512\t1\t40\t1\t0\t0\t0\t0\t0\t0\t0\t0.6\t0\t0.4\t0.5\t0\t0\t0\t8\t0.1\t0.5",
             "QUALITY_PRESET\t0\t1\t512\t1\t40\t1\t0\t0\t0\t0\t0\t0\t0\t0.6\t0\t0.4\t0.5\t0\t0\t0\t8\t0.25\tx",
-            "QUALITY_PRESET\t0"})
+            "QUALITY_PRESET\t0",
+            "QUALITY_TIER\t4\tenabled=1",
+            "QUALITY_TIER\tx\tenabled=1",
+            "QUALITY_TIER",
+            "QUALITY_TIER\t0\tshadowResolution=100",
+            "QUALITY_TIER\t0\tbloom=2",
+            "QUALITY_TIER\t0\tshadowDistance"})
         {
             { std::ofstream file(path); file << "PLUTOPROJECT\t3\n" << record << '\n'; }
-            Check(!assets::Project::Load(path, &error) && error.find("QUALITY_PRESET") != std::string::npos, "Malformed quality definition was not rejected");
+            Check(!assets::Project::Load(path, &error) && error.find(std::string_view(record).substr(0, 12)) != std::string::npos,
+                  std::string("Malformed quality definition was not rejected: ") + record);
+        }
+        // A keyed record takes its tier's defaults for what it lacks and ignores ids since removed.
+        { std::ofstream file(path); file << "PLUTOPROJECT\t3\nQUALITY_TIER\t1\tenabled=1\tshadowDistance=61.5\tremovedSetting=7\n"; }
+        {
+            const auto keyed = assets::Project::Load(path, &error);
+            auto expected = render::GraphicsQuality::FromPreset(render::GraphicsPreset::Medium);
+            expected.shadowDistance = 61.5f;
+            Check(keyed && keyed->GetManifest().graphicsQualityPresets.tiers[1] == expected,
+                  "A keyed record did not take its tier's defaults for absent settings");
+        }
+        // Positional records predate the texture, geometry, lighting and effect ceilings: they take the tier's
+        // defaults, so an old project's Low tier still lowers texture detail and draw distance.
+        { std::ofstream file(path); file << "PLUTOPROJECT\t3\nQUALITY_PRESET\t0\t1\t512\t1\t40\t1\t0\t0\t0\t0\t0\t0\t0\n"; }
+        {
+            const auto legacy = assets::Project::Load(path, &error);
+            const auto lowDefaults = render::GraphicsQuality::FromPreset(render::GraphicsPreset::Low);
+            const auto &tier = legacy->GetManifest().graphicsQualityPresets.tiers[0];
+            Check(legacy && tier.textureDetail == lowDefaults.textureDetail &&
+                      tier.anisotropicFiltering == lowDefaults.anisotropicFiltering &&
+                      tier.drawDistance == lowDefaults.drawDistance && tier.particleDensity == lowDefaults.particleDensity,
+                  "A positional record did not take its tier's defaults for later settings");
         }
         // Records written before foliage detail existed take their tier's engine default.
         { std::ofstream file(path); file << "PLUTOPROJECT\t3\nQUALITY_PRESET\t0\t1\t512\t1\t40\t1\t0\t0\t0\t0\t0\t0\t0\n"; }

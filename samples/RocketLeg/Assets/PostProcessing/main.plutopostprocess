@@ -1,5 +1,5 @@
 PostProcessPresetVersion 1 13
-Effect "SSR" 0 11
+Effect "SSR" 1 11
 Parameter 0 "Intensity" "0.800000" 0
 Parameter 0 "Max Ray Distance" "30.000000" 0
 Parameter 0 "Thickness" "0.350000" 0
@@ -11,7 +11,7 @@ Parameter 3 "Adaptive Rays" "true" 0
 Parameter 0 "Edge Fade" "0.120000" 0
 Parameter 0 "Max Roughness" "0.600000" 0
 Parameter 4 "Technique" "0" 2 "Stochastic" "Reference"
-Effect "SSAO" 0 12
+Effect "SSAO" 1 12
 Parameter 0 "Radius" "0.850000" 0
 Parameter 0 "Bias" "0.080000" 0
 Parameter 0 "Intensity" "1.250000" 0
@@ -24,7 +24,7 @@ Parameter 1 "Blur Radius" "1" 0
 Parameter 3 "Half Resolution" "true" 0
 Parameter 0 "Specular Occlusion" "1.000000" 0
 Parameter 3 "AO Only" "false" 0
-Effect "DDGI" 0 31
+Effect "DDGI" 1 31
 Parameter 4 "Quality" "4" 5 "Low" "Medium" "High" "Ultra" "Custom"
 Parameter 0 "Intensity" "1.000000" 0
 Parameter 1 "Probe Count X" "24" 0
@@ -56,7 +56,7 @@ Parameter 0 "Secondary Bounce" "1.000000" 0
 Parameter 1 "Voxelization Budget" "8" 0
 Parameter 4 "Debug View" "0" 6 "None" "Irradiance" "Indirect Lighting" "Probes" "Sky Visibility" "Reflections"
 Parameter 0 "Probe Debug Radius" "0.150000" 0
-Effect "SSGI" 0 11
+Effect "SSGI" 1 11
 Parameter 0 "Intensity" "1.000000" 0
 Parameter 0 "Ray Distance" "4.000000" 0
 Parameter 0 "Thickness" "0.450000" 0
@@ -106,7 +106,7 @@ Effect "ToneMapping" 1 3
 Parameter 0 "Exposure" "1.000000" 0
 Parameter 0 "Gamma" "2.200000" 0
 Parameter 4 "Curve" "1" 3 "ACES" "AgX" "PBR Neutral"
-Effect "TAA" 0 11
+Effect "TAA" 1 11
 Parameter 4 "Quality" "0" 2 "Balanced" "High"
 Parameter 0 "History Weight" "0.900000" 0
 Parameter 0 "Stationary History Weight" "0.940000" 0

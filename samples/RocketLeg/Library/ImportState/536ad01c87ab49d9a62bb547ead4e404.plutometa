@@ -4,5 +4,5 @@ IMPORTER_VERSION	1
 IMPORT_STATE	1
 SOURCE	project://Models/SetRibbonBlue.glb
 GENERATION	4d9855b3e3cd95765032f5ce0324a9787c61a3fc1078c98e4f608d229cacbb3e
-INPUT	"source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetRibbonBlue.glb" b6582451640b3450abeb2723bd99af2a4a6fc1c47f17750623b70d3ed2ddf01a
-INPUT	"source-metadata" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetRibbonBlue.glb.plutometa" 7d2c3a383034439f412e689c906a4b8b10a1486acdf8cf7902d8a9033de9fbc7
+INPUT	"source" "C:/Users/cam/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetRibbonBlue.glb" b6582451640b3450abeb2723bd99af2a4a6fc1c47f17750623b70d3ed2ddf01a
+INPUT	"source-metadata" "C:/Users/cam/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetRibbonBlue.glb.plutometa" 7d2c3a383034439f412e689c906a4b8b10a1486acdf8cf7902d8a9033de9fbc7

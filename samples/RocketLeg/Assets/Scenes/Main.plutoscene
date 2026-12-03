@@ -1268,7 +1268,7 @@ PROPERTY	MeshRotationOffset	3	0,0,0	0
 PROPERTY	Lightmap Scale	0	0.5	0
 PROPERTY	MaterialSlots.0.MaterialAsset	2	asset://fe682ed34f9a29d2dabd272859407d53#0	0
 END_COMPONENT
-ENTITY	1005	1287	0	Translucent Walls and Ceiling	0.000000,-15.750000,0.000000	0.000000,0.000000,0.000000	1.000000,1.000000,1.000000
+ENTITY	1005	1287	1	Translucent Walls and Ceiling	0.000000,-15.750000,0.000000	0.000000,0.000000,0.000000	1.000000,1.000000,1.000000
 TAGS	1005	2	generated	ground
 COMPONENT	1005	ColliderComponent	1
 PROPERTY	Shape	6	4	6	Box	Sphere	Capsule	Terrain	Mesh	ConvexHull
@@ -1375,9 +1375,9 @@ PROPERTY	Static	4	true	0
 PROPERTY	Visible	4	true	0
 PROPERTY	SubmeshIndex	1	-1	0
 PROPERTY	SubmeshCount	1	1	0
-PROPERTY	ModelAssetId	2	project://Models/GoalCheeks.glb	0
-PROPERTY	ModelObjectId	2	0	0
-PROPERTY	MeshAssetReference	2	project://Models/GoalCheeks.glb	0
+PROPERTY	ModelAssetId	2	5e705bddbe1975dd50eb21c845236e1d	0
+PROPERTY	ModelObjectId	2	15281666519337725344	0
+PROPERTY	MeshAssetReference	2	asset://5e705bddbe1975dd50eb21c845236e1d#15281666519337725344	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
@@ -1544,9 +1544,9 @@ PROPERTY	Static	4	true	0
 PROPERTY	Visible	4	true	0
 PROPERTY	SubmeshIndex	1	-1	0
 PROPERTY	SubmeshCount	1	1	0
-PROPERTY	ModelAssetId	2	project://Models/GoalFrameBlue.glb	0
-PROPERTY	ModelObjectId	2	0	0
-PROPERTY	MeshAssetReference	2	project://Models/GoalFrameBlue.glb	0
+PROPERTY	ModelAssetId	2	7c4870b17c9c8b16b11c73717cd5cbf0	0
+PROPERTY	ModelObjectId	2	16476723722154038399	0
+PROPERTY	MeshAssetReference	2	asset://7c4870b17c9c8b16b11c73717cd5cbf0#16476723722154038399	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
@@ -1713,9 +1713,9 @@ PROPERTY	Static	4	true	0
 PROPERTY	Visible	4	true	0
 PROPERTY	SubmeshIndex	1	-1	0
 PROPERTY	SubmeshCount	1	1	0
-PROPERTY	ModelAssetId	2	project://Models/GoalFrameOrange.glb	0
-PROPERTY	ModelObjectId	2	0	0
-PROPERTY	MeshAssetReference	2	project://Models/GoalFrameOrange.glb	0
+PROPERTY	ModelAssetId	2	8fa63f9817f27df2275414bc321a072d	0
+PROPERTY	ModelObjectId	2	171320202724916534	0
+PROPERTY	MeshAssetReference	2	asset://8fa63f9817f27df2275414bc321a072d#171320202724916534	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
@@ -2695,9 +2695,9 @@ PROPERTY	Static	4	true	0
 PROPERTY	Visible	4	true	0
 PROPERTY	SubmeshIndex	1	-1	0
 PROPERTY	SubmeshCount	1	1	0
-PROPERTY	ModelAssetId	2	project://Models/SetStandsConcrete.glb	0
-PROPERTY	ModelObjectId	2	0	0
-PROPERTY	MeshAssetReference	2	project://Models/SetStandsConcrete.glb	0
+PROPERTY	ModelAssetId	2	284e3ae0c451ec216b3d5b7da24d9ae8	0
+PROPERTY	ModelObjectId	2	15446485884464061616	0
+PROPERTY	MeshAssetReference	2	asset://284e3ae0c451ec216b3d5b7da24d9ae8#15446485884464061616	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
@@ -2714,9 +2714,9 @@ PROPERTY	Static	4	true	0
 PROPERTY	Visible	4	true	0
 PROPERTY	SubmeshIndex	1	-1	0
 PROPERTY	SubmeshCount	1	1	0
-PROPERTY	ModelAssetId	2	project://Models/SetSeatsBlue.glb	0
-PROPERTY	ModelObjectId	2	0	0
-PROPERTY	MeshAssetReference	2	project://Models/SetSeatsBlue.glb	0
+PROPERTY	ModelAssetId	2	13cf9de8aa3af06a1140b9d421708487	0
+PROPERTY	ModelObjectId	2	12675636591278191614	0
+PROPERTY	MeshAssetReference	2	asset://13cf9de8aa3af06a1140b9d421708487#12675636591278191614	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
@@ -2733,9 +2733,9 @@ PROPERTY	Static	4	true	0
 PROPERTY	Visible	4	true	0
 PROPERTY	SubmeshIndex	1	-1	0
 PROPERTY	SubmeshCount	1	1	0
-PROPERTY	ModelAssetId	2	project://Models/SetSeatsOrange.glb	0
-PROPERTY	ModelObjectId	2	0	0
-PROPERTY	MeshAssetReference	2	project://Models/SetSeatsOrange.glb	0
+PROPERTY	ModelAssetId	2	b1c2124020f568e6cf7a38e4068e533c	0
+PROPERTY	ModelObjectId	2	8739093815253240629	0
+PROPERTY	MeshAssetReference	2	asset://b1c2124020f568e6cf7a38e4068e533c#8739093815253240629	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
@@ -2752,9 +2752,9 @@ PROPERTY	Static	4	true	0
 PROPERTY	Visible	4	true	0
 PROPERTY	SubmeshIndex	1	-1	0
 PROPERTY	SubmeshCount	1	1	0
-PROPERTY	ModelAssetId	2	project://Models/SetRibbonBlue.glb	0
-PROPERTY	ModelObjectId	2	0	0
-PROPERTY	MeshAssetReference	2	project://Models/SetRibbonBlue.glb	0
+PROPERTY	ModelAssetId	2	cef5754407e85fd5e4588dd19858ccb3	0
+PROPERTY	ModelObjectId	2	14262089832581723218	0
+PROPERTY	MeshAssetReference	2	asset://cef5754407e85fd5e4588dd19858ccb3#14262089832581723218	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
@@ -2771,9 +2771,9 @@ PROPERTY	Static	4	true	0
 PROPERTY	Visible	4	true	0
 PROPERTY	SubmeshIndex	1	-1	0
 PROPERTY	SubmeshCount	1	1	0
-PROPERTY	ModelAssetId	2	project://Models/SetRibbonOrange.glb	0
-PROPERTY	ModelObjectId	2	0	0
-PROPERTY	MeshAssetReference	2	project://Models/SetRibbonOrange.glb	0
+PROPERTY	ModelAssetId	2	284a9d57f85b46c3b3fb1e5657d23ab6	0
+PROPERTY	ModelObjectId	2	2578894497161290863	0
+PROPERTY	MeshAssetReference	2	asset://284a9d57f85b46c3b3fb1e5657d23ab6#2578894497161290863	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
@@ -2790,9 +2790,9 @@ PROPERTY	Static	4	true	0
 PROPERTY	Visible	4	true	0
 PROPERTY	SubmeshIndex	1	-1	0
 PROPERTY	SubmeshCount	1	1	0
-PROPERTY	ModelAssetId	2	project://Models/SetCrowdLight.glb	0
-PROPERTY	ModelObjectId	2	0	0
-PROPERTY	MeshAssetReference	2	project://Models/SetCrowdLight.glb	0
+PROPERTY	ModelAssetId	2	cc680d592c05e3d65737fc501f1381f7	0
+PROPERTY	ModelObjectId	2	16114159346001379587	0
+PROPERTY	MeshAssetReference	2	asset://cc680d592c05e3d65737fc501f1381f7#16114159346001379587	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
@@ -2809,9 +2809,9 @@ PROPERTY	Static	4	true	0
 PROPERTY	Visible	4	true	0
 PROPERTY	SubmeshIndex	1	-1	0
 PROPERTY	SubmeshCount	1	1	0
-PROPERTY	ModelAssetId	2	project://Models/SetCrowdDark.glb	0
-PROPERTY	ModelObjectId	2	0	0
-PROPERTY	MeshAssetReference	2	project://Models/SetCrowdDark.glb	0
+PROPERTY	ModelAssetId	2	0f20f069c745b1304bdf896b3f47fbdb	0
+PROPERTY	ModelObjectId	2	5722806834554775550	0
+PROPERTY	MeshAssetReference	2	asset://0f20f069c745b1304bdf896b3f47fbdb#5722806834554775550	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
@@ -2828,9 +2828,9 @@ PROPERTY	Static	4	true	0
 PROPERTY	Visible	4	true	0
 PROPERTY	SubmeshIndex	1	-1	0
 PROPERTY	SubmeshCount	1	1	0
-PROPERTY	ModelAssetId	2	project://Models/SetCrowdBlue.glb	0
-PROPERTY	ModelObjectId	2	0	0
-PROPERTY	MeshAssetReference	2	project://Models/SetCrowdBlue.glb	0
+PROPERTY	ModelAssetId	2	3da319f0eb6b19adee845bd975374d86	0
+PROPERTY	ModelObjectId	2	12743578757432445487	0
+PROPERTY	MeshAssetReference	2	asset://3da319f0eb6b19adee845bd975374d86#12743578757432445487	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
@@ -2847,9 +2847,9 @@ PROPERTY	Static	4	true	0
 PROPERTY	Visible	4	true	0
 PROPERTY	SubmeshIndex	1	-1	0
 PROPERTY	SubmeshCount	1	1	0
-PROPERTY	ModelAssetId	2	project://Models/SetCrowdOrange.glb	0
-PROPERTY	ModelObjectId	2	0	0
-PROPERTY	MeshAssetReference	2	project://Models/SetCrowdOrange.glb	0
+PROPERTY	ModelAssetId	2	faa3cd7c79686da67a2b18a245734cd4	0
+PROPERTY	ModelObjectId	2	11470999060524393843	0
+PROPERTY	MeshAssetReference	2	asset://faa3cd7c79686da67a2b18a245734cd4#11470999060524393843	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
@@ -2866,9 +2866,9 @@ PROPERTY	Static	4	true	0
 PROPERTY	Visible	4	true	0
 PROPERTY	SubmeshIndex	1	-1	0
 PROPERTY	SubmeshCount	1	1	0
-PROPERTY	ModelAssetId	2	project://Models/SetRoof.glb	0
-PROPERTY	ModelObjectId	2	0	0
-PROPERTY	MeshAssetReference	2	project://Models/SetRoof.glb	0
+PROPERTY	ModelAssetId	2	de907c50964a96abb1945ce9f953011f	0
+PROPERTY	ModelObjectId	2	1168027945214517758	0
+PROPERTY	MeshAssetReference	2	asset://de907c50964a96abb1945ce9f953011f#1168027945214517758	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
@@ -2885,9 +2885,9 @@ PROPERTY	Static	4	true	0
 PROPERTY	Visible	4	true	0
 PROPERTY	SubmeshIndex	1	-1	0
 PROPERTY	SubmeshCount	1	1	0
-PROPERTY	ModelAssetId	2	project://Models/SetLamps.glb	0
-PROPERTY	ModelObjectId	2	0	0
-PROPERTY	MeshAssetReference	2	project://Models/SetLamps.glb	0
+PROPERTY	ModelAssetId	2	61cc2210bff234a35ecb17df1c9f9e46	0
+PROPERTY	ModelObjectId	2	4700690214392374042	0
+PROPERTY	MeshAssetReference	2	asset://61cc2210bff234a35ecb17df1c9f9e46#4700690214392374042	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
@@ -2904,9 +2904,9 @@ PROPERTY	Static	4	true	0
 PROPERTY	Visible	4	true	0
 PROPERTY	SubmeshIndex	1	-1	0
 PROPERTY	SubmeshCount	1	1	0
-PROPERTY	ModelAssetId	2	project://Models/SetScreens.glb	0
-PROPERTY	ModelObjectId	2	0	0
-PROPERTY	MeshAssetReference	2	project://Models/SetScreens.glb	0
+PROPERTY	ModelAssetId	2	ee90033c96d081eea0c604ab9f52b1b4	0
+PROPERTY	ModelObjectId	2	5179777052171392482	0
+PROPERTY	MeshAssetReference	2	asset://ee90033c96d081eea0c604ab9f52b1b4#5179777052171392482	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
@@ -2923,9 +2923,9 @@ PROPERTY	Static	4	true	0
 PROPERTY	Visible	4	true	0
 PROPERTY	SubmeshIndex	1	-1	0
 PROPERTY	SubmeshCount	1	1	0
-PROPERTY	ModelAssetId	2	project://Models/SetGround.glb	0
-PROPERTY	ModelObjectId	2	0	0
-PROPERTY	MeshAssetReference	2	project://Models/SetGround.glb	0
+PROPERTY	ModelAssetId	2	54b9c48f1dde0b75d0e7f1befe7954b7	0
+PROPERTY	ModelObjectId	2	7828453371433729812	0
+PROPERTY	MeshAssetReference	2	asset://54b9c48f1dde0b75d0e7f1befe7954b7#7828453371433729812	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
@@ -2941,9 +2941,9 @@ PROPERTY	Static	4	true	0
 PROPERTY	Visible	4	true	0
 PROPERTY	SubmeshIndex	1	-1	0
 PROPERTY	SubmeshCount	1	1	0
-PROPERTY	ModelAssetId	2	project://Models/SetPaving.glb	0
-PROPERTY	ModelObjectId	2	0	0
-PROPERTY	MeshAssetReference	2	project://Models/SetPaving.glb	0
+PROPERTY	ModelAssetId	2	d755ce044137f7b677a4af2fef8cd3b5	0
+PROPERTY	ModelObjectId	2	6328532932035314955	0
+PROPERTY	MeshAssetReference	2	asset://d755ce044137f7b677a4af2fef8cd3b5#6328532932035314955	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
@@ -2960,9 +2960,9 @@ PROPERTY	Static	4	true	0
 PROPERTY	Visible	4	true	0
 PROPERTY	SubmeshIndex	1	-1	0
 PROPERTY	SubmeshCount	1	1	0
-PROPERTY	ModelAssetId	2	project://Models/SetSkyline.glb	0
-PROPERTY	ModelObjectId	2	0	0
-PROPERTY	MeshAssetReference	2	project://Models/SetSkyline.glb	0
+PROPERTY	ModelAssetId	2	d5b357ca98427868269b2585141307bb	0
+PROPERTY	ModelObjectId	2	17187533441275222336	0
+PROPERTY	MeshAssetReference	2	asset://d5b357ca98427868269b2585141307bb#17187533441275222336	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
@@ -2978,9 +2978,9 @@ PROPERTY	Static	4	true	0
 PROPERTY	Visible	4	true	0
 PROPERTY	SubmeshIndex	1	-1	0
 PROPERTY	SubmeshCount	1	1	0
-PROPERTY	ModelAssetId	2	project://Models/SetSkylineWindows.glb	0
-PROPERTY	ModelObjectId	2	0	0
-PROPERTY	MeshAssetReference	2	project://Models/SetSkylineWindows.glb	0
+PROPERTY	ModelAssetId	2	4d883d53e7483aab3bd30ae9c7816014	0
+PROPERTY	ModelObjectId	2	12299950444591774102	0
+PROPERTY	MeshAssetReference	2	asset://4d883d53e7483aab3bd30ae9c7816014#12299950444591774102	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0

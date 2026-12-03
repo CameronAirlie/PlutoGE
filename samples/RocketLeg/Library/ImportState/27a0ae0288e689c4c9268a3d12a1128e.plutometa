@@ -4,5 +4,5 @@ IMPORTER_VERSION	1
 IMPORT_STATE	1
 SOURCE	project://Models/SetLamps.glb
 GENERATION	46ae1556934d160ea0542351962f0232e1a4a32c2f4d43b15fb8fabc930acd16
-INPUT	"source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetLamps.glb" e8d269e39355f34cad4d2fe989d846437d1389d306e0612731dae5301da59860
-INPUT	"source-metadata" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetLamps.glb.plutometa" 58c8c78555c7e95dce3cd12a7b241ccd1c227098ddc97e71e3b0df5a9512b27c
+INPUT	"source" "C:/Users/cam/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetLamps.glb" e8d269e39355f34cad4d2fe989d846437d1389d306e0612731dae5301da59860
+INPUT	"source-metadata" "C:/Users/cam/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetLamps.glb.plutometa" 58c8c78555c7e95dce3cd12a7b241ccd1c227098ddc97e71e3b0df5a9512b27c

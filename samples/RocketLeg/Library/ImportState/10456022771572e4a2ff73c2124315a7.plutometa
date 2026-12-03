@@ -4,5 +4,5 @@ IMPORTER_VERSION	1
 IMPORT_STATE	1
 SOURCE	project://Models/SetGround.glb
 GENERATION	faecf87342dd0acbc6a2b22af688dc2d93710b07972cc82ae2e6bb94e412d2c1
-INPUT	"source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetGround.glb" 233960fc79bf26d111ea1b1887b5855b0b1a2d1252e3db77650a82e61026c89d
-INPUT	"source-metadata" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetGround.glb.plutometa" 43afce2a9e575b5d56e1178550e31346107719009b20109366c0cb4716dd3246
+INPUT	"source" "C:/Users/cam/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetGround.glb" 233960fc79bf26d111ea1b1887b5855b0b1a2d1252e3db77650a82e61026c89d
+INPUT	"source-metadata" "C:/Users/cam/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetGround.glb.plutometa" 43afce2a9e575b5d56e1178550e31346107719009b20109366c0cb4716dd3246

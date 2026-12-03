@@ -1,0 +1,8 @@
+PLUTOARTIFACT	1
+KEY 4e4a21b48be67922f1fb5ab671cb583833f9130f27cff86be69b7d41f29ae6e5
+RECIPE "PlutoGE/model-legacy-layout" 10 "portable-native-v1" 2efaf9045d4d692c990fe73a5705e102bd57109bbf13d48c9155bc2c878f40d5
+INPUT "source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetStandsConcrete.glb" a8671123d6ac75fc6a77fe22f6ffb385fe5c0e59f5c655485b6c8a26dc2090c8
+OUTPUT "Models/M_SetStandsConcrete_0.plutomaterial" 770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720
+OUTPUT "Models/SetStandsConcrete.glb.plutometa" e985afc8aec7ef76f6dfc3336ed4b576e052465f05fabfe35ca73ab5746efee4
+OUTPUT "Models/SetStandsConcrete.plutomesh" 9ed8b8c9e1494dcac9e3db057196de81b68486e697e4f8468e7ce3b89620fd00
+OUTPUT "Models/SetStandsConcrete.plutomodel" 425f4f6e6fc70e2c2a36d542bfbb853d473beb0abe20bca571725faae4ffa56e

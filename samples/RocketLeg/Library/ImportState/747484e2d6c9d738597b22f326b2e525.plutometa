@@ -4,5 +4,5 @@ IMPORTER_VERSION	1
 IMPORT_STATE	1
 SOURCE	project://Models/SetCrowdLight.glb
 GENERATION	1ae8d91b936a8073088722a5e9e121d7bcebfa7ce6c915aca8dd2fcef99f1132
-INPUT	"source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetCrowdLight.glb" 4c2303802c07f9e4793b3b03e15a64616617d603b9e9c30ffd6b8b0297dd2b62
-INPUT	"source-metadata" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetCrowdLight.glb.plutometa" dc61ec793677063c16b9b98b29fb8996334dfcecf3fa49b63dceff4996a6b8da
+INPUT	"source" "C:/Users/cam/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetCrowdLight.glb" 4c2303802c07f9e4793b3b03e15a64616617d603b9e9c30ffd6b8b0297dd2b62
+INPUT	"source-metadata" "C:/Users/cam/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetCrowdLight.glb.plutometa" dc61ec793677063c16b9b98b29fb8996334dfcecf3fa49b63dceff4996a6b8da

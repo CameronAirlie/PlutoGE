@@ -4,5 +4,5 @@ IMPORTER_VERSION	1
 IMPORT_STATE	1
 SOURCE	project://Models/SetSeatsBlue.glb
 GENERATION	9293e503d8a22e09d4ab2ef02b9655c6af3ffe14c26a97e5209fe8eb05631dd1
-INPUT	"source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetSeatsBlue.glb" 9edbcc3154517309e0b9e6369b770349d95c1d61479cb81c57e844a457dbb8e6
-INPUT	"source-metadata" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetSeatsBlue.glb.plutometa" 796b1d70821d0853447f691a18e60b3062effdf0af4b481ac94f991f7fed2c78
+INPUT	"source" "C:/Users/cam/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetSeatsBlue.glb" 9edbcc3154517309e0b9e6369b770349d95c1d61479cb81c57e844a457dbb8e6
+INPUT	"source-metadata" "C:/Users/cam/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetSeatsBlue.glb.plutometa" 796b1d70821d0853447f691a18e60b3062effdf0af4b481ac94f991f7fed2c78

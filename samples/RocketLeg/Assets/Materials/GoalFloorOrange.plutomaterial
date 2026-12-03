@@ -1,0 +1,15 @@
+Color=1.65,1.4,1.0,1
+SurfaceType=Standard
+AlphaMode=Opaque
+CastsShadow=true
+TwoSided=false
+Metallic=0.0
+Roughness=0.9
+Emission=0,0,0
+UvScale=8.7080,11.1840
+AlbedoTexture=project://Textures/Surfaces/Grass001_Color.jpg
+NormalTexture=project://Textures/Surfaces/Grass001_Normal.jpg
+FlipNormalY=false
+RoughnessTexture=
+RoughnessTextureChannel=0
+ShaderGraph=engine://builtin/shadergraph/default-lit

@@ -346,6 +346,52 @@ namespace
         Require(holed != field && holed->revision != field->revision, "Cutting a hole makes a new field");
         Require(holed->holes[2 * 9 + 3] == 1 && holed->holes[2 * 9 + 4] == 0, "The cut cell is marked, its neighbour is not");
     }
+
+    // Without a terrain the grass grows on a level rectangle (AreaSize) centred on the entity, optionally masked.
+    void FlatGround()
+    {
+        DetailGrassComponent saved;
+        saved.SetAreaSize({146.28f, 114.22f});
+        saved.SetAreaMask("project://Textures/PitchGrassMask.png");
+        DetailGrassComponent loaded;
+        loaded.Deserialize(saved.Serialize());
+        Require(loaded.GetAreaSize() == saved.GetAreaSize() && loaded.GetAreaMask() == "project://Textures/PitchGrassMask.png",
+                "The flat area and its mask round-trip");
+        loaded.Deserialize({{"AreaSize", PropertyType::Vec2, "-5,-3"}});
+        Require(loaded.GetAreaSize() == glm::vec2(0.0f), "Negative sizes are cleared");
+        DetailGrassComponent old;
+        old.Deserialize({{"LayerCount", PropertyType::Int, "1"}});
+        Require(old.GetAreaSize() == glm::vec2(0.0f) && old.GetAreaMask().empty(), "Scenes from before keep no flat area");
+
+        Scene scene;
+        auto *entity = scene.AddEntity(std::make_unique<Entity>(EntityConfig{.name = "Pitch"}));
+        auto *grass = entity->CreateComponent<DetailGrassComponent>();
+        Require(!grass->GrowsOnFlatGround() && !grass->GetHeightField(), "No terrain and no area grows nothing");
+        const glm::vec2 size{146.28f, 114.22f};
+        grass->SetAreaSize(size);
+        Require(grass->GrowsOnFlatGround(), "An area without a terrain is flat ground");
+        const auto field = grass->GetHeightField();
+        Require(field && field->Valid(), "Flat ground has a valid field");
+        Require(std::all_of(field->heights.begin(), field->heights.end(), [](float h) { return h == 0.0f; }) &&
+                    std::all_of(field->holes.begin(), field->holes.end(), [](std::uint8_t h) { return h == 0; }),
+                "Flat ground is level and whole");
+        const glm::vec2 extent = glm::vec2(float(field->columns - 1), float(field->rows - 1)) * field->cellSize;
+        Require(field->cellSize > 0.3f && field->cellSize < 0.7f, "Cells are about half a metre");
+        Require(std::abs(extent.x - size.x) < 1.0e-3f && std::abs(extent.y - size.y) < 0.1f, "The field covers the area");
+        const glm::vec4 corner = grass->GetFieldToEntity() * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+        const glm::vec4 far = grass->GetFieldToEntity() * glm::vec4(extent.x, 0.0f, extent.y, 1.0f);
+        Require(std::abs(corner.x + far.x) < 1.0e-3f && std::abs(corner.z + far.z) < 1.0e-3f, "The area is centred on the entity");
+        Require(grass->GetHeightField() == field, "An unchanged area shares its field");
+        grass->SetAreaSize({20.0f, 10.0f});
+        const auto resized = grass->GetHeightField();
+        Require(resized != field && resized->revision != field->revision, "Resizing the area makes a new field");
+
+        // A terrain on the entity takes over: the area is only for entities without one.
+        entity->CreateComponent<TerrainComponent>(TerrainComponentConfig{.width = 5, .depth = 5, .cellSize = 1.0f});
+        Require(!grass->GrowsOnFlatGround() && grass->GetFieldToEntity() == glm::mat4(1.0f), "A terrain wins over the area");
+        const auto onTerrain = grass->GetHeightField();
+        Require(onTerrain && onTerrain->columns == 5 && onTerrain->rows == 5, "The field follows the terrain again");
+    }
 }
 
 int main()
@@ -358,6 +404,7 @@ try
     PresetsAndEstimate();
     ComponentRoundTrip();
     HeightFieldFollowsTerrain();
+    FlatGround();
     std::cout << "Detail grass tests passed\n";
     return 0;
 }

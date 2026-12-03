@@ -3,6 +3,6 @@ ID	284a9d57f85b46c3b3fb1e5657d23ab6
 IMPORTER_VERSION	1
 IMPORT_STATE	1
 SOURCE	project://Models/SetRibbonOrange.glb
-GENERATION	cf5c10fde69de248c4ba3c96b7da4d6c9b7082f32db48f9f23401389a03d35d9
-INPUT	"source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetRibbonOrange.glb" 354a698dd9c821c998c653d91c8854668f1d06654c480875b6f22430e71c8834
-INPUT	"source-metadata" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetRibbonOrange.glb.plutometa" 82fb10594fdbc761e6f53a6469e6f074c6632d3af72e6b8429041bc7375af057
+GENERATION	62648ac13aa466e05e6112835f438f5289fe09c642e87e5ad8d5e47f59cbfeac
+INPUT	"source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetRibbonOrange.glb" 9836d444852d1821fc60229803f0ba79653f6a195d51572b9452f9af2084fd96
+INPUT	"source-metadata" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetRibbonOrange.glb.plutometa" 9bb5921961d2c7d0acbb406131e7e550f4960e7dc253a8747d4e9a78ed2d5974

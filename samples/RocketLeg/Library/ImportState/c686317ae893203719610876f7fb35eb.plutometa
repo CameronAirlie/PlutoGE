@@ -3,6 +3,6 @@ ID	4d883d53e7483aab3bd30ae9c7816014
 IMPORTER_VERSION	1
 IMPORT_STATE	1
 SOURCE	project://Models/SetSkylineWindows.glb
-GENERATION	5355877412d53705612e83c07a8a20e8f969eddf1474d60e242f788fb3bb0367
-INPUT	"source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetSkylineWindows.glb" 68d7c014cff1ca2a91e6f012b278e860295376afa6ee1be24fdc48d8774142ee
-INPUT	"source-metadata" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetSkylineWindows.glb.plutometa" 4857a9875ad5d71e21ab6fa5561ef90d6bc01cc87935ef4524d2863080a0476b
+GENERATION	3d93542e85297abe5e069e0bb27f8261c8b422cb5d9eb8304405cfff990e80fc
+INPUT	"source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetSkylineWindows.glb" 3667bf6892f8d63f90b13657f4b176cc03d83f0de6345d8b835a7ffc0028f01b
+INPUT	"source-metadata" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetSkylineWindows.glb.plutometa" 26e5c19a357d31ca1fa18ca908d2bf251eeb7234ac42ee009ffe625affcaebe3

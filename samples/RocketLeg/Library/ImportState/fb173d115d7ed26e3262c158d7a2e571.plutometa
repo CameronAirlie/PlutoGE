@@ -3,6 +3,6 @@ ID	13cf9de8aa3af06a1140b9d421708487
 IMPORTER_VERSION	1
 IMPORT_STATE	1
 SOURCE	project://Models/SetSeatsBlue.glb
-GENERATION	de394a4988953a2d7b1fc004aea7bdaf27488fec35a14fea5c60aa5e94b100aa
-INPUT	"source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetSeatsBlue.glb" 2db1864a51f24272df6b75a6b17504fd2cbe517a30fd029127ea4a53d9ad59d0
-INPUT	"source-metadata" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetSeatsBlue.glb.plutometa" 3826b6901503a2ebfe66a03fc316b69dbbb7887c11998e85923b0370ab1d6806
+GENERATION	9293e503d8a22e09d4ab2ef02b9655c6af3ffe14c26a97e5209fe8eb05631dd1
+INPUT	"source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetSeatsBlue.glb" 9edbcc3154517309e0b9e6369b770349d95c1d61479cb81c57e844a457dbb8e6
+INPUT	"source-metadata" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetSeatsBlue.glb.plutometa" 796b1d70821d0853447f691a18e60b3062effdf0af4b481ac94f991f7fed2c78

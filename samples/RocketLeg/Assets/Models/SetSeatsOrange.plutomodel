@@ -1,9 +1,9 @@
 PLUTOMODEL	1
 SOURCE	project://Models/SetSeatsOrange.glb
 SOURCE_ID	b1c2124020f568e6cf7a38e4068e533c
-SOURCE_HASH	2723235649485954659
+SOURCE_HASH	16847195058970532374
 IMPORTER_VERSION	10
 OBJECT	12011236251058823741	Material	M_SetSeatsOrange_0	project://Models/M_SetSeatsOrange_0.plutomaterial
 OBJECT	8739093815253240629	Mesh	SetSeatsOrange	project://Models/SetSeatsOrange.plutomesh
 OUTPUT_HASH	project://Models/M_SetSeatsOrange_0.plutomaterial	770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720
-OUTPUT_HASH	project://Models/SetSeatsOrange.plutomesh	9e5e6304b368c129e659b093b6a921f20192929409917b3e403f3d72f88eab39
+OUTPUT_HASH	project://Models/SetSeatsOrange.plutomesh	5d778c8b0b9800fe81d8d0fb23d68b729237a0816e214ac314d7179781f326fb

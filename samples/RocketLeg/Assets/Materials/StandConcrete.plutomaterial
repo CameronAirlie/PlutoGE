@@ -1,9 +1,15 @@
-Color=0.2,0.21,0.24,1
+Color=0.42,0.44,0.5,1
 SurfaceType=Standard
 AlphaMode=Opaque
 CastsShadow=false
 TwoSided=false
-Metallic=0
+Metallic=0.0
 Roughness=0.85
 Emission=0,0,0
+UvScale=0.25,0.25
+AlbedoTexture=project://Textures/Surfaces/Concrete034_Color.jpg
+NormalTexture=project://Textures/Surfaces/Concrete034_Normal.jpg
+FlipNormalY=false
+RoughnessTexture=
+RoughnessTextureChannel=0
 ShaderGraph=engine://builtin/shadergraph/default-lit

@@ -170,10 +170,9 @@ namespace PlutoGE::scene
                 return name == "SourceMesh" || name == "MaterialAsset" ||
                        name.ends_with(".SourceMesh") || name.ends_with(".MaterialAsset") || name.ends_with(".ProxyPrefab");
             };
-            // Grass grows on the terrain of its own entity.
+            // Grass grows on the terrain of its own entity, or without one on a flat area (its AreaSize).
             auto &detailGrass = registry.Register<DetailGrassComponent>("DetailGrassComponent", "Detail Grass");
-            detailGrass.canAdd = HasSibling<TerrainComponent>;
-            detailGrass.isAssetPathProperty = [](std::string_view name) { return name.ends_with(".Material"); };
+            detailGrass.isAssetPathProperty = [](std::string_view name) { return name == "AreaMask" || name.ends_with(".Material"); };
             // Biomes paint the terrain of their own entity and fill the foliage beside it.
             auto &procedural = registry.Register<ProceduralTerrainComponent>("ProceduralTerrainComponent", "Procedural Terrain");
             procedural.canAdd = HasSibling<TerrainComponent>;

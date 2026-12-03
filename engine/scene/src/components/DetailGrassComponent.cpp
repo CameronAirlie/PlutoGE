@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <string>
 
 namespace PlutoGE::scene
@@ -182,9 +183,22 @@ namespace PlutoGE::scene
         if (index < m_layers.size()) m_layers.erase(m_layers.begin() + static_cast<std::ptrdiff_t>(index));
     }
 
+    void DetailGrassComponent::SetAreaSize(glm::vec2 size)
+    {
+        const auto clean = [](float value) { return std::isfinite(value) ? std::clamp(value, 0.0f, 4096.0f) : 0.0f; };
+        m_areaSize = {clean(size.x), clean(size.y)};
+    }
+
+    bool DetailGrassComponent::GrowsOnFlatGround() const
+    {
+        return !GetTerrain() && m_areaSize.x > 0.0f && m_areaSize.y > 0.0f;
+    }
+
     std::vector<Property> DetailGrassComponent::Serialize() const
     {
-        std::vector<Property> properties{{"LayerCount", PropertyType::Int, std::to_string(m_layers.size())}};
+        std::vector<Property> properties{{"LayerCount", PropertyType::Int, std::to_string(m_layers.size())},
+                                         {"AreaSize", PropertyType::Vec2, Text(m_areaSize)},
+                                         {"AreaMask", PropertyType::String, m_areaMask}};
         for (std::size_t index = 0; index < m_layers.size(); ++index)
         {
             auto layer = m_layers[index];
@@ -198,8 +212,14 @@ namespace PlutoGE::scene
         // A missing count keeps the current layers, as other components keep values a scene does not mention.
         auto layers = m_layers;
         for (const auto &property : properties)
+        {
             if (property.name == "LayerCount")
                 layers.resize(static_cast<std::size_t>(std::clamp(ParseInt(property.value, int(layers.size())), 0, int(MaxLayers))));
+            else if (property.name == "AreaSize")
+                SetAreaSize(ParseVec2(property.Text(), m_areaSize));
+            else if (property.name == "AreaMask")
+                m_areaMask = property.Text();
+        }
         for (const auto &property : properties)
         {
             constexpr std::string_view prefix = "Layer.";
@@ -220,13 +240,57 @@ namespace PlutoGE::scene
         return owner ? owner->GetComponent<TerrainComponent>() : nullptr;
     }
 
+    namespace
+    {
+        // The flat area's sample grid: one cell size for both axes (the generator's lattice is square), about half a
+        // metre and chosen so both sides land as close to whole cells as possible.
+        struct FlatGrid
+        {
+            std::uint32_t columns = 2, rows = 2;
+            float cellSize = 1.0f;
+        };
+
+        FlatGrid MakeFlatGrid(glm::vec2 size)
+        {
+            FlatGrid best;
+            float bestError = std::numeric_limits<float>::max();
+            for (int step = 0; step <= 64; ++step)
+            {
+                const float target = 0.35f + 0.3f * float(step) / 64.0f;
+                const float cell = size.x / std::max(1.0f, std::round(size.x / target));
+                const float cellsZ = std::max(1.0f, std::round(size.y / cell));
+                const float error = std::abs(cellsZ * cell - size.y);
+                if (error < bestError)
+                {
+                    bestError = error;
+                    best.cellSize = cell;
+                    best.columns = static_cast<std::uint32_t>(std::round(size.x / cell)) + 1u;
+                    best.rows = static_cast<std::uint32_t>(cellsZ) + 1u;
+                }
+            }
+            return best;
+        }
+    }
+
+    glm::mat4 DetailGrassComponent::GetFieldToEntity() const
+    {
+        if (!GrowsOnFlatGround())
+            return glm::mat4(1.0f);
+        const auto grid = MakeFlatGrid(m_areaSize);
+        const glm::vec2 extent = glm::vec2(float(grid.columns - 1), float(grid.rows - 1)) * grid.cellSize;
+        glm::mat4 offset(1.0f);
+        offset[3] = glm::vec4(-0.5f * extent.x, 0.0f, -0.5f * extent.y, 1.0f);
+        return offset;
+    }
+
     std::shared_ptr<const render::DetailGrassHeightField> DetailGrassComponent::GetHeightField() const
     {
         const auto *terrain = GetTerrain();
-        if (!terrain || terrain->GetWidth() < 2 || terrain->GetDepth() < 2)
+        const bool flat = !terrain && m_areaSize.x > 0.0f && m_areaSize.y > 0.0f;
+        if (!GetOwner() || (!flat && (!terrain || terrain->GetWidth() < 2 || terrain->GetDepth() < 2)))
             return nullptr;
         // Water depths only when a layer keeps out of the water and there is water: keyed on the water's still surface
-        // and where the terrain stands, so waves never rebuild the field.
+        // and where the field stands, so waves never rebuild the field.
         const auto *scene = GetOwner() ? GetOwner()->GetScene() : nullptr;
         const bool avoidsWater = std::any_of(m_layers.begin(), m_layers.end(), [](const Layer &layer) {
             return layer.settings.enabled && !layer.settings.growUnderWater;
@@ -234,47 +298,61 @@ namespace PlutoGE::scene
         const water::WaterSurfaceSnapshot *water = avoidsWater && scene ? &scene->GetWaterSystem().GetFrameSnapshot(*scene) : nullptr;
         if (water && water->Empty())
             water = nullptr;
-        const glm::mat4 terrainWorld = GetOwner()->GetWorldTransform();
+        const glm::mat4 fieldWorld = GetOwner()->GetWorldTransform() * GetFieldToEntity();
         std::uint64_t waterSignature = 0;
         if (water)
         {
             waterSignature = water->StillSignature();
-            const auto *bytes = reinterpret_cast<const unsigned char *>(&terrainWorld);
-            for (std::size_t i = 0; i < sizeof(terrainWorld); ++i)
+            const auto *bytes = reinterpret_cast<const unsigned char *>(&fieldWorld);
+            for (std::size_t i = 0; i < sizeof(fieldWorld); ++i)
                 waterSignature = (waterSignature ^ bytes[i]) * 1099511628211ull;
         }
-        if (m_heightField && m_heightTerrain == terrain && m_heightRevision == terrain->GetHeightsRevision() &&
-            m_holeRevision == terrain->GetHolesRevision() && m_heightColumns == terrain->GetWidth() &&
-            m_heightRows == terrain->GetDepth() && m_heightCellSize == terrain->GetCellSize() &&
-            m_heightSmoothing == terrain->GetSurfaceSmoothing() && m_waterSignature == waterSignature)
+        const glm::vec2 area = flat ? m_areaSize : glm::vec2(0.0f);
+        if (m_heightField && m_heightTerrain == terrain && m_heightArea == area && m_waterSignature == waterSignature &&
+            (flat || (m_heightRevision == terrain->GetHeightsRevision() && m_holeRevision == terrain->GetHolesRevision() &&
+                      m_heightColumns == terrain->GetWidth() && m_heightRows == terrain->GetDepth() &&
+                      m_heightCellSize == terrain->GetCellSize() && m_heightSmoothing == terrain->GetSurfaceSmoothing())))
             return m_heightField;
 
         auto field = std::make_shared<render::DetailGrassHeightField>();
-        field->columns = static_cast<std::uint32_t>(terrain->GetWidth());
-        field->rows = static_cast<std::uint32_t>(terrain->GetDepth());
-        field->cellSize = terrain->GetCellSize();
-        field->heights.resize(std::size_t(field->columns) * field->rows);
-        field->holes.assign(field->heights.size(), 0u);
-        const auto &holes = terrain->GetEffectiveHoles();
-        for (int z = 0; z < terrain->GetDepth(); ++z)
-            for (int x = 0; x < terrain->GetWidth(); ++x)
-            {
-                const auto index = std::size_t(z) * field->columns + std::size_t(x);
-                field->heights[index] = terrain->GetSurfaceSampleHeight(x, z);
-                // Any cut, whole or diagonal, keeps grass off the cell: it cannot root on the open half's rim.
-                if (x + 1 < terrain->GetWidth() && z + 1 < terrain->GetDepth())
-                    field->holes[index] = holes.GetCut(x, z) != TerrainHoleCut::None ? 1u : 0u;
-            }
+        if (flat)
+        {
+            // Level ground at the entity's origin: zero heights, nothing cut away.
+            const auto grid = MakeFlatGrid(m_areaSize);
+            field->columns = grid.columns;
+            field->rows = grid.rows;
+            field->cellSize = grid.cellSize;
+            field->heights.assign(std::size_t(field->columns) * field->rows, 0.0f);
+            field->holes.assign(field->heights.size(), 0u);
+        }
+        else
+        {
+            field->columns = static_cast<std::uint32_t>(terrain->GetWidth());
+            field->rows = static_cast<std::uint32_t>(terrain->GetDepth());
+            field->cellSize = terrain->GetCellSize();
+            field->heights.resize(std::size_t(field->columns) * field->rows);
+            field->holes.assign(field->heights.size(), 0u);
+            const auto &holes = terrain->GetEffectiveHoles();
+            for (int z = 0; z < terrain->GetDepth(); ++z)
+                for (int x = 0; x < terrain->GetWidth(); ++x)
+                {
+                    const auto index = std::size_t(z) * field->columns + std::size_t(x);
+                    field->heights[index] = terrain->GetSurfaceSampleHeight(x, z);
+                    // Any cut, whole or diagonal, keeps grass off the cell: it cannot root on the open half's rim.
+                    if (x + 1 < terrain->GetWidth() && z + 1 < terrain->GetDepth())
+                        field->holes[index] = holes.GetCut(x, z) != TerrainHoleCut::None ? 1u : 0u;
+                }
+        }
         if (water)
         {
             // Still water above each sample, where the drawn surface stands in the world.
             field->waterDepths.assign(field->heights.size(), render::DetailGrassNoWaterDepth);
             bool any = false;
-            for (int z = 0; z < terrain->GetDepth(); ++z)
-                for (int x = 0; x < terrain->GetWidth(); ++x)
+            for (std::uint32_t z = 0; z < field->rows; ++z)
+                for (std::uint32_t x = 0; x < field->columns; ++x)
                 {
                     const auto index = std::size_t(z) * field->columns + std::size_t(x);
-                    const glm::vec3 world = glm::vec3(terrainWorld * glm::vec4(x * field->cellSize, field->heights[index], z * field->cellSize, 1.0f));
+                    const glm::vec3 world = glm::vec3(fieldWorld * glm::vec4(x * field->cellSize, field->heights[index], z * field->cellSize, 1.0f));
                     if (const auto depth = water->StillDepth({world.x, world.z}, world.y))
                     {
                         field->waterDepths[index] = std::clamp(*depth, render::DetailGrassNoWaterDepth, 100.0f);
@@ -287,12 +365,13 @@ namespace PlutoGE::scene
         field->revision = ++m_heightFieldRevision;
         m_heightField = std::move(field);
         m_heightTerrain = terrain;
-        m_heightRevision = terrain->GetHeightsRevision();
-        m_holeRevision = terrain->GetHolesRevision();
-        m_heightColumns = terrain->GetWidth();
-        m_heightRows = terrain->GetDepth();
-        m_heightCellSize = terrain->GetCellSize();
-        m_heightSmoothing = terrain->GetSurfaceSmoothing();
+        m_heightArea = area;
+        m_heightRevision = terrain ? terrain->GetHeightsRevision() : 0;
+        m_holeRevision = terrain ? terrain->GetHolesRevision() : 0;
+        m_heightColumns = terrain ? terrain->GetWidth() : 0;
+        m_heightRows = terrain ? terrain->GetDepth() : 0;
+        m_heightCellSize = terrain ? terrain->GetCellSize() : 0.0f;
+        m_heightSmoothing = terrain ? terrain->GetSurfaceSmoothing() : 0.0f;
         m_waterSignature = waterSignature;
         return m_heightField;
     }

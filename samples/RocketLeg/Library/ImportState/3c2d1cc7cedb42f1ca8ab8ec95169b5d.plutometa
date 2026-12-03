@@ -3,6 +3,6 @@ ID	8fa63f9817f27df2275414bc321a072d
 IMPORTER_VERSION	1
 IMPORT_STATE	1
 SOURCE	project://Models/GoalFrameOrange.glb
-GENERATION	72f2198252e7ee2c90f09a101cbdbbcac1a1f961963393443244cdc3ad6f3ae0
-INPUT	"source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/GoalFrameOrange.glb" 62cc9748b5244360df0e51857d68ac310e2ed1d9969367be2323fd495a0741a3
-INPUT	"source-metadata" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/GoalFrameOrange.glb.plutometa" 806353756fcd8d0b3ceef015159e01059ec9622b8043f713d486428e142c8804
+GENERATION	6b067a44b7eb30b8630b9e306ab095c5ffd25475ca6d5a68f39ff51e63ce0b84
+INPUT	"source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/GoalFrameOrange.glb" 191518d9bdc83e5b5f7c2bb0b48aae7406f4339524a91060a2213fdb8c9d3705
+INPUT	"source-metadata" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/GoalFrameOrange.glb.plutometa" 8264d4fe9798ab97d5237571924402f85e76acb74a5fc68ccf321b9fdc04c7ed

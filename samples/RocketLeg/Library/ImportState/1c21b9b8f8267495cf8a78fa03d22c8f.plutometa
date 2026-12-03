@@ -3,6 +3,6 @@ ID	faa3cd7c79686da67a2b18a245734cd4
 IMPORTER_VERSION	1
 IMPORT_STATE	1
 SOURCE	project://Models/SetCrowdOrange.glb
-GENERATION	6860c8ddb845a0dc391cb4e16e39180738bcea69dc1d63a3de6463d9c0e4d8c9
-INPUT	"source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetCrowdOrange.glb" 9157626af42f8d6011c40f4b6c15b1259438320d2aebff6a2555f5c9101cac56
-INPUT	"source-metadata" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetCrowdOrange.glb.plutometa" b119bf061297e2654d9e0090edbb6afd4f6e580e786c216cba04af00e4850963
+GENERATION	90c199eb3da21a7f8ea061a4c1dcec7e86b34517d0ea85ed9d97fc742d47f281
+INPUT	"source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetCrowdOrange.glb" df3bb835713b3275a821f807f73e1d6c99c99d6c978a56b2c3065bcb2ab9909e
+INPUT	"source-metadata" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetCrowdOrange.glb.plutometa" 667698740361e6fd68006ff84128eb8e104d521db35829260c9f90ffd60c3b00

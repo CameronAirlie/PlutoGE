@@ -3,6 +3,6 @@ ID	dd02083e023f4f325133e25f11405774
 IMPORTER_VERSION	1
 IMPORT_STATE	1
 SOURCE	project://Models/ArenaTrimOrange.glb
-GENERATION	0c0cbcd933cd785672d45944bc95fcd73ec2a1c69a9ed24afbb91878e9e45268
-INPUT	"source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/ArenaTrimOrange.glb" f9d500cdc20697a9d40f31cbb7ebbfb034bc4c44d21984645a4fa6d156e14444
-INPUT	"source-metadata" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/ArenaTrimOrange.glb.plutometa" c055edfbdc896434b73ab3b7a99667cfa6165647a26be0182760a84b53cd9f54
+GENERATION	4de5b36393acf88f504b172b67e5ac59eb6c4d7c3b2f4dc848e3e5be4c215ee6
+INPUT	"source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/ArenaTrimOrange.glb" 207f0a5c048d8217bd561fa8445b5f9b67ae0551181538f71bb1af30782d959e
+INPUT	"source-metadata" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/ArenaTrimOrange.glb.plutometa" 099a40f3b1defb441f523b01f75e28c219df5fb1952c43396a7b81356bfba434

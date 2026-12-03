@@ -7,6 +7,7 @@
 #include "PlutoGE/scene/Scene.h"
 #include "PlutoGE/scene/components/DetailGrassComponent.h"
 #include "PlutoGE/scene/components/TerrainComponent.h"
+#include "PlutoGE/render/Texture.h"
 
 #include <algorithm>
 
@@ -22,16 +23,30 @@ namespace PlutoGE::render
             if (!owner || !component->IsEnabled() || !owner->IsActiveInHierarchy() || (filter && !filter->Accepts(owner)))
                 continue;
             auto *terrain = component->GetTerrain();
-            if (!terrain || !terrain->IsEnabled())
+            const bool flat = component->GrowsOnFlatGround();
+            if (!flat && (!terrain || !terrain->IsEnabled()))
                 continue;
             auto heights = component->GetHeightField();
             if (!heights)
                 continue;
-            auto &stack = terrain->GetLayers();
-            const auto set = stack.Empty() ? nullptr : stack.GetRenderSet();
-            const auto *macro = stack.Empty() ? nullptr : stack.GetMacroAlbedo();
+            // A terrain's painted layers and macro colour; flat ground has only its optional mask.
+            auto *stack = terrain && !flat && !terrain->GetLayers().Empty() ? &terrain->GetLayers() : nullptr;
+            const auto set = stack ? stack->GetRenderSet() : nullptr;
+            const auto *macro = stack ? stack->GetMacroAlbedo() : nullptr;
             const auto groundAlbedo = macro ? resolvers.texture(macro, true) : rhi::TextureHandle{};
-            const auto &terrainLayers = stack.GetLayers();
+            static const std::vector<scene::TerrainLayer> noLayers;
+            const auto &terrainLayers = stack ? stack->GetLayers() : noLayers;
+            rhi::TextureHandle areaMask;
+            if (flat && !component->GetAreaMask().empty())
+            {
+                auto &assets = core::Engine::GetInstance().GetAssetManager();
+                const auto path = assets.ResolveMaterialTexturePath(component->GetAreaMask());
+                const auto *texture = path.empty() ? nullptr : assets.LoadTexture(path.c_str(), TextureColorSpace::Linear);
+                areaMask = texture ? resolvers.texture(texture, false) : rhi::TextureHandle{};
+                // Until the mask is uploaded nothing grows, rather than everywhere.
+                if (!areaMask)
+                    continue;
+            }
             const auto &layers = component->GetLayers();
             for (std::size_t index = 0; index < layers.size(); ++index)
             {
@@ -40,11 +55,16 @@ namespace PlutoGE::render
                     continue;
                 BasicDetailGrassField field;
                 field.id = (static_cast<std::uint64_t>(owner->GetID()) << 8u) | index;
-                field.terrainToWorld = owner->GetWorldTransform();
+                field.terrainToWorld = owner->GetWorldTransform() * component->GetFieldToEntity();
                 field.heights = heights;
                 field.groundAlbedo = groundAlbedo;
                 field.layer = layer.settings;
-                if (!layer.densityLayer.empty())
+                if (areaMask)
+                {
+                    field.density = areaMask;
+                    field.densityChannel = glm::vec4(1.0f, 0.0f, 0.0f, 0.0f);
+                }
+                else if (!flat && !layer.densityLayer.empty())
                 {
                     const auto found = std::find_if(terrainLayers.begin(), terrainLayers.end(),
                                                     [&](const auto &terrainLayer) { return terrainLayer.name == layer.densityLayer; });

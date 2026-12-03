@@ -1,9 +1,9 @@
 PLUTOMODEL	1
 SOURCE	project://Models/GoalFrameOrange.glb
 SOURCE_ID	8fa63f9817f27df2275414bc321a072d
-SOURCE_HASH	13980397074404869146
+SOURCE_HASH	3575944712878349041
 IMPORTER_VERSION	10
 OBJECT	12484244628461964257	Material	M_GoalFrameOrange_0	project://Models/M_GoalFrameOrange_0.plutomaterial
 OBJECT	171320202724916534	Mesh	GoalFrameOrange	project://Models/GoalFrameOrange.plutomesh
 OUTPUT_HASH	project://Models/M_GoalFrameOrange_0.plutomaterial	770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720
-OUTPUT_HASH	project://Models/GoalFrameOrange.plutomesh	e4e907f05de002b90d3c39dca53cb1a987d3f08231d17d48cb3e200b14180477
+OUTPUT_HASH	project://Models/GoalFrameOrange.plutomesh	23cc0dea5b6855716d72c69e5a39741ceb0ba561b5b9b7ebc23f4dc62bdb6ef9

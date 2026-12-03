@@ -1,9 +1,15 @@
-Color=0.03,0.034,0.04,1
+Color=0.16,0.18,0.21,1
 SurfaceType=Standard
 AlphaMode=Opaque
 CastsShadow=false
 TwoSided=false
-Metallic=0
+Metallic=0.0
 Roughness=0.95
 Emission=0,0,0
+UvScale=0.1667,0.1667
+AlbedoTexture=project://Textures/Surfaces/Asphalt031_Color.jpg
+NormalTexture=project://Textures/Surfaces/Asphalt031_Normal.jpg
+FlipNormalY=false
+RoughnessTexture=
+RoughnessTextureChannel=0
 ShaderGraph=engine://builtin/shadergraph/default-lit

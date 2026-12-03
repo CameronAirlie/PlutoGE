@@ -3,6 +3,6 @@ ID	0f20f069c745b1304bdf896b3f47fbdb
 IMPORTER_VERSION	1
 IMPORT_STATE	1
 SOURCE	project://Models/SetCrowdDark.glb
-GENERATION	50dd5f8e94c306507eda25534a918476ed4bfc7d071249ba5a0d22528e5ef291
-INPUT	"source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetCrowdDark.glb" ce5de361b96c47c87122255b14879fa55660a6bced590085670796056baa24c5
-INPUT	"source-metadata" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetCrowdDark.glb.plutometa" 69a6a30ea4a9de81d0aca57ac1567ac63d95bca32457c24f6dcf10523cb87d08
+GENERATION	bf0d1f08cab1f2b44b9a99d48a62988d4c764ec3bdc63062fffb84cc8d5b1160
+INPUT	"source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetCrowdDark.glb" 1e304470ffafae1082ceebaa4f4f930ed80fef91fe9eea056d7ca8985a0a6b7b
+INPUT	"source-metadata" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetCrowdDark.glb.plutometa" eefb4d1ceb00fc7ff69dbc0d7573e66a4a1ae70804150b1e243d266f45fcaef0

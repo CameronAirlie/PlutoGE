@@ -277,6 +277,8 @@ namespace PlutoGE::ui
         {
             const scene::TerrainComponent *terrain = nullptr;
             std::vector<std::string> names;
+            // Flat ground (no terrain) with an Area Mask: every layer's density.
+            bool flatMask = false;
 
             [[nodiscard]] bool Has(const std::string &name) const
             {
@@ -292,6 +294,7 @@ namespace PlutoGE::ui
             result.terrain = grass.GetTerrain();
             if (result.terrain)
                 for (const auto &layer : result.terrain->GetLayers().GetLayers()) result.names.push_back(layer.name);
+            result.flatMask = !result.terrain && !grass.GetAreaMask().empty();
             return result;
         }
 
@@ -299,9 +302,10 @@ namespace PlutoGE::ui
 
         void DrawSummary(scene::DetailGrassComponent &grass, const TerrainLayers &terrain)
         {
-            if (!terrain.terrain)
+            if (!terrain.terrain && !grass.GrowsOnFlatGround())
             {
-                ImGui::TextColored(ImVec4(0.98f, 0.7f, 0.25f, 1.0f), "%s Needs a Terrain component on this entity.", icons::Warning);
+                ImGui::TextColored(ImVec4(0.98f, 0.7f, 0.25f, 1.0f), "%s Needs a Terrain component on this entity, or a Flat Ground area.",
+                                   icons::Warning);
                 return;
             }
             float clumps = 0.0f, triangles = 0.0f;
@@ -322,6 +326,34 @@ namespace PlutoGE::ui
             ImGui::TextDisabled("Up to ~%s clumps, ~%s triangles in view", Abbreviated(clumps).c_str(), Abbreviated(triangles).c_str());
             ImGui::SetItemTooltip("Estimated for a camera on fully painted, flat ground; real counts are lower where layers\n"
                                   "are not painted or the view is blocked.");
+        }
+
+        // ---- flat ground -----------------------------------------------------------------------------------------
+
+        // Without a terrain the grass grows on a level rectangle centred on the entity, optionally masked.
+        void DrawFlatGround(Inspected &context, scene::DetailGrassComponent &grass)
+        {
+            ImGui::Spacing();
+            ImGui::SeparatorText("Flat Ground");
+            const auto commit = [&](const std::function<void()> &edit)
+            {
+                const auto before = grass.Serialize();
+                edit();
+                RecordOverrides(context, before, grass);
+                context.host.Changed();
+            };
+            glm::vec2 size = grass.GetAreaSize();
+            if (ImGui::DragFloat2("Area Size", &size.x, 0.25f, 0.0f, 4096.0f, "%.2f m"))
+                commit([&] { grass.SetAreaSize(size); });
+            ImGui::SetItemTooltip("Without a terrain, grass grows on level ground: a rectangle this size along the entity's\n"
+                                  "local X and Z, centred on it at its origin's height. Zero grows nothing.");
+            std::string mask = grass.GetAreaMask();
+            if (RenderProjectAssetPicker("Area Mask", context.host.Project(), assets::ProjectAssetType::Texture, mask,
+                                         {.noneLabel = "None (grows everywhere)", .emptyPreview = "None (grows everywhere)"}))
+                commit([&] { grass.SetAreaMask(mask); });
+            ImGui::SetItemTooltip("Optional. Its red channel is where every layer grows over the area: white grows, black\n"
+                                  "stays bare (keep lines, pads or paths clear). It spans the whole area, u along +X, v along\n"
+                                  "+Z. A layer's Paint Threshold applies to it.");
         }
 
         // ---- layer list ------------------------------------------------------------------------------------------
@@ -654,9 +686,9 @@ namespace PlutoGE::ui
             return ImGui::CollapsingHeader(title, openByDefault ? ImGuiTreeNodeFlags_DefaultOpen : ImGuiTreeNodeFlags_None);
         }
 
-        void DrawWhere(Controls &controls, Layer &layer, const TerrainLayers &terrain, DetailGrassInspectorHost &host)
+        // A terrain's layer picker, paint button and threshold.
+        void DrawTerrainPlacement(Controls &controls, Layer &layer, const TerrainLayers &terrain, DetailGrassInspectorHost &host)
         {
-            if (!Section("Where It Grows", true)) return;
             const bool resolves = terrain.Resolves(layer.densityLayer);
             const std::string preview = layer.densityLayer.empty() ? "Everywhere"
                                       : resolves ? layer.densityLayer
@@ -697,6 +729,23 @@ namespace PlutoGE::ui
                             "Paint weaker than this grows nothing; above it the grass thickens to full.\n"
                             "Raise it to keep grass off the soft edges of painted strokes.");
             ImGui::EndDisabled();
+        }
+
+        void DrawWhere(Controls &controls, Layer &layer, const TerrainLayers &terrain, DetailGrassInspectorHost &host)
+        {
+            if (!Section("Where It Grows", true)) return;
+            if (!terrain.terrain)
+            {
+                // Flat ground: the component's Area Mask (or everywhere) for every layer.
+                ImGui::TextDisabled(terrain.flatMask ? "Grows where the Flat Ground's Area Mask is white."
+                                                     : "Grows over the whole Flat Ground area.");
+                ImGui::BeginDisabled(!terrain.flatMask);
+                controls.Slider("Paint Threshold", layer.settings.weightThreshold, 0.0f, 0.95f, "%.2f",
+                                "Mask values below this grow nothing; above it the grass thickens to full.");
+                ImGui::EndDisabled();
+            }
+            else
+                DrawTerrainPlacement(controls, layer, terrain, host);
             controls.Slider("Max Slope", layer.settings.maxSlopeDegrees, 0.0f, 90.0f, "%.0f deg",
                             "Steeper ground thins out to nothing over the last 10 degrees.");
 
@@ -958,6 +1007,8 @@ namespace PlutoGE::ui
         auto &selected = SelectedLayer(entity);
 
         DrawSummary(grass, terrain);
+        if (!terrain.terrain)
+            DrawFlatGround(context, grass);
         DrawLayerList(context, grass, terrain, selected);
         if (grass.GetLayers().empty()) return;
         selected = std::min(selected, grass.GetLayers().size() - 1);

@@ -1,8 +1,9 @@
 """Regenerate RocketLeg's procedural meshes and generated scene entities (Python 3).
 
 Run from anywhere: ``python samples/RocketLeg/generate_arena.py``. Pass ``--meshes-only``
-to rewrite the models and materials without touching the scene, or ``--set-dressing`` to
-also replace just the stadium scenery entities (tagged "set-dressing").
+to rewrite the models and materials without touching the scene, or ``--set-dressing`` /
+``--pitch-grass`` to also replace just the stadium scenery (tagged "set-dressing") or the
+pitch grass (tagged "pitch-grass") entities.
 
 Meshes (Assets/Models):
   ArenaBanks / ArenaShell   stadium surfaces; static Mesh colliders use these exact
@@ -17,6 +18,12 @@ Scene (Assets/Scenes/Main.plutoscene): every entity this script creates carries 
 "generated" tag and is replaced on the next run; all other entities (gameplay objects,
 cameras, user additions) are kept with their tuning. Missing materials are created with
 defaults; existing materials are never overwritten, so editor tweaks survive.
+
+Textures: every mesh is written with TEXCOORD_0 in metres (FlatMesh: a world-space box
+projection; banks/shell: round the ring and up the curve), so a material's UvScale is
+repeats per metre. The surface textures in Assets/Textures/Surfaces are CC0 from
+ambientCG (README.md, "Stadium surfaces"); the pitch halves and goal floors are built-in cubes,
+whose UvScale is their size over the tile size.
 """
 from pathlib import Path
 import math
@@ -53,27 +60,37 @@ LAYOUT_SCALE_Z = (FLOOR_HALF_WIDTH + BANK_RADIUS) / 48.0
 
 # ---- Mesh writing --------------------------------------------------------------------
 
-def write_glb(name, vertices, normals, faces):
-    """Writes one primitive (positions, normals, uint32 triangles) as Models/<name>.glb."""
+def write_glb(name, vertices, normals, faces, uvs=None):
+    """Writes one primitive (positions, normals, optional TEXCOORD_0, uint32 triangles) as Models/<name>.glb.
+    UVs are in metres (materials tile them with UvScale = repeats per metre)."""
     positions = b"".join(struct.pack("<3f", *v) for v in vertices)
     normal_data = b"".join(struct.pack("<3f", *n) for n in normals)
+    uv_data = b"".join(struct.pack("<2f", *t) for t in uvs) if uvs else b""
     indices = b"".join(struct.pack("<3I", *f) for f in faces)
-    binary = positions + normal_data + indices
+    binary = positions + normal_data + uv_data + indices
+    attributes = {"POSITION": 0, "NORMAL": 1}
+    views = [
+        {"buffer": 0, "byteOffset": 0, "byteLength": len(positions), "target": 34962},
+        {"buffer": 0, "byteOffset": len(positions), "byteLength": len(normal_data), "target": 34962}]
+    accessors = [
+        {"bufferView": 0, "componentType": 5126, "count": len(vertices), "type": "VEC3",
+         "min": [min(v[i] for v in vertices) for i in range(3)], "max": [max(v[i] for v in vertices) for i in range(3)]},
+        {"bufferView": 1, "componentType": 5126, "count": len(vertices), "type": "VEC3"}]
+    if uvs:
+        assert len(uvs) == len(vertices)
+        attributes["TEXCOORD_0"] = len(accessors)
+        views.append({"buffer": 0, "byteOffset": len(positions)+len(normal_data), "byteLength": len(uv_data), "target": 34962})
+        accessors.append({"bufferView": len(views)-1, "componentType": 5126, "count": len(vertices), "type": "VEC2"})
+    views.append({"buffer": 0, "byteOffset": len(positions)+len(normal_data)+len(uv_data), "byteLength": len(indices), "target": 34963})
+    accessors.append({"bufferView": len(views)-1, "componentType": 5125, "count": len(faces)*3, "type": "SCALAR"})
     gltf = {
         "asset": {"version": "2.0", "generator": "RocketLeg generate_arena.py"},
         "scene": 0, "scenes": [{"nodes": [0]}],
         "nodes": [{"mesh": 0, "name": name}],
-        "meshes": [{"name": name, "primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1}, "indices": 2}]}],
+        "meshes": [{"name": name, "primitives": [{"attributes": attributes, "indices": len(accessors)-1}]}],
         "buffers": [{"byteLength": len(binary)}],
-        "bufferViews": [
-            {"buffer": 0, "byteOffset": 0, "byteLength": len(positions), "target": 34962},
-            {"buffer": 0, "byteOffset": len(positions), "byteLength": len(normal_data), "target": 34962},
-            {"buffer": 0, "byteOffset": len(positions)+len(normal_data), "byteLength": len(indices), "target": 34963}],
-        "accessors": [
-            {"bufferView": 0, "componentType": 5126, "count": len(vertices), "type": "VEC3",
-             "min": [min(v[i] for v in vertices) for i in range(3)], "max": [max(v[i] for v in vertices) for i in range(3)]},
-            {"bufferView": 1, "componentType": 5126, "count": len(vertices), "type": "VEC3"},
-            {"bufferView": 2, "componentType": 5125, "count": len(faces)*3, "type": "SCALAR"}]
+        "bufferViews": views,
+        "accessors": accessors,
     }
     metadata = json.dumps(gltf, separators=(",", ":")).encode()
     metadata += b" " * (-len(metadata) % 4)
@@ -110,7 +127,17 @@ class FlatMesh:
     """Accumulates faceted polygons: every polygon gets its own vertices and face normal."""
 
     def __init__(self):
-        self.vertices, self.normals, self.faces = [], [], []
+        self.vertices, self.normals, self.faces, self.uvs = [], [], [], []
+
+    @staticmethod
+    def box_uv(p, n):
+        """World-space box projection in metres: the plane the face's dominant normal axis looks along."""
+        ax, ay, az = abs(n[0]), abs(n[1]), abs(n[2])
+        if ay >= ax and ay >= az:
+            return [p[0], p[2]]
+        if ax >= az:
+            return [p[2] * (1 if n[0] < 0 else -1), -p[1]]
+        return [p[0] * (1 if n[2] > 0 else -1), -p[1]]
 
     def polygon(self, points, outward_hint=None):
         """A planar convex polygon. Winding is flipped if needed to face outward_hint."""
@@ -121,6 +148,7 @@ class FlatMesh:
         start = len(self.vertices)
         self.vertices += [list(p) for p in points]
         self.normals += [n] * len(points)
+        self.uvs += [self.box_uv(p, n) for p in points]
         self.faces += [(start, start+i, start+i+1) for i in range(1, len(points)-1)]
 
     def box(self, lo, hi):
@@ -153,7 +181,7 @@ class FlatMesh:
             self.polygon(list(ring), sub(ring_centre, centre))
 
     def write(self, name):
-        write_glb(name, self.vertices, self.normals, self.faces)
+        write_glb(name, self.vertices, self.normals, self.faces, self.uvs)
 
 
 # ---- Stadium -------------------------------------------------------------------------
@@ -180,6 +208,9 @@ def in_goal_mouth(a, b, top):
 
 
 def write_stadium_mesh(name, rows, ceiling=False):
+    """Rings of perimeter points joined into a smooth surface. UVs (metres): u runs round each ring, v up the
+    cross-section. The ring's first column is repeated at the end so u does not wrap back across the last quad;
+    normals come from the closed surface, so the seam shades smoothly (the mesh collider ignores the duplicate)."""
     vertices = [v for row in rows for v in row]
     count = len(rows[0])
     faces = []
@@ -196,7 +227,40 @@ def write_stadium_mesh(name, rows, ceiling=False):
         vertices.append((0, CEILING, 0))
         start = (len(rows)-1)*count
         faces.extend([(centre, start+i, start+(i+1) % count) for i in range(count)])
-    write_glb(name, vertices, smooth_normals(vertices, faces), faces)
+    normals = smooth_normals(vertices, faces)
+
+    # Re-index with the seam column duplicated: column i of row j -> j*(count+1)+i, column count = copy of 0.
+    stride = count + 1
+    seamed, seamed_normals, uvs = [], [], []
+    up = [0.0] * count
+    for j, row in enumerate(rows):
+        if j:
+            up = [up[i] + math.dist(rows[j-1][i], row[i]) for i in range(count)]
+        along = 0.0
+        for i in range(stride):
+            source = i % count
+            if i:
+                along += math.dist(row[i-1], row[source])
+            seamed.append(row[source])
+            seamed_normals.append(normals[j*count + source])
+            uvs.append([along, up[source]])
+    remap = lambda index, wrapped: (index // count) * stride + (count if wrapped else index % count)
+    seamed_faces = []
+    for face in faces:
+        if ceiling and centre in face:
+            continue
+        columns = [index % count for index in face]
+        # The quad joining column count-1 to column 0 takes the duplicate seam column instead.
+        wraps = count - 1 in columns and 0 in columns
+        seamed_faces.append(tuple(remap(index, wraps and index % count == 0) for index in face))
+    if ceiling:
+        cap = len(seamed)
+        seamed.append(vertices[centre])
+        seamed_normals.append(normals[centre])
+        uvs.append([0.0, up[0]])
+        start = (len(rows)-1)*stride
+        seamed_faces.extend([(cap, start+i, start+i+1) for i in range(count)])
+    write_glb(name, seamed, seamed_normals, seamed_faces, uvs)
 
 
 def split_at_halfway(points):
@@ -664,6 +728,9 @@ LIT = "engine://builtin/shadergraph/default-lit"
 MATERIALS = {
     "FieldBlue": dict(color="0.05,0.19,0.2,1", roughness=0.78),
     "FieldOrange": dict(color="0.2,0.11,0.045,1", roughness=0.78),
+    # Same surface as the halves, with their own UvScale for the smaller cube (textures are set in the files).
+    "GoalFloorBlue": dict(color="0.05,0.19,0.2,1", roughness=0.78),
+    "GoalFloorOrange": dict(color="0.2,0.11,0.045,1", roughness=0.78),
     "FieldLines": dict(color="0.92,0.95,1,1", roughness=0.6, emission="0.55,0.6,0.7", shadow=False),
     "TrimBlue": dict(color="0.1,0.45,1,1", roughness=0.4, emission="0.35,1.6,5"),
     "TrimOrange": dict(color="1,0.42,0.08,1", roughness=0.4, emission="5,1.7,0.25"),
@@ -800,6 +867,125 @@ BIG_PADS = [(round(x*LAYOUT_SCALE_X, 2), round(z*LAYOUT_SCALE_Z, 2)) for x, z in
 SMALL_PADS = [(round(x*LAYOUT_SCALE_X, 2), round(z*LAYOUT_SCALE_Z, 2)) for x, z in SMALL_PADS]
 
 
+# ---- Pitch grass: engine Detail Grass on flat ground, one field per half -------------------
+# Each half's DetailGrassComponent grows over a flat area the size of its floor cube (no terrain),
+# masked by Textures/PitchGrass<Team>.png: white inside the rounded floor, black on the field lines
+# and boost pads so they stay readable. The parent's PitchGrassSetting script turns it on and off
+# with the PITCH GRASS graphics setting.
+
+GRASS_MASK_TEXEL = 0.1      # metres per mask texel
+GRASS_TAG = "pitch-grass"
+GRASS_TEAMS = {  # healthy and dry linear albedo, close to each half's tinted turf texture
+    "Blue": ((0.07, 0.17, 0.055), (0.1, 0.17, 0.05)),
+    "Orange": ((0.11, 0.17, 0.04), (0.15, 0.17, 0.04)),
+}
+
+
+def write_png_gray(path, width, height, rows):
+    import zlib
+    raw = b"".join(b"\x00" + bytes(row) for row in rows)
+    chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff)
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0))
+    png += chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
+    path.write_bytes(png)
+
+
+def write_grass_masks():
+    """Textures/PitchGrass{Blue,Orange}.png over each half's floor (u along +x, v along +z): 255 grows."""
+    half_w, half_l = FLOOR_HALF_WIDTH, FLOOR_HALF_LENGTH
+    cx, cz, r = half_l - CORNER_RADIUS, half_w - CORNER_RADIUS, CORNER_RADIUS
+    box_half, line_w, margin = GOAL_HALF_WIDTH + 6, 0.3, 0.08
+    pads = [(x, z, 1.3 + 0.25) for x, z in mirrored(BIG_PADS)] + [(x, z, 0.65 + 0.2) for x, z in mirrored(SMALL_PADS)]
+    columns, rows = round(half_l / GRASS_MASK_TEXEL), round(2 * half_w / GRASS_MASK_TEXEL)
+
+    def floor_distance(x, z):
+        """Signed distance to the rounded floor edge (negative inside)."""
+        qx, qz = abs(x) - cx, abs(z) - cz
+        outside = math.hypot(max(qx, 0.0), max(qz, 0.0))
+        return outside + min(max(qx, qz), 0.0) - r
+
+    def bare(x, z):
+        """Distance outside the nearest line or pad (negative on it)."""
+        d = 1e9
+        ax, az = abs(x), abs(z)
+        fd = floor_distance(x, z)
+        d = min(d, max(fd + 0.9, -0.6 - fd))                            # boundary line
+        d = min(d, ax - 0.15)                                            # halfway line
+        radius = math.hypot(x, z)
+        d = min(d, max(11.6 - radius, radius - 12.0), radius - 0.45)     # centre circle and spot
+        if ax > half_l - 12 - line_w:
+            edge, depth = half_l - 0.4, half_l - 12
+            in_x = max(depth - ax, ax - edge)
+            d = min(d, max(in_x, abs(az - box_half) - line_w / 2))       # goal box sides
+            d = min(d, max(abs(ax - depth) - line_w / 2, az - box_half))  # goal box front
+        for px, pz, pr in pads:
+            if abs(x - px) < pr + 1 and abs(z - pz) < pr + 1:
+                d = min(d, math.hypot(x - px, z - pz) - pr)
+        return d
+
+    # Coverage of a texel by the region where `distance` > 0 (antialiased over one texel).
+    smooth = lambda distance: max(0.0, min(1.0, 0.5 + distance / GRASS_MASK_TEXEL))
+    folder = ASSETS / "Textures"
+    for team, sign in (("Blue", -1), ("Orange", 1)):
+        image = []
+        for j in range(rows):
+            z = -half_w + (j + 0.5) * GRASS_MASK_TEXEL
+            row = []
+            for i in range(columns):
+                x = (i + 0.5) * GRASS_MASK_TEXEL - half_l if sign < 0 else (i + 0.5) * GRASS_MASK_TEXEL
+                grows = smooth(-(floor_distance(x, z) + 0.35)) * smooth(bare(x, z) - margin)
+                row.append(int(round(255 * grows)))
+            image.append(row)
+        path = folder / f"PitchGrass{team}.png"
+        write_png_gray(path, columns, rows, image)
+        meta = path.with_name(path.name + ".plutometa")
+        if not meta.exists():
+            import secrets
+            meta.write_text(f"PLUTOASSET\t1\nID\t{secrets.token_hex(16)}\nIMPORTER_VERSION\t1\n", newline="\n")
+
+
+def detail_grass(area, mask, colour, dry, seed):
+    """A DetailGrassComponent growing a short lawn over a flat `area` (x, z metres), masked by a texture.
+    Tuned for an iGPU: 10-blade clumps at 16/m2 out to 40 m cost ~1.4 ms on a Vega 8 (the Lawn preset, 24 blades
+    at 40/m2 to 55 m, cost 21 ms)."""
+    rgb = lambda c: ",".join(f"{v:.4f}" for v in c) + ",1.0"
+    layer = [("Name", 2, "Pitch"), ("Enabled", 4, "true"), ("DensityLayer", 2, ""), ("Material", 2, ""),
+             ("Density", 0, "16"), ("WeightThreshold", 0, "0.5"), ("MaxSlope", 0, "45"), ("Altitude", 7, "-10000,10000"),
+             ("AltitudeFade", 0, "4"), ("GrowUnderWater", 4, "true"), ("ShoreMargin", 0, "0.05"), ("Clustering", 0, "0"),
+             ("Height", 7, "0.05,0.1"), ("Width", 7, "0.9,1.2"), ("AlignToGround", 0, "0.6"), ("Seed", 1, str(seed)),
+             ("FullDensityDistance", 0, "6"), ("DensityFalloff", 0, "2.5"), ("DrawDistance", 0, "40"),
+             ("WidthCompensation", 0, "2.5"), ("LodDistances", 7, "6,14"), ("Color", 5, rgb(colour)), ("DryColor", 5, rgb(dry)),
+             ("DryAmount", 0, "0.15"), ("PatchSize", 0, "6"), ("ColorJitter", 0, "0.12"), ("GroundTint", 0, "0.35"),
+             ("RootOcclusion", 0, "0.4"), ("NormalBend", 0, "0.75"), ("Roughness", 0, "0.55"), ("Translucency", 0, "0.4"),
+             ("Wind", 4, "false"), ("WindStiffness", 0, "0.3"), ("WindFlutter", 0, "0.2"), ("Blades", 1, "10"),
+             ("ClumpRadius", 0, "0.14"), ("BladeWidth", 0, "0.01"), ("MinBladeHeight", 0, "0.5"), ("Lean", 0, "0.2"),
+             ("Curvature", 0, "0.3"), ("ShapeSeed", 1, str(seed))]
+    def write(index):
+        lines = [f"COMPONENT\t{index}\tDetailGrassComponent\t1", "PROPERTY\tLayerCount\t1\t1\t0",
+                 f"PROPERTY\tAreaSize\t7\t{area[0]:.6f},{area[1]:.6f}\t0", f"PROPERTY\tAreaMask\t2\t{mask}\t0"]
+        lines += [f"PROPERTY\tLayer.0.{name}\t{kind}\t{value}\t0" for name, kind, value in layer]
+        return "\n".join(lines + ["END_COMPONENT"]) + "\n"
+    return write
+
+
+def pitch_grass_entities(e):
+    group = e.add("Pitch Grass", (0, 0, 0), tags=(GRASS_TAG,), components=(script("PitchGrassSetting"),))
+    for (team, (colour, dry)), sign, seed in zip(GRASS_TEAMS.items(), (-1, 1), (11, 23)):
+        e.add(f"{team} Pitch Grass", (sign * FLOOR_HALF_LENGTH / 2, 0, 0), parent=group, tags=(GRASS_TAG,),
+              components=(detail_grass((FLOOR_HALF_LENGTH, 2 * FLOOR_HALF_WIDTH), f"project://Textures/PitchGrass{team}.png",
+                                       colour, dry, seed),))
+
+
+def replace_pitch_grass():
+    """Swaps only the pitch-grass entities in Main.plutoscene, leaving everything else as it is."""
+    scene_path = ASSETS / "Scenes/Main.plutoscene"
+    blocks = re.split(r"(?=^ENTITY\t)", scene_path.read_text(), flags=re.M)
+    kept = [b for b in blocks[1:] if not re.search(rf"^TAGS\t\d+\t\d+\t.*\b{GRASS_TAG}\b", b, flags=re.M)]
+    e = Entities(max(int(b.split("\t", 2)[1]) for b in kept) + 1)
+    pitch_grass_entities(e)
+    scene_path.write_text(blocks[0] + "".join(kept) + e.text, newline="\n")
+
+
 def mirrored(points):
     seen, result = set(), []
     for x, z in points + [(-x, -z) for x, z in points]:
@@ -841,7 +1027,7 @@ def stadium_entities(e):
         half_w, h = GOAL_HALF_WIDTH, GOAL_HEIGHT
         net = back + 0.5 - mouth
         for name, pos, size, material in [
-            ("Goal Floor", (sign*(start+back)/2, -0.25, 0), (back-start, 0.5, 2*half_w), "Field" + team),
+            ("Goal Floor", (sign*(start+back)/2, -0.25, 0), (back-start, 0.5, 2*half_w), "GoalFloor" + team),
             ("Goal Back", (sign*(back+0.25), h/2, 0), (0.5, h, 2*half_w+0.5), glass),
             ("Goal North", (sign*(mouth+net/2), h/2, -half_w-0.25), (net, h, 0.5), glass),
             ("Goal South", (sign*(mouth+net/2), h/2, half_w+0.25), (net, h, 0.5), glass),
@@ -917,11 +1103,15 @@ def main():
     write_field_lines()
     write_car()
     write_ball()
+    write_grass_masks()
     ensure_materials()
     # --meshes-only leaves the scene (and any hand organisation of it) alone;
-    # --set-dressing replaces only the set-dressing entities.
-    if "--set-dressing" in sys.argv:
-        replace_set_dressing()
+    # --set-dressing / --pitch-grass replace only those entities.
+    if "--set-dressing" in sys.argv or "--pitch-grass" in sys.argv:
+        if "--set-dressing" in sys.argv:
+            replace_set_dressing()
+        if "--pitch-grass" in sys.argv:
+            replace_pitch_grass()
     elif "--meshes-only" not in sys.argv:
         write_scene()
     register_assets()
@@ -942,6 +1132,7 @@ def write_scene():
     e = Entities(1000)
     stadium_entities(e)
     set_dressing_entities(e)
+    pitch_grass_entities(e)
     effect_entities(e)
     for car, team in [("Blue Car", "Blue"), ("Orange Car", "Orange")]:
         if car in names:
@@ -965,8 +1156,8 @@ def register_assets():
             if asset.is_file():
                 parts[2] = str(asset.stat().st_size)
                 lines[i] = "\t".join(parts)
-    kinds = {".glb": "Model", ".plutomaterial": "Material"}
-    for folder in ("Models", "Materials"):
+    kinds = {".glb": "Model", ".plutomaterial": "Material", ".png": "Texture", ".jpg": "Texture"}
+    for folder in ("Models", "Materials", "Textures", "Textures/Surfaces"):
         for asset in sorted((ASSETS / folder).iterdir()):
             relative = f"{folder}/{asset.name}"
             if asset.suffix in kinds and relative not in known:

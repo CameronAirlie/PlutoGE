@@ -127,6 +127,7 @@ public static class SettingsCatalog
         Detail("BLOOM", settings => settings.Bloom, (settings, on) => settings.Bloom = on),
         Detail("MOTION BLUR", settings => settings.MotionBlur, (settings, on) => settings.MotionBlur = on),
         Detail("DEPTH OF FIELD", settings => settings.DepthOfField, (settings, on) => settings.DepthOfField = on),
+        new ToggleSetting(Graphics, "PITCH GRASS", settings => settings.PitchGrass, (settings, on) => settings.PitchGrass = on),
         new ChoiceSetting(Graphics, "UPSCALING", () => SupportedUpscalers().Select(option => option.Label).ToArray(),
                           settings => Math.Max(SupportedUpscalers().FindIndex(option => option.Key == settings.Upscaler), 0),
                           (settings, index) => settings.Upscaler = SupportedUpscalers().ElementAtOrDefault(index)?.Key ?? "default")

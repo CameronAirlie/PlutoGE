@@ -3,6 +3,6 @@ ID	d5b357ca98427868269b2585141307bb
 IMPORTER_VERSION	1
 IMPORT_STATE	1
 SOURCE	project://Models/SetSkyline.glb
-GENERATION	7b25b7325e0a67b09849fa0272d0c2fd2c90c52011d2cdff3892ab52e140d465
-INPUT	"source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetSkyline.glb" d881a1fc1405a6d65ed659a39b9eaf1f2bce6bcc4168e15d9fbee68b75419519
-INPUT	"source-metadata" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetSkyline.glb.plutometa" 5ebe78ad14ce2bc5fa900e0f5861b23efd366a7eedf900e06a6635d3f7455f94
+GENERATION	d487f2ecb60d7d72d1907430b72732a913be4bd6396f7a9c9c1b9faf13985a08
+INPUT	"source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetSkyline.glb" 1dfa35c8b1b289b3e19918052f4017e0259d70c84502a501fcf386c5d622259c
+INPUT	"source-metadata" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetSkyline.glb.plutometa" eefbcdb71c2fc2a8f3d2d6f7dc82e649f8f97df5ce61c8ed8044e0504ade3e4b

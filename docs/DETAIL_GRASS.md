@@ -13,6 +13,23 @@ detail grass for the carpet underneath them.
 Add **Rendering → Detail Grass** to an entity that has a `TerrainComponent`. A new component has one Meadow layer that
 grows everywhere.
 
+### Flat ground (no terrain)
+
+On an entity without a terrain, the component grows on **flat ground** instead: a level rectangle of **Area Size**
+metres (local X by Z) centred on the entity at its origin's height, for a sports pitch, a lawn or a courtyard built from
+meshes. The inspector's **Flat Ground** section sets it:
+
+- **Area Size** (`AreaSize`): zero, the default, grows nothing. Up to 4096 m a side.
+- **Area Mask** (`AreaMask`, optional texture): its red channel is every layer's density over the whole area (white
+  grows, black stays bare), so lines, pads or paths can be kept clear. u runs along +X and v along +Z (the image's top
+  row is the -Z edge). Each layer's **Paint Threshold** applies to it. Without a mask the area grows everywhere.
+
+The ground is a grid of about half-metre cells (`DetailGrassComponent::GetHeightField`), sized so X is exact and Z within
+a few centimetres; the mask spans that grid. Layers' **Grows On** (terrain layers) does not apply. The renderer treats
+the field like a terrain field (same lattice, LODs, shading and costs); the roots take the layer colour, as there is no
+macro albedo. A terrain on the same entity always wins over the area. RocketLeg's pitch uses this (one component per
+half, masked off its lines and boost pads).
+
 ### The inspector
 
 - **Summary**: roughly how many clumps and triangles the enabled layers put in view, or a warning when the entity has
@@ -41,7 +58,7 @@ Each layer (`Layer.N.*` in the scene file, up to eight) is one kind of cover:
 
 | Group | Settings | Notes |
 | --- | --- | --- |
-| Where | `DensityLayer`, `WeightThreshold`, `MaxSlope` | The painted weight of the named terrain layer is the density. Below the threshold nothing grows; above it the density ramps to full. Empty grows everywhere. Holes in the terrain never grow grass. |
+| Where | `DensityLayer`, `WeightThreshold`, `MaxSlope` | The painted weight of the named terrain layer is the density (on flat ground, the component's `AreaMask`). Below the threshold nothing grows; above it the density ramps to full. Empty grows everywhere. Holes in the terrain never grow grass. |
 | Water | `GrowUnderWater` (off by default), `ShoreMargin` | Off: no grass under lakes, rivers or the sea (their still level, [Water](WATER.md#foliage-and-water)); it stops `ShoreMargin` metres above the waterline (negative reaches into the shallows) and fades in over 15 cm. The component measures the still water over every terrain sample (`DetailGrassHeightField::waterDepths`, packed after the samples in the same GPU buffer) and re-measures only when the water's still surface or the terrain moves, never as waves animate. |
 | How much | `Density` (clumps/m²), `Height`, `Width`, `AlignToGround`, `Seed` | Density is near the camera. Height is metres, width a scale of the clump mesh. |
 | Distance | `FullDensityDistance`, `DensityFalloff`, `DrawDistance`, `WidthCompensation`, `LodDistances` | Every candidate grows within the full-density distance. Beyond it the kept share falls as `(full / distance)^falloff`; 2 keeps the clumps per screen area constant. Thinned clumps widen (up to the compensation) so far grass keeps its coverage, and the whole field shrinks away over the last fifth of the draw distance. |
@@ -169,7 +186,9 @@ Ways to make it cheaper if a scene needs it:
   - the lattice's layout and rings, and exactly-once evaluation against a brute-force walk;
   - density thinning and the clump mesh at every LOD;
   - presets, which keep placement, and the estimate, checked against the closed form and the candidate cap;
-  - component round trip and sanitizing, and the height field following its terrain.
+  - component round trip and sanitizing, and the height field following its terrain;
+  - flat ground: the area and mask round-trip, the field is level, covers and centres on the area, is shared until
+    the area changes, and a terrain on the entity takes over.
 - `PlutoGEDetailGrassInspectorTests` draws the inspector (`ui::DrawDetailGrassInspector`, through a test host) in a
   hidden OpenGL window with every section open. An untouched inspector must report no edits. With an output prefix
   argument, it writes screenshots for visual review.

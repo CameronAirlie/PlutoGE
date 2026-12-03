@@ -1,9 +1,9 @@
 PLUTOMODEL	1
 SOURCE	project://Models/SetStandsConcrete.glb
 SOURCE_ID	284e3ae0c451ec216b3d5b7da24d9ae8
-SOURCE_HASH	14085862231211232288
+SOURCE_HASH	597641956880251674
 IMPORTER_VERSION	10
 OBJECT	8660057072281280477	Material	M_SetStandsConcrete_0	project://Models/M_SetStandsConcrete_0.plutomaterial
 OBJECT	15446485884464061616	Mesh	SetStandsConcrete	project://Models/SetStandsConcrete.plutomesh
 OUTPUT_HASH	project://Models/M_SetStandsConcrete_0.plutomaterial	770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720
-OUTPUT_HASH	project://Models/SetStandsConcrete.plutomesh	ea16046c198ae40fa1d5a9131661a40322c3282c9bd4ee87e04a98721b1fdf94
+OUTPUT_HASH	project://Models/SetStandsConcrete.plutomesh	9ed8b8c9e1494dcac9e3db057196de81b68486e697e4f8468e7ce3b89620fd00

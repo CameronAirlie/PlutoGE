@@ -41,6 +41,8 @@ public sealed class GameSettings
     public bool MotionBlur { get; set; } = true;
     public bool DepthOfField { get; set; } = true;
     public bool ContactShadows { get; set; } = true;
+    /// <summary>The detail grass growing on the pitch (PitchGrassSetting); off leaves the textured turf alone.</summary>
+    public bool PitchGrass { get; set; } = true;
     /// <summary>A key from <see cref="SettingsCatalog.Upscalers"/>; "default" keeps the project's setting.</summary>
     public string Upscaler { get; set; } = "default";
 

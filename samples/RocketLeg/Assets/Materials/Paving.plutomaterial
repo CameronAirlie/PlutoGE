@@ -1,9 +1,15 @@
-Color=0.13,0.13,0.14,1
+Color=0.5,0.5,0.6,1
 SurfaceType=Standard
 AlphaMode=Opaque
 CastsShadow=false
 TwoSided=false
-Metallic=0
+Metallic=0.0
 Roughness=0.8
 Emission=0,0,0
+UvScale=0.3333,0.3333
+AlbedoTexture=project://Textures/Surfaces/PavingStones070_Color.jpg
+NormalTexture=project://Textures/Surfaces/PavingStones070_Normal.jpg
+FlipNormalY=false
+RoughnessTexture=
+RoughnessTextureChannel=0
 ShaderGraph=engine://builtin/shadergraph/default-lit

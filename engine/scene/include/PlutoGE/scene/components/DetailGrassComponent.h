@@ -16,6 +16,9 @@ namespace PlutoGE::scene
     // Goes on the entity of the TerrainComponent it grows on. Each layer is one kind of cover (grass, dry grass,
     // flowers): where it grows comes from the painted weight of a terrain layer, and its roots take the colour of the
     // terrain's macro albedo, so painting the terrain repaints the grass. Nothing per clump is stored in the scene.
+    //
+    // On an entity without a terrain it grows on flat ground instead: a rectangle of GetAreaSize() metres centred on
+    // the entity in its local XZ plane (a sports pitch, a lawn on a floor mesh), optionally thinned by a mask texture.
     class DetailGrassComponent : public TypedComponent<DetailGrassComponent>
     {
     public:
@@ -48,18 +51,37 @@ namespace PlutoGE::scene
         void SetLayer(std::size_t index, Layer layer);
         void RemoveLayer(std::size_t index);
 
+        // Flat ground, used when the entity has no terrain: the rectangle's size in metres along local X and Z, centred
+        // on the entity at local y = 0. Zero (the default) grows nothing without a terrain. Clamped to [0, 4096].
+        glm::vec2 GetAreaSize() const { return m_areaSize; }
+        void SetAreaSize(glm::vec2 size);
+        // Optional texture over the flat area whose red channel is every layer's density (white grows, black stays
+        // bare; a layer's Paint Threshold applies). u runs along +X and v along +Z, so the image's top row is the -Z
+        // edge. Ignored on a terrain, whose layers grow on its painted layers. Empty grows everywhere.
+        const std::string &GetAreaMask() const { return m_areaMask; }
+        void SetAreaMask(std::string texture) { m_areaMask = std::move(texture); }
+        // Whether the grass grows on flat ground: no terrain on the entity and a non-empty area.
+        bool GrowsOnFlatGround() const;
+
         // The TerrainComponent on the same entity, or null.
         TerrainComponent *GetTerrain() const;
-        // The terrain's drawn surface (TerrainComponent::GetSurfaceSampleHeight) and holes, rebuilt when the terrain
-        // changes and otherwise shared, so the renderer uploads it once. When a layer keeps out of the water it also
-        // holds the still water depth over each sample, rebuilt when the water's still surface moves. Null without a
-        // terrain.
+        // The surface the grass stands on, rebuilt when it changes and otherwise shared, so the renderer uploads it
+        // once: the terrain's drawn surface (TerrainComponent::GetSurfaceSampleHeight) and holes, or the flat area's
+        // samples. When a layer keeps out of the water it also holds the still water depth over each sample, rebuilt
+        // when the water's still surface moves. Null without a terrain or a flat area.
         std::shared_ptr<const render::DetailGrassHeightField> GetHeightField() const;
+        // Where the height field's samples sit relative to the entity: identity on a terrain; on flat ground it moves
+        // the field's corner to -extent / 2, centring it. The field's world transform is the entity's times this.
+        glm::mat4 GetFieldToEntity() const;
 
     private:
         static Layer Sanitized(Layer layer);
 
         std::vector<Layer> m_layers;
+        glm::vec2 m_areaSize{0.0f};
+        std::string m_areaMask;
+        // What m_heightField was built from on flat ground (zero on a terrain).
+        mutable glm::vec2 m_heightArea{0.0f};
         mutable std::shared_ptr<const render::DetailGrassHeightField> m_heightField;
         // What m_heightField was built from: the terrain's revisions and grid.
         mutable const TerrainComponent *m_heightTerrain = nullptr;

@@ -1,0 +1,8 @@
+PLUTOARTIFACT	1
+KEY 98efa97af7c8f97fba8e99874ce952d993ffbadeb0699d98574fc17f8db691aa
+RECIPE "PlutoGE/model-legacy-layout" 10 "portable-native-v1" b10c84447d83fc9d14cbc069ffca1ad720175ee90096d7541c5c741792558651
+INPUT "source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetRoof.glb" efa410d72b96ef8791c1618ccfb9ba488ac875305c3b506e40bdb58b67827566
+OUTPUT "Models/M_SetRoof_0.plutomaterial" 770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720
+OUTPUT "Models/SetRoof.glb.plutometa" 69a1d134248d50af959aa864e80c2441914049a0d531037e41a319e0562546cd
+OUTPUT "Models/SetRoof.plutomesh" ae3463c76783f0986b4e147fa31c76ee44aace3cd94121ec5097548afd310051
+OUTPUT "Models/SetRoof.plutomodel" d75603e45435ac96183ce9d2778916718caac86c66cd556aa335dcd8f63f58ba

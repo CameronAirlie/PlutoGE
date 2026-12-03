@@ -3,6 +3,6 @@ ID	d755ce044137f7b677a4af2fef8cd3b5
 IMPORTER_VERSION	1
 IMPORT_STATE	1
 SOURCE	project://Models/SetPaving.glb
-GENERATION	fe6f14c8caa4a27743d5f4d331d6b36a4943b38c1d6a9fd4726ddff40bb0cfb8
-INPUT	"source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetPaving.glb" 4512d70242e1c6d99b6f7d52dd4ea50892e052706dd3d253f5012610efbbacc4
-INPUT	"source-metadata" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetPaving.glb.plutometa" ab2fc543212e29fa1dce00a387a12e16791045f92711033c0c667e4f8daedd5e
+GENERATION	dc9d39d9e91b2ed644de8d3be266cbe9f55b853713ff4fcc1b62f5973c950991
+INPUT	"source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetPaving.glb" d02ccfef1b040982f807533222b4a587cfce015fd7ade3e915e434b373b4b899
+INPUT	"source-metadata" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetPaving.glb.plutometa" 72de6fe0afd84be3b28625300edc362a18b878eda55b7c3b9e351dcf85b92b96

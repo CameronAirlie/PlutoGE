@@ -3,8 +3,9 @@
 RocketLeg is a two-player car-football sample for PlutoGE, played on one
 machine or online: timed matches with kickoffs, boost, aerials, dodges,
 supersonic demolitions and golden-goal overtime, in a lit stadium with a
-native-UI HUD, main menu, pause menu and settings. All art is generated
-(`generate_arena.py`) or built in, so no external assets are required.
+native-UI HUD, main menu, pause menu and settings. The geometry is generated
+(`generate_arena.py`) or built in; the surface textures are CC0 photo-scanned
+sets from ambientCG (see [Stadium surfaces](#stadium-surfaces)).
 
 ## Play
 
@@ -307,8 +308,50 @@ A full run lays the generated entities out flat and gives them new IDs, which
 loses hand organisation of them (such as the `Arena`, goal and `Boost Pads`
 groups) and invalidates the baked lighting. To change only meshes, run it with
 `--meshes-only`. To also refresh the stadium scenery, use `--set-dressing`, which
-replaces just the entities tagged `set-dressing`. Re-bake lighting after changing
-any static arena geometry.
+replaces just the entities tagged `set-dressing`; `--pitch-grass` does the same
+for the pitch grass. Re-bake lighting after changing any static arena geometry.
+ArenaShell and the car models have older import metadata that the command-line
+importer refuses (`Persistent model correspondence is missing`), so after a
+regenerate keep their previous `.glb` files or reimport them in the editor.
+
+## Stadium surfaces
+
+The arena's materials use CC0 textures from [ambientCG](https://ambientcg.com)
+(public domain: no attribution required, kept here for reference), 1K JPG,
+colour and OpenGL normal maps (plus roughness where noted), in
+`Assets/Textures/Surfaces`:
+
+| Material | Texture set | Notes |
+|---|---|---|
+| FieldBlue / FieldOrange, GoalFloorBlue / GoalFloorOrange | Grass001 | Team-tinted turf; the goal floors have their own UvScale for the smaller cube |
+| Wall (banks, goal cheeks) | MetalPlates006 | Diamond plate |
+| StandConcrete, Skyline | Concrete034 | |
+| RoofSteel | CorrugatedSteel005 | With roughness map |
+| StandSeatsBlue / StandSeatsOrange | Plastic010 | With roughness map |
+| Paving (concourse) | PavingStones070 | |
+| Plaza | Asphalt031 | |
+
+Material Color tints the texture (values above 1 are deliberate: the grass and
+diamond-plate textures are dark). Roughness maps multiply the material's
+Roughness and these sets average about 0.5, so most materials leave the map out
+and keep a constant roughness. The generated meshes carry UVs in metres (a
+world-space box projection; the banks run round the arena and up the curve), so
+a material's UvScale is repeats per metre. The pitch halves and goal floors are
+built-in cubes, whose UvScale is their size over the 2.5 m tile.
+
+### Pitch grass
+
+The pitch also grows real grass blades: the engine's Detail Grass on **flat
+ground** (no terrain), one `DetailGrassComponent` per half (`Pitch Grass`
+group). Each grows a short lawn (5-10 cm, 16 ten-blade clumps/m², fading out by 40 m;
+about 1.4 ms of GPU time on a Vega 8 iGPU, against 21 ms for the engine's Lawn preset)
+over its half's floor, masked by `Textures/PitchGrassBlue.png` /
+`PitchGrassOrange.png` so the field lines and boost pads stay clear. The masks
+and the entities come from `generate_arena.py` (`--pitch-grass` replaces just
+those entities). The **Pitch Grass** graphics setting turns it off
+(`Arena/PitchGrassSetting.cs` deactivates the group's children); the textured
+turf stays either way. The engine's quality tiers also thin it (Low and Medium
+scale density and distance).
 
 ## Effects
 
@@ -451,8 +494,9 @@ Settings are shared by the main and pause menus and saved to
 - **Graphics**: quality (Default keeps the scene's authored look; Low to Ultra
   use the project's presets), shadows, ambient occlusion, global illumination,
   reflections, volumetric lighting, contact shadows, bloom, motion blur, depth
-  of field, upscaling (FSR 2 or DLSS where supported). Changing one option
-  turns a preset into Custom.
+  of field, pitch grass, upscaling (FSR 2 or DLSS where supported). Changing
+  one of the preset's options turns it into Custom (pitch grass is not part of
+  the presets).
 - **Display**: fullscreen, VSync, frame-rate limit (built games; the editor
   ignores these).
 - **Audio**: master volume.

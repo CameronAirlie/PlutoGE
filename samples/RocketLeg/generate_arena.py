@@ -20,7 +20,7 @@ cameras, user additions) are kept with their tuning. Missing materials are creat
 defaults; existing materials are never overwritten, so editor tweaks survive.
 
 Textures: every mesh is written with TEXCOORD_0 in metres (FlatMesh: a world-space box
-projection; banks/shell: round the ring and up the curve), so a material's UvScale is
+projection; banks/shell: round the middle ring and up the curve), so a material's UvScale is
 repeats per metre. The surface textures in Assets/Textures/Surfaces are CC0 from
 ambientCG (README.md, "Stadium surfaces"); the pitch halves and goal floors are built-in cubes,
 whose UvScale is their size over the tile size.
@@ -208,7 +208,7 @@ def in_goal_mouth(a, b, top):
 
 
 def write_stadium_mesh(name, rows, ceiling=False):
-    """Rings of perimeter points joined into a smooth surface. UVs (metres): u runs round each ring, v up the
+    """Rings of perimeter points joined into a smooth surface. UVs (metres): u runs round the rings (the middle ring's length), v up the
     cross-section. The ring's first column is repeated at the end so u does not wrap back across the last quad;
     normals come from the closed surface, so the seam shades smoothly (the mesh collider ignores the duplicate)."""
     vertices = [v for row in rows for v in row]
@@ -230,20 +230,25 @@ def write_stadium_mesh(name, rows, ceiling=False):
     normals = smooth_normals(vertices, faces)
 
     # Re-index with the seam column duplicated: column i of row j -> j*(count+1)+i, column count = copy of 0.
+    # Every row takes u from the middle row. Rows are offset rings, longer round the corners the further out they
+    # are, so measuring u along each row's own length shears the texture more at every corner (44 m across the
+    # banks by the last one). With one shared u the straights are exact and the corners, which curve both ways and
+    # cannot map flat, only stretch (0.7x at the floor to 1.1x at the top of the banks).
     stride = count + 1
+    reference = rows[len(rows) // 2]
+    along = [0.0]
+    for i in range(1, stride):
+        along.append(along[-1] + math.dist(reference[i-1], reference[i % count]))
     seamed, seamed_normals, uvs = [], [], []
     up = [0.0] * count
     for j, row in enumerate(rows):
         if j:
             up = [up[i] + math.dist(rows[j-1][i], row[i]) for i in range(count)]
-        along = 0.0
         for i in range(stride):
             source = i % count
-            if i:
-                along += math.dist(row[i-1], row[source])
             seamed.append(row[source])
             seamed_normals.append(normals[j*count + source])
-            uvs.append([along, up[source]])
+            uvs.append([along[i], up[source]])
     remap = lambda index, wrapped: (index // count) * stride + (count if wrapped else index % count)
     seamed_faces = []
     for face in faces:

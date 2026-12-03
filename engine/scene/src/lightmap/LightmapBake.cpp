@@ -249,12 +249,12 @@ namespace PlutoGE::scene::lightmap
         // Edge-aware a-trous filter over one target's covered texels: neighbours on the same plane facing the same way
         // average, so the gathered noise smooths without blurring creases or contact edges.
         template<class Value>
+        // targetTexelWorldSize: metres per texel of each target (targets can have their own Lightmap Scale).
         void Denoise(std::vector<Value> &values, const std::vector<Texel> &texels, std::uint32_t width, std::uint32_t height,
-                     float texelWorldSize)
+                     const std::vector<float> &targetTexelWorldSize)
         {
             constexpr float kernel[3] = {3.0f / 8.0f, 1.0f / 4.0f, 1.0f / 16.0f};
             std::vector<Value> filtered(values.size());
-            const float planeScale = 1.0f / std::max(texelWorldSize, 1.0e-4f);
             for (int pass = 0; pass < 3; ++pass)
             {
                 const int step = 1 << pass;
@@ -268,6 +268,7 @@ namespace PlutoGE::scene::lightmap
                             filtered[index] = values[index];
                             continue;
                         }
+                        const float planeScale = 1.0f / std::max(targetTexelWorldSize[center.target], 1.0e-4f);
                         Value sum(0.0f);
                         float weightSum = 0.0f;
                         for (int dy = -2; dy <= 2; ++dy)
@@ -306,7 +307,7 @@ namespace PlutoGE::scene::lightmap
             if (!mesh || !mesh->GetOwner())
                 continue; // terrain and foliage
             const std::pair<EntityID, std::uint32_t> key{mesh->GetOwner()->GetID(), triangle.submeshIndex};
-            if (rejected.contains(key))
+            if (rejected.contains(key) || mesh->GetLightmapScale() <= 0.0f)
                 continue;
             auto found = lookup.find(key);
             if (found == lookup.end())
@@ -320,6 +321,7 @@ namespace PlutoGE::scene::lightmap
                 LightmapTarget target;
                 target.key = {key.first, key.second};
                 target.name = mesh->GetOwner()->GetName();
+                target.texelScale = mesh->GetLightmapScale();
                 target.uvMin = glm::vec2(std::numeric_limits<float>::max());
                 target.uvMax = glm::vec2(std::numeric_limits<float>::lowest());
                 found = lookup.emplace(key, targets.size()).first;
@@ -366,7 +368,7 @@ namespace PlutoGE::scene::lightmap
             {
                 // World metres per unit of UV, so the draw's texels are density per metre on average.
                 const double metresPerUv = std::sqrt(target.worldArea / target.uvArea);
-                const glm::dvec2 extent = glm::dvec2(target.uvMax - target.uvMin) * metresPerUv * double(density);
+                const glm::dvec2 extent = glm::dvec2(target.uvMax - target.uvMin) * metresPerUv * double(density * target.texelScale);
                 const render::PackSize inner{std::max(kMinTargetTexels, static_cast<std::uint32_t>(std::ceil(extent.x))),
                                              std::max(kMinTargetTexels, static_cast<std::uint32_t>(std::ceil(extent.y)))};
                 const render::PackSize padded{inner.width + 2 * padding, inner.height + 2 * padding};
@@ -558,7 +560,9 @@ namespace PlutoGE::scene::lightmap
         render::LightmapAtlas atlas;
         if (bake::IsBakeCancelled(cancel))
             return atlas;
-        const float texelWorldSize = 1.0f / std::max(layout.texelsPerUnit, 1.0e-3f);
+        std::vector<float> texelWorldSize(targets.size());
+        for (std::size_t targetIndex = 0; targetIndex < targets.size(); ++targetIndex)
+            texelWorldSize[targetIndex] = 1.0f / std::max(layout.texelsPerUnit * targets[targetIndex].texelScale, 1.0e-3f);
         if (input.settings.denoise && input.settings.indirectSamples > 0)
             Denoise(indirect, texels, width, height, texelWorldSize);
         if (input.settings.denoise && integrator.BakesSkyVisibility())

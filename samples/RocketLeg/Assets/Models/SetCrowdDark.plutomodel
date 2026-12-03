@@ -1,0 +1,9 @@
+PLUTOMODEL	1
+SOURCE	project://Models/SetCrowdDark.glb
+SOURCE_ID	0f20f069c745b1304bdf896b3f47fbdb
+SOURCE_HASH	4591408687399917137
+IMPORTER_VERSION	10
+OBJECT	10514881156078475538	Material	M_SetCrowdDark_0	project://Models/M_SetCrowdDark_0.plutomaterial
+OBJECT	5722806834554775550	Mesh	SetCrowdDark	project://Models/SetCrowdDark.plutomesh
+OUTPUT_HASH	project://Models/M_SetCrowdDark_0.plutomaterial	770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720
+OUTPUT_HASH	project://Models/SetCrowdDark.plutomesh	bfc62a24b7f3ade85c407e2aecf00b5e7d73dafd2cd395b093faa365ee01a061

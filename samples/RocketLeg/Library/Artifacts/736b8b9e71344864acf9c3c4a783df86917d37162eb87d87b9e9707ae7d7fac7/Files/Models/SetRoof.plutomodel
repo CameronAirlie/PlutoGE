@@ -1,0 +1,9 @@
+PLUTOMODEL	1
+SOURCE	project://Models/SetRoof.glb
+SOURCE_ID	de907c50964a96abb1945ce9f953011f
+SOURCE_HASH	3958632197645918897
+IMPORTER_VERSION	10
+OBJECT	15042875421984464249	Material	M_SetRoof_0	project://Models/M_SetRoof_0.plutomaterial
+OBJECT	1168027945214517758	Mesh	SetRoof	project://Models/SetRoof.plutomesh
+OUTPUT_HASH	project://Models/M_SetRoof_0.plutomaterial	770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720
+OUTPUT_HASH	project://Models/SetRoof.plutomesh	6cdc4286462ce89e347884d7ffdd63695613753c7beb7d035c50e863b17ea740

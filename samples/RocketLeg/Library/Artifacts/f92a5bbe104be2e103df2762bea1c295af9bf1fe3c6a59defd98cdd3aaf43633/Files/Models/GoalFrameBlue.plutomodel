@@ -1,0 +1,9 @@
+PLUTOMODEL	1
+SOURCE	project://Models/GoalFrameBlue.glb
+SOURCE_ID	7c4870b17c9c8b16b11c73717cd5cbf0
+SOURCE_HASH	14890396510724799952
+IMPORTER_VERSION	10
+OBJECT	3489292153179752324	Material	M_GoalFrameBlue_0	project://Models/M_GoalFrameBlue_0.plutomaterial
+OBJECT	16476723722154038399	Mesh	GoalFrameBlue	project://Models/GoalFrameBlue.plutomesh
+OUTPUT_HASH	project://Models/M_GoalFrameBlue_0.plutomaterial	770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720
+OUTPUT_HASH	project://Models/GoalFrameBlue.plutomesh	cb1dd4b5f35d95da55b477f58a280c4868d98ef155e620dd2314c53d1ca7ecbb

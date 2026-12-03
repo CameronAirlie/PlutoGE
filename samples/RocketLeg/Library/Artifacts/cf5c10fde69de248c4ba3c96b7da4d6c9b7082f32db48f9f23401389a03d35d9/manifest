@@ -1,0 +1,8 @@
+PLUTOARTIFACT	1
+KEY cf5c10fde69de248c4ba3c96b7da4d6c9b7082f32db48f9f23401389a03d35d9
+RECIPE "PlutoGE/model-legacy-layout" 10 "portable-native-v1" 600b0a000e39ccc0dd527bf08ac70c8e38c81d753093185cf4294606eec7c5c5
+INPUT "source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetRibbonOrange.glb" 354a698dd9c821c998c653d91c8854668f1d06654c480875b6f22430e71c8834
+OUTPUT "Models/M_SetRibbonOrange_0.plutomaterial" 770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720
+OUTPUT "Models/SetRibbonOrange.glb.plutometa" 82fb10594fdbc761e6f53a6469e6f074c6632d3af72e6b8429041bc7375af057
+OUTPUT "Models/SetRibbonOrange.plutomesh" 4633eec56f69cb930a71e96cbd3afaf116c24a310805324bf78a34f9614134d5
+OUTPUT "Models/SetRibbonOrange.plutomodel" 9d057dd9a9199384c913587b0dcfe5ecce9a5aaadceb4b335f9850e403234baa

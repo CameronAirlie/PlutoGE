@@ -1,0 +1,8 @@
+PLUTOARTIFACT	1
+KEY ea460eae34aa881f3658054bbcf6a07c25b79eba4aa5da0ffd7a6fd57bece5f5
+RECIPE "PlutoGE/model-legacy-layout" 10 "portable-native-v1" f4eec972d7117ba809e48a794ef150072923f3090da93e6b9d9a7418f268ab23
+INPUT "source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/FieldLines.glb" de09ff9a463d33fae7f44a13fe9902b9c7d6d9ec3457d15471cd48a71d2d3207
+OUTPUT "Models/FieldLines.glb.plutometa" 5c920c1904a453f49bed0b2d71811d3e9ddb9d9d21caf1cb29ba55a50e086733
+OUTPUT "Models/FieldLines.plutomesh" 49a0aca9472306bbcaf2e751380bf29ba2e4fa5b8c5dbde570b2346be3ca9cb6
+OUTPUT "Models/FieldLines.plutomodel" d785546b71e2325962d9dc1df0adc5d82b9b7d655e2436616732dd41e73c8915
+OUTPUT "Models/M_FieldLines_0.plutomaterial" 770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720

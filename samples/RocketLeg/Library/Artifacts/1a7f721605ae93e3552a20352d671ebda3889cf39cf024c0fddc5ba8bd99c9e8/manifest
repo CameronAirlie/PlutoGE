@@ -1,0 +1,8 @@
+PLUTOARTIFACT	1
+KEY 1a7f721605ae93e3552a20352d671ebda3889cf39cf024c0fddc5ba8bd99c9e8
+RECIPE "PlutoGE/model-legacy-layout" 10 "portable-native-v1" ab8a556b37051cbc02263116dd386ca9e2ee0d350facf47bbdb31a7831754295
+INPUT "source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/ArenaTrimBlue.glb" a151d06d3811aad32b3c704e76564c36616ee08c48c819c94401354610009025
+OUTPUT "Models/ArenaTrimBlue.glb.plutometa" 1122bc2c98df77659bc38aab7ba5016c45f8cb8a3e5ef9ec6202f08f1704746d
+OUTPUT "Models/ArenaTrimBlue.plutomesh" 795aa3679b7b545820451898f89c0be5e962c7eeb2bb12b9518104e9b3b46331
+OUTPUT "Models/ArenaTrimBlue.plutomodel" 4e36e3488fec896ad6337dddb7383ad36428706f7a7f7a1b617785d1bed31f1a
+OUTPUT "Models/M_ArenaTrimBlue_0.plutomaterial" 770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720

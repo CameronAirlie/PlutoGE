@@ -1,0 +1,8 @@
+PLUTOARTIFACT	1
+KEY 0c0cbcd933cd785672d45944bc95fcd73ec2a1c69a9ed24afbb91878e9e45268
+RECIPE "PlutoGE/model-legacy-layout" 10 "portable-native-v1" 37203430c4ba77f700d8824e98fdbf7b70fa0e9f65f1d944ec8696c58d4bd46f
+INPUT "source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/ArenaTrimOrange.glb" f9d500cdc20697a9d40f31cbb7ebbfb034bc4c44d21984645a4fa6d156e14444
+OUTPUT "Models/ArenaTrimOrange.glb.plutometa" c055edfbdc896434b73ab3b7a99667cfa6165647a26be0182760a84b53cd9f54
+OUTPUT "Models/ArenaTrimOrange.plutomesh" 5401bf0230e5ee0272e4eddd5a86354c7e0723ad1b2ef424933806297495a947
+OUTPUT "Models/ArenaTrimOrange.plutomodel" 60bdc1ee9ac1ec73db80e968f9c25438a15ccf4d5fab157c2d069023a5870d90
+OUTPUT "Models/M_ArenaTrimOrange_0.plutomaterial" 770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720

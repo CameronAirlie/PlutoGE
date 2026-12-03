@@ -445,6 +445,39 @@ namespace
         std::cout << "PASS stretched floor texel density\n";
     }
 
+    // Lightmap Scale sets a mesh's density relative to the scene's; 0 leaves it out of the atlas but in the bake.
+    void CheckLightmapScale()
+    {
+        ShadowScene shadow(render::LightBakeMode::Mixed);
+        shadow.floor->SetScale({40.0f, 0.5f, 20.0f});
+        auto *floorMesh = shadow.floor->GetComponent<scene::MeshComponent>();
+        floorMesh->SetLightmapScale(0.5f);
+        Require(scene::SceneBaker().Bake(shadow.scene, LightmapOnly()).succeeded, "Half-scale floor bake failed");
+        const auto *bakedLighting = shadow.scene.GetBakedLighting();
+        const auto &atlas = *bakedLighting->GetBake().atlas;
+        const auto rect = bakedLighting->FindRect(shadow.floor->GetID(), 0);
+        const double texels = double(FaceUvArea(floorMesh->GetLightmapMesh()->GetMeshData(), {0, 1, 0})) *
+                              rect.scale.x * rect.scale.y * atlas.width * atlas.height;
+        const double perMetre = std::sqrt(texels / (40.0 * 20.0));
+        const double requested = bakedLighting->GetBakeSettings().texelsPerUnit * 0.5;
+        Require(perMetre > requested * 0.75 && perMetre < requested * 1.4,
+                "A half-scale floor has " + std::to_string(perMetre) + " texels per metre, not " + std::to_string(requested));
+
+        floorMesh->SetLightmapScale(0.0f);
+        Require(scene::SceneBaker().Bake(shadow.scene, LightmapOnly()).succeeded, "Bake with an unlightmapped static mesh failed");
+        Require(!shadow.scene.GetBakedLighting()->FindRect(shadow.floor->GetID(), 0).IsValid(),
+                "A mesh with Lightmap Scale 0 should have no lightmap texels");
+
+        const auto saved = floorMesh->Serialize();
+        floorMesh->SetLightmapScale(1.0f);
+        floorMesh->Deserialize(saved);
+        Require(floorMesh->GetLightmapScale() == 0.0f, "Lightmap Scale does not persist");
+        floorMesh->SetLightmapScale(1.0f);
+        for (const auto &property : floorMesh->Serialize())
+            Require(property.name != "Lightmap Scale", "The default Lightmap Scale should not be written");
+        std::cout << "PASS lightmap scale\n";
+    }
+
     void CheckUnusableTargetsReported()
     {
         // A static mesh without lightmap UVs is reported, not baked into other draws' texels.
@@ -541,6 +574,7 @@ int main()
         CheckBakedDirectLight();
         CheckBakePersistence();
         CheckStretchedFloorDensity();
+        CheckLightmapScale();
         CheckUnusableTargetsReported();
         CheckMixedShadowsSetting();
         CheckShadowmaskBake();

@@ -3787,6 +3787,22 @@ namespace PlutoGE::ui
         }
         ImGui::SetItemTooltip("Coarsest-first floor for shadow casters, clamped to the mesh's LOD count.\n"
                               "Use 1 on dense skinned characters to cut shadow-page rendering.");
+        if (meshComponent.IsStatic())
+        {
+            float lightmapScale = meshComponent.GetLightmapScale();
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
+            if (ImGui::DragFloat("Lightmap Scale", &lightmapScale, 0.01f, 0.0f, 8.0f, "%.2f"))
+            {
+                meshComponent.SetLightmapScale(lightmapScale);
+                entity.AddPrefabOverride("Component:MeshComponent:Lightmap Scale");
+                editorShell.MarkSceneDirty();
+            }
+            ImGui::SetItemTooltip("Lightmap texels per metre, relative to the scene's Texels Per Unit. Applies at the next bake.\n"
+                                  "Lower it on large or distant scenery so the play space keeps its resolution.\n"
+                                  "0 leaves the mesh out of the lightmap: it still blocks and bounces light in the bake\n"
+                                  "and takes its baked light from ambient volumes. With shadowmask and no volume around it,\n"
+                                  "it has no static shadows (realtime ones show only near moving objects).");
+        }
 
         // Materials: one row per slot, like Unity's Materials list.
         const int isolatedSubmeshIndex = meshComponent.GetSubmeshIndex();

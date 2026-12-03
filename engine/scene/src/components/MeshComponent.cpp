@@ -1120,6 +1120,8 @@ namespace PlutoGE::scene
         // Written only when set, so scenes without it are unchanged.
         if (m_generateLightmapUvs)
             properties.push_back({"GenerateLightmapUvs", PropertyType::Bool, "true"});
+        if (m_lightmapScale != 1.0f)
+            properties.push_back({"Lightmap Scale", PropertyType::Float, std::to_string(m_lightmapScale)});
         // Written only when set, so ordinary meshes serialize as before.
         if (!m_cameraHiddenJoints.empty())
             properties.push_back({"Camera Hidden Joints", PropertyType::String, CameraTagFilter::FormatTagList(m_cameraHiddenJoints)});
@@ -1272,6 +1274,10 @@ namespace PlutoGE::scene
             else if (property.name == "GenerateLightmapUvs")
             {
                 m_generateLightmapUvs = property.value == "true" || property.value == "1";
+            }
+            else if (property.name == "Lightmap Scale")
+            {
+                try { SetLightmapScale(std::stof(property.value)); } catch (...) { m_lightmapScale = 1.0f; }
             }
             else if (property.name == "UseGeneratedLods")
             {
@@ -2066,7 +2072,8 @@ namespace PlutoGE::scene
                 command.isStatic = m_isStatic;
                 if (m_isStatic && bakedLighting)
                     command.lightmap = bakedLighting->FindRect(entity->GetID(), static_cast<std::uint32_t>(submeshIndex));
-                command.lightmap.staticReceiver = m_isStatic;
+                // Lightmap Scale 0 is lit without lightmaps by choice, not "a static mesh the bake left out".
+                command.lightmap.staticReceiver = m_isStatic && m_lightmapScale > 0.0f;
                 command.foliageWind = m_wind;
                 // Swaying geometry reaches beyond its rest bounds; grow them so culling stays conservative.
                 if (const float sway = render::FoliageWindMaxDisplacement(m_wind); sway > 0.0f)

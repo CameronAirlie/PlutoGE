@@ -1,0 +1,9 @@
+PLUTOMODEL	1
+SOURCE	project://Models/FieldLines.glb
+SOURCE_ID	8a41292dfededcf853cd8d26709a6548
+SOURCE_HASH	13389649672679670124
+IMPORTER_VERSION	10
+OBJECT	9705949375047680317	Material	M_FieldLines_0	project://Models/M_FieldLines_0.plutomaterial
+OBJECT	6189393579368786982	Mesh	FieldLines	project://Models/FieldLines.plutomesh
+OUTPUT_HASH	project://Models/M_FieldLines_0.plutomaterial	770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720
+OUTPUT_HASH	project://Models/FieldLines.plutomesh	49a0aca9472306bbcaf2e751380bf29ba2e4fa5b8c5dbde570b2346be3ca9cb6

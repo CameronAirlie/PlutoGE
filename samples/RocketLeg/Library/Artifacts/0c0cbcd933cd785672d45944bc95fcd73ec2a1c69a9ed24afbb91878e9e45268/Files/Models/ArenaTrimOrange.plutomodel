@@ -1,0 +1,9 @@
+PLUTOMODEL	1
+SOURCE	project://Models/ArenaTrimOrange.glb
+SOURCE_ID	dd02083e023f4f325133e25f11405774
+SOURCE_HASH	11354520014645869279
+IMPORTER_VERSION	10
+OBJECT	17986009749900872065	Material	M_ArenaTrimOrange_0	project://Models/M_ArenaTrimOrange_0.plutomaterial
+OBJECT	9485455208190425586	Mesh	ArenaTrimOrange	project://Models/ArenaTrimOrange.plutomesh
+OUTPUT_HASH	project://Models/M_ArenaTrimOrange_0.plutomaterial	770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720
+OUTPUT_HASH	project://Models/ArenaTrimOrange.plutomesh	5401bf0230e5ee0272e4eddd5a86354c7e0723ad1b2ef424933806297495a947

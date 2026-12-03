@@ -1,0 +1,9 @@
+PLUTOMODEL	1
+SOURCE	project://Models/SetRibbonBlue.glb
+SOURCE_ID	cef5754407e85fd5e4588dd19858ccb3
+SOURCE_HASH	6118542241664639221
+IMPORTER_VERSION	10
+OBJECT	9183979741442044225	Material	M_SetRibbonBlue_0	project://Models/M_SetRibbonBlue_0.plutomaterial
+OBJECT	14262089832581723218	Mesh	SetRibbonBlue	project://Models/SetRibbonBlue.plutomesh
+OUTPUT_HASH	project://Models/M_SetRibbonBlue_0.plutomaterial	770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720
+OUTPUT_HASH	project://Models/SetRibbonBlue.plutomesh	5ae576ea8d5dacf9b660367feefd1f0adf071fb0cfe741231799813d32368a3c

@@ -1,0 +1,8 @@
+PLUTOARTIFACT	1
+KEY 8eeb47461264ba6d41311176d07d4c9b9dbbe6f7e97a2a088871689cf49f02d7
+RECIPE "PlutoGE/model-legacy-layout" 10 "portable-native-v1" a82df6e1f2736c99579ba780c30f4bdbda7ac451d321da274b1076307141fbba
+INPUT "source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/GoalCheeks.glb" 753f8395c724503ac69a0b0b9f8f553bba0df3920675e5a2fcec7c5568a3299c
+OUTPUT "Models/GoalCheeks.glb.plutometa" 77ba6afa6c389b64e4b88783cc4b1feed20b5decf9dfb736b658b8f1187da194
+OUTPUT "Models/GoalCheeks.plutomesh" 0e5bf55e1260eea7b558f143c9422bc6befe02bd26c18501312792695f8d4d5d
+OUTPUT "Models/GoalCheeks.plutomodel" 179227b08a478acdfdb2b8ba5084eef39430879fbf83ce41dda00ebcfc433fa6
+OUTPUT "Models/M_GoalCheeks_0.plutomaterial" 770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720

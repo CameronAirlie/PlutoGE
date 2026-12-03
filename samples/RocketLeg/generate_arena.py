@@ -313,8 +313,13 @@ def write_field_lines():
 
 
 # ---- Set dressing: the stadium around the arena ---------------------------------------
-# Everything here is scenery outside the glass: no colliders, not lightmapped (so the
-# arena keeps its lightmap resolution) and shadowless (so the field's light is unchanged).
+# Everything here is scenery outside the glass: no colliders and shadowless materials (so the
+# field's light is unchanged), except the roof, which shadows the stands and the pitch's edge.
+# It is static (as a moving caster its bounds made shadowmask filter most of the screen) and
+# lightmapped at a quarter of the arena's density, so the roof's shadow is baked. Under
+# shadowmask a static mesh needs lightmap texels or an ambient volume for its static shadows:
+# with Lightmap Scale 0 and no volume it shows realtime shadows only near the cars. The far
+# plaza and skyline, seen only beyond the stands, stay at scale 0.
 # Offsets are from the floor edge, like ring(); the glass wall stands at BANK_RADIUS.
 
 STAND_FRONT = 10.0          # stand fascia, 3 m behind the glass wall
@@ -522,32 +527,33 @@ def write_set_dressing(seed=7):
     windows.write("SetSkylineWindows")
 
 
-SET_DRESSING = [
-    ("Stands", "SetStandsConcrete", "StandConcrete"),
-    ("Blue Seats", "SetSeatsBlue", "StandSeatsBlue"),
-    ("Orange Seats", "SetSeatsOrange", "StandSeatsOrange"),
-    ("Blue Ribbons", "SetRibbonBlue", "TrimBlue"),
-    ("Orange Ribbons", "SetRibbonOrange", "TrimOrange"),
-    ("Crowd Light", "SetCrowdLight", "CrowdLight"),
-    ("Crowd Dark", "SetCrowdDark", "CrowdDark"),
-    ("Crowd Blue", "SetCrowdBlue", "CrowdBlue"),
-    ("Crowd Orange", "SetCrowdOrange", "CrowdOrange"),
-    ("Roof", "SetRoof", "RoofSteel"),
-    ("Floodlights", "SetLamps", "FloodLamp"),
-    ("Big Screens", "SetScreens", "BigScreen"),
-    ("Plaza", "SetGround", "Plaza"),
-    ("Concourse", "SetPaving", "Paving"),
-    ("Skyline", "SetSkyline", "Skyline"),
-    ("Skyline Windows", "SetSkylineWindows", "SkylineWindows"),
+SET_DRESSING = [  # (name, model, material, lightmap scale)
+    ("Stands", "SetStandsConcrete", "StandConcrete", 0.25),
+    ("Blue Seats", "SetSeatsBlue", "StandSeatsBlue", 0.25),
+    ("Orange Seats", "SetSeatsOrange", "StandSeatsOrange", 0.25),
+    ("Blue Ribbons", "SetRibbonBlue", "TrimBlue", 0.25),
+    ("Orange Ribbons", "SetRibbonOrange", "TrimOrange", 0.25),
+    ("Crowd Light", "SetCrowdLight", "CrowdLight", 0.25),
+    ("Crowd Dark", "SetCrowdDark", "CrowdDark", 0.25),
+    ("Crowd Blue", "SetCrowdBlue", "CrowdBlue", 0.25),
+    ("Crowd Orange", "SetCrowdOrange", "CrowdOrange", 0.25),
+    ("Roof", "SetRoof", "RoofSteel", 0.25),
+    ("Floodlights", "SetLamps", "FloodLamp", 0.25),
+    ("Big Screens", "SetScreens", "BigScreen", 0.25),
+    ("Plaza", "SetGround", "Plaza", 0.0),
+    ("Concourse", "SetPaving", "Paving", 0.25),
+    ("Skyline", "SetSkyline", "Skyline", 0.0),
+    ("Skyline Windows", "SetSkylineWindows", "SkylineWindows", 0.0),
 ]
 SET_DRESSING_TAG = "set-dressing"
 
 
 def set_dressing_entities(e, parent=0):
     group = e.add("Set Dressing", (0, 0, 0), parent=parent, tags=(SET_DRESSING_TAG,))
-    for name, model, material in SET_DRESSING:
+    for name, model, material, lightmap_scale in SET_DRESSING:
         e.add(name, (0, 0, 0), parent=group, tags=(SET_DRESSING_TAG,),
-              components=(mesh(f"project://Models/{model}.glb", material, static=False),))
+              components=(mesh(f"project://Models/{model}.glb", material, lightmap_uvs=lightmap_scale > 0,
+                               lightmap_scale=lightmap_scale),))
 
 
 def replace_set_dressing():
@@ -681,7 +687,7 @@ MATERIALS = {
     "CrowdDark": dict(color="0.06,0.07,0.09,1", roughness=0.9, shadow=False),
     "CrowdBlue": dict(color="0.1,0.32,0.95,1", roughness=0.8, emission="0.02,0.06,0.2", shadow=False),
     "CrowdOrange": dict(color="1,0.4,0.06,1", roughness=0.8, emission="0.2,0.07,0.01", shadow=False),
-    "RoofSteel": dict(color="0.14,0.15,0.17,1", metallic=0.6, roughness=0.55, shadow=False),
+    "RoofSteel": dict(color="0.14,0.15,0.17,1", metallic=0.6, roughness=0.55),
     "FloodLamp": dict(color="1,1,1,1", roughness=0.3, emission="9,8.8,8", shadow=False),
     "BigScreen": dict(color="0.02,0.025,0.035,1", metallic=0.2, roughness=0.15, emission="0.05,0.12,0.22", shadow=False),
     "Plaza": dict(color="0.03,0.034,0.04,1", roughness=0.95, shadow=False),
@@ -734,8 +740,9 @@ class Entities:
         return index
 
 
-def mesh(model, material, static=True, visible=True, lightmap_uvs=False):
-    """lightmap_uvs generates lightmap UVs for a static glb so the lighting bake can include it."""
+def mesh(model, material, static=True, visible=True, lightmap_uvs=False, lightmap_scale=1.0):
+    """lightmap_uvs generates lightmap UVs for a static glb so the lighting bake can include it.
+    lightmap_scale is texel density relative to the scene's (0: baked as an occluder only, lit by the ambient volume)."""
     def write(index):
         return "\n".join([
             f"COMPONENT\t{index}\tMeshComponent\t1", f"PROPERTY\tStatic\t4\t{'true' if static else 'false'}\t0",
@@ -743,6 +750,7 @@ def mesh(model, material, static=True, visible=True, lightmap_uvs=False):
             f"PROPERTY\tModelAssetId\t2\t{model}\t0", "PROPERTY\tModelObjectId\t2\t0\t0",
             f"PROPERTY\tMeshAssetReference\t2\t{model}\t0",
             *(["PROPERTY\tGenerateLightmapUvs\t4\ttrue\t0"] if lightmap_uvs else []),
+            *([f"PROPERTY\tLightmap Scale\t0\t{lightmap_scale:f}\t0"] if lightmap_scale != 1.0 else []),
             f"PROPERTY\tMaterialSlots.0.MaterialAsset\t2\tproject://Materials/{material}.plutomaterial\t0", "END_COMPONENT"]) + "\n"
     return write
 
@@ -808,16 +816,19 @@ def stadium_entities(e):
           components=(collider("Box"), mesh(CUBE, "FieldBlue", visible=False)))
     e.add("Blue Half", (-FLOOR_HALF_LENGTH/2, -0.25, 0), (FLOOR_HALF_LENGTH, 0.5, width), components=(mesh(CUBE, "FieldBlue"),))
     e.add("Orange Half", (FLOOR_HALF_LENGTH/2, -0.25, 0), (FLOOR_HALF_LENGTH, 0.5, width), components=(mesh(CUBE, "FieldOrange"),))
-    e.add("Field Lines", (0, 0, 0), components=(mesh("project://Models/FieldLines.glb", "FieldLines"),))
-    e.add("Concave Lower Banks", (0, 0, 0), tags=("ground",), components=(collider("Mesh"), mesh("project://Models/ArenaBanks.glb", "Wall")))
+    # Banks, lines and trims are imported models with "Generate lightmap UVs" set in their import settings
+    # (Models/*.glb.plutometa MODEL_OPTIONS 32). They bake at half density to leave the atlas to the pitch; they
+    # must be lightmapped (not scale 0) to receive the roof's baked shadow under shadowmask.
+    e.add("Field Lines", (0, 0, 0), components=(mesh("project://Models/FieldLines.glb", "FieldLines", lightmap_scale=0.5),))
+    e.add("Concave Lower Banks", (0, 0, 0), tags=("ground",), components=(collider("Mesh"), mesh("project://Models/ArenaBanks.glb", "Wall", lightmap_scale=0.5)))
     e.add("Translucent Walls and Ceiling", (0, 0, 0), tags=("ground",),
           components=(collider("Mesh"), mesh("project://Models/ArenaShell.glb", "StadiumGlass")))
     # A solid slab over the thin roof mesh: a car leaving the roof curve at top
     # speed could otherwise tunnel through it in one physics step.
     e.add("Roof Slab", (0, CEILING + 1, 0), (length + 24, 2, width + 24), tags=("ground",),
           components=(collider("Box"), mesh(CUBE, "StadiumGlass", visible=False)))
-    e.add("Blue Wall Trim", (0, 0, 0), components=(mesh("project://Models/ArenaTrimBlue.glb", "TrimBlue"),))
-    e.add("Orange Wall Trim", (0, 0, 0), components=(mesh("project://Models/ArenaTrimOrange.glb", "TrimOrange"),))
+    e.add("Blue Wall Trim", (0, 0, 0), components=(mesh("project://Models/ArenaTrimBlue.glb", "TrimBlue", lightmap_scale=0.5),))
+    e.add("Orange Wall Trim", (0, 0, 0), components=(mesh("project://Models/ArenaTrimOrange.glb", "TrimOrange", lightmap_scale=0.5),))
 
     # Plates closing the sides of the bank cut-outs in front of both goals.
     e.add("Goal Cheeks", (0, 0, 0), tags=("ground",), components=(collider("Mesh"), mesh("project://Models/GoalCheeks.glb", "Wall", lightmap_uvs=True)))
@@ -843,12 +854,12 @@ def stadium_entities(e):
 
     for x, z in mirrored(BIG_PADS):
         pad = e.add("Big Boost Pad", (x, 0.06, z), (2.6, 0.12, 2.6), tags=("boost-pad",),
-                    components=(mesh(CYLINDER, "BoostPad", static=False), script("BoostPad", big=True)))
+                    components=(mesh(CYLINDER, "BoostPad"), script("BoostPad", big=True)))
         # Children inherit the pad's flat scale; undo it so the orb stays round.
         e.add("Orb", (0, 8.5, 0), (0.42, 9.0, 0.42), parent=pad, components=(mesh(SPHERE, "BoostPad", static=False),))
     for x, z in mirrored(SMALL_PADS):
         e.add("Small Boost Pad", (x, 0.04, z), (1.3, 0.08, 1.3), tags=("boost-pad",),
-              components=(mesh(CYLINDER, "BoostPad", static=False), script("BoostPad", big=False)))
+              components=(mesh(CYLINDER, "BoostPad"), script("BoostPad", big=False)))
 
 
 def car_rig(e, car_id, team, chassis_scale=(1.2, 0.4, 2.0)):

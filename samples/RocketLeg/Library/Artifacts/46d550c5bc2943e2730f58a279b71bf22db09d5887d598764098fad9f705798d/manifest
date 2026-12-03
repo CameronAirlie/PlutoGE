@@ -1,0 +1,8 @@
+PLUTOARTIFACT	1
+KEY 46d550c5bc2943e2730f58a279b71bf22db09d5887d598764098fad9f705798d
+RECIPE "PlutoGE/model-legacy-layout" 10 "portable-native-v1" bf6e23c1d798cbb02a20dca6b3ab120e59827a528fdc02d1411ad989be131342
+INPUT "source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetSeatsOrange.glb" 616ece8c5670b19bcc44e79cf9927242ab44b71c37c78bc166770ead0d6d0cd9
+OUTPUT "Models/M_SetSeatsOrange_0.plutomaterial" 770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720
+OUTPUT "Models/SetSeatsOrange.glb.plutometa" edb33c00c2403d4b8e1d8754a889957635e3ae37b9da7b7a6346b9f7743bb9a5
+OUTPUT "Models/SetSeatsOrange.plutomesh" 9e5e6304b368c129e659b093b6a921f20192929409917b3e403f3d72f88eab39
+OUTPUT "Models/SetSeatsOrange.plutomodel" 75d06cb24519a357df91191d872a24552e7b0f293403e681b600cb2599b8f233

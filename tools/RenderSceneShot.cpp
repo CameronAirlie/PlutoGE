@@ -240,7 +240,7 @@ int main(int argc, char **argv) try
                 // Lightmap rects as MeshComponent::SubmitRenderCommands looks them up.
                 if (const auto *baked = world->GetBakedLighting(); baked && component->IsStatic())
                     draw.lightmap = baked->FindRect(entity->GetID(), static_cast<std::uint32_t>(index));
-                draw.lightmap.staticReceiver = component->IsStatic();
+                draw.lightmap.staticReceiver = component->IsStatic() && component->GetLightmapScale() > 0.0f;
                 draws.push_back(draw);
             }
         }

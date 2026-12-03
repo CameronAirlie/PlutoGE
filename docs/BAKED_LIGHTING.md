@@ -9,6 +9,7 @@ objects keep realtime lighting and cast realtime shadows. Three settings decide 
 | **Mode** (per light) | Light inspector | **Realtime**, **Mixed** or **Baked** (below) |
 | **Mixed Shadows** (per scene) | Scene > Lighting > Mixed Shadows, or the **Baked Lighting** object | **Moving Objects Only (Shadowmask)** (new scenes) or **All Realtime** ([below](#mixed-shadows)) |
 | **Static** (per mesh) | Mesh inspector | Static meshes with lightmap UVs are lightmapped; every static mesh occludes and bounces light in the bake. |
+| **Lightmap Scale** (per static mesh) | Mesh inspector | Texel density relative to the scene's Texels Per Unit (default 1). Lower it on large or distant scenery so the play space keeps its resolution. **0** leaves the mesh out of the lightmap: it still occludes and bounces light in the bake and takes its baked light from ambient volumes, like a moving object. With Mixed Shadows: Moving Objects Only, such a mesh outside any ambient volume has no static shadows: realtime ones appear only on screen tiles near moving objects, as flickering patches. Use 0 only for scenery that is never in shadow or is inside a volume. |
 
 ## Light modes
 
@@ -115,7 +116,7 @@ Pixels are written by `BasicLit.slang` into the albedo target (`LightmapSampling
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| Texels Per Unit | 4 | Lightmap texels per metre. The bake lowers it until the atlas fits Max Atlas Size; the status bar reports what it used. |
+| Texels Per Unit | 4 | Lightmap texels per metre, multiplied by each mesh's Lightmap Scale. The bake lowers it until the atlas fits Max Atlas Size; the status bar reports what it used. |
 | Max Atlas Size | 2048 | Width and height limit of the single atlas. |
 | Chart Padding | 2 | Empty texels around each draw's charts, filled by dilation so bilinear reads never pick up a neighbour. |
 | Direct Shadow Samples | 16 | Shadow rays per texel for soft (Shadow Softness) directional shadows. |
@@ -211,7 +212,8 @@ cost of moving objects' realtime sun shadows.
 
 ## Limits and next steps
 
-- **One atlas page.** Very large static worlds lower their texel density to fit Max Atlas Size. Multiple pages need float
+- **One atlas page.** Very large static worlds lower their texel density to fit Max Atlas Size (lower distant meshes'
+  Lightmap Scale first). Multiple pages need float
   texture arrays in the RHI.
 - **Non-uniformly scaled imported meshes.** Built-in shapes refit their layout to their scale (above); imported meshes
   keep the layout unwrapped at import, so a stretched instance gets uneven texel density. Model them at size, or let

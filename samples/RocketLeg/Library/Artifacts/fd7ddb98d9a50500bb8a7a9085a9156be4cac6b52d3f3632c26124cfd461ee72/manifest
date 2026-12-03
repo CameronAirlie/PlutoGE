@@ -1,0 +1,8 @@
+PLUTOARTIFACT	1
+KEY fd7ddb98d9a50500bb8a7a9085a9156be4cac6b52d3f3632c26124cfd461ee72
+RECIPE "PlutoGE/model-legacy-layout" 10 "portable-native-v1" 7cd0f757cb3bf6a19e51b4ddef5a122800b32ae9ef9aba27f24dbb22c1974b35
+INPUT "source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetCrowdLight.glb" 9f98356f3317e9e063d68e831c97eee3750a628fd92034649f106eac1a8e9149
+OUTPUT "Models/M_SetCrowdLight_0.plutomaterial" 770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720
+OUTPUT "Models/SetCrowdLight.glb.plutometa" dee47c62ffbbbcebcb84ed36e3d2808437ea29d60cf5dbae345994bde203d008
+OUTPUT "Models/SetCrowdLight.plutomesh" a82043a37e3f9b95458e11af7e8f2c7894274ad08bc06d1d0d9d76a093fc2586
+OUTPUT "Models/SetCrowdLight.plutomodel" 46434a098fa3681e3a3a019b193195e6e600d55ba0a1e8da6487323e4bd6123f

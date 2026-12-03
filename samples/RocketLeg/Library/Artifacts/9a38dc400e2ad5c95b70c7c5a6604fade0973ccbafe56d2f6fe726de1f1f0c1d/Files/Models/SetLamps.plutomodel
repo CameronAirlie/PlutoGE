@@ -1,0 +1,9 @@
+PLUTOMODEL	1
+SOURCE	project://Models/SetLamps.glb
+SOURCE_ID	61cc2210bff234a35ecb17df1c9f9e46
+SOURCE_HASH	5505974056709465682
+IMPORTER_VERSION	10
+OBJECT	1842051095928207905	Material	M_SetLamps_0	project://Models/M_SetLamps_0.plutomaterial
+OBJECT	4700690214392374042	Mesh	SetLamps	project://Models/SetLamps.plutomesh
+OUTPUT_HASH	project://Models/M_SetLamps_0.plutomaterial	770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720
+OUTPUT_HASH	project://Models/SetLamps.plutomesh	0e130ca127fa76524a916d40d98776f62c4dffaa47b8dfbb264408574b7243c1

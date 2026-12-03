@@ -1,0 +1,9 @@
+PLUTOMODEL	1
+SOURCE	project://Models/GoalCheeks.glb
+SOURCE_ID	5e705bddbe1975dd50eb21c845236e1d
+SOURCE_HASH	15716663710579164114
+IMPORTER_VERSION	10
+OBJECT	2360297902983570414	Material	M_GoalCheeks_0	project://Models/M_GoalCheeks_0.plutomaterial
+OBJECT	15281666519337725344	Mesh	GoalCheeks	project://Models/GoalCheeks.plutomesh
+OUTPUT_HASH	project://Models/M_GoalCheeks_0.plutomaterial	770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720
+OUTPUT_HASH	project://Models/GoalCheeks.plutomesh	0e5bf55e1260eea7b558f143c9422bc6befe02bd26c18501312792695f8d4d5d

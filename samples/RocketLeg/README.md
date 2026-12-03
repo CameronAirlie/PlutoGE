@@ -227,9 +227,24 @@ A new camera angle is an `IReplayShot`, and different pacing is a
   seating bowl with team-coloured seats and a crowd leaning to each half's
   colours, LED ribbons, a roof ring with floodlights, big screens over the ends,
   a lit facade, a paved concourse and a city skyline. It is visual only: no
-  colliders, not lightmapped (the arena keeps its lightmap resolution) and
-  shadowless (the pitch lighting is unchanged).
-- Third-person chase/ball camera and directional/point lighting
+  colliders, and shadowless apart from the roof, which shadows the stands and
+  the edge of the pitch. It is Static and lightmapped at a quarter of the arena's
+  texel density (Lightmap Scale 0.25); the far plaza and skyline are Static with
+  Lightmap Scale 0.
+- Third-person chase/ball camera
+- Baked arena lighting: the pitch, banks, goals, goal frames and boost pads are
+  lightmapped (bounce light and the sun's static shadows), while the cars and
+  ball are lit by the realtime sun and cast realtime shadows. The sun is
+  **Mixed** and the Baked Lighting object uses **Moving Objects Only
+  (Shadowmask)**. The Ambient Light Volume is off: it gives moving objects baked
+  bounce light and the goal roofs' shade, but costs 6-8 ms per frame on the
+  target iGPU. Re-bake with Scene > Lighting > Bake Lighting after moving
+  static geometry. The banks, field lines and wall trims bake at half texel
+  density (Lightmap Scale 0.5) so the pitch keeps most of its resolution. Their
+  models' import settings generate lightmap UVs, which needs project format 2
+  (`PLUTOPROJECT 2`). Under shadowmask every static mesh that can be in shadow
+  needs lightmap texels (or the ambient volume): one with Lightmap Scale 0 shows
+  static shadows only in patches around the cars.
 - Native-UI HUD (see below)
 
 All gameplay tuning values are serialized fields and can be changed in the

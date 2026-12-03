@@ -26,6 +26,7 @@ namespace PlutoGE::scene::lightmap
         double uvArea = 0.0;
         glm::vec2 uvMin{0.0f};
         glm::vec2 uvMax{0.0f};
+        float texelScale = 1.0f; // MeshComponent Lightmap Scale
     };
 
     struct LightmapTargetReport
@@ -35,8 +36,8 @@ namespace PlutoGE::scene::lightmap
         std::vector<std::string> unusableUvs;
     };
 
-    // Groups static mesh triangles by draw (entity, submesh). Terrain and foliage triangles occlude and bounce light but
-    // are not lightmapped.
+    // Groups static mesh triangles by draw (entity, submesh). Terrain and foliage triangles, and meshes whose Lightmap
+    // Scale is 0, occlude and bounce light but are not lightmapped.
     std::vector<LightmapTarget> CollectTargets(const std::vector<bake::BakeTriangle> &triangles, LightmapTargetReport &report);
 
     struct LightmapPlacement

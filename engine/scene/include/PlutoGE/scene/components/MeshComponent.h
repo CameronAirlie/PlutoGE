@@ -197,6 +197,12 @@ namespace PlutoGE::scene
         // Models imported through the model pipeline take the model's import setting instead. Applies at the next load.
         void SetGenerateLightmapUvs(bool generate) { m_generateLightmapUvs = generate; }
         bool GetGenerateLightmapUvs() const { return m_generateLightmapUvs; }
+        // Lightmap texel density relative to the scene's Texels Per Unit (Unity's Scale In Lightmap): 0.5 gives distant
+        // scenery half the texels per metre so the play space keeps its resolution. 0 leaves the mesh out of the
+        // lightmap: it still occludes and bounces light in the bake, and takes its baked light from ambient volumes.
+        // Applies at the next bake.
+        void SetLightmapScale(float scale) { m_lightmapScale = scale > 0.0f ? scale : 0.0f; }
+        float GetLightmapScale() const { return m_lightmapScale; }
         void SetMeshPositionOffset(const glm::vec3 &offset);
         const glm::vec3 &GetMeshPositionOffset() const;
         void SetMeshRotationOffset(const glm::vec3 &offset);
@@ -413,6 +419,7 @@ namespace PlutoGE::scene
         bool m_visible = true;
         bool m_useGeneratedLods = false;
         bool m_generateLightmapUvs = false;
+        float m_lightmapScale = 1.0f;
         int m_minShadowLod = 0;
         render::FoliageWindResponse m_wind{};
         bool m_hasAnimatedNodeSubmeshes = false;

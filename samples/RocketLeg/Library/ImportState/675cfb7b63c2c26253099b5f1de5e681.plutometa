@@ -3,6 +3,6 @@ ID	5767150a46c3a136d3d6cdfdd6d1d8bb
 IMPORTER_VERSION	1
 IMPORT_STATE	1
 SOURCE	project://Models/ArenaBanks.glb
-GENERATION	ad064515af61afaa8151b398f93dc78df98aa2264ac0b3c81e6c0b81caeed46a
-INPUT	"source" "C:/Users/cam/dev/PlutoGE/samples/RocketLeg/Assets/Models/ArenaBanks.glb" 8a8a4b5c31cd632338cfb9ad5253ea07e387d73302a25992e77c0267b5fbd1a7
-INPUT	"source-metadata" "C:/Users/cam/dev/PlutoGE/samples/RocketLeg/Assets/Models/ArenaBanks.glb.plutometa" 53c02be917e7efafc0651b1be57df4788863958acbc9181339603aeb0c80c4e7
+GENERATION	71dd2f18dc85fd954f87d34532380752e15b85daca8c70cb854a10509740d585
+INPUT	"source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/ArenaBanks.glb" 8a8a4b5c31cd632338cfb9ad5253ea07e387d73302a25992e77c0267b5fbd1a7
+INPUT	"source-metadata" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/ArenaBanks.glb.plutometa" 19719afd8d86fc74c68990b5ed4f62d36befa181f2210a4d4e68df92a96f4805

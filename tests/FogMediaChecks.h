@@ -3,6 +3,7 @@
 // through the froxel volume and through the per-step march; beyond the volumetric distance; in glass and particles;
 // moving without a trail; and shadowed light glow.
 #include "PlutoGE/render/BasicRenderer.h"
+#include "PlutoGE/render/GraphicsQuality.h"
 #include "PlutoGE/render/HeightFog.h"
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -375,4 +376,17 @@ void BenchmarkFogMedia(PlutoGE::render::BasicRenderer &renderer, Device &device)
         lighting.pointLights.push_back(lamp);
     }
     measure("8 fog volumes and 8 glowing lights");
+    // The quality tiers' fog ceilings (GraphicsQuality), over the same media.
+    const auto authored = fog;
+    for (const auto preset : {GraphicsPreset::Low, GraphicsPreset::Medium, GraphicsPreset::High, GraphicsPreset::Ultra})
+    {
+        const auto quality = GraphicsQuality::FromPreset(preset);
+        fog = authored;
+        quality.Apply(fog);
+        renderer.SetFogFroxelDetail(quality.FogFroxelDetail());
+        const char *names[] = {"Low tier", "Medium tier", "High tier", "Ultra tier"};
+        measure(names[static_cast<int>(preset)]);
+    }
+    renderer.SetFogFroxelDetail(1.0f);
+    fog = authored;
 }

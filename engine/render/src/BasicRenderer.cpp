@@ -841,7 +841,14 @@ namespace PlutoGE::render
     void BasicRenderer::SetFogFroxels(const FogFroxelSettings &settings)
     {
         m_fogFroxelSettings = settings;
-        if (m_fogFroxels) m_fogFroxels->SetSettings(settings);
+        if (m_fogFroxels) m_fogFroxels->SetSettings(ScaleFogFroxelDetail(m_fogFroxelSettings, m_fogFroxelDetail));
+    }
+
+    void BasicRenderer::SetFogFroxelDetail(float detail)
+    {
+        if (detail == m_fogFroxelDetail) return;
+        m_fogFroxelDetail = detail;
+        if (m_fogFroxels) m_fogFroxels->SetSettings(ScaleFogFroxelDetail(m_fogFroxelSettings, m_fogFroxelDetail));
     }
     // Geometry object constants, in blocks shaped like the instanced vertex input (BasicInstanceObjectParameters).
     class GeometryObjectStream : public ObjectStream<BasicObjectParameters, kMaxInstancesPerDraw>
@@ -1399,7 +1406,7 @@ namespace PlutoGE::render
                         index == 0 ? "Volumetric fog (froxels)" : "Fog trace (froxels)",
                         BasicPostProcessEffectType::VolumetricFog, rhi::Format::R16G16B16A16Float, {FogFroxelSlot});
                 m_fogFroxels = std::make_unique<FogFroxelVolume>();
-                m_fogFroxels->SetSettings(m_fogFroxelSettings);
+                m_fogFroxels->SetSettings(ScaleFogFroxelDetail(m_fogFroxelSettings, m_fogFroxelDetail));
             }
             // The same passes for views with fog volumes or glowing lights (FogMedia.slang), compiled the first time a
             // view has them: the per-step marches, the injection writing the medium too (slot 6 its history) and the

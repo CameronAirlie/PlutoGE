@@ -21,6 +21,8 @@ namespace PlutoGE::render
         static constexpr float MinGrassDensity = 0.1f, MinGrassDistance = 0.25f;
         // Water's screen-space reflection steps on tiers without screen-space reflections (BasicLighting).
         static constexpr std::uint32_t WaterReflectionStepsWithoutReflections = 16;
+        static constexpr std::uint32_t MinFogSteps = 4, MaxFogSteps = 64;
+        static constexpr float MinFogResolution = 0.25f, MinFogFroxelDetail = 0.25f;
 
         bool enabled = false;
         std::uint32_t shadowResolution = 2048;
@@ -30,6 +32,7 @@ namespace PlutoGE::render
         bool ambientOcclusion = true;
         bool globalIllumination = true;
         bool reflections = true;
+        // Volumetric clouds. Fog is not skipped by any tier: the fog ceilings below make it cheaper instead.
         bool volumetrics = true;
         bool bloom = true;
         bool depthOfField = true;
@@ -53,6 +56,14 @@ namespace PlutoGE::render
         // distance scales its draw, full-density and LOD distances together.
         float grassDensity = 1.0f;
         float grassDistance = 1.0f;
+        // Volumetric fog ceilings (docs/FOG.md). The scene's height fog and fog volumes always draw; these cap how
+        // many steps each pixel's march takes, the share of the view's resolution the fog is traced at (0.5 is half,
+        // 0.25 a quarter) and the share of the froxel grid's resolution along each axis (0.5 lights an eighth of it).
+        // Volumetric Distance is not capped: a shorter one costs more where fog volumes or glowing lights lie beyond
+        // it, whose analytic segments every pixel then evaluates.
+        std::uint32_t fogSteps = MaxFogSteps;
+        float fogResolution = 1.0f;
+        float fogFroxelDetail = 1.0f;
 
         bool operator==(const GraphicsQuality &) const = default;
 
@@ -63,7 +74,9 @@ namespace PlutoGE::render
                    shadowCascades >= MinShadowCascades && shadowCascades <= MaxShadowCascades &&
                    within(shadowDistance, MinShadowDistance, MaxShadowDistance) &&
                    within(foliageDetail, MinFoliageDetail, MaxFoliageDetail) &&
-                   within(grassDensity, MinGrassDensity, 1.0f) && within(grassDistance, MinGrassDistance, 1.0f);
+                   within(grassDensity, MinGrassDensity, 1.0f) && within(grassDistance, MinGrassDistance, 1.0f) &&
+                   fogSteps >= MinFogSteps && fogSteps <= MaxFogSteps &&
+                   within(fogResolution, MinFogResolution, 1.0f) && within(fogFroxelDetail, MinFogFroxelDetail, 1.0f);
         }
 
         [[nodiscard]] static GraphicsQuality FromPreset(GraphicsPreset preset)
@@ -83,6 +96,7 @@ namespace PlutoGE::render
                 result.foliageShadowSway = false;
                 result.terrainAntiTiling = false;
                 result.grassDensity = 0.4f; result.grassDistance = 0.5f;
+                result.fogSteps = 8; result.fogResolution = 0.25f; result.fogFroxelDetail = 0.5f;
                 break;
             case GraphicsPreset::Medium:
                 result.shadowResolution = 1024; result.shadowCascades = 2; result.shadowDistance = 80;
@@ -91,6 +105,7 @@ namespace PlutoGE::render
                 result.depthOfField = result.motionBlur = false;
                 result.foliageDetail = 0.75f;
                 result.grassDensity = 0.7f; result.grassDistance = 0.75f;
+                result.fogSteps = 12; result.fogResolution = 0.5f; result.fogFroxelDetail = 0.5f;
                 break;
             case GraphicsPreset::High:
                 result.depthOfField = result.motionBlur = false;
@@ -123,6 +138,18 @@ namespace PlutoGE::render
             if (!terrainAntiTiling) lighting.terrainAntiTiling = false;
         }
 
+        // Caps a VolumetricFog packet (PackHeightFogEffect: steps in `quality`, the trace's resolution divisor); other
+        // packets are left alone. The froxel grid is scaled separately (ScaleFogFroxelDetail).
+        void Apply(BasicPostProcessEffect &effect) const noexcept
+        {
+            if (!enabled || effect.type != BasicPostProcessEffectType::VolumetricFog) return;
+            effect.quality = std::min(effect.quality, fogSteps);
+            const auto divisor = static_cast<std::uint32_t>(std::clamp(std::lround(1.0f / fogResolution), 1l, 4l));
+            effect.volumetricResolutionDivisor = std::max(effect.volumetricResolutionDivisor, divisor);
+        }
+        // The froxel grid's resolution share this allows (1 without a tier).
+        [[nodiscard]] float FogFroxelDetail() const noexcept { return enabled ? fogFroxelDetail : 1.0f; }
+
         // Local lights carry their own contact-shadow length; scale it by this (0 or 1).
         [[nodiscard]] bool AllowsContactShadows() const noexcept { return !enabled || contactShadows; }
         // Local lights carry their own traced-shadow flag; clear it unless this allows them.
@@ -149,7 +176,7 @@ namespace PlutoGE::render
             case BasicPostProcessEffectType::DDGI:
             case BasicPostProcessEffectType::VCTGI: return globalIllumination;
             case BasicPostProcessEffectType::SSR: return reflections;
-            case BasicPostProcessEffectType::VolumetricFog:
+            // Fog is the scene's own medium (a Height Fog, Fog Volumes): every tier draws it, at its fog ceilings.
             case BasicPostProcessEffectType::VolumetricCloud: return volumetrics;
             case BasicPostProcessEffectType::Bloom:
             case BasicPostProcessEffectType::LensFlare: return bloom;

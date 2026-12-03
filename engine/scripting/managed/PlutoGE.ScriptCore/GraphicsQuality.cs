@@ -12,6 +12,8 @@ public sealed record GraphicsQuality
     public const float MinShadowDistance = 1, MaxShadowDistance = 10000;
     public const float MinFoliageDetail = 0.25f, MaxFoliageDetail = 2;
     public const float MinGrassDensity = 0.1f, MinGrassDistance = 0.25f;
+    public const int MinFogSteps = 4, MaxFogSteps = 64;
+    public const float MinFogResolution = 0.25f, MinFogFroxelDetail = 0.25f;
 
     public bool Enabled { get; init; } = true;
     public int ShadowResolution { get; init; } = 2048;
@@ -21,6 +23,7 @@ public sealed record GraphicsQuality
     public bool AmbientOcclusion { get; init; } = true;
     public bool GlobalIllumination { get; init; } = true;
     public bool Reflections { get; init; } = true;
+    /// <summary>Volumetric clouds. Fog is never skipped: the fog ceilings make it cheaper instead.</summary>
     public bool Volumetrics { get; init; } = true;
     public bool Bloom { get; init; } = true;
     public bool DepthOfField { get; init; } = true;
@@ -40,6 +43,14 @@ public sealed record GraphicsQuality
     public float GrassDensity { get; init; } = 1;
     /// <summary>Share of each detail grass layer's authored draw and LOD distances.</summary>
     public float GrassDistance { get; init; } = 1;
+    /// <summary>Ceiling on the volumetric fog's march steps per pixel (4 to 64).</summary>
+    public int FogSteps { get; init; } = MaxFogSteps;
+    /// <summary>Share of the view's resolution the volumetric fog is traced at, at most: 1 full, 0.5 half, 0.25 a
+    /// quarter.</summary>
+    public float FogResolution { get; init; } = 1;
+    /// <summary>Share of the fog's froxel lighting grid along each axis, at most: 0.5 lights an eighth of the
+    /// froxels.</summary>
+    public float FogFroxelDetail { get; init; } = 1;
 
     static void Require(bool valid, string name)
     {
@@ -55,6 +66,9 @@ public sealed record GraphicsQuality
         Require(Within(FoliageDetail, MinFoliageDetail, MaxFoliageDetail), nameof(FoliageDetail));
         Require(Within(GrassDensity, MinGrassDensity, 1), nameof(GrassDensity));
         Require(Within(GrassDistance, MinGrassDistance, 1), nameof(GrassDistance));
+        Require(FogSteps is >= MinFogSteps and <= MaxFogSteps, nameof(FogSteps));
+        Require(Within(FogResolution, MinFogResolution, 1), nameof(FogResolution));
+        Require(Within(FogFroxelDetail, MinFogFroxelDetail, 1), nameof(FogFroxelDetail));
         return new()
         {
             ShadowResolution = (uint)ShadowResolution, ShadowCascades = (uint)ShadowCascades,
@@ -63,7 +77,8 @@ public sealed record GraphicsQuality
                 (GlobalIllumination ? 8u : 0) | (Reflections ? 16u : 0) | (Volumetrics ? 32u : 0) |
                 (Bloom ? 64u : 0) | (DepthOfField ? 128u : 0) | (MotionBlur ? 256u : 0) | (ContactShadows ? 512u : 0) |
                 (TracedShadows ? 1024u : 0) | (FoliageShadowSway ? 2048u : 0) | (TerrainAntiTiling ? 4096u : 0),
-            FoliageDetail = FoliageDetail, GrassDensity = GrassDensity, GrassDistance = GrassDistance
+            FoliageDetail = FoliageDetail, GrassDensity = GrassDensity, GrassDistance = GrassDistance,
+            FogSteps = (uint)FogSteps, FogResolution = FogResolution, FogFroxelDetail = FogFroxelDetail
         };
     }
 
@@ -78,6 +93,7 @@ public sealed record GraphicsQuality
         ContactShadows = (value.Flags & 512) != 0, TracedShadows = (value.Flags & 1024) != 0,
         FoliageShadowSway = (value.Flags & 2048) != 0, TerrainAntiTiling = (value.Flags & 4096) != 0,
         FoliageDetail = value.FoliageDetail,
-        GrassDensity = value.GrassDensity, GrassDistance = value.GrassDistance
+        GrassDensity = value.GrassDensity, GrassDistance = value.GrassDistance,
+        FogSteps = (int)value.FogSteps, FogResolution = value.FogResolution, FogFroxelDetail = value.FogFroxelDetail
     };
 }

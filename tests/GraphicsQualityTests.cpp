@@ -68,6 +68,73 @@ int main()
         GraphicsQuality::FromPreset(GraphicsPreset::High).Apply(water);
         Check(water.waterReflectionSteps == source.waterReflectionSteps);
     }
+    // Fog: every tier draws it; Low and Medium cap its steps, trace resolution and froxel grid, and other packets and
+    // disabled tiers keep their authored settings.
+    {
+        Check(low.Allows(BasicPostProcessEffectType::VolumetricFog));
+        BasicPostProcessEffect fog{BasicPostProcessEffectType::VolumetricFog};
+        fog.quality = 32;
+        fog.volumetricResolutionDivisor = 1;
+        fog.parameters[1].z = 80.0f;
+        auto capped = fog;
+        low.Apply(capped);
+        Check(capped.quality == 8 && capped.volumetricResolutionDivisor == 4 && capped.parameters[1].z == 80.0f);
+        Check(low.FogFroxelDetail() == 0.5f);
+        capped = fog;
+        GraphicsQuality::FromPreset(GraphicsPreset::Medium).Apply(capped);
+        Check(capped.quality == 12 && capped.volumetricResolutionDivisor == 2);
+        // A ceiling never raises the authored cost: 16 steps stay under a 64 ceiling, a quarter-resolution trace stays.
+        capped = fog;
+        capped.quality = 16;
+        capped.volumetricResolutionDivisor = 4;
+        GraphicsQuality::FromPreset(GraphicsPreset::Medium).Apply(capped);
+        Check(capped.quality == 12 && capped.volumetricResolutionDivisor == 4);
+        for (auto preset : {GraphicsPreset::High, GraphicsPreset::Ultra})
+        {
+            capped = fog;
+            GraphicsQuality::FromPreset(preset).Apply(capped);
+            Check(capped.quality == 32 && capped.volumetricResolutionDivisor == 1);
+            Check(GraphicsQuality::FromPreset(preset).FogFroxelDetail() == 1.0f);
+        }
+        capped = fog;
+        authored.Apply(capped);
+        Check(capped.quality == 32 && capped.volumetricResolutionDivisor == 1 && authored.FogFroxelDetail() == 1.0f);
+        auto disabled = low;
+        disabled.enabled = false;
+        capped = fog;
+        disabled.Apply(capped);
+        Check(capped.quality == 32 && disabled.FogFroxelDetail() == 1.0f);
+        BasicPostProcessEffect bloom{BasicPostProcessEffectType::Bloom};
+        bloom.quality = 32;
+        low.Apply(bloom);
+        Check(bloom.quality == 32);
+        // A third of the resolution traces at a third.
+        auto third = low;
+        third.fogResolution = 0.34f;
+        capped = fog;
+        third.Apply(capped);
+        Check(capped.volumetricResolutionDivisor == 3);
+        // The froxel grid: half detail is twice the tile width and half the slices.
+        const FogFroxelSettings froxels;
+        const auto half = ScaleFogFroxelDetail(froxels, 0.5f);
+        Check(half.tilePixels == 32 && half.slices == 32 && half.historyWeight == froxels.historyWeight);
+        Check(ScaleFogFroxelDetail(froxels, 1.0f).tilePixels == 16 && ScaleFogFroxelDetail(froxels, 0.0f).slices == 64);
+        Check(ScaleFogFroxelDetail(froxels, std::numeric_limits<float>::quiet_NaN()).slices == 64);
+        for (const auto invalid : {3u, 65u})
+        {
+            auto steps = low;
+            steps.fogSteps = invalid;
+            Check(!steps.IsValid());
+        }
+        auto resolution = low;
+        resolution.fogResolution = 0.2f;
+        Check(!resolution.IsValid());
+        resolution.fogResolution = 1.01f;
+        Check(!resolution.IsValid());
+        auto froxelDetail = low;
+        froxelDetail.fogFroxelDetail = std::numeric_limits<float>::infinity();
+        Check(!froxelDetail.IsValid());
+    }
     auto custom = low;
     custom.reflections = true;
     Check(custom.Allows(BasicPostProcessEffectType::SSR));

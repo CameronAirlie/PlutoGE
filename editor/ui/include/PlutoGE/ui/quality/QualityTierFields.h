@@ -18,10 +18,11 @@ namespace PlutoGE::ui
     {
         Shadows,
         Lighting,
+        Fog,
         PostProcessing,
         Vegetation,
     };
-    inline constexpr std::size_t QualityFieldGroupCount = 4;
+    inline constexpr std::size_t QualityFieldGroupCount = 5;
     [[nodiscard]] std::string_view QualityFieldGroupName(QualityFieldGroup group);
 
     enum class QualityFieldKind

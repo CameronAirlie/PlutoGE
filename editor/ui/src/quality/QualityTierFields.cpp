@@ -48,7 +48,21 @@ namespace PlutoGE::ui
                 &Q::globalIllumination),
             Allow("reflections", "Screen-space reflections",
                 "Allows SSR; material environment reflections and reflection captures remain.", Lighting, &Q::reflections),
-            Allow("volumetrics", "Volumetrics", "Allows volumetric fog and volumetric clouds.", Lighting, &Q::volumetrics),
+            Allow("volumetrics", "Volumetric clouds",
+                "Allows volumetric clouds. Fog is never skipped: the Fog rows make it cheaper instead.", Lighting,
+                &Q::volumetrics),
+            QualityTierField{"fogSteps", "March steps",
+                "Caps the steps each pixel of the volumetric fog marches. Fewer steps follow shafts and fog volumes more "
+                "coarsely along the view.",
+                Fog, Count, &Q::fogSteps, double(Q::MinFogSteps), double(Q::MaxFogSteps)},
+            QualityTierField{"fogResolution", "Trace resolution",
+                "Caps the share of the view's resolution the volumetric fog is traced at: 100% full, 50% half, 25% a "
+                "quarter (rounded to a whole divisor). Scenes that trace it at half resolution already keep that.",
+                Fog, Scale, &Q::fogResolution, Q::MinFogResolution, 1.0},
+            QualityTierField{"fogFroxelDetail", "Froxel detail",
+                "Caps the resolution of the fog's lighting grid along each axis: at 50% it lights an eighth of the "
+                "cells, so shafts and light glow soften.",
+                Fog, Scale, &Q::fogFroxelDetail, Q::MinFogFroxelDetail, 1.0},
             Allow("bloom", "Bloom and lens flare", "Allows bloom and lens flare.", PostProcessing, &Q::bloom),
             Allow("depthOfField", "Depth of field", "Allows the depth-of-field effect.", PostProcessing, &Q::depthOfField),
             Allow("motionBlur", "Motion blur", "Allows the motion-blur effect.", PostProcessing, &Q::motionBlur),
@@ -80,6 +94,7 @@ namespace PlutoGE::ui
         {
         case Shadows: return "Shadows";
         case Lighting: return "Lighting";
+        case Fog: return "Fog";
         case PostProcessing: return "Post-processing";
         case Vegetation: return "Vegetation";
         }

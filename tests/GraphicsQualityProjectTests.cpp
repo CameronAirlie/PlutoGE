@@ -53,6 +53,9 @@ int main(int argc, char **argv)
             q.terrainAntiTiling = i % 2 != 0;
             q.grassDensity = 0.15f + 0.1234567f * static_cast<float>(i);
             q.grassDistance = 0.3f + 0.1765432f * static_cast<float>(i);
+            q.fogSteps = 5 + static_cast<unsigned>(i) * 13;
+            q.fogResolution = 0.26f + 0.1987654f * static_cast<float>(i);
+            q.fogFroxelDetail = 0.27f + 0.1876543f * static_cast<float>(i);
         }
         Check(project->Save(&error), "Custom preset save failed");
         auto loaded = assets::Project::Load(path, &error);
@@ -87,6 +90,11 @@ int main(int argc, char **argv)
             "QUALITY_PRESET\t0\t1\t512\t1\t40\t1\t0\t0\t0\t0\t0\t0\t0\t0.6\t0\t0.4\t1.5",
             "QUALITY_PRESET\t0\t1\t512\t1\t40\t1\t0\t0\t0\t0\t0\t0\t0\t0.6\t0\t0.4",
             "QUALITY_PRESET\t0\t1\t512\t1\t40\t1\t0\t0\t0\t0\t0\t0\t0\t0.6\t0\t0.4\t0.5\t2",
+            "QUALITY_PRESET\t0\t1\t512\t1\t40\t1\t0\t0\t0\t0\t0\t0\t0\t0.6\t0\t0.4\t0.5\t0\t0\t0\t8\t0.25",
+            "QUALITY_PRESET\t0\t1\t512\t1\t40\t1\t0\t0\t0\t0\t0\t0\t0\t0.6\t0\t0.4\t0.5\t0\t0\t0\t2\t0.25\t0.5",
+            "QUALITY_PRESET\t0\t1\t512\t1\t40\t1\t0\t0\t0\t0\t0\t0\t0\t0.6\t0\t0.4\t0.5\t0\t0\t0\t-8\t0.25\t0.5",
+            "QUALITY_PRESET\t0\t1\t512\t1\t40\t1\t0\t0\t0\t0\t0\t0\t0\t0.6\t0\t0.4\t0.5\t0\t0\t0\t8\t0.1\t0.5",
+            "QUALITY_PRESET\t0\t1\t512\t1\t40\t1\t0\t0\t0\t0\t0\t0\t0\t0.6\t0\t0.4\t0.5\t0\t0\t0\t8\t0.25\tx",
             "QUALITY_PRESET\t0"})
         {
             { std::ofstream file(path); file << "PLUTOPROJECT\t3\n" << record << '\n'; }
@@ -150,6 +158,14 @@ int main(int argc, char **argv)
         Check(!nineteenField->GetManifest().graphicsQualityPresets.tiers[0].terrainAntiTiling &&
                   nineteenField->GetManifest().graphicsQualityPresets.tiers[2].terrainAntiTiling,
               "A record without terrain anti-tiling did not take its tier's default");
+        // Records written before the fog ceilings take their tier's defaults: capped on Low, as authored on High.
+        Check(nineteenField->GetManifest().graphicsQualityPresets.tiers[0].fogSteps ==
+                      render::GraphicsQuality::FromPreset(render::GraphicsPreset::Low).fogSteps &&
+                  nineteenField->GetManifest().graphicsQualityPresets.tiers[0].fogResolution == 0.25f &&
+                  nineteenField->GetManifest().graphicsQualityPresets.tiers[0].fogFroxelDetail == 0.5f &&
+                  nineteenField->GetManifest().graphicsQualityPresets.tiers[2].fogSteps == render::GraphicsQuality::MaxFogSteps &&
+                  nineteenField->GetManifest().graphicsQualityPresets.tiers[2].fogResolution == 1.0f,
+              "A record without fog ceilings did not take its tier's defaults");
         if (argc > 1)
         {
             const auto activeProject = assets::Project::Load(argv[1], &error);

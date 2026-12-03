@@ -1673,8 +1673,10 @@ namespace PlutoGE::scripting
             float shadowDistance;
             uint32_t flags;
             float foliageDetail, grassDensity, grassDistance;
+            uint32_t fogSteps;
+            float fogResolution, fogFroxelDetail;
         };
-        static_assert(sizeof(GraphicsQualityNative) == 28);
+        static_assert(sizeof(GraphicsQualityNative) == 40);
         // Flag bits, in GraphicsQualityNative.flags order.
         constexpr std::array<bool render::GraphicsQuality::*, 13> GraphicsQualityFlags{
             &render::GraphicsQuality::enabled, &render::GraphicsQuality::cascadedShadows,
@@ -1692,7 +1694,8 @@ namespace PlutoGE::scripting
             uint32_t flags = 0;
             for (std::size_t bit = 0; bit < GraphicsQualityFlags.size(); ++bit)
                 flags |= uint32_t(q.*GraphicsQualityFlags[bit]) << bit;
-            *value = {q.shadowResolution, q.shadowCascades, q.shadowDistance, flags, q.foliageDetail, q.grassDensity, q.grassDistance};
+            *value = {q.shadowResolution, q.shadowCascades, q.shadowDistance, flags, q.foliageDetail, q.grassDensity, q.grassDistance,
+                      q.fogSteps, q.fogResolution, q.fogFroxelDetail};
             return 1;
         }
         int32_t SetGraphicsQuality(const GraphicsQualityNative *value)
@@ -1705,6 +1708,7 @@ namespace PlutoGE::scripting
                 q.*GraphicsQualityFlags[bit] = (value->flags >> bit & 1u) != 0;
             q.foliageDetail = value->foliageDetail;
             q.grassDensity = value->grassDensity; q.grassDistance = value->grassDistance;
+            q.fogSteps = value->fogSteps; q.fogResolution = value->fogResolution; q.fogFroxelDetail = value->fogFroxelDetail;
             return core::Engine::GetInstance().GetRhiRenderService().SetGraphicsQuality(q) ? 1 : 0;
         }
 

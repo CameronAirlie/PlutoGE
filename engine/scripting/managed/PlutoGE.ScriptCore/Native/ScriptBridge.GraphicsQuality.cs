@@ -10,6 +10,8 @@ internal struct GraphicsQualityNative
     public float ShadowDistance;
     public uint Flags;
     public float FoliageDetail, GrassDensity, GrassDistance;
+    public uint FogSteps;
+    public float FogResolution, FogFroxelDetail;
 }
 
 internal static unsafe partial class ScriptBridge

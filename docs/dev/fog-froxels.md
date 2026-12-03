@@ -145,6 +145,10 @@ volume: bind it, pass `FogScatteringLayout::Lanes`, and call `sampleFogScatterin
 | `src/atmosphere/FogMedia.*` | Packs the view's fog media block and finds the media that moved. |
 | `BasicRenderer` | Plans the volume, packs the fog media, records the injection and the scattering integration with the fog's lighting bindings, selects the froxel march, and hands the scattering volume to the transparency pass. `SetFogFroxels` replaces the settings. |
 
+Graphics quality tiers scale the grid with `BasicRenderer::SetFogFroxelDetail` (`ScaleFogFroxelDetail`: tiles
+1 / detail times wider, detail times the slices), on top of `SetFogFroxels`; `RhiSceneRenderer` sets it every view from
+`GraphicsQuality::fogFroxelDetail`. The march's steps and trace resolution are capped on the fog packet itself.
+
 `PLUTO_FOG_FROXELS=0`, or `SetFogFroxels({.enabled = false})`, restores the per-step march. Without the froxel shaders, the renderer uses it too.
 `PLUTO_FOG_SCATTERING=0`, or `FogFroxelSettings::scatteringVolume = false`, makes transparent surfaces march their fog
 per pixel again. The profiler report's "RHI transparent fog" line says which one a frame used.

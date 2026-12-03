@@ -31,6 +31,10 @@ The inspector has presets (Clear Air, Valley Mist, Thick Fog, Smoke) and these s
   Beyond it the height fog, fog volumes and light glow continue smoothly. Step Count, Shadow Step Stride and Half Resolution trade
   quality for speed.
 
+**Graphics quality tiers** never remove the fog. Low and Medium cap its steps, trace resolution and froxel detail
+(Low: 8 steps, quarter resolution, half froxel detail; Medium: 12, half, half), which roughly thirds and halves its cost
+([GraphicsPresets.md](GraphicsPresets.md)). The Volumetric Distance stays as authored.
+
 C#: `HeightFogComponent` exposes these settings. Move the entity to change the base height. Ease `Density` from a day
 cycle or weather script to roll fog in. Small changes from frame to frame keep the fog's temporal smoothing.
 

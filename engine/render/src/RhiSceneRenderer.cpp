@@ -2131,6 +2131,10 @@ namespace PlutoGE::render
                               cameraData.projection * cameraData.view, HeightFogSettings::kMaxVolumetricDistance, 1).empty();
         ResolveFogEffects(basicEffects, fogVolumesInView);
         std::erase_if(basicEffects, [&](const auto &effect) { return !m_graphicsQuality.Allows(effect.type); });
+        // The tier's fog ceilings: the fog's steps and trace resolution, and its froxel grid.
+        for (auto &effect : basicEffects)
+            m_graphicsQuality.Apply(effect);
+        m_renderer->SetFogFroxelDetail(m_graphicsQuality.FogFroxelDetail());
         // Whether static casters can leave the sun's realtime shadow maps depends on what else reads them.
         PlanShadowmask(effectiveLighting, basicEffects);
         m_timingStats.shadowmask = effectiveLighting.bakedLighting.shadowmask;

@@ -1454,6 +1454,10 @@ namespace PlutoGE::render
         // Volumetric fog lighting through a froxel volume (FogFroxels.h); on by default where its shaders exist.
         void SetFogFroxels(const FogFroxelSettings &settings);
         [[nodiscard]] const FogFroxelSettings &GetFogFroxels() const noexcept { return m_fogFroxelSettings; }
+        // Scales the froxel grid's resolution along each axis (ScaleFogFroxelDetail) on top of SetFogFroxels; quality
+        // tiers set it (GraphicsQuality::fogFroxelDetail). A change starts the volume afresh.
+        void SetFogFroxelDetail(float detail);
+        [[nodiscard]] float GetFogFroxelDetail() const noexcept { return m_fogFroxelDetail; }
         [[nodiscard]] const DeferredLocalLightPolicy &GetDeferredLocalLights() const noexcept { return m_deferredLocalLightPolicy; }
         // Records shadows and geometry on worker threads when the device supports it. The output is identical;
         // switching it off is for comparisons and debugging.
@@ -1742,6 +1746,7 @@ namespace PlutoGE::render
         bool m_deferredCapturesActive = false;
         bool m_prepassedCoverage = true;
         FogFroxelSettings m_fogFroxelSettings;
+        float m_fogFroxelDetail = 1.0f;
         std::unique_ptr<FogFroxelVolume> m_fogFroxels;
         // The froxel injection writing the lighting alone, and the lighting and the local medium (views with fog media).
         rhi::GraphicsPipeline m_fogFroxelPipeline;

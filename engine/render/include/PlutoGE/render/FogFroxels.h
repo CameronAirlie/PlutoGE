@@ -31,6 +31,18 @@ namespace PlutoGE::render
         bool scatteringVolume = true;
     };
 
+    // `settings` with its grid's resolution scaled by `detail` along each axis: tiles 1 / detail times wider and
+    // detail times as many slices, so 0.5 lights an eighth of the froxels. Quality tiers scale the grid this way
+    // (GraphicsQuality::fogFroxelDetail); 1 or more, or an invalid detail, leaves it unchanged.
+    [[nodiscard]] inline FogFroxelSettings ScaleFogFroxelDetail(FogFroxelSettings settings, float detail) noexcept
+    {
+        if (!(detail > 0.0f) || detail >= 1.0f) return settings;
+        const auto tile = (std::max)(settings.tilePixels, 1u);
+        settings.tilePixels = (std::max)(static_cast<std::uint32_t>(std::lround(static_cast<float>(tile) / detail)), tile);
+        settings.slices = (std::max)(static_cast<std::uint32_t>(std::lround(static_cast<float>(settings.slices) * detail)), 1u);
+        return settings;
+    }
+
     struct FogFroxelGrid
     {
         std::uint32_t width = 0, height = 0, slices = 0;

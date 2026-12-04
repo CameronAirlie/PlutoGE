@@ -472,6 +472,8 @@ namespace PlutoGE::ui
         case Section::World:
             widgets::SectionHeading("World", "The grid of tiles, and how they stream around the camera.");
             DrawTerrainWorldSettings(shell, *target.root, *target.world);
+            ImGui::SeparatorText("Distant Terrain");
+            DrawTerrainWorldOverviewBake(shell, *target.root, *target.world);
             break;
         case Section::Setup: DrawSetup(shell, target); break;
         }

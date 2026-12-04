@@ -26,6 +26,8 @@ namespace PlutoGE::ui
 
     // A world's size, streaming settings and loaded tiles.
     void DrawTerrainWorldSettings(EditorShell &shell, scene::Entity &entity, scene::TerrainWorldComponent &world);
+    // Baking a world's distant overview (heights and colours) from its tiles.
+    void DrawTerrainWorldOverviewBake(EditorShell &shell, scene::Entity &entity, scene::TerrainWorldComponent &world);
     // Building a world's tile and overview files from one large heightmap (or flat ground).
     void DrawTerrainWorldBuilder(EditorShell &shell, scene::Entity &entity, scene::TerrainWorldComponent &world);
     // Writes flat tiles (and an overview) for a new world at `height`, so it has ground to sculpt straight away.

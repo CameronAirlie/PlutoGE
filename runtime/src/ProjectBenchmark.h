@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <sstream>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -114,7 +115,8 @@ namespace PlutoGE
                 throw std::invalid_argument("Usage: --benchmark-project <project> <output.csv> [frames=600] [warmup=120] [--frozen-render] "
                                             "[--geometry-diagnostic=<mode>|--scalar-shadows] [--capture=<frame.png>] [--serial-render] [--cpu-instance-binning] [--no-instance-batching] [--window=<W>x<H>] [--upscaler=<none|dlss|fsr2>[:<quality>]] "
                                             "[--quality=low|medium|high|ultra] [--quality-setting=<id>=<value>]... [--foliage-detail=<0.25..2>] [--camera-pan=<degrees>] [--camera-travel=<metres>] "
-                                            "[--disable-effects=<Type>[,<Type>...]|all]");
+                                            "[--disable-effects=<Type>[,<Type>...]|all] "
+                                            "[--scene=<scene>] [--arg=<name>=<value>]... [--record-audio=<file.wav>]");
             ProjectBenchmarkOptions result{args[0], args[1]};
             const auto count = [](std::string_view value, bool allowZero)
             {
@@ -305,6 +307,42 @@ namespace PlutoGE
         float gpuMs = 0, skinningMs = 0, uiMs = 0, shadowRequestMs = 0;
         bool gpuAvailable = false;
     };
+
+    // A few lines for the console: frame times and the most expensive GPU scopes.
+    inline std::string SummarizeProjectBenchmark(std::span<const ProjectBenchmarkSample> samples, const ProjectBenchmarkGpuScopes &gpuScopes,
+                                                 std::size_t scopes = 8)
+    {
+        if (samples.empty())
+            return {};
+        std::vector<double> frames;
+        frames.reserve(samples.size());
+        double sum = 0.0;
+        for (const auto &sample : samples)
+        {
+            frames.push_back(sample.frameMs);
+            sum += sample.frameMs;
+        }
+        std::sort(frames.begin(), frames.end());
+        std::ostringstream out;
+        out.imbue(std::locale::classic());
+        out << std::fixed << std::setprecision(1) << "Benchmark frame: mean " << sum / frames.size() << " ms, p95 "
+            << frames[(frames.size() * 95 + 99) / 100 - 1] << " ms, max " << frames.back() << " ms over " << frames.size() << " frames\n";
+        std::vector<std::pair<double, std::string>> means;
+        for (const auto &[name, values] : gpuScopes)
+        {
+            if (values.empty())
+                continue;
+            double total = 0.0;
+            for (const float value : values)
+                total += value;
+            means.emplace_back(total / values.size(), name);
+        }
+        std::sort(means.begin(), means.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+        out << std::setprecision(2);
+        for (std::size_t index = 0; index < std::min(scopes, means.size()); ++index)
+            out << "  " << std::setw(6) << means[index].first << " ms  " << means[index].second << '\n';
+        return out.str();
+    }
 
     inline void WriteProjectBenchmark(const std::filesystem::path &path,
                                       std::span<const ProjectBenchmarkSample> samples)

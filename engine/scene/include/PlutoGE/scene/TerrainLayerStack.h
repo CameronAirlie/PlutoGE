@@ -117,6 +117,9 @@ namespace PlutoGE::scene
         // Rebuild the whole macro albedo on a worker thread (a world's tiles, whose biomes paint every texel at once):
         // the previous one, or none, stays until the new texels land. Partial updates (painting) stay immediate.
         void SetAsyncMacroAlbedo(bool async) { m_asyncMacroAlbedo = async; }
+        // A layer's mean albedo (its map's average times its tint, linear): the colour it shows in the macro albedo,
+        // past the Detail Distance. Just the tint without a map that loads.
+        [[nodiscard]] glm::vec3 MeanLinearColour(std::size_t layer);
 
     private:
         void MarkLayersChanged();
@@ -130,7 +133,6 @@ namespace PlutoGE::scene
         // The same from copies (any thread): the weights, each layer's linear mean colour and the macro size.
         static std::vector<unsigned char> MacroPixels(const TerrainWeightMap &weights, const std::vector<glm::vec3> &colours, int size,
                                                       const render::TextureRect &macroRect);
-        glm::vec3 MeanLinearColour(std::size_t layer);
 
         Services m_services;
         std::vector<TerrainLayer> m_layers;

@@ -67,6 +67,10 @@ namespace PlutoGE::scene
         FoliageComponent *GetFoliage() const;
 
         std::optional<PreparedGeneration> Prepare(std::string *error = nullptr) const;
+        // As Prepare, for other heights than the terrain beside it: what this definition would make of `surface` (a
+        // world tile that is not loaded, read from its file). Layer names, foliage types and the weight resolution
+        // still come from the terrain and foliage beside the component.
+        std::optional<PreparedGeneration> PrepareFor(procedural::TerrainSurface surface, std::string *error = nullptr) const;
         // Writes the weights into the terrain and replaces the foliage's procedural instances.
         void Apply(const procedural::ProceduralGenerationResult &result);
         // Prepare, Run and Apply now. Nothing changes when preparing fails (the warnings say why).

@@ -129,6 +129,22 @@ public static class EnemyRegistry
 - The engine also resets its own session state: `GamePause.IsPaused` is cleared and every timer is cancelled
   when Play starts and stops.
 
+### Launch arguments
+
+The runtime passes each `--arg=<name>=<value>` on its command line to scripts, for choosing a start point, a test or a
+demo mode without a separate scene:
+
+```csharp
+if (Application.TryGetLaunchArgument("start", out var start))
+    spawn = GameObject.FindChild(start) ?? spawn;
+```
+
+`Application.LaunchArguments` holds them all (later ones win). In the editor there are none, so give the script an
+inspector field for the same choice. The runtime's other launch switches: `--scene=<scene reference>` starts in another
+scene than the project's startup scene, and `--record-audio=<file.wav>` writes the final audio mix to a WAV file as it
+plays. All three work with a plain run (`PlutoGERuntime <project> ...`) and with `--benchmark-project`, which also
+prints the frame time and the most expensive GPU passes when it finishes.
+
 ## Time and timers
 
 `Time` reports game time since Play started:

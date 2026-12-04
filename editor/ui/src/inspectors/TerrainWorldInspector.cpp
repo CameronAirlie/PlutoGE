@@ -164,7 +164,9 @@ namespace PlutoGE::ui
             std::erase_if(properties, [](const scene::Property &property) {
                 return property.name == "TilesX" || property.name == "TilesZ" || property.name == "TileSamples" || property.name == "CellSize" ||
                        property.name == "HeightScale" || property.name == "LoadRadius" || property.name == "UnloadRadius" ||
-                       property.name == "MaxLoadsInFlight" || property.name == "ActivationsPerFrame" || property.name == "StreamInEditor";
+                       property.name == "MaxLoadsInFlight" || property.name == "ActivationsPerFrame" || property.name == "StreamInEditor" ||
+                       property.name == "OverviewAlbedoResolution" || property.name == "OverviewCanopyColor" ||
+                       property.name == "OverviewCrownSize";
             });
         }
     }
@@ -233,6 +235,51 @@ namespace PlutoGE::ui
             world.Reload();
         for (const auto &error : world.GetStreamingErrors())
             ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.4f, 1.0f), "%s", error.c_str());
+    }
+
+    void DrawTerrainWorldOverviewBake(EditorShell &shell, scene::Entity &entity, scene::TerrainWorldComponent &world)
+    {
+        static std::unordered_map<scene::EntityID, std::string> messages;
+        auto &message = messages[entity.GetID()];
+        ImGui::TextWrapped("Past the loaded tiles the world draws its overview: coarse heights and one colour image per tile. "
+                           "Bake it again after sculpting, painting or changing the biomes.");
+        auto settings = world.GetOverviewBakeSettings();
+        bool changed = ImGui::SliderInt("Colour Detail", &settings.albedoResolution, 8, 256, "%d px a tile");
+        changed |= ImGui::ColorEdit3("Canopy Colour", &settings.canopyColour.x);
+        ImGui::SetItemTooltip("The colour of the biomes' plants seen from far above");
+        changed |= ImGui::DragFloat("Crown Size", &settings.crownSize, 0.01f, 0.0f, 4.0f, "%.2f x footprint");
+        ImGui::SetItemTooltip("How far crowns spread beyond each scatter rule's footprint: how much ground the plants hide (0: none)");
+        if (changed)
+        {
+            world.SetOverviewBakeSettings(settings);
+            for (const char *name : {"OverviewAlbedoResolution", "OverviewCanopyColor", "OverviewCrownSize"})
+                entity.AddPrefabOverride(std::string("Component:") + ComponentName + ":" + name);
+            shell.MarkSceneDirty();
+        }
+        if (ImGui::Button("Bake Overview"))
+        {
+            if (world.GetOverviewFile().empty() || world.GetOverviewAlbedoFiles().empty())
+                shell.ExecuteSceneEdit("Overview Files", [&] {
+                    if (world.GetOverviewFile().empty())
+                        world.SetOverviewFile(world.DefaultOverviewFile());
+                    if (world.GetOverviewAlbedoFiles().empty())
+                        world.SetOverviewAlbedoFiles(world.DefaultOverviewAlbedoFiles());
+                    for (const char *name : {"OverviewFile", "OverviewAlbedoFiles"})
+                        entity.AddPrefabOverride(std::string("Component:") + ComponentName + ":" + name);
+                });
+            const auto result = world.BakeOverview();
+            if (auto *project = shell.GetProject())
+                for (const auto &file : result.files)
+                    project->RefreshAssetEntry(file);
+            for (const auto &warning : result.warnings)
+                shell.Log(EditorShell::ConsoleSeverity::Warning, "Bake Overview: " + warning);
+            message = result.Ok() ? "Baked " + std::to_string(result.tiles) + " tiles: " + (result.heights ? "heights and " : "") +
+                                        std::to_string(result.albedos) + " colour images." +
+                                        (result.warnings.empty() ? "" : " See the Console for warnings.")
+                                  : result.error;
+        }
+        if (!message.empty())
+            ImGui::TextWrapped("%s", message.c_str());
     }
 
     bool WriteFlatTerrainWorld(EditorShell &shell, scene::Entity &entity, scene::TerrainWorldComponent &world, float height)

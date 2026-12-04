@@ -11,6 +11,10 @@
 #include "PlutoGE/scene/components/ProceduralTerrainComponent.h"
 #include "PlutoGE/scene/components/TerrainComponent.h"
 #include "PlutoGE/scene/components/TerrainWorldComponent.h"
+#include "PlutoGE/scene/procedural/ProceduralInputs.h"
+
+#include <array>
+#include <optional>
 
 #include <algorithm>
 #include <cmath>
@@ -400,6 +404,124 @@ namespace
     }
 }
 
+namespace
+{
+    // Bake Overview: the overview's heights from the tiles, and colour images from what the biomes paint and plant.
+    void OverviewBake()
+    {
+        const auto directory = std::filesystem::temp_directory_path() / "PlutoGETerrainWorldBake";
+        std::filesystem::remove_all(directory);
+        std::filesystem::create_directories(directory);
+        const auto grid = SmallGrid();
+        const auto field = WorldField(grid);
+        const auto pattern = (directory / "tile_{x}_{z}.plutoheight").string();
+        const auto overviewPath = (directory / "overview.plutoheight").string();
+        Require(TerrainWorldComponent::WriteWorldFiles(field, grid, pattern, overviewPath, 4).Ok(), "Writing the world");
+
+        Scene scene;
+        auto *worldEntity = scene.AddEntity(std::make_unique<Entity>(EntityConfig{.name = "Baked World"}));
+        auto *world = worldEntity->CreateComponent<TerrainWorldComponent>();
+        world->SetGrid(grid);
+        world->SetTileFiles(pattern);
+        world->SetStreamInEditor(false);
+        Require(world->DefaultOverviewFile() == (directory / "overview.plutoheight").string() &&
+                    world->DefaultOverviewAlbedoFiles() == (directory / "overview_{x}_{z}_albedo.png").string(),
+                "Default overview files sit beside the tiles");
+        Require(!world->BakeOverview().Ok(), "Nothing to bake into without overview files");
+        world->SetOverviewFile(overviewPath);
+        world->SetOverviewAlbedoFiles(world->DefaultOverviewAlbedoFiles());
+
+        // Two layers without maps (their tints are their colours): red low ground, blue above 22 m; green pines below 18 m.
+        auto *tileTemplate = world->EnsureTileTemplate();
+        auto *terrain = tileTemplate->GetComponent<TerrainComponent>();
+        TerrainLayer low, high;
+        low.name = "Low";
+        low.tint = {1.0f, 0.0f, 0.0f};
+        high.name = "High";
+        high.tint = {0.0f, 0.0f, 1.0f};
+        terrain->GetLayers().AddLayer(low);
+        terrain->GetLayers().AddLayer(high);
+        tileTemplate->CreateComponent<FoliageComponent>()->AddType("Pine");
+        procedural::ProceduralTerrainDefinition definition;
+        definition.biomeBlend = 0.0f;
+        procedural::ProceduralBiome biome;
+        biome.name = "Hills";
+        auto above = procedural::TerrainRule::Make(procedural::RuleInput::Height);
+        above.min = 22.0f;
+        above.max = 1000.0f;
+        above.falloff = 0.0f;
+        biome.layers.push_back({"Low", {}});
+        biome.layers.push_back({"High", {{above}}});
+        procedural::ProceduralScatterRule pines;
+        pines.foliageType = "Pine";
+        pines.spacing = 2.0f;
+        pines.footprint = 1.0f;
+        pines.heightLimits = {-1000.0f, 18.0f};
+        biome.scatter.push_back(pines);
+        definition.biomes.push_back(biome);
+        tileTemplate->CreateComponent<ProceduralTerrainComponent>()->SetDefinition(definition);
+
+        auto settings = world->GetOverviewBakeSettings();
+        settings.albedoResolution = 16;
+        settings.canopyColour = {0.0f, 1.0f, 0.0f};
+        settings.crownSize = 2.0f;
+        world->SetOverviewBakeSettings(settings);
+        auto result = world->BakeOverview();
+        Require(result.Ok() && result.tiles == 6 && result.heights && result.albedos == 6, "Baking: " + result.error);
+
+        // Heights: the overview keeps its 4 cells a tile and matches the tiles' heights.
+        std::ifstream overviewFile(overviewPath, std::ios::binary);
+        const std::vector<std::uint8_t> overviewBytes((std::istreambuf_iterator<char>(overviewFile)), {});
+        overviewFile.close();
+        const auto overview = TerrainHeightFile::Decode(overviewBytes);
+        const auto expected = BuildTerrainOverview(field, grid, 4);
+        Require(overview && overview->field.width == expected.width && overview->field.depth == expected.depth, "The overview keeps its detail");
+        for (std::size_t index = 0; index < expected.samples.size(); ++index)
+            Require(Near(overview->field.samples[index], expected.samples[index], 1e-3f), "Overview heights come from the tiles");
+
+        // Colours: red, blue and (under the pines) green texels, each where its rule says.
+        int red = 0, blue = 0, green = 0;
+        const auto countColours = [&](bool expectCanopy) {
+            red = blue = green = 0;
+            for (int z = 0; z < grid.tilesZ; ++z)
+                for (int x = 0; x < grid.tilesX; ++x)
+                {
+                    const auto path = world->OverviewAlbedoFile({x, z});
+                    std::ifstream image(path, std::ios::binary);
+                    const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(image)), {});
+                    std::array<std::optional<TerrainHeightField>, 3> channels;
+                    for (int channel = 0; channel < 3; ++channel)
+                        channels[static_cast<std::size_t>(channel)] = procedural::DecodeMaskImage(bytes, channel);
+                    Require(channels[0] && channels[0]->width == 16, "A colour image per tile at the bake's detail: " + path);
+                    for (std::size_t texel = 0; texel < channels[0]->samples.size(); ++texel)
+                    {
+                        const float r = channels[0]->samples[texel], g = channels[1]->samples[texel], b = channels[2]->samples[texel];
+                        red += r > 0.5f && r > g && r > b;
+                        blue += b > 0.5f && b > r && b > g;
+                        green += g > 0.5f && g > r && g > b;
+                    }
+                }
+            Require(red > 0 && blue > 0, "Both layers show: red " + std::to_string(red) + ", blue " + std::to_string(blue));
+            Require(expectCanopy ? green > 0 : green == 0, "The canopy shows only with a crown size: " + std::to_string(green));
+        };
+        countColours(true);
+        const int canopied = green;
+
+        settings.crownSize = 0.0f;
+        world->SetOverviewBakeSettings(settings);
+        result = world->BakeOverview(false, true);
+        Require(result.Ok() && !result.heights && result.albedos == 6, "Baking colours only");
+        countColours(false);
+        Require(canopied > 0, "Pines darkened low ground");
+
+        // The settings are saved with the world.
+        TerrainWorldComponent copy;
+        copy.Deserialize(world->Serialize());
+        Require(copy.GetOverviewBakeSettings() == world->GetOverviewBakeSettings(), "Bake settings round-trip");
+        std::filesystem::remove_all(directory);
+    }
+}
+
 int main()
 {
     try
@@ -411,6 +533,7 @@ int main()
         Streaming();
         TileHoles();
         OverviewAlbedo();
+        OverviewBake();
     }
     catch (const std::exception &error)
     {

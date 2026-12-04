@@ -38,7 +38,8 @@ template (all of which edit the world).
 - **Grass**: the detail grass layers (*Add Detail Grass* first): what each looks like and where it grows (a terrain
   layer's paint, slope, a height band, bare patches). On a world, every tile grows them.
 - **Heights**: import a heightmap, the height file, LOD reach. On a world: build its tiles from one heightmap, or flat.
-- **World**: the grid (applied together, since a new grid drops every tile), streaming, loaded tiles.
+- **World**: the grid (applied together, since a new grid drops every tile), streaming, loaded tiles, and
+  *Distant Terrain > Bake Overview* (below).
 - **Setup**: the material, and the parts (collision, foliage, detail grass, biomes) as ticks.
 
 The brush is the editor's, not the terrain's: nothing about it is saved with the scene. The Terrain, Terrain World and
@@ -61,7 +62,7 @@ paint in `tile_x_z_weights0.png` beside it; a painted tile keeps its paint, and 
    overview into the project.
 4. **Set up the tiles** (Setup and Paint tabs): material layers (grass, rock, snow, sand...), foliage types, detail
    grass, and biomes. Put masks in the biome definition with the **world's rectangle** so every tile reads the same image.
-5. **Touch up** with the Sculpt and Paint tools.
+5. **Touch up** with the Sculpt and Paint tools, then *World > Bake Overview* so the distance matches.
 6. **Add water**: an Ocean for the sea, lakes (an Ocean per lake, *Apply Lake Preset*, *Fit Area To Terrain*), and
    rivers (a spline with a River component).
 7. **Play**: tiles stream around the main camera; in the editor they stream around the editor camera.
@@ -195,7 +196,20 @@ as one coarse terrain per tile wherever the detailed tile is not loaded, with a 
 when the tile is ready. Give it a plain far-terrain material with *Overview Material*, and give it colour with
 *Overview Albedo Files*: a pattern with `{x}` and `{z}` (like *Tile Files*) naming one image per tile, shown over that
 overview tile as a painted albedo (top row at the tile's -Z edge; a few dozen pixels a side is plenty). Tiles whose image
-is missing keep the material's flat colour; changing the pattern rebuilds the overview. Detailed tiles have a smaller
+is missing keep the material's flat colour; changing the pattern rebuilds the overview.
+
+**Bake Overview** (Terrain Editor > World > Distant Terrain) remakes the overview from the tiles' files, so sculpting,
+painting and biome changes show past the loaded tiles too (`TerrainWorldComponent::BakeOverview`):
+- **heights**: the overview file from every tile's heights, keeping its detail (cells per tile);
+- **colours**: one image per tile (named by *Overview Albedo Files*; beside the tiles when the world names none): the
+  tile's layer weights (its painted weight files, else what its biomes paint) in each layer's mean colour, which is the
+  colour the tile shows past its *Detail Distance*, with the biomes' trees over it as a canopy. The canopy is the
+  expected cover of each scatter rule (its chance of a plant, times a crown of *Crown Size* x its footprint), in
+  *Canopy Colour*. *Colour Detail* sets the image size.
+
+The settings are saved with the world. Baking reads every tile in parallel without loading them (576 tiles of 257
+samples take about 2 s). Without the editor, `PlutoGERuntime <project> --bake-terrain-overview [--scene=<scene>]` bakes
+every terrain world in the startup (or given) scene. Detailed tiles have a smaller
 skirt (*Tile Skirt Depth*) against cracks where neighbours sit at different LODs. `SampleHeight` answers from loaded
 tiles, else the overview.
 
@@ -212,7 +226,6 @@ colour beyond it).
 - Tiles are axis-aligned and unscaled relative to the world entity; terrains are assumed unrotated by carving.
 - Procedural texturing and scatter regenerate a whole terrain (no dirty regions yet); scatter runs on one thread.
 - Biomes paint up to the terrain's 8 material layers.
-- The overview's colour comes from per-tile images (*Overview Albedo Files*) that something else must write; the editor
-  does not bake them from the tiles' layers yet.
+- Bake Overview is not automatic: bake again after editing tiles. Its canopy is one colour for every plant.
 - `.plutoheight` files are listed as plain files in the Content Browser (no dedicated asset type yet).
 - Managed (C#) bindings for the new components and water queries are not written yet.

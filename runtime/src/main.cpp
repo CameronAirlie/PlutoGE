@@ -3,6 +3,8 @@
 #include "RuntimeProfiler.h"
 #include "RuntimeContent.h"
 #include "ProjectBenchmark.h"
+#include "LaunchOptions.h"
+#include "PlutoGE/scene/components/TerrainWorldComponent.h"
 #include "FrameCapture.h"
 #include "RuntimeViewportInput.h"
 #include <optional>
@@ -211,6 +213,22 @@ namespace PlutoGE
 
 int RunRuntime(int argc, char **argv)
 {
+    // --scene, --arg, --record-audio and --bake-terrain-overview work with every way of running a project: taken out
+    // here, so the modes below see only their own arguments.
+    PlutoGE::RuntimeLaunchOptions launch;
+    std::vector<char *> remainingArguments;
+    {
+        std::string error;
+        if (!PlutoGE::RuntimeLaunchOptions::Extract({argv, static_cast<std::size_t>(argc)}, launch, remainingArguments, error) ||
+            !launch.Apply(error))
+        {
+            std::cerr << error << '\n';
+            return 2;
+        }
+        remainingArguments.push_back(nullptr);
+        argc = static_cast<int>(remainingArguments.size()) - 1;
+        argv = remainingArguments.data();
+    }
     if (argc == 2 && std::string_view(argv[1]) == "--pack-version")
     {
         std::cout << PlutoGE::assets::kRuntimeContentPackMarker << '\n'
@@ -588,7 +606,7 @@ int RunRuntime(int argc, char **argv)
 #ifdef _WIN32
     PlutoGE::g_runtimeDiagnostics.currentPhase = "resolve startup scene";
 #endif
-    const std::string startupScenePath = engine.GetAssetManager().ResolveAssetPath(project->GetManifest().startupScene);
+    const std::string startupScenePath = engine.GetAssetManager().ResolveAssetPath(launch.scene.empty() ? project->GetManifest().startupScene : launch.scene);
     if (startupScenePath.empty())
     {
 #ifdef _WIN32
@@ -619,7 +637,7 @@ int RunRuntime(int argc, char **argv)
         {
             scene = std::move(loaded);
             engine.SetScene(scene.get());
-            if (!(projectBenchmark && projectBenchmark->frozenRender)) engine.StartRuntime();
+            if (!(projectBenchmark && projectBenchmark->frozenRender) && !launch.bakeTerrainOverview) engine.StartRuntime();
         }, {}))
     {
         std::cerr << engine.GetSceneLoading().Status().error << std::endl;
@@ -631,6 +649,49 @@ int RunRuntime(int argc, char **argv)
     }
     loadProfile.Mark("Startup scene loaded");
     startupPhase.reset();
+
+    if (launch.bakeTerrainOverview)
+    {
+        // Every terrain world in the scene: the overview's heights and colours from its tiles (the Terrain Editor's
+        // World > Bake Overview), for builds and machines without the editor open.
+        int worlds = 0, failures = 0;
+        const auto bake = [&](auto &&self, PlutoGE::scene::Entity *entity) -> void {
+            for (auto *world : entity->GetComponents<PlutoGE::scene::TerrainWorldComponent>())
+            {
+                ++worlds;
+                if (world->GetOverviewFile().empty() || world->GetOverviewAlbedoFiles().empty())
+                {
+                    std::cout << entity->GetName() << ": name its Overview File and Overview Albedo Files first (the Terrain "
+                                 "Editor's Bake Overview does this).\n";
+                    ++failures;
+                    continue;
+                }
+                const auto started = std::chrono::steady_clock::now();
+                const auto result = world->BakeOverview();
+                const auto seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+                for (const auto &warning : result.warnings)
+                    std::cout << entity->GetName() << ": warning: " << warning << '\n';
+                if (!result.Ok())
+                {
+                    std::cout << entity->GetName() << ": " << result.error << '\n';
+                    ++failures;
+                    continue;
+                }
+                std::cout << entity->GetName() << ": baked " << result.tiles << " tiles (" << (result.heights ? "heights, " : "")
+                          << result.albedos << " colour images) in " << std::fixed << std::setprecision(1) << seconds << " s\n";
+            }
+            for (auto *child : entity->GetChildren())
+                self(self, child);
+        };
+        for (auto *root : scene->GetRootEntities())
+            bake(bake, root);
+        if (worlds == 0)
+            std::cout << "The scene has no terrain worlds.\n";
+        engine.SetScene(nullptr);
+        scene.reset();
+        engine.Shutdown();
+        return worlds > 0 && failures == 0 ? 0 : 1;
+    }
 
 #ifdef _WIN32
     std::vector<PlutoGE::scene::Entity *> loadedEntities;
@@ -1086,6 +1147,7 @@ int RunRuntime(int argc, char **argv)
         {
             if (benchmarkSucceeded)
             {
+                std::cout << PlutoGE::SummarizeProjectBenchmark(projectBenchmarkSamples, projectBenchmarkGpuScopes);
                 PlutoGE::WriteProjectBenchmark(projectBenchmark->output, projectBenchmarkSamples);
                 PlutoGE::WriteProjectBenchmarkGpuScopes(projectBenchmark->output, std::move(projectBenchmarkGpuScopes));
                 PlutoGE::WriteProjectBenchmarkGpuScopes(projectBenchmark->output, std::move(projectBenchmarkCpuScopes), ".cpu.csv");

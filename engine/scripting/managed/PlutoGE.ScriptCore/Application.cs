@@ -72,6 +72,49 @@ public static class Application
         get { lock (Gate) return _persistentDataPath; }
     }
 
+    // Set by the runtime from its --arg=<name>=<value> switches (RuntimeLaunchOptions::ArgumentsVariable).
+    private const string LaunchArgumentsVariable = "PLUTOGE_LAUNCH_ARGUMENTS";
+    private static IReadOnlyDictionary<string, string>? _launchArguments;
+
+    /// <summary>
+    /// Arguments the game was started with: each <c>--arg=name=value</c> on the runtime's command line (later ones win).
+    /// Empty in the editor and when none were given. Use them to pick a start point, a test, a demo mode.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> LaunchArguments
+    {
+        get
+        {
+            lock (Gate)
+                return _launchArguments ??= ParseLaunchArguments(Environment.GetEnvironmentVariable(LaunchArgumentsVariable));
+        }
+    }
+
+    /// <summary>A launch argument's value (<c>--arg=name=value</c>), if the game was started with one.</summary>
+    public static bool TryGetLaunchArgument(string name, out string value)
+    {
+        if (LaunchArguments.TryGetValue(name, out var found))
+        {
+            value = found;
+            return true;
+        }
+        value = string.Empty;
+        return false;
+    }
+
+    internal static IReadOnlyDictionary<string, string> ParseLaunchArguments(string? text)
+    {
+        var arguments = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (string.IsNullOrEmpty(text))
+            return arguments;
+        foreach (var line in text.Split('\n'))
+        {
+            var equals = line.IndexOf('=');
+            if (equals > 0)
+                arguments[line[..equals]] = line[(equals + 1)..].TrimEnd('\r');
+        }
+        return arguments;
+    }
+
     /// <summary>Stops play mode in the editor; closes the application in a built project.</summary>
     public static void Quit()
     {

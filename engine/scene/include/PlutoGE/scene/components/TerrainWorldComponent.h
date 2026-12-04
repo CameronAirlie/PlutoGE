@@ -79,6 +79,41 @@ namespace PlutoGE::scene
         bool GetStreamInEditor() const { return m_streamInEditor; }
         void SetStreamInEditor(bool stream) { m_streamInEditor = stream; }
 
+        // ---- baking the overview from the tiles ------------------------------------------------------------------
+        // How BakeOverview colours the far terrain. Saved with the world, so baking again gives the same result.
+        struct OverviewBakeSettings
+        {
+            int albedoResolution = 64;                     // pixels a side of each tile's colour image
+            glm::vec3 canopyColour{0.13f, 0.18f, 0.09f};   // sRGB of the biomes' plants seen from far above
+            // Crown radius over each scatter rule's footprint: how much ground the plants hide (0: no canopy).
+            float crownSize = 1.4f;
+            bool operator==(const OverviewBakeSettings &) const = default;
+        };
+        const OverviewBakeSettings &GetOverviewBakeSettings() const { return m_overviewBake; }
+        void SetOverviewBakeSettings(const OverviewBakeSettings &settings);
+        struct OverviewBakeResult
+        {
+            int tiles = 0;                       // tiles read
+            bool heights = false;                // the overview's heights were written
+            int albedos = 0;                     // colour images written
+            std::vector<std::string> files;      // every file written (resolved paths), for asset refreshes
+            std::vector<std::string> warnings;   // biome generation warnings, missing tiles (each once)
+            std::string error;
+            [[nodiscard]] bool Ok() const { return error.empty(); }
+        };
+        // Remakes what draws in the distance from the tiles' files, after sculpting, painting or changing biomes:
+        //  - `heights`: the overview file from every tile's heights, at the overview's current detail (16 cells a tile
+        //    when there is none yet);
+        //  - `colours`: one image per tile (Overview Albedo Files): its layer weights (its painted weight files, else
+        //    what its biomes paint) in each layer's mean colour, the colour a tile shows past its Detail Distance, with
+        //    the expected canopy of the biomes' scatter over it.
+        // Files go beside the tiles when the world names none (Overview File, Overview Albedo Files): set those first
+        // with DefaultOverviewFile / DefaultOverviewAlbedoFiles, as a scene edit. The overview is rebuilt afterwards.
+        OverviewBakeResult BakeOverview(bool heights = true, bool colours = true);
+        // Patterns beside the tile files: <folder>/overview.plutoheight and <folder>/overview_{x}_{z}_albedo.png.
+        [[nodiscard]] std::string DefaultOverviewFile() const;
+        [[nodiscard]] std::string DefaultOverviewAlbedoFiles() const;
+
         // Where the world streams around: an override (gameplay, tests), else the editor's camera while the game is not
         // running, else the scene's main camera.
         void SetViewerOverride(std::optional<glm::vec3> worldPosition) { m_viewerOverride = worldPosition; }
@@ -238,6 +273,7 @@ namespace PlutoGE::scene
         std::string m_overviewMaterial;
         std::string m_overviewAlbedoFiles;
         float m_overviewSkirtDepth = 20.0f;
+        OverviewBakeSettings m_overviewBake;
         bool m_streamInEditor = true;
         std::optional<glm::vec3> m_viewerOverride;
 

@@ -19,6 +19,7 @@
 #include "PlutoGE/scene/volume/VolumeEditArchive.h"
 #include "PlutoGE/scene/volume/VolumeFile.h"
 
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <thread>
@@ -128,6 +129,19 @@ namespace PlutoGE::scene
             try { return std::stoi(property.value); } catch (...) { return fallback; }
         }
 
+        glm::vec3 ParseVec3(const std::string &value, const glm::vec3 &fallback)
+        {
+            glm::vec3 result = fallback;
+            return std::sscanf(value.c_str(), "%f,%f,%f", &result.x, &result.y, &result.z) == 3 ? result : fallback;
+        }
+
+        std::string FormatVec3(const glm::vec3 &value)
+        {
+            char buffer[96];
+            std::snprintf(buffer, sizeof(buffer), "%.6f,%.6f,%.6f", value.x, value.y, value.z);
+            return buffer;
+        }
+
         std::string TileName(const char *kind, TerrainTileCoord tile)
         {
             return std::string(kind) + " " + std::to_string(tile.x) + "," + std::to_string(tile.z);
@@ -200,6 +214,13 @@ namespace PlutoGE::scene
         m_overviewAlbedoFiles = std::move(pattern);
     }
 
+    void TerrainWorldComponent::SetOverviewBakeSettings(const OverviewBakeSettings &settings)
+    {
+        m_overviewBake.albedoResolution = std::clamp(settings.albedoResolution, 4, 1024);
+        m_overviewBake.canopyColour = glm::clamp(settings.canopyColour, 0.0f, 1.0f);
+        m_overviewBake.crownSize = std::max(settings.crownSize, 0.0f);
+    }
+
     std::string TerrainWorldComponent::OverviewAlbedoFile(TerrainTileCoord tile) const
     {
         return m_overviewAlbedoFiles.empty() ? std::string() : TerrainTileFile(m_overviewAlbedoFiles, tile);
@@ -221,6 +242,9 @@ namespace PlutoGE::scene
             {"OverviewMaterial", PropertyType::String, m_overviewMaterial},
             {"OverviewAlbedoFiles", PropertyType::String, m_overviewAlbedoFiles},
             {"OverviewSkirtDepth", PropertyType::Float, std::to_string(m_overviewSkirtDepth)},
+            {"OverviewAlbedoResolution", PropertyType::Int, std::to_string(m_overviewBake.albedoResolution)},
+            {"OverviewCanopyColor", PropertyType::Vec3, FormatVec3(m_overviewBake.canopyColour)},
+            {"OverviewCrownSize", PropertyType::Float, std::to_string(m_overviewBake.crownSize)},
             {"LoadRadius", PropertyType::Float, std::to_string(m_streaming.loadRadius)},
             {"UnloadRadius", PropertyType::Float, std::to_string(m_streaming.unloadRadius)},
             {"FarVolumeVoxel", PropertyType::Float, std::to_string(m_farVolumeVoxel)},
@@ -257,6 +281,9 @@ namespace PlutoGE::scene
             else if (property.name == "MaxLoadsInFlight") m_streaming.maxLoadsInFlight = std::clamp(ParseInt(property, m_streaming.maxLoadsInFlight), 1, 64);
             else if (property.name == "ActivationsPerFrame") m_streaming.activationsPerFrame = std::clamp(ParseInt(property, m_streaming.activationsPerFrame), 1, 64);
             else if (property.name == "StreamInEditor") m_streamInEditor = property.value == "true" || property.value == "1";
+            else if (property.name == "OverviewAlbedoResolution") m_overviewBake.albedoResolution = std::clamp(ParseInt(property, m_overviewBake.albedoResolution), 4, 1024);
+            else if (property.name == "OverviewCanopyColor") m_overviewBake.canopyColour = glm::clamp(ParseVec3(property.value, m_overviewBake.canopyColour), 0.0f, 1.0f);
+            else if (property.name == "OverviewCrownSize") m_overviewBake.crownSize = std::max(ParseFloat(property, m_overviewBake.crownSize), 0.0f);
         }
         // What tiles are built from changed: rebuild them.
         const bool rebuild = grid != m_grid || tileFiles != m_tileFiles || tilePrefab != m_tilePrefab || tileMaterial != m_tileMaterial ||

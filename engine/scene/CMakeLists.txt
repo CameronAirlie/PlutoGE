@@ -63,6 +63,7 @@ add_library(PlutoGEScene
     src/TerrainVolumeEditing.cpp
     src/TerrainDebris.cpp
     src/components/TerrainWorldComponent.cpp
+    src/components/TerrainWorldOverviewBake.cpp
     src/TerrainHoleMask.cpp
     src/TerrainLayerStack.cpp
     src/TerrainWeightMap.cpp

@@ -1,3 +1,4 @@
+#include "LaunchOptions.h"
 #include "ProjectBenchmark.h"
 #include <array>
 #include <algorithm>
@@ -176,6 +177,39 @@ int main() try
     std::getline(gpuInput, line);
     if (line != "\"Pass, \"\"quoted\"\"\",4,2.500000,4.000000,4.000000")
         throw std::runtime_error("GPU scope CSV statistics or escaping invalid");
+
+    std::vector<ProjectBenchmarkSample> summarySamples(20);
+    for (std::size_t index = 0; index < summarySamples.size(); ++index)
+        summarySamples[index].frameMs = static_cast<double>(index + 1);
+    const auto summary = SummarizeProjectBenchmark(summarySamples, {{"Cheap", {0.5f}}, {"Costly", {3.0f, 5.0f}}, {"Empty", {}}});
+    if (summary.find("mean 10.5 ms, p95 19.0 ms, max 20.0 ms over 20 frames") == std::string::npos ||
+        summary.find("Costly") > summary.find("Cheap") || summary.find("Empty") != std::string::npos)
+        throw std::runtime_error("Benchmark summary wrong: " + summary);
+    if (!SummarizeProjectBenchmark({}, {}).empty()) throw std::runtime_error("Empty benchmark summarised");
+
+    std::string launchError;
+    std::vector<char *> remaining;
+    RuntimeLaunchOptions launch;
+    std::array<std::string, 7> launchArgs{"runtime.exe", "--scene=project://Scenes/A.plutoscene", "--arg=start=Loch",
+                                          "--arg=note=a=b", "--benchmark-project", "--bake-terrain-overview", "game.plutoproject"};
+    std::vector<char *> launchArgv;
+    for (auto &argument : launchArgs) launchArgv.push_back(argument.data());
+    if (!RuntimeLaunchOptions::Extract(launchArgv, launch, remaining, launchError) || remaining.size() != 3 ||
+        std::string_view(remaining[1]) != "--benchmark-project" || launch.scene != "project://Scenes/A.plutoscene" ||
+        !launch.bakeTerrainOverview || launch.arguments.size() != 2 || launch.arguments[1].first != "note" ||
+        launch.arguments[1].second != "a=b")
+        throw std::runtime_error("Launch options not extracted");
+    for (std::string bad : {"--arg=novalue", "--arg==value"})
+    {
+        RuntimeLaunchOptions rejected;
+        std::vector<char *> badRemaining, badArgv{bad.data()};
+        if (RuntimeLaunchOptions::Extract(badArgv, rejected, badRemaining, launchError))
+            throw std::runtime_error("Malformed launch argument accepted: " + bad);
+    }
+    if (!launch.Apply(launchError)) throw std::runtime_error(launchError);
+    const char *passed = std::getenv(RuntimeLaunchOptions::ArgumentsVariable);
+    if (!passed || std::string_view(passed) != "start=Loch\nnote=a=b\n")
+        throw std::runtime_error("Launch arguments not passed through the environment");
     std::cout << "Project benchmark tests passed\n";
     return 0;
 }

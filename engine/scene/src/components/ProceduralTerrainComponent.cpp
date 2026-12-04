@@ -212,11 +212,27 @@ namespace PlutoGE::scene
             return std::nullopt;
         }
 
+        const glm::mat4 world = owner->GetWorldTransform();
+        return PrepareFor(procedural::TerrainSurface(terrain->GetWidth(), terrain->GetDepth(), terrain->GetCellSize(), world,
+                                                     [terrain](int x, int z) { return terrain->GetSurfaceSampleHeight(x, z); }),
+                          error);
+    }
+
+    std::optional<ProceduralTerrainComponent::PreparedGeneration> ProceduralTerrainComponent::PrepareFor(procedural::TerrainSurface surface,
+                                                                                                         std::string *error) const
+    {
+        auto *terrain = GetTerrain();
+        auto *owner = GetOwner();
+        if (!terrain || !owner)
+        {
+            if (error)
+                *error = "A procedural terrain needs a Terrain Component on its entity.";
+            return std::nullopt;
+        }
+
         PreparedGeneration prepared;
         prepared.definition = m_definition;
-        const glm::mat4 world = owner->GetWorldTransform();
-        prepared.surface = procedural::TerrainSurface(terrain->GetWidth(), terrain->GetDepth(), terrain->GetCellSize(), world,
-                                                      [terrain](int x, int z) { return terrain->GetSurfaceSampleHeight(x, z); });
+        prepared.surface = std::move(surface);
         prepared.inputs = std::make_shared<procedural::ProceduralInputs>();
         prepared.inputs->SetSeed(m_definition.seed);
 

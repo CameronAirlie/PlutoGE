@@ -87,8 +87,11 @@ namespace PlutoGE::scene::procedural
     {
         if (count <= 0)
             return;
+        // Set on the threads running a ParallelFor's body: a nested call (a tile of a batch generating its biomes) runs
+        // inline rather than starting threads of its own for every outer index.
+        static thread_local bool insideParallelFor = false;
         const int workers = std::clamp(static_cast<int>(std::thread::hardware_concurrency()), 1, std::min(count, 32));
-        if (workers == 1 || count < 4)
+        if (workers == 1 || count < 4 || insideParallelFor)
         {
             for (int index = 0; index < count; ++index)
                 body(index);
@@ -96,8 +99,11 @@ namespace PlutoGE::scene::procedural
         }
         std::atomic<int> next{0};
         const auto work = [&] {
+            const bool outer = insideParallelFor;
+            insideParallelFor = true;
             for (int index = next++; index < count; index = next++)
                 body(index);
+            insideParallelFor = outer;
         };
         std::vector<std::thread> threads;
         threads.reserve(static_cast<std::size_t>(workers - 1));

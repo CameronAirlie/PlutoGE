@@ -72,6 +72,8 @@ namespace PlutoGE::render
         std::uint32_t pointShadowResolution = MaxPointShadowResolution;
         // Screen-space contact shadows from the sun and local lights.
         bool contactShadows = true;
+        // Distant shadows past the shadow distance: terrain and forest canopies (BasicLighting::distantShadows).
+        bool distantShadows = true;
         // Traced shadows: local lights without a shadow map tested against the world (walls, floors, terrain) so their
         // light stops there (BasicPointLight::tracedShadows, RenderingSettings::tracedShadowLights).
         bool tracedShadows = true;
@@ -151,6 +153,11 @@ namespace PlutoGE::render
             lighting.foliageDetail = std::min(lighting.foliageDetail, foliageDetail);
             lighting.drawDistanceScale = std::min(lighting.drawDistanceScale, drawDistance);
             if (!contactShadows) lighting.contactShadowLength = 0.0f;
+            if (!distantShadows)
+            {
+                lighting.distantShadows.terrain = lighting.distantShadows.canopy = false;
+                lighting.distantShadows.impostorGroundShading = 0.0f;
+            }
             // Water keeps its scene reflections without screen-space reflections, traced coarsely.
             if (!reflections) lighting.waterReflectionSteps = std::min(lighting.waterReflectionSteps, WaterReflectionStepsWithoutReflections);
             // No caster's sway reaches this many texels on any level, so every page keeps the rest pose (an infinite

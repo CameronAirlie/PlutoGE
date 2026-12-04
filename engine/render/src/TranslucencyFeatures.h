@@ -6,7 +6,7 @@
 // specialisation constants, alongside the surface features (SurfaceFeatures.h), and the driver removes absent paths.
 // A feature is absent only when the draw's own data would skip its path anyway, so the image is unchanged.
 //
-// Adding a path: append a bit below with the next free constant id (12 upwards; SurfaceFeatures.h holds 0 to 11),
+// Adding a path: append a bit below with the next free constant id (12 upwards; SurfaceFeatures.h holds 0 to 11 and 13),
 // declare its constant in TranslucencyFeatures.slang with that id, and decide it in DrawTranslucencyFeatures.
 
 #include "PlutoGE/render/BasicRenderer.h"

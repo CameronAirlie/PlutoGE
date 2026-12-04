@@ -2,40 +2,170 @@
 
 #include <glm/glm.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <span>
 #include <vector>
 
+// Sun occlusion beyond the shadow maps' reach (docs/DISTANT_SHADOWS.md). Shadow maps cover the casters near the camera;
+// past their distance a low sun behind a ridge or over a forest would light everything. Coarse world-space layers stand
+// in for them there, each read with a handful of texel fetches:
+//
+//   - the terrain layer: per texel, the height below which something sunward (terrain, and forest canopies seen as
+//     solid) hides the sun, and the ground height. Surfaces (SunOcclusion.slang), volumetric fog, water and scattering
+//     particles (DirectionalVolumeShadow.slang) read it.
+//   - the canopy layer: forests as a porous slab over the ground, dimming the sun and sky for what lies in and under
+//     them by the path's length through the leaves (Beer-Lambert).
+//
+// Both are recomputed only when what they summarise changes (SunOcclusionBuilder.h). A new layer adds its own struct
+// here, a builder beside the others, a texture binding and a term in SunOcclusion.slang.
 namespace PlutoGE::render
 {
-    // Sun occlusion by terrain for volumetric fog, beyond the reach of shadow maps (a distant ridge in front of a
-    // low sun). A square world-space grid over the terrains' XZ footprint stores, per texel, the world height below
-    // which the terrain hides the sun: fog above it is sunlit, fog below it is in the terrain's shadow
-    // (VolumetricFog.slang fogTerrainSunVisibility).
-    struct FogTerrainShadow
+    // A square world-space grid over XZ. Texel (x, z) covers origin + [x, x + 1) x [z, z + 1) texels; rows run along +Z.
+    struct SunOcclusionGrid
     {
-        glm::vec2 origin{0.0f};  // world XZ of texel (0, 0)'s corner
-        float extent = 0.0f;     // world size of the square grid
-        int resolution = 0;      // texels per side
-        std::vector<float> shadowHeights;
-        std::uint64_t revision = 0; // changes whenever the heights do
+        glm::vec2 origin{0.0f}; // world XZ of texel (0, 0)'s corner
+        float extent = 0.0f;    // world size of the square
+        int resolution = 0;     // texels per side
 
-        [[nodiscard]] bool Valid() const noexcept
+        [[nodiscard]] bool Valid() const noexcept { return resolution > 0 && extent > 0.0f; }
+        [[nodiscard]] float TexelSize() const noexcept { return resolution > 0 ? extent / static_cast<float>(resolution) : 0.0f; }
+        [[nodiscard]] std::size_t TexelCount() const noexcept
         {
-            return resolution > 0 && extent > 0.0f &&
-                   shadowHeights.size() == static_cast<std::size_t>(resolution) * static_cast<std::size_t>(resolution);
+            return resolution > 0 ? static_cast<std::size_t>(resolution) * static_cast<std::size_t>(resolution) : 0u;
         }
+        bool operator==(const SunOcclusionGrid &) const = default;
     };
 
-    // A height grid texel without terrain under it. Finite, so bilinear filtering stays finite.
-    inline constexpr float kFogTerrainNoHeight = -1.0e6f;
+    // A texel without anything under it. Finite, so filtering stays finite; far below any receiver.
+    inline constexpr float kSunOcclusionNoHeight = -1.0e6f;
 
-    // The shadow heights of a `resolution` x `resolution` grid of terrain heights (row-major, rows along +Z, texel
-    // size `cellSize`; kFogTerrainNoHeight where there is no terrain) for a sun in `directionToSun` (world, toward
-    // the sun). One sweep from the sun's side carries the highest occluder toward the sun's far side, lowered by
-    // the sun's slope over the distance walked. A sun at or below the horizon shadows nothing (the fog has no direct
-    // sun then).
-    [[nodiscard]] std::vector<float> ComputeFogTerrainShadowHeights(std::span<const float> heights, int resolution,
-                                                                    float cellSize, const glm::vec3 &directionToSun);
+    // The terrain layer. Per texel: x the occluder height (ComputeSunOccluderHeights; receivers below it are in shadow),
+    // y the ground height (kSunOcclusionNoHeight off the terrain), z and w the ground's slope along X and Z
+    // (ComputeGroundSlopes), so a vertex stage reads the ground's normal in one fetch.
+    struct TerrainSunOcclusion
+    {
+        SunOcclusionGrid grid;
+        std::vector<glm::vec4> texels;
+        std::uint64_t revision = 0; // changes whenever the texels do
+
+        [[nodiscard]] bool Valid() const noexcept { return grid.Valid() && texels.size() == grid.TexelCount(); }
+    };
+
+    // The canopy layer, on a window of the terrain layer's texels around the foliage. Per texel: x the canopy's top
+    // world height, y its extinction per metre (0: no canopy). A receiver at height h under the top crosses
+    // (top - h) / sin(elevation) metres of canopy toward the sun.
+    struct CanopySunOcclusion
+    {
+        SunOcclusionGrid grid;
+        std::vector<glm::vec2> texels;
+        std::uint64_t revision = 0;
+
+        [[nodiscard]] bool Valid() const noexcept { return grid.Valid() && texels.size() == grid.TexelCount(); }
+    };
+
+    // The layers a frame reads. Either may be null.
+    struct SunOcclusionLayers
+    {
+        std::shared_ptr<const TerrainSunOcclusion> terrain;
+        std::shared_ptr<const CanopySunOcclusion> canopy;
+        // Within this distance of the camera the canopy's trees cast realtime shadows themselves (their foliage's
+        // shadow distance, capped by the sun's), so the canopy layer fades in from there.
+        float canopyShadowReach = 0.0f;
+    };
+
+    // Distant shadows on the directional light (scene DirectionalShadowSettings::distant; BasicLighting::distantShadows).
+    struct DistantShadowSettings
+    {
+        // Terrain, and forests seen as solid, shadow surfaces past the shadow distance.
+        bool terrain = true;
+        // Forest canopies dim the sun and sky for what lies in and under them past their trees' shadow distance.
+        bool canopy = true;
+        // Scales the canopy's extinction: 0 is clear, 1 a typical conifer wood, up to MaxCanopyDensity.
+        float canopyDensity = 1.0f;
+        // Foliage shorter than this (metres) is undergrowth, not canopy.
+        float canopyMinHeight = 3.0f;
+        // 0..1: distant impostors' shading tilts with the ground's slope, so woods on a slope turned from the sun
+        // darken with it (BasicLitImpostor.slang). 0 keeps the trees upright.
+        float impostorGroundShading = 0.5f;
+        // Texels per side at most; the grid otherwise follows the terrains' finest cell size.
+        int resolution = 1024;
+
+        static constexpr float MaxCanopyDensity = 4.0f;
+        static constexpr int MinResolution = 64, MaxResolution = 2048;
+
+        // Clamped to the ranges above.
+        [[nodiscard]] DistantShadowSettings Sanitized() const noexcept;
+        bool operator==(const DistantShadowSettings &) const = default;
+    };
+
+    // The occluder heights of a `resolution` x `resolution` grid of heights (row-major, rows along +Z, texel size
+    // `cellSize`; kSunOcclusionNoHeight where there is nothing) for a sun in `directionToSun` (world, toward the sun):
+    // per texel, the highest height sunward of it, lowered by the sun's rise over the distance. A texel's own height is
+    // not its occluder, so a surface at the height grid's level is lit unless something sunward rises above the sun's
+    // line. One sweep from the sun's side. A sun at or below the horizon, or straight overhead, occludes nothing (every
+    // texel kSunOcclusionNoHeight).
+    [[nodiscard]] std::vector<float> ComputeSunOccluderHeights(std::span<const float> heights, int resolution,
+                                                               float cellSize, const glm::vec3 &directionToSun);
+
+    // The ground's slope (rise per metre along X, along Z) at each texel of a height grid laid out as for
+    // ComputeSunOccluderHeights: central differences, one-sided beside a texel with nothing, and flat where neither
+    // neighbour along an axis has a height or the texel itself has none.
+    [[nodiscard]] std::vector<glm::vec2> ComputeGroundSlopes(std::span<const float> heights, int resolution, float cellSize);
+
+    // One tree, summarised for the canopy layer: its trunk's world XZ, the world heights of its base and top, and its
+    // crown's radius.
+    struct CanopyTree
+    {
+        glm::vec2 position{0.0f};
+        float base = 0.0f;
+        float top = 0.0f;
+        float radius = 0.0f;
+    };
+
+    // Trees summed over a rectangle of a grid's texels: crown area, and crown area times base and top height, per texel.
+    // Sums add, so separately built coverages (one per foliage component) combine without revisiting their trees.
+    class CanopyCoverage
+    {
+    public:
+        struct Cell
+        {
+            float crownArea = 0.0f;
+            float baseArea = 0.0f; // sum of base height x crown area
+            float topArea = 0.0f;  // sum of top height x crown area
+        };
+
+        CanopyCoverage() = default;
+        // The texels `trees` reach in `grid`, empty when they reach none.
+        CanopyCoverage(const SunOcclusionGrid &grid, std::span<const CanopyTree> trees);
+
+        [[nodiscard]] bool Empty() const noexcept { return m_cells.empty(); }
+        // The texel rectangle: first texel and size.
+        [[nodiscard]] glm::ivec2 First() const noexcept { return m_first; }
+        [[nodiscard]] glm::ivec2 Size() const noexcept { return m_size; }
+        [[nodiscard]] const Cell &At(int x, int z) const noexcept;
+        // Adds `other`'s sums over the texels both cover (`other` must lie inside this rectangle).
+        void Add(const CanopyCoverage &other);
+        // An empty rectangle covering `first` .. `first + size - 1`.
+        static CanopyCoverage Window(glm::ivec2 first, glm::ivec2 size);
+
+    private:
+        glm::ivec2 m_first{0}, m_size{0};
+        std::vector<Cell> m_cells;
+    };
+
+    // The canopy texels (CanopySunOcclusion) of a square window `resolution` texels wide starting at coverage.First():
+    // window texel (x, z) is the coverage's texel First() + (x, z). A texel's crowns cover `c` of it; light straight down
+    // passes the gaps and a crown's own optical depth, so its slab transmits 1 - c (1 - e^-crownDepth) from top to base,
+    // spread evenly over its height (extinction scaled by `density`).
+    [[nodiscard]] std::vector<glm::vec2> ResolveCanopyTexels(const CanopyCoverage &coverage, int resolution, float texelSize,
+                                                             float density);
+    // The crowns' vertical optical depth in ResolveCanopyTexels.
+    inline constexpr float kCanopyCrownOpticalDepth = 3.0f;
+
+    // The height a texel's canopy adds to the terrain layer's occluders, as forests block grazing light like solid
+    // ridges do: its base, raised toward its top by how opaque the canopy is across one texel (kSunOcclusionNoHeight
+    // where there is none).
+    [[nodiscard]] float CanopyOccluderHeight(const CanopyCoverage::Cell &cell, float texelSize, float density) noexcept;
 }

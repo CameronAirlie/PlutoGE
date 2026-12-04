@@ -259,7 +259,15 @@ Author a `.plutoparticles` asset in the Particle System Editor and assign it to 
 Particle System component. Duration, lifetime, speed, size, emission rate, start
 color, gravity modifier, emission shape, and simulation space define the basic
 effect. Local space follows the emitter; world space lets emitted particles remain
-behind as it moves.
+behind as it moves. A moving world-space emitter spreads each frame's rate emission
+along the path it travelled, and ages each particle by how long before the frame's
+end it was born. So a fast emitter, such as a jet's exhaust or a rocket, leaves a
+continuous trail instead of clumps one frame apart. A jump faster than 1200 m/s,
+such as a respawn, is a teleport and draws no trail across.
+
+Particles in front of an Ocean disappear, or mostly disappear over deep water. The
+ocean is a post-process pass: it shades water over everything that lies above the
+seabed's depth, particles included. Spray over the sea is therefore not visible yet.
 
 **Example: sparks on demand.** Create a non-looping asset, turn off Play On Awake,
 use a short lifetime, and choose a small cone/sphere shape. Attach this complete

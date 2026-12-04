@@ -171,6 +171,9 @@ namespace PlutoGE::scene
 
     void ParticleSystemComponent::Update(float deltaTime)
     {
+        // Where the emitter was last frame, for spreading this frame's emission along its path (world space only).
+        const bool hadPreviousTransform = m_cpuEmitterTransformValid;
+        const glm::vec3 previousOrigin(m_cpuEmitterTransform[3]);
         if (UsesCpuSimulation() && GetOwner())
         {
             const auto transform = GetOwner()->GetWorldTransform();
@@ -240,7 +243,15 @@ namespace PlutoGE::scene
                 const int emitCount = static_cast<int>(std::floor(m_emissionAccumulator));
                 if (emitCount > 0)
                 {
-                    Emit(emitCount);
+                    // Faster than anything moves (m/s): a teleport (a respawn), which must not draw a trail across.
+                    constexpr float maximumTrailSpeed = 1200.0f;
+                    const glm::vec3 origin = GetOwner() ? GetOwner()->GetWorldPosition() : previousOrigin;
+                    const float travelled = glm::distance(previousOrigin, origin);
+                    if (cpuSimulation && m_simulationSpace == ParticleSimulationSpace::World && hadPreviousTransform &&
+                        travelled > 0.001f && travelled < maximumTrailSpeed * step)
+                        SpawnCpuParticlesAlongPath(previousOrigin, origin, emitCount, step);
+                    else
+                        Emit(emitCount);
                     m_emissionAccumulator -= static_cast<float>(emitCount);
                 }
             }
@@ -558,6 +569,27 @@ namespace PlutoGE::scene
         }
         m_cpuEmitterTransform = transform;
         m_cpuEmitterTransformValid = true;
+    }
+
+    void ParticleSystemComponent::SpawnCpuParticlesAlongPath(const glm::vec3 &from, const glm::vec3 &to, int count, float elapsed)
+    {
+        if (count <= 0 || m_maxParticles <= 0)
+            return;
+        ResizeCpuStorage();
+        for (int emitted = 0; emitted < std::min(count, m_maxParticles); ++emitted)
+        {
+            // The newest particle sits at the emitter; earlier ones were born further back along the path, and have
+            // flown and aged for the part of the frame since (the simulation then advances every particle by the frame).
+            const float along = static_cast<float>(emitted + 1) / static_cast<float>(count);
+            const int index = m_nextCpuEmitIndex;
+            SpawnCpuParticlesAt(glm::mix(from, to, along), 1);
+            auto &particle = m_cpuParticles[static_cast<std::size_t>(index)];
+            const float earlier = std::min((1.0f - along) * elapsed, particle.lifetime * 0.5f);
+            particle.age = earlier;
+            particle.position += particle.velocity * earlier;
+            if (index < static_cast<int>(m_trails.size()) && !m_trails[static_cast<std::size_t>(index)].empty())
+                m_trails[static_cast<std::size_t>(index)].front().position = particle.position;
+        }
     }
 
     void ParticleSystemComponent::SpawnCpuParticlesAt(const glm::vec3 &worldPosition, int count)

@@ -30,6 +30,7 @@ cbuffer VirtualShadowData : register(b1, space0) { VirtualShadowParameters vsm; 
 
 #include "SceneLightingParameters.slang"
 #include "LightClusters.slang"
+#include "SurfaceSunOcclusion.slang"
 
 #ifndef PLUTO_GLASS
 // The light visibility mask (LightVisibilityCommon.slang): contact shadows and traced world occlusion for up to
@@ -95,6 +96,8 @@ struct VertexOutput
     nointerpolation float lodFade : TEXCOORD10;
     // The lightmap atlas coordinate, z 1 when the draw is lightmapped (LightmapSampling.slang lightmapCoordinate).
     float3 lightmapUv : TEXCOORD12;
+    // The distant shadow layers at the vertex (SurfaceSunOcclusion.slang distantSunLayers; zeros: clear).
+    float4 distantSunLayers : TEXCOORD13;
 #ifdef PLUTO_DETAIL_GRASS
     // Detail grass (BasicLitGrass.slang): rgb multiplies the albedo, a the material occlusion.
     float4 grassTint : TEXCOORD11;
@@ -1375,6 +1378,7 @@ VertexOutput transformSurfaceVertex(VertexInput input, float4x4 objectModel, flo
     output.uv2 = input.uv2;
     output.lightmapUv = lightmapCoordinate(input.uv2, lightmapScaleOffset);
     output.worldPosition = worldPosition.xyz;
+    output.distantSunLayers = distantSunLayers(worldPosition.xyz);
     output.worldTangent = float4(normalize(mul((float3x3)objectModel, localTangent)), input.tangent.w == 0.0 ? 1.0 : input.tangent.w);
     output.lodFade = 0.0;
 #ifdef PLUTO_DETAIL_GRASS
@@ -2008,6 +2012,11 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
     // geometry diagnostic.
     const CloudLighting cloudLighting = evaluateCloudLighting(cloudOcclusion, input.worldPosition, lightDirection);
     shadowVisibility *= cloudLighting.sun;
+    // Past the shadow maps, terrain and woods shade the sun, and a wood's canopy the sky (SurfaceSunOcclusion.slang).
+    const DistantSunOcclusion distantOcclusion = evaluateDistantSunOcclusion(input.distantSunLayers, input.worldPosition,
+                                                                             length(toCamera), lightDirection);
+    shadowVisibility *= distantOcclusion.sun;
+    skyOcclusion *= distantOcclusion.sky;
     // Environment lighting layers, most specific first: reflection captures,
     // then the baked diffuse grid, then the physical sky, then flat ambient.
     // A layer below full capture coverage is only evaluated where it shows.
@@ -2186,7 +2195,7 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
     environmentSpecular *= specularOcclusion(ambientOcclusion, ndotv, materialRoughness);
     ambient += environmentSpecular;
     float3 directionalLighting=unshadowedDirectionalLighting * shadowVisibility;
-    directionalLighting += transmittedSun * farSunVisibility * cloudLighting.sun;
+    directionalLighting += transmittedSun * farSunVisibility * cloudLighting.sun * distantOcclusion.sun;
     if(customLighting)
     {
         directionalLighting=float3(0.0);

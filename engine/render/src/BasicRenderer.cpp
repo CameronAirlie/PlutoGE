@@ -15,6 +15,7 @@ static_assert(PLUTO_SKY_HORIZON_SUN_X >= 14 && PLUTO_SKY_MEAN_RADIANCE_X >= 14 &
 #include "ClipFrustum.h"
 #include "PlutoGE/render/ShadowCasterLods.h"
 #include "SurfaceFeatures.h"
+#include "DistantShadowLanes.h"
 #include "DirectionalShadowMask.h"
 #include "DeferredSurfaceLighting.h"
 #include "OutlinePass.h"
@@ -310,9 +311,14 @@ namespace PlutoGE::render
             // Lightmap layers (LightmapSampling.slang): x the atlas texture's stacked layer count, y the sky
             // visibility layer (-1 none), z its reflection occlusion strength, w reserved.
             glm::vec4 lightmapLayers{1.0f, -1.0f, 1.0f, 0.0f};
+            // Distant shadows (SunOcclusion.slang; DistantShadowLanes.h): the terrain layer, the canopy layer and their
+            // fades and options.
+            glm::vec4 distantTerrainShadow{0.0f};
+            glm::vec4 distantCanopyShadow{0.0f};
+            glm::vec4 distantShadowParameters{0.0f};
         };
         static_assert(sizeof(BasicFrameParameters) ==
-                      6816 + 16 * PLUTO_LIGHT_VISIBILITY_ID_ROWS + 16 * PLUTO_SKY_LANE_COUNT + sizeof(CloudOcclusionParameters));
+                      6864 + 16 * PLUTO_LIGHT_VISIBILITY_ID_ROWS + 16 * PLUTO_SKY_LANE_COUNT + sizeof(CloudOcclusionParameters));
         static_assert(PLUTO_MAX_LOCAL_LIGHTS == 32, "Frame parameters carry 32 local lights");
 
         // The SurfaceFeature bits whose BasicLit paths this frame's parameters can reach (SurfaceFeatures.slang states
@@ -325,6 +331,7 @@ namespace PlutoGE::render
                 features |= SurfaceReflectionCaptures;
             if (static_cast<int>(frame.probeOrigin.w) > 0) features |= SurfaceDiffuseVolumes;
             if (frame.bakedLighting.x > 0.5f) features |= SurfaceLightmap;
+            if (frame.distantTerrainShadow.z > 0.0f || frame.distantCanopyShadow.z > 0.0f) features |= SurfaceDistantShadows;
             if (frame.shadowsEnabled != 0)
                 features |= frame.shadowCascadeParameters.w > 0.5f ? SurfaceVirtualShadows : SurfaceCascadedShadows;
             return features;
@@ -911,6 +918,12 @@ namespace PlutoGE::render
                  rhi::ShaderStageMask::Fragment},
                 {LtcTableSlot, 0, 8, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment},
                 {LightmapAtlasSlot, 0, LightmapAtlasBinding, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment},
+                // Distant shadows (SurfaceSunOcclusion.slang): read per vertex only, as the lit fragment stages are at
+                // OpenGL's 32 sampler limit.
+                {SurfaceTerrainOcclusionSlot, 0, SurfaceTerrainOcclusionSlot, rhi::ResourceBindingType::SampledTexture,
+                 rhi::ShaderStageMask::Vertex},
+                {SurfaceCanopyOcclusionSlot, 0, SurfaceCanopyOcclusionSlot, rhi::ResourceBindingType::SampledTexture,
+                 rhi::ShaderStageMask::Vertex},
                 {1, 0, 1, rhi::ResourceBindingType::UniformBuffer, rhi::ShaderStageMask::Fragment},
                 {LightClusterGrid::MasksSlot, 0, 4, rhi::ResourceBindingType::StorageBuffer, rhi::ShaderStageMask::Fragment},
                 // Object parameters stay last: the instanced variant replaces them.
@@ -1121,7 +1134,7 @@ namespace PlutoGE::render
                     {14, 0, 14, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment},
                     {CloudShadowAtlasSlot, 0, CloudShadowAtlasSlot, rhi::ResourceBindingType::SampledTexture,
                      rhi::ShaderStageMask::Fragment},
-                    {FogTerrainShadowSlot, 0, FogTerrainShadowSlot, rhi::ResourceBindingType::SampledTexture,
+                    {TerrainSunOcclusionSlot, 0, TerrainSunOcclusionSlot, rhi::ResourceBindingType::SampledTexture,
                      rhi::ShaderStageMask::Fragment},
                     // Fog volumes and light glow in the per-particle fog (FogMedia.slang).
                     {PLUTO_FOG_MEDIA_SLOT, 0, PLUTO_FOG_MEDIA_SLOT, rhi::ResourceBindingType::UniformBuffer,
@@ -1332,7 +1345,7 @@ namespace PlutoGE::render
                     postDescriptor.resourceBindings.push_back(
                         {31, 0, 31, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment});
                     postDescriptor.resourceBindings.push_back(
-                        {FogTerrainShadowSlot, 0, FogTerrainShadowSlot, rhi::ResourceBindingType::SampledTexture,
+                        {TerrainSunOcclusionSlot, 0, TerrainSunOcclusionSlot, rhi::ResourceBindingType::SampledTexture,
                          rhi::ShaderStageMask::Fragment});
                     // Fog volumes and light glow (FogMedia.slang), and local lights' point shadows in it.
                     postDescriptor.resourceBindings.push_back(
@@ -2450,31 +2463,36 @@ namespace PlutoGE::render
         commands.BindTexture(CloudShadowAtlasSlot,
                              m_skyQuadratureTexture ? m_skyQuadratureTexture.Get() : m_fallbackDataTexture.Get(),
                              m_screenSampler.Get());
-        commands.BindTexture(FogTerrainShadowSlot,
-                             m_fogTerrainShadowTexture ? m_fogTerrainShadowTexture.Get() : m_fallbackDataTexture.Get(),
+        commands.BindTexture(TerrainSunOcclusionSlot,
+                             m_terrainOcclusionTexture.Present() ? m_terrainOcclusionTexture.texture.Get() : m_fallbackDataTexture.Get(),
                              m_shadowSampler.Get());
     }
 
-    void BasicRenderer::UploadFogTerrainShadow()
+    void BasicRenderer::UploadSunOcclusion()
     {
-        const auto *shadow = m_fogTerrainShadow && m_fogTerrainShadow->Valid() ? m_fogTerrainShadow.get() : nullptr;
-        if (!shadow)
+        // The layers are 32-bit float (SunOcclusion.h; RGBA terrain, RG canopy): heights need full precision, and the
+        // shaders fetch and filter them by hand, so they need no filtering support.
+        const auto upload = [&](SunOcclusionTexture &target, const auto *layer, rhi::Format format, const char *name)
         {
-            m_fogTerrainShadowTexture = {};
-            m_fogTerrainShadowUploaded = nullptr;
-            return;
-        }
-        if (m_fogTerrainShadowTexture && m_fogTerrainShadowUploaded == shadow && m_fogTerrainShadowRevision == shadow->revision)
-            return;
-        rhi::TextureDescriptor descriptor;
-        descriptor.width = descriptor.height = static_cast<std::uint32_t>(shadow->resolution);
-        descriptor.format = rhi::Format::R32Float;
-        descriptor.usage = rhi::TextureUsage::Sampled;
-        descriptor.debugName = "Fog terrain sun shadow";
-        descriptor.mipLevels = 1;
-        m_fogTerrainShadowTexture = rhi::Texture(*m_device, m_device->CreateTexture(descriptor, Bytes(std::span(shadow->shadowHeights))));
-        m_fogTerrainShadowUploaded = m_fogTerrainShadowTexture ? shadow : nullptr;
-        m_fogTerrainShadowRevision = shadow->revision;
+            if (!layer || !layer->Valid())
+            {
+                target = {};
+                return;
+            }
+            if (target.Present() && target.revision == layer->revision && target.grid == layer->grid)
+                return;
+            rhi::TextureDescriptor descriptor;
+            descriptor.width = descriptor.height = static_cast<std::uint32_t>(layer->grid.resolution);
+            descriptor.format = format;
+            descriptor.usage = rhi::TextureUsage::Sampled;
+            descriptor.debugName = name;
+            descriptor.mipLevels = 1;
+            target.texture = rhi::Texture(*m_device, m_device->CreateTexture(descriptor, Bytes(std::span(layer->texels))));
+            target.grid = layer->grid;
+            target.revision = layer->revision;
+        };
+        upload(m_terrainOcclusionTexture, m_sunOcclusion.terrain.get(), rhi::Format::R32G32B32A32Float, "Terrain sun occlusion");
+        upload(m_canopyOcclusionTexture, m_sunOcclusion.canopy.get(), rhi::Format::R32G32Float, "Canopy sun occlusion");
     }
 
     void BasicRenderer::Render(const glm::mat4 &viewProjection, std::span<const BasicDraw> draws)
@@ -2514,7 +2532,7 @@ namespace PlutoGE::render
         // Before any material is bound; recreated only when the bias changes.
         ApplyMaterialMipLodBias(TemporalMipLodBias(postProcessEffects));
         ApplyPointShadowResolution(lighting.pointShadowResolution);
-        UploadFogTerrainShadow();
+        UploadSunOcclusion();
 
         m_inverseViewProjection = glm::inverse(viewProjection);
         m_postProcessView = lighting.view;
@@ -2905,6 +2923,15 @@ namespace PlutoGE::render
             frameParameters.skyIrradiance[0].w = 1.0f;
         }
         frameParameters.surfaceWeather = glm::vec4(std::clamp(lighting.weather.wetness, 0.0f, 1.0f), 0.0f, 0.0f, 0.0f);
+        {
+            const auto lanes = PackDistantShadowLanes(lighting,
+                m_terrainOcclusionTexture.Present() ? &m_terrainOcclusionTexture.grid : nullptr,
+                m_canopyOcclusionTexture.Present() ? &m_canopyOcclusionTexture.grid : nullptr,
+                m_sunOcclusion.canopyShadowReach);
+            frameParameters.distantTerrainShadow = lanes.terrain;
+            frameParameters.distantCanopyShadow = lanes.canopy;
+            frameParameters.distantShadowParameters = lanes.parameters;
+        }
         {
             const auto &baked = lighting.bakedLighting;
             const bool active = baked.active && baked.atlas;
@@ -4118,6 +4145,10 @@ namespace PlutoGE::render
             commands.BindTexture(LtcTableSlot, m_ltcTable.Get(), m_screenSampler.Get());
             commands.BindTexture(LightmapAtlasSlot, lighting.bakedLighting.active && lighting.bakedLighting.atlas
                 ? lighting.bakedLighting.atlas : m_fallbackTexture.Get(), m_screenSampler.Get());
+            commands.BindTexture(SurfaceTerrainOcclusionSlot, m_terrainOcclusionTexture.Present()
+                ? m_terrainOcclusionTexture.texture.Get() : m_fallbackDataTexture.Get(), m_shadowSampler.Get());
+            commands.BindTexture(SurfaceCanopyOcclusionSlot, m_canopyOcclusionTexture.Present()
+                ? m_canopyOcclusionTexture.texture.Get() : m_fallbackDataTexture.Get(), m_shadowSampler.Get());
             for (std::size_t i = 0; i < lighting.iblCaptures.size(); ++i)
                 commands.BindTexture(27 + static_cast<unsigned>(i), lighting.iblCaptures[i].atlas ? lighting.iblCaptures[i].atlas : m_fallbackTexture.Get(), m_vctVolumeSampler.Get());
         };
@@ -5152,9 +5183,9 @@ namespace PlutoGE::render
                     // the camera-to-particle fog that the background already has.
                     std::copy(glassFog.begin(), glassFog.end(), parameters.values.begin() + 24);
                     // Terrain sun occlusion beyond the shadow maps for scattering particles, as fog reads it.
-                    const auto *terrainShadow = m_fogTerrainShadowTexture ? m_fogTerrainShadowUploaded : nullptr;
-                    parameters.values[29] = terrainShadow
-                        ? glm::vec4(terrainShadow->origin.x, terrainShadow->origin.y, terrainShadow->extent, 0.0f)
+                    const auto &terrainGrid = m_terrainOcclusionTexture.grid;
+                    parameters.values[29] = m_terrainOcclusionTexture.Present()
+                        ? glm::vec4(terrainGrid.origin.x, terrainGrid.origin.y, terrainGrid.extent, 0.0f)
                         : glm::vec4(0.0f);
                     m_device->UpdateBuffer(m_particleParameters[index].Get(), 0, Bytes(parameters));
                 }
@@ -5678,7 +5709,7 @@ namespace PlutoGE::render
                     .shadows = lighting.shadowsEnabled,
                     .cloudShadows = m_frameCloudOcclusion.shadowLight.w > 0.0f,
                     .physicalSky = lighting.physicalSkyEnabled,
-                    .terrainShadow = static_cast<bool>(m_fogTerrainShadowTexture)};
+                    .terrainShadow = m_terrainOcclusionTexture.Present()};
                 for (int volume = 0; volume < 4 && volume < PLUTO_CLOUD_OCCLUSION_VOLUMES; ++volume)
                     froxelLighting.cloudExtinction[volume] = m_frameCloudOcclusion.volumes[volume].w;
                 // Media that moved since the volume's last frame start over where they are and were; too many at once
@@ -5733,10 +5764,10 @@ namespace PlutoGE::render
                 }
                 // Terrain sun occlusion (VolumetricFog.slang fogTerrainSunVisibility): the grid's world XZ origin in
                 // 4.w and 5.w, its extent in 7.w (0 turns it off).
-                const auto *terrainShadow = m_fogTerrainShadowTexture ? m_fogTerrainShadowUploaded : nullptr;
-                effectParameters[4].w = terrainShadow ? terrainShadow->origin.x : 0.0f;
-                effectParameters[5].w = terrainShadow ? terrainShadow->origin.y : 0.0f;
-                effectParameters[7].w = terrainShadow ? terrainShadow->extent : 0.0f;
+                const bool terrainShadow = m_terrainOcclusionTexture.Present();
+                effectParameters[4].w = terrainShadow ? m_terrainOcclusionTexture.grid.origin.x : 0.0f;
+                effectParameters[5].w = terrainShadow ? m_terrainOcclusionTexture.grid.origin.y : 0.0f;
+                effectParameters[7].w = terrainShadow ? m_terrainOcclusionTexture.grid.extent : 0.0f;
             }
             if (effect.type == BasicPostProcessEffectType::VolumetricCloud)
             {

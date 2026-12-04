@@ -222,8 +222,12 @@ namespace PlutoGE::render
                 // The standard coverage shader only consumes camera, object,
                 // material constants and base alpha. Graph coverage retains the
                 // full layout because its fragment evaluation can use lighting.
-                // Instanced depth shaders read instances through either path (BasicLit.slang instanceObject).
+                // Instanced depth shaders read instances through either path (BasicLit.slang instanceObject). The
+                // surface vertex stages also read the distant shadow layers (SurfaceSunOcclusion.slang distantSunLayers).
                 std::erase_if(descriptor.resourceBindings, [depthResources](const auto &binding) {
+                    if (binding.type == rhi::ResourceBindingType::SampledTexture &&
+                        (binding.slot == SurfaceTerrainOcclusionSlot || binding.slot == SurfaceCanopyOcclusionSlot))
+                        return false;
                     return !((binding.type == rhi::ResourceBindingType::StorageBuffer &&
                               (binding.slot == InstanceRecordSlot || binding.slot == InstanceIndexSlot)) ||
                         (binding.type == rhi::ResourceBindingType::UniformBuffer &&

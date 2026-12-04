@@ -233,6 +233,13 @@ namespace PlutoGE::scene
             properties.push_back({"Shadow Filter Normal Threshold", PropertyType::Float, std::to_string(m_config.directionalShadowSettings.screenSpaceFilterNormalThreshold)});
             properties.push_back({"Shadow Filter Normal Softness", PropertyType::Float, std::to_string(m_config.directionalShadowSettings.screenSpaceFilterNormalSoftness)});
             properties.push_back({"Contact Shadow Length (0 = Off)", PropertyType::Float, std::to_string(m_config.directionalShadowSettings.contactShadowLength)});
+            const auto &distant = m_config.directionalShadowSettings.distant;
+            properties.push_back({"Distant Terrain Shadows", PropertyType::Bool, distant.terrain ? "true" : "false"});
+            properties.push_back({"Distant Canopy Shadows", PropertyType::Bool, distant.canopy ? "true" : "false"});
+            properties.push_back({"Canopy Density", PropertyType::Float, std::to_string(distant.canopyDensity)});
+            properties.push_back({"Canopy Minimum Height", PropertyType::Float, std::to_string(distant.canopyMinHeight)});
+            properties.push_back({"Impostor Ground Shading", PropertyType::Float, std::to_string(distant.impostorGroundShading)});
+            properties.push_back({"Distant Shadow Resolution", PropertyType::Int, std::to_string(distant.resolution)});
         }
 
         return properties;
@@ -396,6 +403,18 @@ namespace PlutoGE::scene
             {
                 m_config.directionalShadowSettings.screenSpaceFilterNormalSoftness = std::clamp(std::stof(property.value), 0.001f, 1.0f);
             }
+            else if (property.name == "Distant Terrain Shadows")
+                m_config.directionalShadowSettings.distant.terrain = ParseBool(property.value);
+            else if (property.name == "Distant Canopy Shadows")
+                m_config.directionalShadowSettings.distant.canopy = ParseBool(property.value);
+            else if (property.name == "Canopy Density")
+                m_config.directionalShadowSettings.distant.canopyDensity = std::stof(property.value);
+            else if (property.name == "Canopy Minimum Height")
+                m_config.directionalShadowSettings.distant.canopyMinHeight = std::stof(property.value);
+            else if (property.name == "Impostor Ground Shading")
+                m_config.directionalShadowSettings.distant.impostorGroundShading = std::stof(property.value);
+            else if (property.name == "Distant Shadow Resolution")
+                m_config.directionalShadowSettings.distant.resolution = std::stoi(property.value);
             else if (property.name == "Contact Shadow Length (0 = Off)")
             {
                 // One property for every type; the light type may be read after it.
@@ -405,6 +424,7 @@ namespace PlutoGE::scene
             }
         }
         m_config.spotCone.Sanitize();
+        m_config.directionalShadowSettings.distant = m_config.directionalShadowSettings.distant.Sanitized();
         // Every deserialized setting can change the light's shadows.
         MarkDirty();
     }

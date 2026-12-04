@@ -3,6 +3,7 @@
 // colour (coverage in alpha) and normal maps (ImpostorDraws.cpp), and each card's tangent frame is its atlas frame's
 // basis, so the frame-space normals the baker stored decode as an ordinary tangent-space normal map. Instances arrive
 // through their LOD bins; instanceRange.w holds the frames per side and instanceDebugParameters the model-space bounds.
+// Past the canopy's fade (docs/DISTANT_SHADOWS.md) the card's shading frame tilts toward the ground's slope.
 #define PLUTO_STANDARD_MATERIAL 1
 #include "BasicLit.slang"
 #include "ImpostorLayout.slang"
@@ -38,8 +39,12 @@ VertexOutput impostorCard(uint vertexId, uint instanceId)
     output.currentClip = mul(motionViewProjection, worldPosition);
     output.previousClip = mul(previousViewProjection, mul(instance.previousModel, modelCorner));
     output.worldPosition = worldPosition.xyz;
-    output.worldNormal = normalize(mul(linear, basis.view));
-    output.worldTangent = float4(normalize(mul(linear, basis.right)), 1.0);
+    output.distantSunLayers = distantSunLayers(worldPosition.xyz);
+    // Far away the card's shading frame tilts with the ground under the tree (SurfaceSunOcclusion.slang
+    // impostorShadingUp), so the baked normals light a wood on a slope as the slope is lit.
+    const float3 shadingUp = impostorShadingUp(worldCenter);
+    output.worldNormal = normalize(rotateFromUp(mul(linear, basis.view), shadingUp));
+    output.worldTangent = float4(normalize(rotateFromUp(mul(linear, basis.right), shadingUp)), 1.0);
     // Frame (x, y) occupies atlas cell (x, y); rows run down the image, against the frame's up axis.
     output.uv = (frame + float2(corner.x * 0.5 + 0.5, 0.5 - corner.y * 0.5)) / framesPerSide;
     output.lodFade = instanceLodFade(instanceId);

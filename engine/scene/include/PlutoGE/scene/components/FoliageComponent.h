@@ -271,6 +271,11 @@ namespace PlutoGE::scene
         // keeps them; a ray through the gaps of a canopy still takes the instance it passes closest to the middle of.
         [[nodiscard]] std::optional<FoliageInstanceHit> PickInstance(const glm::vec3 &origin, const glm::vec3 &direction) const;
         [[nodiscard]] std::optional<FoliageInstanceBounds> GetInstanceBounds(const FoliageInstanceLocation &location) const;
+        // GetInstanceBounds for every instance of the types `acceptType` accepts (every type when it is empty), with
+        // each type's box resolved once: for summaries over many instances (render/SunOcclusionBuilder.h's canopy).
+        // `visit` receives the type index and the instance's bounds.
+        void ForEachInstanceBounds(const std::function<bool(const FoliageType &)> &acceptType,
+                                   const std::function<void(std::size_t, const FoliageInstanceBounds &)> &visit) const;
         // The instance's pivot and rotation in the world, without its scale: what a transform gizmo manipulates.
         [[nodiscard]] std::optional<glm::mat4> GetInstancePivotTransform(const FoliageInstanceLocation &location) const;
         // The instance's pivot, rotation and scale in the world: where an entity standing in for it goes so that the

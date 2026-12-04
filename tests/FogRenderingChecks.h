@@ -368,26 +368,24 @@ void CheckFogRendering(PlutoGE::render::BasicRenderer &renderer, ReadPixels read
     }
     lighting.shadowsEnabled = false;
     {
-        // Terrain between the fog and the sun (FogTerrainShadow.h): fog below the shadow height loses its sunlight,
-        // near and in the distant tail alike, beyond any shadow map; fog above it keeps it.
+        // Terrain between the fog and the sun (SunOcclusion.h's terrain layer): fog below the occluder height loses its
+        // sunlight, near and in the distant tail alike, beyond any shadow map; fog above it keeps it.
         const auto terrainShadow = [](float height)
         {
-            auto shadow = std::make_shared<FogTerrainShadow>();
-            shadow->origin = {-5000.f, -5000.f};
-            shadow->extent = 10000.f;
-            shadow->resolution = 4;
-            shadow->shadowHeights.assign(16, height);
-            shadow->revision = static_cast<std::uint64_t>(height + 1e5f);
-            return shadow;
+            auto layer = std::make_shared<TerrainSunOcclusion>();
+            layer->grid = {{-5000.f, -5000.f}, 10000.f, 4};
+            layer->texels.assign(16, glm::vec4(height, -1000.f, 0.0f, 0.0f));
+            layer->revision = static_cast<std::uint64_t>(height + 1e5f);
+            return SunOcclusionLayers{.terrain = std::move(layer)};
         };
         // Turning the terrain shadow on or off discards the froxel history; changes while it is on converge.
-        renderer.SetFogTerrainShadow(terrainShadow(1000.f));
+        renderer.SetSunOcclusion(terrainShadow(1000.f));
         expect(sample(false), 0, "Fog in a terrain's shadow must not scatter sunlight");
-        renderer.SetFogTerrainShadow(nullptr);
+        renderer.SetSunOcclusion({});
         expect(sample(false), sunThroughFog, "Fog without a terrain shadow must keep its sunlight");
-        renderer.SetFogTerrainShadow(terrainShadow(-1000.f));
+        renderer.SetSunOcclusion(terrainShadow(-1000.f));
         expect(sample(false), sunThroughFog, "Fog above a terrain's shadow must keep its sunlight");
-        renderer.SetFogTerrainShadow(nullptr);
+        renderer.SetSunOcclusion({});
     }
     {
         // A cloud slab overhead dims the sun by its mean extinction. The

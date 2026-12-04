@@ -50,6 +50,8 @@ public sealed record GraphicsQuality
     [QualitySetting("pointShadowResolution")] public int PointShadowResolution { get; init; } = 512;
     /// <summary>Screen-space contact shadows from the sun and local lights.</summary>
     [QualitySetting("contactShadows")] public bool ContactShadows { get; init; } = true;
+    /// <summary>Distant shadows: terrain and forest canopies shadow the landscape past the shadow distance.</summary>
+    [QualitySetting("distantShadows")] public bool DistantShadows { get; init; } = true;
     /// <summary>Traced shadows: local lights without a shadow map stop at walls, floors and terrain.</summary>
     [QualitySetting("tracedShadows")] public bool TracedShadows { get; init; } = true;
     /// <summary>Swaying foliage sways in the sun's shadows too. Off, those shadows hold the rest pose and stay cached

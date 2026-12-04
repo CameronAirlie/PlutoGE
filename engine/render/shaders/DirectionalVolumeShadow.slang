@@ -7,6 +7,7 @@
 // FogIntegration.slang (fogShadowWeight), VirtualShadowCommon.slang and VirtualShadowSampling.slang.
 #ifndef PLUTO_DIRECTIONAL_VOLUME_SHADOW
 #define PLUTO_DIRECTIONAL_VOLUME_SHADOW
+#include "SunOcclusion.slang"
 
 [[vk::binding(8, 0)]] Sampler2D shadowTexture0 : register(t8, space0);
 [[vk::binding(9, 0)]] Sampler2D shadowTexture1 : register(t9, space0);
@@ -15,33 +16,19 @@
 [[vk::binding(12, 0)]] cbuffer VirtualShadowData : register(b12, space0) { VirtualShadowParameters vsm; };
 [[vk::binding(13, 0)]] Sampler2D virtualShadowAtlas : register(t13, space0);
 [[vk::binding(14, 0)]] Sampler2D virtualShadowTable : register(t14, space0);
-// Terrain sun occlusion (FogTerrainShadow.h): per texel, the world height below which terrain hides the sun.
-[[vk::binding(17, 0)]] Sampler2D fogTerrainShadow : register(t17, space0);
+// The terrain sun occlusion layer (SunOcclusion.h): per texel, the height below which something sunward hides the sun.
+[[vk::binding(17, 0)]] Sampler2D sunOcclusionTerrain : register(t17, space0);
 
-// Sunlight left by the terrain at `position` (1 lit, 0 in a terrain's shadow), beyond the shadow maps' reach: a
-// low sun behind a distant ridge. `origin` is the grid's world XZ corner and `extent` its size (0 = off).
-// Fetched texels filtered by hand: the heights are 32-bit floats and the fetch needs no derivatives.
+// Sunlight left by the terrain at `position` (1 lit, 0 in its shadow), beyond the shadow maps' reach: a low sun behind
+// a distant ridge. `origin` is the layer's world XZ corner and `extent` its size (0 = off). The band is a texel deep, as
+// media have no surface to bias from.
 float terrainSunVisibility(float3 position, float2 origin, float extent)
 {
     if (extent <= 0.0)
         return 1.0;
     uint width, height;
-    fogTerrainShadow.GetDimensions(width, height);
-    const float size = (float)max(width, 1u);
-    const float2 texel = (position.xz - origin) / extent * size - 0.5;
-    if (any(texel < -0.5) || any(texel > size - 0.5))
-        return 1.0;
-    const int2 base = int2(floor(texel));
-    const float2 f = texel - float2(base);
-    const int last = (int)width - 1;
-    const float h00 = fogTerrainShadow.Load(int3(clamp(base, 0, last), 0)).r;
-    const float h10 = fogTerrainShadow.Load(int3(clamp(base + int2(1, 0), 0, last), 0)).r;
-    const float h01 = fogTerrainShadow.Load(int3(clamp(base + int2(0, 1), 0, last), 0)).r;
-    const float h11 = fogTerrainShadow.Load(int3(clamp(base + int2(1, 1), 0, last), 0)).r;
-    const float shadowHeight = lerp(lerp(h00, h10, f.x), lerp(h01, h11, f.x), f.y);
-    // A soft edge about a texel deep hides the grid.
-    const float softness = max(extent / size, 1.0);
-    return saturate((position.y - shadowHeight) / softness + 0.5);
+    sunOcclusionTerrain.GetDimensions(width, height);
+    return terrainOccluderVisibility(sunOcclusionTerrain, position, origin, extent, max(extent / (float)max(width, 1u), 1.0));
 }
 
 float sampleShadowCascade(int cascade, float2 uv)

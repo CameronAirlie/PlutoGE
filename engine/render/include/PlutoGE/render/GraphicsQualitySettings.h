@@ -265,6 +265,10 @@ namespace PlutoGE::render
                 Allow("contactShadows", "Contact shadows",
                     "Allows screen-space contact shadows from the sun and local lights.", Shadows, &Q::contactShadows,
                     {0, 1, 1, 1}),
+                Allow("distantShadows", "Distant shadows",
+                    "Allows terrain and forest canopies to shadow the landscape past the shadow distance, from coarse "
+                    "maps rebuilt only when the terrain, foliage or sun changes. A few texel reads per pixel.", Shadows,
+                    &Q::distantShadows, {1, 1, 1, 1}),
                 Allow("tracedShadows", "Traced shadows",
                     "Allows local lights without a shadow map to be traced against the world, so their light stops at "
                     "walls, floors and terrain.", Shadows, &Q::tracedShadows, {0, 1, 1, 1}),

@@ -1,0 +1,121 @@
+// Distant shadows on surfaces (docs/DISTANT_SHADOWS.md): past the directional shadow maps' reach, the sun occlusion
+// layers (SunOcclusion.slang) shade surfaces in a terrain's or a wood's shadow, and distant impostor cards tilt their
+// shading with the ground. The frame lanes (SceneLightingParameters.slang distantTerrainShadow, distantCanopyShadow,
+// distantShadowParameters) come from render/src/DistantShadowLanes.h; BasicRenderer binds the layers to set 0 bindings 46
+// and 47 (SurfaceTerrainOcclusionSlot, SurfaceCanopyOcclusionSlot). The includer first includes SurfaceFeatures.slang
+// and SceneLightingParameters.slang.
+//
+// The layers are read per vertex (distantSunLayers), one unfiltered texel each, and only evaluated per fragment
+// (evaluateDistantSunOcclusion): the lit fragment stages are at OpenGL's limit of 32 samplers, the layers are about a
+// terrain cell per texel, as fine as the distant geometry they shade, and triangles interpolate between vertices.
+#ifndef PLUTO_SURFACE_SUN_OCCLUSION
+#define PLUTO_SURFACE_SUN_OCCLUSION
+#include "SunOcclusion.slang"
+
+[[vk::binding(46, 0)]] Sampler2D surfaceTerrainOcclusion : register(t46, space0);
+[[vk::binding(47, 0)]] Sampler2D surfaceCanopyOcclusion : register(t47, space0);
+
+// How far a layer has taken over at a camera distance: lane w is where its fade starts, `length` how long it lasts.
+float distantShadowWeight(float4 layer, float length, float viewDistance)
+{
+    return layer.z > 0.0 ? saturate((viewDistance - layer.w) / max(length, 1.0e-3)) : 0.0;
+}
+
+bool distantTerrainShadowActive()
+{
+    return distantShadowParameters.w > 0.5 && distantTerrainShadow.z > 0.0;
+}
+
+// How far the terrain occluder may rise over or sink under a vertex before it is clamped, so that a vertex with nothing
+// sunward of it does not drag its triangle's interpolated rise toward -1e6.
+static const float DistantShadowRiseRange = 64.0;
+
+// Whether a vertex `viewDistance` from the camera may need a layer: within its fade's reach, less a margin so a triangle
+// straddling the fade's start still interpolates the layer from its nearer vertices.
+bool distantLayerReaches(float4 layer, float viewDistance)
+{
+    return layer.z > 0.0 && viewDistance + max(0.1 * layer.w, 32.0) >= layer.w;
+}
+
+// The distant layers at a vertex, for the fragment stage to interpolate (VertexOutput.distantSunLayers). All zeros
+// leaves a surface clear, so a vertex path that does not call this stays unshadowed:
+//   x  how far the terrain occluder rises above the vertex, plus DistantShadowRiseRange (0: far below it);
+//   yz the canopy's slab moments (canopySlabMoments);
+//   w  the terrain shadow band's depth in metres (0 with no terrain layer).
+float4 distantSunLayers(float3 worldPosition)
+{
+    float4 layers = float4(0.0, 0.0, 0.0, 0.0);
+    if (!kSurfaceDistantShadows)
+        return layers;
+    const float viewDistance = length(cameraPositionAmbient.xyz - worldPosition);
+    float4 texel;
+    if (distantTerrainShadowActive() && distantLayerReaches(distantTerrainShadow, viewDistance) &&
+        sunOcclusionNearest(surfaceTerrainOcclusion, worldPosition.xz, distantTerrainShadow.xy, distantTerrainShadow.z,
+                            texel))
+    {
+        uint width, height;
+        surfaceTerrainOcclusion.GetDimensions(width, height);
+        const float rise = clamp(texel.x - worldPosition.y, -DistantShadowRiseRange, DistantShadowRiseRange);
+        layers.x = rise + DistantShadowRiseRange;
+        // A band a tenth of a texel deep: flat ground clears its own grid by the sun's rise over a texel.
+        layers.w = max(distantTerrainShadow.z / (float)max(width, 1u) * 0.1, 0.5);
+    }
+    if (distantLayerReaches(distantCanopyShadow, viewDistance) &&
+        sunOcclusionNearest(surfaceCanopyOcclusion, worldPosition.xz, distantCanopyShadow.xy, distantCanopyShadow.z, texel))
+        layers.yz = canopySlabMoments(texel.xy);
+    return layers;
+}
+
+// What the distant layers leave of the sun and the sky at a surface point `viewDistance` from the camera (1 clear).
+struct DistantSunOcclusion
+{
+    float sun;
+    float sky;
+};
+
+// `layers` is the interpolated distantSunLayers of the point's triangle.
+DistantSunOcclusion evaluateDistantSunOcclusion(float4 layers, float3 position, float viewDistance, float3 toSun)
+{
+    DistantSunOcclusion result;
+    result.sun = 1.0;
+    result.sky = 1.0;
+    if (!kSurfaceDistantShadows || toSun.y <= 0.0)
+        return result;
+    const float terrainWeight = distantTerrainShadowActive()
+        ? distantShadowWeight(distantTerrainShadow, distantShadowParameters.x, viewDistance) : 0.0;
+    if (terrainWeight > 0.0 && layers.w > 0.0)
+    {
+        const float visibility = saturate(0.5 - (layers.x - DistantShadowRiseRange) / layers.w);
+        result.sun *= lerp(1.0, visibility, terrainWeight);
+    }
+    const float canopyWeight = distantShadowWeight(distantCanopyShadow, distantShadowParameters.y, viewDistance);
+    if (canopyWeight > 0.0)
+    {
+        // Sunlight crosses the slab slanted by the sun's elevation; sky light is taken straight down.
+        const float depth = canopyOpticalDepth(layers.yz, position.y);
+        result.sun *= lerp(1.0, exp(-depth / max(toSun.y, 0.05)), canopyWeight);
+        result.sky *= lerp(1.0, exp(-depth), canopyWeight);
+    }
+    return result;
+}
+
+// The up axis a distant impostor card shades around (BasicLitImpostor.slang, per vertex): +Y tilted toward the ground's
+// normal under the tree by distantShadowParameters.z, faded in with the canopy (else the terrain) layer, so woods on a
+// slope turned from the sun darken with it while nearby trees stay upright like their meshes.
+float3 impostorShadingUp(float3 treeCentre)
+{
+    const float3 upright = float3(0.0, 1.0, 0.0);
+    if (!kSurfaceDistantShadows || distantShadowParameters.z <= 0.0 || distantTerrainShadow.z <= 0.0)
+        return upright;
+    const float viewDistance = length(cameraPositionAmbient.xyz - treeCentre);
+    const float fade = distantCanopyShadow.z > 0.0
+        ? distantShadowWeight(distantCanopyShadow, distantShadowParameters.y, viewDistance)
+        : distantShadowWeight(distantTerrainShadow, distantShadowParameters.x, viewDistance);
+    float3 ground;
+    if (fade <= 0.0 || !terrainGroundNormal(surfaceTerrainOcclusion, treeCentre.xz, distantTerrainShadow.xy,
+                                            distantTerrainShadow.z, ground))
+        return upright;
+    return normalize(lerp(upright, ground, distantShadowParameters.z * fade));
+}
+
+#endif

@@ -120,7 +120,7 @@ namespace PlutoGE::render
         // Mean extinction of each cloud occlusion volume (CloudOcclusionParameters::volumes w).
         glm::vec4 cloudExtinction{0.0f};
         bool shadows = false, cloudShadows = false, physicalSky = false;
-        // Terrain sun occlusion on (FogTerrainShadow.h). Its gradual changes with the sun converge like the rest.
+        // Terrain sun occlusion on (SunOcclusion.h). Its gradual changes with the sun converge like the rest.
         // Fog volumes and glowing lights are not here: froxels inside those that moved, appeared or went away start
         // over by themselves (FogMediaMotion), so the rest of the volume keeps its history.
         bool terrainShadow = false;

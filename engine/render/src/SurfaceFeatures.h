@@ -27,11 +27,13 @@ namespace PlutoGE::render
         SurfaceVirtualShadows = 1u << 4,
         SurfaceCascadedShadows = 1u << 5,
         SurfaceLightmap = 1u << 6,
+        SurfaceDistantShadows = 1u << 7,
     };
-    inline constexpr std::uint32_t SurfaceFeatureCount = 7;
+    inline constexpr std::uint32_t SurfaceFeatureCount = 8;
     inline constexpr std::uint32_t AllSurfaceFeatures = (1u << SurfaceFeatureCount) - 1u;
-    // Ids 6 to 8, 10 and 11 are the non-feature constants below; 12 upwards are TranslucencyFeatures.h's.
-    inline constexpr std::array<std::uint32_t, SurfaceFeatureCount> SurfaceFeatureConstantIds{0, 1, 2, 3, 4, 5, 9};
+    // Ids 6 to 8, 10 and 11 are the non-feature constants below; 12 is TranslucencyFeatures.h's; 13 is distant shadows.
+    // A further feature takes the next id neither header has claimed.
+    inline constexpr std::array<std::uint32_t, SurfaceFeatureCount> SurfaceFeatureConstantIds{0, 1, 2, 3, 4, 5, 9, 13};
 
     // Whether the draw's material has clear coat or sheen, as BasicSurfaceParameters clamps them for the shader.
     [[nodiscard]] inline bool UsesSurfaceLayers(const BasicDraw &draw) noexcept

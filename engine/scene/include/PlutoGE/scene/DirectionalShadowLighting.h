@@ -47,5 +47,6 @@ namespace PlutoGE::scene
         lighting.shadowDistance = settings.maxDistance;
         lighting.shadowCasterDistance = settings.casterDistance;
         lighting.contactShadowLength = std::clamp(settings.contactShadowLength, 0.0f, 2.0f);
+        lighting.distantShadows = settings.distant.Sanitized();
     }
 }

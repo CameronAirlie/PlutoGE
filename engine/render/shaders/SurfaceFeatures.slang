@@ -20,6 +20,9 @@
 // Lightmap sampling (bakedLighting.x set and the draw's lightmap coordinate marked lightmapped). Ids 6 to 8, 10 and 11
 // are the constants below; render/src/SurfaceFeatures.h SurfaceFeatureConstantIds maps features to ids.
 [vk::constant_id(9)] const bool kSurfaceLightmap = true;
+// Distant shadows: the sun occlusion layers past the shadow distance (SunOcclusion.slang; distantTerrainShadow.z or
+// distantCanopyShadow.z set, which needs the directional light's shadows).
+[vk::constant_id(13)] const bool kSurfaceDistantShadows = true;
 
 // Not a path but a source: a prepassed pipeline takes the directional shadow from the frame's mask
 // (DirectionalShadowMask.slang) instead of filtering it. Off by default, so every other pipeline filters in place.

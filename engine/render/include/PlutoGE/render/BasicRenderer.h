@@ -24,7 +24,7 @@
 #include "PlutoGE/render/DeferredLocalLightPolicy.h"
 #include "PlutoGE/render/FogFroxels.h"
 #include "PlutoGE/render/QualityDetail.h"
-#include "PlutoGE/render/FogTerrainShadow.h"
+#include "PlutoGE/render/SunOcclusion.h"
 #include "PlutoGE/render/OceanParameters.h"
 #include "PlutoGE/render/PhysicalSkyLayout.h"
 #include "PlutoGE/render/SkyIrradiance.h"
@@ -1149,6 +1149,9 @@ namespace PlutoGE::render
         // Contact shadows (local lights' too: BasicPointLight::contactShadowLength) need the depth prepass and
         // shadowsEnabled (src/lighting/LightVisibilityMask.h).
         float contactShadowLength = 0.0f;
+        // Sun occlusion past the shadow distance (docs/DISTANT_SHADOWS.md): terrain and forest canopies shadow distant
+        // surfaces through coarse world-space layers (SetSunOcclusion).
+        DistantShadowSettings distantShadows;
         // Local lights without a shadow map that may be tested against the world each frame, brightest at the camera
         // first (traced shadows: docs/LIGHT_OCCLUSION.md). They need the depth prepass, shadowsEnabled and a world
         // representation: the ray-traced scene or the voxel scene DDGI keeps. 0 turns them off.
@@ -1360,8 +1363,14 @@ namespace PlutoGE::render
         static constexpr std::uint32_t DetailGrassInstanceSlot = 3;
         // The sky lighting atlas in volumetric fog, for the cloud shadow map (VolumetricFog.slang cloudShadowAtlas).
         static constexpr std::uint32_t CloudShadowAtlasSlot = 16;
-        // Volumetric fog's terrain sun occlusion (VolumetricFog.slang fogTerrainShadow, FogTerrainShadow.h).
-        static constexpr std::uint32_t FogTerrainShadowSlot = 17;
+        // The terrain sun occlusion layer in volumetric fog, water and particles (DirectionalVolumeShadow.slang
+        // sunOcclusionTerrain, SunOcclusion.h).
+        static constexpr std::uint32_t TerrainSunOcclusionSlot = 17;
+        // The sun occlusion layers on surfaces (SurfaceSunOcclusion.slang; set 0 bindings 46 and 47, equal to the slots
+        // as set-0 bindings are OpenGL texture units). Only vertex stages read them: the lit fragment stages are at
+        // OpenGL's limit of 32 samplers per stage.
+        static constexpr std::uint32_t SurfaceTerrainOcclusionSlot = 46;
+        static constexpr std::uint32_t SurfaceCanopyOcclusionSlot = 47;
         // The fog's froxel volume (FogFroxels.slang): this frame's, read by the march, and last frame's, read by the
         // injection. Fog has no normal or material input, so these slots are free.
         static constexpr std::uint32_t FogFroxelSlot = 3, FogFroxelHistorySlot = 4;
@@ -1549,10 +1558,10 @@ namespace PlutoGE::render
         // the camera and drawn with the opaque geometry. Render consumes the span, which (with the fields' shared data)
         // must stay valid until it returns; a Render without a preceding call draws no grass.
         void SetDetailGrass(std::span<const BasicDetailGrassField> fields) noexcept { m_detailGrassFields = fields; }
-        // Terrain sun occlusion for volumetric fog in later Renders (FogTerrainShadow.h): fog below a terrain's
-        // shadow height gets no sun, beyond the reach of the shadow maps. Null turns it off. Uploaded when its
-        // revision changes.
-        void SetFogTerrainShadow(std::shared_ptr<const FogTerrainShadow> shadow) noexcept { m_fogTerrainShadow = std::move(shadow); }
+        // Sun occlusion past the shadow maps for later Renders (SunOcclusion.h, docs/DISTANT_SHADOWS.md): the terrain
+        // layer for fog, water, particles and surfaces, the canopy layer for surfaces. Null layers are off; each is
+        // uploaded when its revision changes.
+        void SetSunOcclusion(SunOcclusionLayers layers) noexcept { m_sunOcclusion = std::move(layers); }
         // Whether the device and shaders allow detail grass (Initialize).
         [[nodiscard]] bool DetailGrassAvailable() const noexcept { return static_cast<bool>(m_detailGrass); }
         void SetVirtualShadowMembershipCachingEnabled(bool enabled) noexcept
@@ -1634,17 +1643,23 @@ namespace PlutoGE::render
         std::unique_ptr<GpuInstanceCulling> m_gpuInstanceCulling;
         std::unique_ptr<DetailGrassRenderer> m_detailGrass;
         std::span<const BasicDetailGrassField> m_detailGrassFields;
-        // Creates the fog's terrain shadow texture when the shadow changed (Render, before any recording).
-        void UploadFogTerrainShadow();
+        // Creates the sun occlusion layers' textures when they changed (Render, before any recording).
+        void UploadSunOcclusion();
         // Sunlight in the air, shared by volumetric fog, water and scattering particles (DirectionalVolumeShadow.slang):
         // the frame lighting block (7), shadow cascades (8-11) and virtual shadow maps (12-14).
         void BindSunShadowResources(rhi::ICommandContext &commands, const VirtualShadowReceivers &receivers);
         // What dims the sun beyond the shadow maps: the cloud shadow map (16) and terrain sun occlusion (17).
         void BindSunOcclusionMaps(rhi::ICommandContext &commands);
-        std::shared_ptr<const FogTerrainShadow> m_fogTerrainShadow;
-        rhi::Texture m_fogTerrainShadowTexture;
-        const FogTerrainShadow *m_fogTerrainShadowUploaded = nullptr;
-        std::uint64_t m_fogTerrainShadowRevision = 0;
+        // One uploaded layer: its texture and the grid and revision it holds.
+        struct SunOcclusionTexture
+        {
+            rhi::Texture texture;
+            SunOcclusionGrid grid;
+            std::uint64_t revision = 0;
+            [[nodiscard]] bool Present() const noexcept { return static_cast<bool>(texture); }
+        };
+        SunOcclusionLayers m_sunOcclusion;
+        SunOcclusionTexture m_terrainOcclusionTexture, m_canopyOcclusionTexture;
         BasicDetailGrassShaderPackage m_detailGrassShaders;
         bool m_gpuInstanceCullingEnabled = false;
         bool m_gpuInstanceBatchingEnabled = true;

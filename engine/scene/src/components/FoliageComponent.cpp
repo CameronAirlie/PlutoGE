@@ -1805,51 +1805,87 @@ namespace PlutoGE::scene
         return FoliageInstanceHit{closest->id, closest->location, closest->entry};
     }
 
-    std::optional<FoliageInstanceBounds> FoliageComponent::GetInstanceBounds(const FoliageInstanceLocation &location) const
+    namespace
     {
-        const auto *type = GetType(location.typeIndex);
-        const auto *instance = GetInstance(location);
-        const auto *owner = GetOwner();
-        if (!type || !instance || !owner) return std::nullopt;
-
-        FoliageInstanceBounds result;
-        render::MeshBounds sphere{};
-        glm::vec3 originOffset(0.0f);
-        if (type->mesh)
+        // A type's drawn box in instance space and the pivot offset its instances are composed with, as
+        // GetInstanceBounds and ForEachInstanceBounds report them.
+        struct FoliageTypeBox
         {
-            const auto submeshes = ResolveSelectedSubmeshes(*type);
-            sphere = CombineSubmeshBounds(*type->mesh, submeshes);
-            originOffset = ComputeSubmeshGroupCenterOfMass(*type->mesh, submeshes);
-            result.localMin = sphere.center - glm::vec3(sphere.radius);
-            result.localMax = sphere.center + glm::vec3(sphere.radius);
+            render::MeshBounds sphere{};
+            glm::vec3 localMin{-0.5f}, localMax{0.5f};
+            glm::vec3 originOffset{0.0f};
+        };
+
+        FoliageTypeBox ResolveTypeBox(const FoliageType &type)
+        {
+            FoliageTypeBox box;
+            if (!type.mesh)
+            {
+                // Without a mesh there is still a pivot to show.
+                box.sphere.radius = 0.5f;
+                return box;
+            }
+            const auto submeshes = ResolveSelectedSubmeshes(type);
+            box.sphere = CombineSubmeshBounds(*type.mesh, submeshes);
+            box.originOffset = ComputeSubmeshGroupCenterOfMass(*type.mesh, submeshes);
+            box.localMin = box.sphere.center - glm::vec3(box.sphere.radius);
+            box.localMax = box.sphere.center + glm::vec3(box.sphere.radius);
             bool exact = !submeshes.empty();
             glm::vec3 low(std::numeric_limits<float>::max());
             glm::vec3 high(-std::numeric_limits<float>::max());
             for (const std::size_t submeshIndex : submeshes)
             {
-                const auto &submesh = type->mesh->GetSubmesh(submeshIndex);
+                const auto &submesh = type.mesh->GetSubmesh(submeshIndex);
                 exact = exact && submesh.hasBoundsExtents;
                 low = glm::min(low, submesh.boundsMin);
                 high = glm::max(high, submesh.boundsMax);
             }
             if (exact)
             {
-                result.localMin = low;
-                result.localMax = high;
+                box.localMin = low;
+                box.localMax = high;
             }
+            return box;
         }
-        else
+
+        FoliageInstanceBounds InstanceBounds(const FoliageTypeBox &box, const glm::mat4 &ownerTransform,
+                                             const FoliageInstance &instance)
         {
-            // Without a mesh there is still a pivot to show.
-            sphere.radius = 0.5f;
-            result.localMin = glm::vec3(-0.5f);
-            result.localMax = glm::vec3(0.5f);
+            FoliageInstanceBounds result;
+            result.localMin = box.localMin;
+            result.localMax = box.localMax;
+            result.model = ComposeInstanceTransform(ownerTransform, instance, box.originOffset);
+            const auto world = TransformBounds(box.sphere, result.model);
+            result.worldCenter = world.center;
+            result.worldRadius = world.radius;
+            return result;
         }
-        result.model = ComposeInstanceTransform(owner->GetWorldTransform(), *instance, originOffset);
-        const auto world = TransformBounds(sphere, result.model);
-        result.worldCenter = world.center;
-        result.worldRadius = world.radius;
-        return result;
+    }
+
+    std::optional<FoliageInstanceBounds> FoliageComponent::GetInstanceBounds(const FoliageInstanceLocation &location) const
+    {
+        const auto *type = GetType(location.typeIndex);
+        const auto *instance = GetInstance(location);
+        const auto *owner = GetOwner();
+        if (!type || !instance || !owner) return std::nullopt;
+        return InstanceBounds(ResolveTypeBox(*type), owner->GetWorldTransform(), *instance);
+    }
+
+    void FoliageComponent::ForEachInstanceBounds(const TypeFilter &acceptType,
+                                                 const std::function<void(std::size_t, const FoliageInstanceBounds &)> &visit) const
+    {
+        const auto *owner = GetOwner();
+        if (!owner || !visit) return;
+        const glm::mat4 ownerTransform = owner->GetWorldTransform();
+        for (std::size_t typeIndex = 0; typeIndex < m_types.size(); ++typeIndex)
+        {
+            const auto &type = m_types[typeIndex];
+            if (type.instances.empty() || (acceptType && !acceptType(type)))
+                continue;
+            const auto box = ResolveTypeBox(type);
+            for (const auto &instance : type.instances)
+                visit(typeIndex, InstanceBounds(box, ownerTransform, instance));
+        }
     }
 
     std::optional<glm::mat4> FoliageComponent::GetInstancePivotTransform(const FoliageInstanceLocation &location) const

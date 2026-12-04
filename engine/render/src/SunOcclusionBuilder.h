@@ -1,11 +1,16 @@
 #pragma once
 
-#include "PlutoGE/render/FogTerrainShadow.h"
+#include "PlutoGE/render/SunOcclusion.h"
 
 #include <glm/glm.hpp>
 
+#include <chrono>
 #include <cstdint>
+#include <functional>
+#include <future>
+#include <limits>
 #include <memory>
+#include <unordered_map>
 #include <vector>
 
 namespace PlutoGE::scene
@@ -16,41 +21,128 @@ namespace PlutoGE::scene
 
 namespace PlutoGE::render
 {
-    // Keeps a scene's FogTerrainShadow current: the terrains' heights are resampled into the grid when a terrain
-    // changes (heights, holes, transform, enabled), and the shadow heights are swept again when the sun moves.
-    class FogTerrainShadowBuilder
+    // What a frame needs of the sun occlusion layers (SunOcclusion.h).
+    struct SunOcclusionRequest
+    {
+        glm::vec3 directionToSun{0.0f, 1.0f, 0.0f};
+        DistantShadowSettings settings; // sanitized by the builder
+        // The terrain layer (volumetric fog, or surfaces with terrain shadows or impostor ground shading) and the
+        // canopy layer (surfaces with canopy shading).
+        bool terrain = false;
+        bool canopy = false;
+        // No tree's own shadow reaches past the sun's shadow distance (SunOcclusionLayers::canopyShadowReach).
+        float shadowDistance = std::numeric_limits<float>::max();
+    };
+
+    // One scene object summarised as canopy. `key` changes whenever its trees do (instances, transform, settings), and
+    // `summarise` builds its coverage on a grid when they did. `shadowReach` is how far from the camera its trees cast
+    // realtime shadows (0: none).
+    struct CanopyContributor
+    {
+        const void *object = nullptr;
+        std::uint64_t key = 0;
+        float shadowReach = 0.0f;
+        std::function<CanopyCoverage(const SunOcclusionGrid &)> summarise;
+    };
+
+    // A kind of scene object that forms canopy: lists the scene's contributors each frame. Foliage is the built-in one
+    // (FoliageCanopySource); a new kind (forest HLOD proxies, buildings seen as porous) adds a source.
+    class ICanopySource
     {
     public:
-        // Texels per side at most; the grid otherwise follows the finest terrain cell size.
-        static constexpr int kMaxResolution = 256;
-        // Frames the set of terrains must stay unchanged before the heights are resampled, once there is a shadow to
-        // keep using. A streaming world changes it on most frames while tiles and their overviews swap (each resample
-        // takes several milliseconds), and the fog's terrain shadow is far too soft to show the wait.
-        static constexpr int kSettleFrames = 20;
+        virtual ~ICanopySource() = default;
+        virtual void Collect(const scene::Scene &scene, const DistantShadowSettings &settings,
+                             std::vector<CanopyContributor> &contributors) const = 0;
+    };
 
-        // Null when the scene has no enabled terrain or the sun is below the horizon.
-        [[nodiscard]] std::shared_ptr<const FogTerrainShadow> Update(const scene::Scene &scene, const glm::vec3 &directionToSun);
+    // Foliage components' instances at least DistantShadowSettings::canopyMinHeight tall, each a crown over its box.
+    class FoliageCanopySource final : public ICanopySource
+    {
+    public:
+        void Collect(const scene::Scene &scene, const DistantShadowSettings &settings,
+                     std::vector<CanopyContributor> &contributors) const override;
+    };
+
+    // Keeps a scene's sun occlusion layers current (docs/DISTANT_SHADOWS.md):
+    //   - the grid covers the enabled terrains' XZ footprint, at their finest cell size up to the settings' resolution;
+    //   - ground heights are resampled only over the footprints of terrains that changed (heights, holes, transform,
+    //     enabled), so a streaming world swapping a tile for its overview costs that tile's texels;
+    //   - each canopy contributor's coverage is rebuilt only when its key changes, and the layer re-sums them;
+    //   - the occluder sweep runs on a worker when the ground, the canopy's solid heights or the sun moved, at most every
+    //     kSweepInterval (the first one, and one after the grid changes, runs at once so the frame has a layer).
+    class SunOcclusionBuilder
+    {
+    public:
+        static constexpr std::chrono::milliseconds kSweepInterval{250};
+        // The sun turns this far (cosine) before the occluders are swept again: about 0.1 degree, invisible.
+        static constexpr float kSunTurnCosine = 0.9999985f;
+
+        SunOcclusionBuilder();
+        ~SunOcclusionBuilder();
+        SunOcclusionBuilder(const SunOcclusionBuilder &) = delete;
+        SunOcclusionBuilder &operator=(const SunOcclusionBuilder &) = delete;
+
+        // Sources beyond foliage (ICanopySource).
+        void AddCanopySource(std::unique_ptr<ICanopySource> source);
+
+        // Null layers when the scene has no enabled terrain, the sun is below the horizon, or the request leaves them out.
+        [[nodiscard]] SunOcclusionLayers Update(const scene::Scene &scene, const SunOcclusionRequest &request);
 
     private:
-        struct TerrainKey
+        struct TerrainEntry
         {
-            const scene::TerrainComponent *terrain = nullptr;
             std::uint64_t heightsRevision = 0, holesRevision = 0;
             glm::mat4 world{1.0f};
-            bool operator==(const TerrainKey &) const = default;
+            glm::ivec4 texels{0}; // footprint: first x, first z, last x, last z (inclusive)
+            bool operator==(const TerrainEntry &other) const
+            {
+                return heightsRevision == other.heightsRevision && holesRevision == other.holesRevision && world == other.world;
+            }
+        };
+        struct CanopyEntry
+        {
+            std::uint64_t key = 0;
+            float shadowReach = 0.0f;
+            CanopyCoverage coverage;
+        };
+        struct SweepResult
+        {
+            std::shared_ptr<TerrainSunOcclusion> layer;
         };
 
-        std::vector<TerrainKey> m_terrains;
-        // The changed set waiting to settle, and for how many frames it has held.
-        std::vector<TerrainKey> m_pendingTerrains;
-        int m_pendingFrames = 0;
-        std::vector<float> m_heights;
-        glm::vec2 m_origin{0.0f};
-        float m_extent = 0.0f;
-        int m_resolution = 0;
-        bool m_heightsChanged = false;
-        glm::vec3 m_sunDirection{0.0f};
-        std::shared_ptr<FogTerrainShadow> m_shadow;
+        // Places the grid; true when it moved or changed size (everything is rebuilt then).
+        bool PlaceGrid(const scene::Scene &scene, int maxResolution);
+        // Resamples ground heights over the changed terrains' footprints; true when any changed.
+        bool UpdateGround(const scene::Scene &scene, bool everything);
+        void RasterizeGround(const glm::ivec4 &texels);
+        // Rebuilds changed contributors' coverage and the canopy layer; true when the canopy's texels changed.
+        bool UpdateCanopy(const scene::Scene &scene, const SunOcclusionRequest &request, bool everything);
+        void ClearCanopy();
+        // The sweep's input: ground raised by the canopy's solid heights.
+        [[nodiscard]] std::vector<float> OccluderInput() const;
+        void CollectSweep();
+        void LaunchSweep(const glm::vec3 &sun, bool wait);
+
+        std::vector<std::unique_ptr<ICanopySource>> m_canopySources;
+
+        SunOcclusionGrid m_grid;
+        glm::vec4 m_footprint{0.0f}; // world XZ lower and upper of the terrains
+        float m_finestCell = std::numeric_limits<float>::max();
+        std::unordered_map<const scene::TerrainComponent *, TerrainEntry> m_terrains;
+        std::vector<float> m_ground;
+
+        std::unordered_map<const void *, CanopyEntry> m_canopyEntries;
+        CanopyCoverage m_canopyCoverage; // the sum over m_canopyEntries, on m_grid's texels
+        float m_canopyDensity = -1.0f;
+        float m_canopyShadowReach = 0.0f;
+        std::shared_ptr<CanopySunOcclusion> m_canopy;
+        bool m_canopySolidChanged = false;
+
+        bool m_groundChanged = false;
+        glm::vec3 m_sweptSun{0.0f};
+        std::chrono::steady_clock::time_point m_lastSweep{};
+        std::future<SweepResult> m_sweep;
+        std::shared_ptr<TerrainSunOcclusion> m_terrain;
         std::uint64_t m_revision = 0;
     };
 }

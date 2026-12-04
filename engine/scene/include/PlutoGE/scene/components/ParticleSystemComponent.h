@@ -194,6 +194,9 @@ namespace PlutoGE::scene
         void UpdateCpuSimulation(float deltaTime);
         void SpawnCpuParticles(int count);
         void SpawnCpuParticlesAt(const glm::vec3 &worldPosition, int count);
+        // Rate emission of a moving world-space emitter: the frame's particles spread along the path it moved, each
+        // aged by how long before the frame's end it was born, so fast emitters leave a continuous trail, not clumps.
+        void SpawnCpuParticlesAlongPath(const glm::vec3 &from, const glm::vec3 &to, int count, float elapsed);
         void SpawnCpuParticlesFromAsset(const assets::ParticleSystemAsset &asset, const glm::vec3 &worldPosition, int count);
         void SpawnSubEmitter(const std::string &assetReference, int count, const glm::vec3 &worldPosition);
         void ResizeCpuStorage();

@@ -79,6 +79,12 @@ cbuffer CameraParameters : register(b0, space0)
     // (-1 none), z its reflection occlusion strength, w the luminance deferred capture relighting is encoded against
     // (BakedEnvironment.slang encodeCaptureRelight).
     float4 lightmapLayers;
+    // Distant shadows (SurfaceSunOcclusion.slang; render/src/DistantShadowLanes.h): the terrain and canopy layers' grid
+    // origin x and z, extent (0: off) and fade start; x and y the fades' lengths, z impostor ground shading, w 1 when the
+    // terrain layer shadows surfaces.
+    float4 distantTerrainShadow;
+    float4 distantCanopyShadow;
+    float4 distantShadowParameters;
 };
 
 // Local light types, as BasicRenderer packs them into pointDirectionSpot.w: points, then spots, then rectangles.

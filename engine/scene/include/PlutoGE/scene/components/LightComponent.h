@@ -4,6 +4,7 @@
 #include "PlutoGE/render/BakedLighting.h"
 #include "PlutoGE/render/LocalLight.h"
 #include "PlutoGE/render/ShadowMethod.h"
+#include "PlutoGE/render/SunOcclusion.h"
 #include <cstdint>
 #include <glm/glm.hpp>
 
@@ -59,6 +60,8 @@ namespace PlutoGE::scene
         // World length of screen-space contact shadows, which catch occluders too close for the shadow map to
         // resolve (feet, props, creases); 0 disables them.
         float contactShadowLength = 0.25f;
+        // Past the shadow distance: terrain and forest canopies shadow distant surfaces (docs/DISTANT_SHADOWS.md).
+        render::DistantShadowSettings distant;
     };
 
     struct Light

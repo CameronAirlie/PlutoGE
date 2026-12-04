@@ -56,8 +56,9 @@ namespace PlutoGE::scene
     [[nodiscard]] TerrainHeightData ExtractTerrainTile(const TerrainHeightField &world, const TerrainWorldGrid &grid, TerrainTileCoord tile);
     // A low-detail copy of the whole world for distant terrain: `samplesPerTile` cells per tile side.
     [[nodiscard]] TerrainHeightField BuildTerrainOverview(const TerrainHeightField &world, const TerrainWorldGrid &grid, int samplesPerTile);
-    // The part of an overview over one tile, as a field of samplesPerTile + 1 a side.
-    [[nodiscard]] TerrainHeightField OverviewTile(const TerrainHeightField &overview, const TerrainWorldGrid &grid, TerrainTileCoord tile);
+    // The part of an overview over one tile, as a field of samplesPerTile + 1 a side, with its border ring from the
+    // neighbouring tiles' part (repeated edges at the world's edge), so distant tiles shade seamlessly too.
+    [[nodiscard]] TerrainHeightData OverviewTile(const TerrainHeightField &overview, const TerrainWorldGrid &grid, TerrainTileCoord tile);
 
     // ---- streaming ---------------------------------------------------------------------------------------------
 

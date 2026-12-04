@@ -37,6 +37,7 @@ namespace
     }
 
     bool Near(float a, float b, float tolerance = 1e-4f) { return std::abs(a - b) <= tolerance; }
+    bool Near(const glm::vec4 &a, const glm::vec4 &b, float tolerance) { return glm::all(glm::lessThanEqual(glm::abs(a - b), glm::vec4(tolerance))); }
 
     // A world of 3 x 2 tiles of 17 samples (16 cells of 2 m: 32 m tiles).
     TerrainWorldGrid SmallGrid()
@@ -96,13 +97,24 @@ namespace
 
         const auto overview = BuildTerrainOverview(world, grid, 4);
         Require(overview.width == 13 && overview.depth == 9, "Overview size: 4 cells per tile");
-        const auto left = OverviewTile(overview, grid, {0, 0});
-        const auto right = OverviewTile(overview, grid, {1, 0});
+        const auto leftTile = OverviewTile(overview, grid, {0, 0});
+        const auto rightTile = OverviewTile(overview, grid, {1, 0});
+        const auto &left = leftTile.field;
+        const auto &right = rightTile.field;
         Require(left.width == 5 && left.depth == 5, "An overview tile has samplesPerTile + 1 a side");
         for (int i = 0; i < 5; ++i)
             Require(left.At(4, i) == right.At(0, i), "Overview tiles share edges");
         Require(Near(left.At(0, 0), world.At(0, 0)) && Near(right.At(4, 4), world.At(32, 16)), "Overview corners sit on world samples");
-        Require(!OverviewTile(ResampleHeightField(world, 14, 9), grid, {0, 0}).Valid(), "An overview that does not divide is refused");
+        // The border ring holds the neighbour's samples (so edge normals see the whole slope), the edge at the world's edge.
+        Require(leftTile.border.size() == TerrainHeightBorder::Size(5, 5), "An overview tile has a border ring");
+        for (int i = 0; i < 5; ++i)
+        {
+            Require(leftTile.border[TerrainHeightBorder::Index(5, 5, 5, i)] == right.At(1, i) &&
+                        leftTile.border[TerrainHeightBorder::Index(5, 5, 6, i)] == right.At(2, i),
+                    "Overview border ring comes from the neighbouring tile");
+            Require(leftTile.border[TerrainHeightBorder::Index(5, 5, -1, i)] == left.At(0, i), "World edges repeat in the ring");
+        }
+        Require(!OverviewTile(ResampleHeightField(world, 14, 9), grid, {0, 0}).field.Valid(), "An overview that does not divide is refused");
     }
 
     void StreamingPlan()
@@ -425,11 +437,12 @@ namespace
         world->SetTileFiles(pattern);
         world->SetStreamInEditor(false);
         Require(world->DefaultOverviewFile() == (directory / "overview.plutoheight").string() &&
-                    world->DefaultOverviewAlbedoFiles() == (directory / "overview_{x}_{z}_albedo.png").string(),
+                    world->DefaultOverviewAlbedoFiles() == (directory / "overview_albedo.png").string(),
                 "Default overview files sit beside the tiles");
         Require(!world->BakeOverview().Ok(), "Nothing to bake into without overview files");
         world->SetOverviewFile(overviewPath);
         world->SetOverviewAlbedoFiles(world->DefaultOverviewAlbedoFiles());
+        Require(world->OverviewAlbedoShared(), "The default is one image for the world");
 
         // Two layers without maps (their tints are their colours): red low ground, blue above 22 m; green pines below 18 m.
         auto *tileTemplate = world->EnsureTileTemplate();
@@ -480,27 +493,27 @@ namespace
             Require(Near(overview->field.samples[index], expected.samples[index], 1e-3f), "Overview heights come from the tiles");
 
         // Colours: red, blue and (under the pines) green texels, each where its rule says.
+        const auto readImage = [](const std::string &path) {
+            std::ifstream image(path, std::ios::binary);
+            const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(image)), {});
+            std::array<std::optional<TerrainHeightField>, 3> channels;
+            for (int channel = 0; channel < 3; ++channel)
+                channels[static_cast<std::size_t>(channel)] = procedural::DecodeMaskImage(bytes, channel);
+            return channels;
+        };
         int red = 0, blue = 0, green = 0;
         const auto countColours = [&](bool expectCanopy) {
             red = blue = green = 0;
-            for (int z = 0; z < grid.tilesZ; ++z)
-                for (int x = 0; x < grid.tilesX; ++x)
-                {
-                    const auto path = world->OverviewAlbedoFile({x, z});
-                    std::ifstream image(path, std::ios::binary);
-                    const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(image)), {});
-                    std::array<std::optional<TerrainHeightField>, 3> channels;
-                    for (int channel = 0; channel < 3; ++channel)
-                        channels[static_cast<std::size_t>(channel)] = procedural::DecodeMaskImage(bytes, channel);
-                    Require(channels[0] && channels[0]->width == 16, "A colour image per tile at the bake's detail: " + path);
-                    for (std::size_t texel = 0; texel < channels[0]->samples.size(); ++texel)
-                    {
-                        const float r = channels[0]->samples[texel], g = channels[1]->samples[texel], b = channels[2]->samples[texel];
-                        red += r > 0.5f && r > g && r > b;
-                        blue += b > 0.5f && b > r && b > g;
-                        green += g > 0.5f && g > r && g > b;
-                    }
-                }
+            const auto channels = readImage(world->GetOverviewAlbedoFiles());
+            Require(channels[0] && channels[0]->width == 16 * grid.tilesX && channels[0]->depth == 16 * grid.tilesZ,
+                    "One colour image for the world at the bake's detail");
+            for (std::size_t texel = 0; texel < channels[0]->samples.size(); ++texel)
+            {
+                const float r = channels[0]->samples[texel], g = channels[1]->samples[texel], b = channels[2]->samples[texel];
+                red += r > 0.5f && r > g && r > b;
+                blue += b > 0.5f && b > r && b > g;
+                green += g > 0.5f && g > r && g > b;
+            }
             Require(red > 0 && blue > 0, "Both layers show: red " + std::to_string(red) + ", blue " + std::to_string(blue));
             Require(expectCanopy ? green > 0 : green == 0, "The canopy shows only with a crown size: " + std::to_string(green));
         };
@@ -513,6 +526,32 @@ namespace
         Require(result.Ok() && !result.heights && result.albedos == 6, "Baking colours only");
         countColours(false);
         Require(canopied > 0, "Pines darkened low ground");
+
+        // Overview tiles show their part of the world's image.
+        world->Update(0.016f);
+        auto *overviewTile = world->GetOverviewEntity({2, 1});
+        Require(overviewTile && Near(overviewTile->GetComponent<TerrainComponent>()->GetUvRegion(), glm::vec4(2.0f / 3.0f, 0.5f, 1.0f / 3.0f, 0.5f), 1e-5f),
+                "An overview tile maps its UVs into its part of the world's image");
+
+        // Older worlds' per-tile images: each is its tile's block of the world's image.
+        const auto sharedImage = readImage(world->GetOverviewAlbedoFiles());
+        world->SetOverviewAlbedoFiles((directory / "overview_{x}_{z}_albedo.png").string());
+        Require(!world->OverviewAlbedoShared(), "A pattern names an image per tile");
+        result = world->BakeOverview(false, true);
+        Require(result.Ok() && result.albedos == 6, "Baking an image per tile");
+        for (int z = 0; z < grid.tilesZ; ++z)
+            for (int x = 0; x < grid.tilesX; ++x)
+            {
+                const auto tileImage = readImage(world->OverviewAlbedoFile({x, z}));
+                Require(tileImage[0] && tileImage[0]->width == 16, "A colour image per tile at the bake's detail");
+                // DecodeMaskImage puts the file's top row last, so the world's first row of tiles is its last block.
+                const int blockZ = (grid.tilesZ - 1 - z) * 16;
+                for (int channel = 0; channel < 3; ++channel)
+                    for (int row = 0; row < 16; ++row)
+                        for (int column = 0; column < 16; ++column)
+                            Require(tileImage[channel]->At(column, row) == sharedImage[channel]->At(x * 16 + column, blockZ + row),
+                                    "A tile's image is its block of the world's image");
+            }
 
         // The settings are saved with the world.
         TerrainWorldComponent copy;

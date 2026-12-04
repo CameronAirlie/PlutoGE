@@ -162,6 +162,11 @@ namespace PlutoGE::scene
         // detail meet; it is drawn, not collided with.
         void SetSkirtDepth(float depth);
         float GetSkirtDepth() const { return m_skirtDepth; }
+        // The part of the material's textures (and layer weight maps) this terrain covers: its 0..1 UVs map to
+        // offset xy + size zw. Terrain worlds set it so their distant tiles share one colour image (no seams between
+        // tiles at any mip). Default (0, 0, 1, 1): the whole texture.
+        void SetUvRegion(const glm::vec4 &region);
+        const glm::vec4 &GetUvRegion() const { return m_uvRegion; }
         void SetStatic(bool isStatic) { m_isStatic = isStatic; }
         bool IsStatic() const { return m_isStatic; }
         render::Mesh *GetMeshForBaking();
@@ -263,6 +268,7 @@ namespace PlutoGE::scene
         int m_lodCount = 4;
         float m_lodDistanceScale = 1.0f;
         float m_skirtDepth = 0.0f;
+        glm::vec4 m_uvRegion{0.0f, 0.0f, 1.0f, 1.0f};
         bool m_isStatic = false;
         std::vector<float> m_heights;
         std::vector<float> m_border; // TerrainHeightBorder ring, or empty

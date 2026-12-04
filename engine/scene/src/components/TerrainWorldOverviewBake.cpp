@@ -65,14 +65,14 @@ namespace PlutoGE::scene
             return static_cast<std::uint8_t>(std::lround(std::clamp(srgb, 0.0f, 1.0f) * 255.0f));
         }
 
-        std::vector<std::uint8_t> EncodeRgbPng(const std::vector<std::uint8_t> &pixels, int size)
+        std::vector<std::uint8_t> EncodeRgbPng(const std::vector<std::uint8_t> &pixels, int width, int height)
         {
             std::vector<std::uint8_t> png;
             stbi_write_png_to_func([](void *context, void *data, int length) {
                 auto &out = *static_cast<std::vector<std::uint8_t> *>(context);
                 const auto *bytes = static_cast<const std::uint8_t *>(data);
                 out.insert(out.end(), bytes, bytes + length);
-            }, &png, size, size, 3, pixels.data(), size * 3);
+            }, &png, width, height, 3, pixels.data(), width * 3);
             return png;
         }
 
@@ -123,6 +123,7 @@ namespace PlutoGE::scene
             std::optional<TerrainWeightMap> painted;
             std::optional<ProceduralTerrainComponent::PreparedGeneration> prepared;
             std::vector<std::uint8_t> png;
+            std::vector<std::uint8_t> pixels; // raw rows, when the world shares one image
             std::vector<std::string> warnings;
             std::string error;
         };
@@ -181,7 +182,7 @@ namespace PlutoGE::scene
     std::string TerrainWorldComponent::DefaultOverviewAlbedoFiles() const
     {
         const auto slash = m_tileFiles.find_last_of("/\\");
-        return (slash == std::string::npos ? std::string() : m_tileFiles.substr(0, slash + 1)) + "overview_{x}_{z}_albedo.png";
+        return (slash == std::string::npos ? std::string() : m_tileFiles.substr(0, slash + 1)) + "overview_albedo.png";
     }
 
     TerrainWorldComponent::OverviewBakeResult TerrainWorldComponent::BakeOverview(bool bakeHeights, bool bakeColours)
@@ -254,6 +255,18 @@ namespace PlutoGE::scene
         const glm::mat4 worldTransform = owner->GetWorldTransform();
         const int samples = m_grid.tileSamples;
         auto &textures = core::Engine::GetInstance().GetTextureManager();
+
+        // One image for the world: tiles fill their part of it, written once at the end.
+        const bool shared = bakeColours && OverviewAlbedoShared();
+        const int atlasWidth = m_grid.tilesX * resolution, atlasHeight = m_grid.tilesZ * resolution;
+        constexpr int kMaxImageSize = 16384;
+        if (shared && (atlasWidth > kMaxImageSize || atlasHeight > kMaxImageSize))
+        {
+            result.error = "One overview image for the world would be " + std::to_string(atlasWidth) + " x " + std::to_string(atlasHeight) +
+                           " pixels: lower Colour Detail to at most " + std::to_string(kMaxImageSize / std::max(m_grid.tilesX, m_grid.tilesZ)) + ".";
+            return result;
+        }
+        std::vector<std::uint8_t> atlas(shared ? static_cast<std::size_t>(atlasWidth) * atlasHeight * 3 : 0);
 
         // Tiles in batches: enough for every worker, few enough that their heights stay small in memory.
         const int batchSize = std::clamp(static_cast<int>(std::thread::hardware_concurrency()) * 2, 4, 64);
@@ -391,7 +404,10 @@ namespace PlutoGE::scene
                         pixel[1] = LinearToSrgbByte(colour.g);
                         pixel[2] = LinearToSrgbByte(colour.b);
                     }
-                job.png = EncodeRgbPng(pixels, resolution);
+                if (shared)
+                    job.pixels = std::move(pixels);
+                else
+                    job.png = EncodeRgbPng(pixels, resolution, resolution);
             });
 
             for (auto &job : jobs)
@@ -404,6 +420,17 @@ namespace PlutoGE::scene
                 ++result.tiles;
                 for (auto &warning : job.warnings)
                     warn(std::move(warning));
+                if (shared && !job.pixels.empty())
+                {
+                    // Rows go with z in the world image as in a tile's: the tile's rows into its block.
+                    const std::size_t row = static_cast<std::size_t>(resolution) * 3;
+                    for (int z = 0; z < resolution; ++z)
+                        std::copy_n(job.pixels.begin() + static_cast<std::ptrdiff_t>(z * row), row,
+                                    atlas.begin() + static_cast<std::ptrdiff_t>(
+                                        (static_cast<std::size_t>(job.coord.z * resolution + z) * atlasWidth + job.coord.x * resolution) * 3));
+                    ++result.albedos;
+                    continue;
+                }
                 if (job.png.empty())
                     continue;
                 const auto path = Resolve(OverviewAlbedoFile(job.coord));
@@ -422,6 +449,20 @@ namespace PlutoGE::scene
         }
         if (temporary)
             scene->RemoveEntity(temporary);
+
+        if (result.Ok() && shared && result.albedos > 0)
+        {
+            if (result.albedos != static_cast<int>(coords.size()))
+                warn("Some tiles could not be read: the overview image is black there.");
+            const auto path = Resolve(m_overviewAlbedoFiles);
+            if (!WriteBytes(path, EncodeRgbPng(atlas, atlasWidth, atlasHeight)))
+                result.error = "Could not write " + path + ".";
+            else
+            {
+                textures.ReloadFileTexture(path);
+                result.files.push_back(path);
+            }
+        }
 
         if (result.Ok() && bakeHeights)
         {

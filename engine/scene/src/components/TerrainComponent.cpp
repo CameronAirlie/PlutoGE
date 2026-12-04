@@ -323,6 +323,11 @@ namespace PlutoGE::scene
             {"MaterialAsset", PropertyType::String, m_materialAssetReference},
             {"PaintedAlbedo", PropertyType::String, m_paintedAlbedoPath},
         };
+        // Written only when set, so terrains that cover their whole texture (nearly all) keep their scene lines.
+        if (m_uvRegion != glm::vec4(0.0f, 0.0f, 1.0f, 1.0f))
+            properties.push_back({"UvRegion", PropertyType::Vec4,
+                                  std::to_string(m_uvRegion.x) + "," + std::to_string(m_uvRegion.y) + "," +
+                                      std::to_string(m_uvRegion.z) + "," + std::to_string(m_uvRegion.w)});
         if (detail == HeavyDetail::Shared)
         {
             const auto materialAsset = std::find_if(properties.begin(), properties.end(),
@@ -418,6 +423,12 @@ namespace PlutoGE::scene
                 m_lodDistanceScale = glm::clamp(std::stof(property.value), 0.25f, 16.0f);
             else if (property.name == "SkirtDepth")
                 m_skirtDepth = glm::clamp(std::stof(property.value), 0.0f, 1000.0f);
+            else if (property.name == "UvRegion")
+            {
+                glm::vec4 region(0.0f, 0.0f, 1.0f, 1.0f);
+                if (std::sscanf(property.value.c_str(), "%f,%f,%f,%f", &region.x, &region.y, &region.z, &region.w) == 4)
+                    SetUvRegion(region);
+            }
             else if (property.name == "Static")
                 m_isStatic = property.value == "true" || property.value == "1";
             else if (property.name == "HeightMap")
@@ -770,6 +781,14 @@ namespace PlutoGE::scene
         if (scale == m_lodDistanceScale)
             return;
         m_lodDistanceScale = scale;
+        MarkMeshDirty();
+    }
+
+    void TerrainComponent::SetUvRegion(const glm::vec4 &region)
+    {
+        if (region == m_uvRegion)
+            return;
+        m_uvRegion = region;
         MarkMeshDirty();
     }
 
@@ -1396,6 +1415,7 @@ namespace PlutoGE::scene
         float cellSize = 1.0f;
         float surfaceSmoothing = 0.0f;
         float skirtDepth = 0.0f;
+        glm::vec4 uvRegion{0.0f, 0.0f, 1.0f, 1.0f};
         float lodDistanceScale = 1.0f;
         int chunkSize = 32;
         int lodCount = 1;
@@ -1497,8 +1517,8 @@ namespace PlutoGE::scene
                     vertex.joints[0] = static_cast<int>(std::round(coarseHeight(x, z, 32) * 4096.0f));
                     vertex.position = {static_cast<float>(x) * in.cellSize, height, static_cast<float>(z) * in.cellSize};
                     vertex.normal = {normal.x, normal.y, normal.z};
-                    vertex.uv = {static_cast<float>(x) / static_cast<float>(std::max(1, in.width - 1)),
-                                 static_cast<float>(z) / static_cast<float>(std::max(1, in.depth - 1))};
+                    vertex.uv = {in.uvRegion.x + in.uvRegion.z * static_cast<float>(x) / static_cast<float>(std::max(1, in.width - 1)),
+                                 in.uvRegion.y + in.uvRegion.w * static_cast<float>(z) / static_cast<float>(std::max(1, in.depth - 1))};
                     vertex.tangent = {1.0f, 0.0f, 0.0f, 1.0f};
                     config.data.vertices.push_back(vertex);
                 }
@@ -1656,7 +1676,7 @@ namespace PlutoGE::scene
     TerrainMeshInputs TerrainComponent::CaptureMeshInputs() const
     {
         return TerrainMeshInputs{.width = m_width, .depth = m_depth, .cellSize = m_cellSize, .surfaceSmoothing = m_surfaceSmoothing,
-                                 .skirtDepth = m_skirtDepth, .lodDistanceScale = m_lodDistanceScale, .chunkSize = m_chunkSize,
+                                 .skirtDepth = m_skirtDepth, .uvRegion = m_uvRegion, .lodDistanceScale = m_lodDistanceScale, .chunkSize = m_chunkSize,
                                  .lodCount = m_lodCount, .heights = m_heights, .border = m_border, .holes = GetEffectiveHoles()};
     }
 

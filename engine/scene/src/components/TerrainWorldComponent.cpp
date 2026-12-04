@@ -226,6 +226,12 @@ namespace PlutoGE::scene
         return m_overviewAlbedoFiles.empty() ? std::string() : TerrainTileFile(m_overviewAlbedoFiles, tile);
     }
 
+    bool TerrainWorldComponent::OverviewAlbedoShared() const
+    {
+        return !m_overviewAlbedoFiles.empty() && m_overviewAlbedoFiles.find("{x}") == std::string::npos &&
+               m_overviewAlbedoFiles.find("{z}") == std::string::npos;
+    }
+
     std::vector<Property> TerrainWorldComponent::Serialize() const
     {
         return {
@@ -1177,7 +1183,7 @@ namespace PlutoGE::scene
             {
                 const TerrainTileCoord coord{x, z};
                 auto part = OverviewTile(*m_overview, m_grid, coord);
-                if (!part.Valid())
+                if (!part.field.Valid())
                 {
                     ReportError("The overview does not divide into the world's tiles.");
                     return;
@@ -1186,7 +1192,7 @@ namespace PlutoGE::scene
                 entity->SetTransient(true);
                 const glm::vec2 origin = m_grid.TileOrigin(coord);
                 entity->SetLocalTransform(Transform{.position = {origin.x, 0.0f, origin.y}});
-                const int cells = part.width - 1;
+                const int cells = part.field.width - 1;
                 auto *terrain = entity->CreateComponent<TerrainComponent>(TerrainComponentConfig{});
                 std::vector<Property> settings{
                     {"CellSize", PropertyType::Float, std::to_string(m_grid.TileSize() / static_cast<float>(cells))},
@@ -1205,10 +1211,21 @@ namespace PlutoGE::scene
                 {
                     std::error_code ignored;
                     if (std::filesystem::exists(ResolvePath(albedo), ignored))
+                    {
                         settings.push_back({"PaintedAlbedo", PropertyType::String, std::move(albedo)});
+                        // One image for the world (loaded once, shared): this tile's part of it.
+                        if (OverviewAlbedoShared())
+                        {
+                            const glm::vec2 size(1.0f / static_cast<float>(m_grid.tilesX), 1.0f / static_cast<float>(m_grid.tilesZ));
+                            const glm::vec2 offset = glm::vec2(static_cast<float>(x), static_cast<float>(z)) * size;
+                            settings.push_back({"UvRegion", PropertyType::Vec4,
+                                                std::to_string(offset.x) + "," + std::to_string(offset.y) + "," +
+                                                    std::to_string(size.x) + "," + std::to_string(size.y)});
+                        }
+                    }
                 }
                 terrain->Deserialize(settings);
-                terrain->SetHeightData({std::move(part), {}});
+                terrain->SetHeightData(std::move(part));
                 // Under a loaded tile whose mesh draws, the detailed terrain draws instead.
                 if (const auto found = m_tiles.find(coord); found != m_tiles.end() && found->second.state == TerrainTileState::Active &&
                                                             found->second.entity && found->second.overviewHidden)

@@ -70,12 +70,17 @@ namespace PlutoGE::scene
         void SetOverviewFile(std::string file);
         const std::string &GetOverviewMaterial() const { return m_overviewMaterial; }
         void SetOverviewMaterial(std::string material) { m_overviewMaterial = std::move(material); }
-        // Optional colour images for the overview, one per tile, named by a pattern with {x} and {z} (like Tile Files):
-        // each overview tile shows its image as a painted albedo (top row at the tile's -Z edge) instead of the
-        // overview material's flat colour. Tiles whose image is missing keep the material.
+        // Optional colour for the overview, shown as a painted albedo instead of the overview material's flat colour:
+        //  - one image for the whole world (a file name without {x} and {z}; top row at the world's -Z edge): each
+        //    overview tile shows its part of it, so neighbouring tiles blend at every distance;
+        //  - or one image per tile, named by a pattern with {x} and {z} (like Tile Files; top row at the tile's -Z
+        //    edge). Older worlds use these; their tile edges can show as faint lines far away, where the images' edges
+        //    filter on their own. Tiles whose image is missing keep the material.
         const std::string &GetOverviewAlbedoFiles() const { return m_overviewAlbedoFiles; }
         void SetOverviewAlbedoFiles(std::string pattern);
         std::string OverviewAlbedoFile(TerrainTileCoord tile) const;
+        // True when Overview Albedo Files names one image for the whole world.
+        [[nodiscard]] bool OverviewAlbedoShared() const;
         bool GetStreamInEditor() const { return m_streamInEditor; }
         void SetStreamInEditor(bool stream) { m_streamInEditor = stream; }
 
@@ -95,7 +100,7 @@ namespace PlutoGE::scene
         {
             int tiles = 0;                       // tiles read
             bool heights = false;                // the overview's heights were written
-            int albedos = 0;                     // colour images written
+            int albedos = 0;                     // tiles coloured (an image each, or their part of the shared one)
             std::vector<std::string> files;      // every file written (resolved paths), for asset refreshes
             std::vector<std::string> warnings;   // biome generation warnings, missing tiles (each once)
             std::string error;
@@ -104,13 +109,13 @@ namespace PlutoGE::scene
         // Remakes what draws in the distance from the tiles' files, after sculpting, painting or changing biomes:
         //  - `heights`: the overview file from every tile's heights, at the overview's current detail (16 cells a tile
         //    when there is none yet);
-        //  - `colours`: one image per tile (Overview Albedo Files): its layer weights (its painted weight files, else
+        //  - `colours`: the Overview Albedo Files (one image for the world, or one per tile): each tile's layer weights (its painted weight files, else
         //    what its biomes paint) in each layer's mean colour, the colour a tile shows past its Detail Distance, with
         //    the expected canopy of the biomes' scatter over it.
         // Files go beside the tiles when the world names none (Overview File, Overview Albedo Files): set those first
         // with DefaultOverviewFile / DefaultOverviewAlbedoFiles, as a scene edit. The overview is rebuilt afterwards.
         OverviewBakeResult BakeOverview(bool heights = true, bool colours = true);
-        // Patterns beside the tile files: <folder>/overview.plutoheight and <folder>/overview_{x}_{z}_albedo.png.
+        // Files beside the tile files: <folder>/overview.plutoheight and <folder>/overview_albedo.png (one for the world).
         [[nodiscard]] std::string DefaultOverviewFile() const;
         [[nodiscard]] std::string DefaultOverviewAlbedoFiles() const;
 

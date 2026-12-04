@@ -241,8 +241,20 @@ namespace PlutoGE::ui
     {
         static std::unordered_map<scene::EntityID, std::string> messages;
         auto &message = messages[entity.GetID()];
-        ImGui::TextWrapped("Past the loaded tiles the world draws its overview: coarse heights and one colour image per tile. "
+        ImGui::TextWrapped("Past the loaded tiles the world draws its overview: coarse heights and a colour image. "
                            "Bake it again after sculpting, painting or changing the biomes.");
+        if (!world.GetOverviewAlbedoFiles().empty() && !world.OverviewAlbedoShared())
+        {
+            // Older worlds: an image per tile, whose edges can show as faint lines far away.
+            ImGui::TextWrapped("This world has one colour image per tile; their edges can show as lines in the distance.");
+            if (ImGui::Button("Use One Image For The World"))
+                shell.ExecuteSceneEdit("Overview Albedo Files", [&] {
+                    world.SetOverviewAlbedoFiles(world.DefaultOverviewAlbedoFiles());
+                    entity.AddPrefabOverride(std::string("Component:") + ComponentName + ":OverviewAlbedoFiles");
+                });
+            ImGui::SetItemTooltip("Names %s; bake to write it. The old per-tile images stay on disk until you delete them.",
+                                  world.DefaultOverviewAlbedoFiles().c_str());
+        }
         auto settings = world.GetOverviewBakeSettings();
         bool changed = ImGui::SliderInt("Colour Detail", &settings.albedoResolution, 8, 256, "%d px a tile");
         changed |= ImGui::ColorEdit3("Canopy Colour", &settings.canopyColour.x);
@@ -274,7 +286,7 @@ namespace PlutoGE::ui
             for (const auto &warning : result.warnings)
                 shell.Log(EditorShell::ConsoleSeverity::Warning, "Bake Overview: " + warning);
             message = result.Ok() ? "Baked " + std::to_string(result.tiles) + " tiles: " + (result.heights ? "heights and " : "") +
-                                        std::to_string(result.albedos) + " colour images." +
+                                        std::to_string(result.albedos) + " tiles' colours." +
                                         (result.warnings.empty() ? "" : " See the Console for warnings.")
                                   : result.error;
         }

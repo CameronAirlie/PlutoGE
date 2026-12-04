@@ -61,17 +61,30 @@ namespace PlutoGE::scene
         return ResampleHeightField(world, grid.tilesX * samplesPerTile + 1, grid.tilesZ * samplesPerTile + 1);
     }
 
-    TerrainHeightField OverviewTile(const TerrainHeightField &overview, const TerrainWorldGrid &grid, TerrainTileCoord tile)
+    TerrainHeightData OverviewTile(const TerrainHeightField &overview, const TerrainWorldGrid &grid, TerrainTileCoord tile)
     {
+        TerrainHeightData data;
         if (!overview.Valid() || !grid.Contains(tile) || (overview.width - 1) % grid.tilesX != 0 || (overview.depth - 1) % grid.tilesZ != 0)
-            return {};
+            return data;
         const int perTileX = (overview.width - 1) / grid.tilesX;
         const int perTileZ = (overview.depth - 1) / grid.tilesZ;
-        TerrainHeightField part{perTileX + 1, perTileZ + 1, std::vector<float>(static_cast<std::size_t>(perTileX + 1) * (perTileZ + 1))};
+        const int x0 = tile.x * perTileX;
+        const int z0 = tile.z * perTileZ;
+        const auto at = [&](int x, int z) {
+            return overview.At(std::clamp(x, 0, overview.width - 1), std::clamp(z, 0, overview.depth - 1));
+        };
+        data.field = {perTileX + 1, perTileZ + 1, std::vector<float>(static_cast<std::size_t>(perTileX + 1) * (perTileZ + 1))};
         for (int z = 0; z <= perTileZ; ++z)
             for (int x = 0; x <= perTileX; ++x)
-                part.At(x, z) = overview.At(tile.x * perTileX + x, tile.z * perTileZ + z);
-        return part;
+                data.field.At(x, z) = at(x0 + x, z0 + z);
+        // The neighbours' samples around it: without them the edge normals see half the slope (the edge repeated), and
+        // every tile edge shows as a pale line in the distance.
+        data.border.resize(TerrainHeightBorder::Size(data.field.width, data.field.depth));
+        for (int z = -TerrainHeightBorder::Width; z < data.field.depth + TerrainHeightBorder::Width; ++z)
+            for (int x = -TerrainHeightBorder::Width; x < data.field.width + TerrainHeightBorder::Width; ++x)
+                if (const auto index = TerrainHeightBorder::Index(data.field.width, data.field.depth, x, z); index != TerrainHeightBorder::npos)
+                    data.border[index] = at(x0 + x, z0 + z);
+        return data;
     }
 
     std::vector<TerrainStreamingAction> PlanTerrainStreaming(const TerrainWorldGrid &grid, const TerrainStreamingSettings &settings,

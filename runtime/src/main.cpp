@@ -678,7 +678,7 @@ int RunRuntime(int argc, char **argv)
                     continue;
                 }
                 std::cout << entity->GetName() << ": baked " << result.tiles << " tiles (" << (result.heights ? "heights, " : "")
-                          << result.albedos << " colour images) in " << std::fixed << std::setprecision(1) << seconds << " s\n";
+                          << result.albedos << " tiles coloured) in " << std::fixed << std::setprecision(1) << seconds << " s\n";
             }
             for (auto *child : entity->GetChildren())
                 self(self, child);

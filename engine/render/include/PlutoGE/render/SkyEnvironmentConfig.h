@@ -24,6 +24,10 @@
 // above the horizon at PLUTO_SKY_HORIZON_SAMPLES evenly spaced azimuths from +x toward +z, plus a last texel repeating
 // the first so one bilinear read wraps around.
 #define PLUTO_SKY_HORIZON_SUN_X 14
+// The sky's mean radiance over the whole sphere (PhysicalSkyEnvironment.slang samplePhysicalSkyMeanRadiance): the
+// light fog scatters from every direction (FogEnvironment.slang fogEnvironmentLighting), one texel between the sun and
+// the ring. Without it every fog sample, particle and translucent pixel evaluated the sky model fourteen times.
+#define PLUTO_SKY_MEAN_RADIANCE_X 15
 #define PLUTO_SKY_HORIZON_X 16
 #define PLUTO_SKY_HORIZON_SAMPLES 128
 // BasicRenderer.cpp checks that the ring fits the row (Slang's preprocessor cannot evaluate the width's conditional).

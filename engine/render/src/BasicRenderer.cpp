@@ -1,7 +1,9 @@
 #include "PlutoGE/render/VctRelighting.h"
 #include "PlutoGE/render/SkyEnvironmentConfig.h"
 // The horizon ring (and its wrap texel) and the sun texel fit in the sky atlas's diffuse row after the quadrature.
-static_assert(PLUTO_SKY_HORIZON_SUN_X >= 14 && PLUTO_SKY_HORIZON_X > PLUTO_SKY_HORIZON_SUN_X &&
+static_assert(PLUTO_SKY_HORIZON_SUN_X >= 14 && PLUTO_SKY_MEAN_RADIANCE_X >= 14 &&
+              PLUTO_SKY_MEAN_RADIANCE_X != PLUTO_SKY_HORIZON_SUN_X && PLUTO_SKY_HORIZON_X > PLUTO_SKY_MEAN_RADIANCE_X &&
+              PLUTO_SKY_HORIZON_X > PLUTO_SKY_HORIZON_SUN_X &&
               PLUTO_SKY_HORIZON_X + PLUTO_SKY_HORIZON_SAMPLES + 1 <= PLUTO_SKY_ATLAS_WIDTH);
 #include "PlutoGE/core/CpuTrace.h"
 #include "PlutoGE/core/FrameRetainedCache.h"

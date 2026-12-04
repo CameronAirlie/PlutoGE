@@ -57,6 +57,18 @@ namespace PlutoGE::audio
 {
     namespace
     {
+        // Fastest a sound source or listener is taken to move (m/s). A bigger jump between two frames is a teleport (a
+        // camera cut, a respawn), which must not be heard as a Doppler sweep.
+        constexpr float MaximumDopplerSpeed = 1200.0f;
+        // The engine's Doppler strength, the same on every backend; emitters scale it (EmitterState::dopplerScale).
+        constexpr float EngineDopplerFactor = 0.15f;
+
+        [[maybe_unused]] glm::vec3 MotionVelocity(const glm::vec3 &from, const glm::vec3 &to, float deltaTime)
+        {
+            const glm::vec3 velocity = (to - from) / std::max(deltaTime, 0.0001f);
+            return glm::dot(velocity, velocity) > MaximumDopplerSpeed * MaximumDopplerSpeed ? glm::vec3(0.0f) : velocity;
+        }
+
 #if defined(PLUTOGE_USE_OPENAL_SOFT) || defined(PLUTOGE_USE_XAUDIO2)
         constexpr std::uint16_t kWaveFormatPcm = 0x0001;
         constexpr std::uint16_t kWaveFormatFloat = 0x0003;
@@ -412,7 +424,7 @@ namespace PlutoGE::audio
         }
 
         alDistanceModel(AL_INVERSE_DISTANCE_CLAMPED);
-        alDopplerFactor(0.15f);
+        alDopplerFactor(EngineDopplerFactor);
         alSpeedOfSound(343.3f);
 
         m_openAlDevice = device;
@@ -483,7 +495,7 @@ namespace PlutoGE::audio
         ClearEmitters();
         m_appliedOutputVolume = -1.0f;
         m_hasOpenAlEnvironmentState = false;
-        m_hasPreviousOpenAlListenerPosition = false;
+        m_hasPreviousListenerPosition = false;
 
 #if defined(PLUTOGE_USE_OPENAL_SOFT)
         if (m_openAlEnvironmentSlot) { const ALuint slot=m_openAlEnvironmentSlot; alDeleteAuxiliaryEffectSlots(1,&slot); m_openAlEnvironmentSlot=0; }
@@ -840,11 +852,22 @@ namespace PlutoGE::audio
     {
         constexpr float parameterUpdateInterval = 1.0f / 30.0f;
         voice.parameterUpdateAccumulator += std::max(deltaTime, 0.0f);
-        if (voice.parameterUpdateAccumulator < parameterUpdateInterval)
+        voice.secondsSinceSpatialUpdate += std::max(deltaTime, 0.0f);
+        // A sound moving fast relative to the listener is placed every frame: at the 30 Hz cadence its Doppler pitch
+        // and its gain would change in audible steps (a passing vehicle warbles). Slow and still sounds keep the cadence.
+        constexpr float fastRelativeSpeed = 10.0f;
+        const bool movingFast = emitter.spatialized && listener.active && voice.hasPreviousSpatialState &&
+                                voice.secondsSinceSpatialUpdate > 0.0f &&
+                                glm::length((emitter.position - voice.previousEmitterPosition) / voice.secondsSinceSpatialUpdate -
+                                            m_listenerVelocity) > fastRelativeSpeed;
+        if (voice.parameterUpdateAccumulator < parameterUpdateInterval && !movingFast)
         {
             return;
         }
-        const float parameterDeltaTime = voice.parameterUpdateAccumulator;
+        // The accumulator keeps the cadence (it carries a remainder); velocities divide the last movement by the time
+        // it actually took, or they read low and disagree with the listener's, which is a false Doppler shift.
+        const float parameterDeltaTime = voice.secondsSinceSpatialUpdate;
+        voice.secondsSinceSpatialUpdate = 0.0f;
         voice.parameterUpdateAccumulator = std::fmod(voice.parameterUpdateAccumulator, parameterUpdateInterval);
 
 #if defined(PLUTOGE_USE_OPENAL_SOFT)
@@ -868,10 +891,13 @@ namespace PlutoGE::audio
             float filterDamping = userLowPass;
             if (emitter.spatialized && listener.active)
             {
-                const float safeDeltaTime = std::max(parameterDeltaTime, 0.0001f);
-                const glm::vec3 emitterVelocity = voice.hasPreviousSpatialState
-                                                      ? (emitter.position - voice.previousEmitterPosition) / safeDeltaTime
-                                                      : glm::vec3(0.0f);
+                const glm::vec3 ownVelocity = voice.hasPreviousSpatialState
+                                                  ? MotionVelocity(voice.previousEmitterPosition, emitter.position, parameterDeltaTime)
+                                                  : glm::vec3(0.0f);
+                // OpenAL's Doppler factor is global; scaling the velocity relative to the listener gives this emitter its
+                // own strength while a sound travelling with the listener still has no shift.
+                const glm::vec3 emitterVelocity = m_listenerVelocity +
+                                                  (ownVelocity - m_listenerVelocity) * std::max(emitter.dopplerScale, 0.0f);
                 const float targetOcclusion = std::clamp(emitter.occlusion, 0.0f, 1.0f);
                 const float distance = glm::distance(listener.position, emitter.position);
                 const float attenuation = ComputeAttenuation(emitter, distance);
@@ -976,12 +1002,11 @@ namespace PlutoGE::audio
             float x3dLowPassDamping = 0.0f;
             if (m_spatialAudioInitialized && voice.channels == 1)
             {
-                const float safeDeltaTime = std::max(parameterDeltaTime, 0.0001f);
                 const glm::vec3 listenerVelocity = voice.hasPreviousSpatialState
-                                                       ? (listener.position - voice.previousListenerPosition) / safeDeltaTime
+                                                       ? MotionVelocity(voice.previousListenerPosition, listener.position, parameterDeltaTime)
                                                        : glm::vec3(0.0f);
                 const glm::vec3 emitterVelocity = voice.hasPreviousSpatialState
-                                                      ? (emitter.position - voice.previousEmitterPosition) / safeDeltaTime
+                                                      ? MotionVelocity(voice.previousEmitterPosition, emitter.position, parameterDeltaTime)
                                                       : glm::vec3(0.0f);
 
                 X3DAUDIO_LISTENER x3dListener{};
@@ -999,6 +1024,7 @@ namespace PlutoGE::audio
                 x3dEmitter.OrientFront = ToX3DAudioVector(SafeNormalize(emitter.position - listener.position, glm::vec3(0.0f, 0.0f, -1.0f)));
                 x3dEmitter.OrientTop = ToX3DAudioVector(glm::vec3(0.0f, 1.0f, 0.0f));
                 x3dEmitter.Velocity = ToX3DAudioVector(emitterVelocity);
+                x3dEmitter.DopplerScaler = EngineDopplerFactor * std::max(emitter.dopplerScale, 0.0f);
                 x3dEmitter.pVolumeCurve = &flatVolumeCurve;
 
                 X3DAUDIO_DSP_SETTINGS dspSettings{};
@@ -1117,6 +1143,13 @@ namespace PlutoGE::audio
         }
 #endif
 
+        // The listener's velocity from its movement since the last update; a teleport (a camera cut) has none.
+        m_listenerVelocity = listener.active && m_hasPreviousListenerPosition
+                                 ? MotionVelocity(m_previousListenerPosition, listener.position, deltaTime)
+                                 : glm::vec3(0.0f);
+        m_previousListenerPosition = listener.position;
+        m_hasPreviousListenerPosition = listener.active;
+
         // Keep backend mixing cost bounded. Sounds which cannot currently make
         // an audible contribution are the first candidates for voice stealing.
         constexpr std::size_t maximumMixedVoiceCount = MaximumMixedVoiceCount;
@@ -1163,12 +1196,7 @@ namespace PlutoGE::audio
 #if defined(PLUTOGE_USE_OPENAL_SOFT)
         if (m_usingOpenAl)
         {
-            const float safeDeltaTime = std::max(deltaTime, 0.0001f);
-            glm::vec3 listenerVelocity{0.0f};
-            if (m_hasPreviousOpenAlListenerPosition)
-            {
-                listenerVelocity = (listener.position - m_previousOpenAlListenerPosition) / safeDeltaTime;
-            }
+            const glm::vec3 listenerVelocity = m_listenerVelocity;
 
             if (listener.active)
             {
@@ -1218,15 +1246,12 @@ namespace PlutoGE::audio
                     m_openAlEnvironmentState = state;
                     m_hasOpenAlEnvironmentState = true;
                 }
-                m_previousOpenAlListenerPosition = listener.position;
-                m_hasPreviousOpenAlListenerPosition = true;
             }
             else
             {
                 alListener3f(AL_POSITION, 0.0f, 0.0f, 0.0f);
                 alListener3f(AL_VELOCITY, 0.0f, 0.0f, 0.0f);
                 alListenerf(AL_GAIN, m_outputVolume);
-                m_hasPreviousOpenAlListenerPosition = false;
             }
 
             core::CpuScope voicesScope("Audio voice maintenance", core::CpuCategory::Audio);

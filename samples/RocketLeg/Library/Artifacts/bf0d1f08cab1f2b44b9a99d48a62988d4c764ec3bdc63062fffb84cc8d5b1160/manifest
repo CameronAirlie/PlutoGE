@@ -1,7 +1,7 @@
 PLUTOARTIFACT	1
 KEY bf0d1f08cab1f2b44b9a99d48a62988d4c764ec3bdc63062fffb84cc8d5b1160
 RECIPE "PlutoGE/model-legacy-layout" 10 "portable-native-v1" 78bd8b2dfc67a1f89b1548e2522d342523d4a10143c039e1206dae92ac07e90d
-INPUT "source" "C:/Users/cam/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetCrowdDark.glb" 1e304470ffafae1082ceebaa4f4f930ed80fef91fe9eea056d7ca8985a0a6b7b
+INPUT "source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetCrowdDark.glb" 1e304470ffafae1082ceebaa4f4f930ed80fef91fe9eea056d7ca8985a0a6b7b
 OUTPUT "Models/M_SetCrowdDark_0.plutomaterial" 770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720
 OUTPUT "Models/SetCrowdDark.glb.plutometa" eefb4d1ceb00fc7ff69dbc0d7573e66a4a1ae70804150b1e243d266f45fcaef0
 OUTPUT "Models/SetCrowdDark.plutomesh" a580c3f575b46c7f77e361c58175264da8a3a56e8eb1867ea3f416f29b325e1d

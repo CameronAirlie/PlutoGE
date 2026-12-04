@@ -4,5 +4,5 @@ IMPORTER_VERSION	1
 IMPORT_STATE	1
 SOURCE	project://Models/FieldLines.glb
 GENERATION	5e177238ede46173ee2aad5720797f95adb7376afdba41af1f19d7a12d343146
-INPUT	"source" "C:/Users/cam/dev/PlutoGE/samples/RocketLeg/Assets/Models/FieldLines.glb" 502dd68e74516454df6fd66bfa8248577317c9432aa2af4c7f1c79d8b60daa8a
-INPUT	"source-metadata" "C:/Users/cam/dev/PlutoGE/samples/RocketLeg/Assets/Models/FieldLines.glb.plutometa" 1f4b4e5ea18021e3b6baff0466e4c0434deafd217ea5b9e4079df0d5cafb5723
+INPUT	"source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/FieldLines.glb" 502dd68e74516454df6fd66bfa8248577317c9432aa2af4c7f1c79d8b60daa8a
+INPUT	"source-metadata" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/FieldLines.glb.plutometa" 1f4b4e5ea18021e3b6baff0466e4c0434deafd217ea5b9e4079df0d5cafb5723

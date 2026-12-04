@@ -4,5 +4,5 @@ IMPORTER_VERSION	1
 IMPORT_STATE	1
 SOURCE	project://Models/SetCrowdOrange.glb
 GENERATION	90c199eb3da21a7f8ea061a4c1dcec7e86b34517d0ea85ed9d97fc742d47f281
-INPUT	"source" "C:/Users/cam/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetCrowdOrange.glb" df3bb835713b3275a821f807f73e1d6c99c99d6c978a56b2c3065bcb2ab9909e
-INPUT	"source-metadata" "C:/Users/cam/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetCrowdOrange.glb.plutometa" 667698740361e6fd68006ff84128eb8e104d521db35829260c9f90ffd60c3b00
+INPUT	"source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetCrowdOrange.glb" df3bb835713b3275a821f807f73e1d6c99c99d6c978a56b2c3065bcb2ab9909e
+INPUT	"source-metadata" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetCrowdOrange.glb.plutometa" 667698740361e6fd68006ff84128eb8e104d521db35829260c9f90ffd60c3b00

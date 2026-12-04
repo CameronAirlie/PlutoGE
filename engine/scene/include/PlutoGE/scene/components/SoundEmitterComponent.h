@@ -61,6 +61,11 @@ namespace PlutoGE::scene
         void SetAirAbsorptionStrength(float airAbsorptionStrength);
         [[nodiscard]] float GetLowPassStrength() const { return m_lowPassStrength; }
         void SetLowPassStrength(float lowPassStrength);
+        // How strongly this sound's pitch shifts with its speed relative to the listener (the Doppler effect), as a
+        // multiple of the engine's. 1 is the default; 0 turns it off; fast vehicles heard from outside (jets, race cars)
+        // sound right around 3-5. Only relative motion counts, so a sound moving with the listener never shifts.
+        [[nodiscard]] float GetDopplerScale() const { return m_dopplerScale; }
+        void SetDopplerScale(float dopplerScale);
         [[nodiscard]] bool IsPlaying() const { return m_playing; }
         [[nodiscard]] bool IsPaused() const { return m_paused; }
         [[nodiscard]] bool ShouldRefreshAudioOcclusion() const { return m_audioOcclusionRefreshTime <= 0.0f; }
@@ -94,6 +99,7 @@ namespace PlutoGE::scene
         float m_rolloff = 1.0f;
         float m_occlusionStrength = 1.0f;
         float m_airAbsorptionStrength = 1.0f;
+        float m_dopplerScale = 1.0f;
         float m_lowPassStrength = 0.0f;
         bool m_playing = false;
         bool m_paused = false;

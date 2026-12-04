@@ -1,0 +1,9 @@
+PLUTOMODEL	1
+SOURCE	project://Models/SetRibbonOrange.glb
+SOURCE_ID	284a9d57f85b46c3b3fb1e5657d23ab6
+SOURCE_HASH	15036009416885926348
+IMPORTER_VERSION	10
+OBJECT	15006258916330932488	Material	M_SetRibbonOrange_0	project://Models/M_SetRibbonOrange_0.plutomaterial
+OBJECT	2578894497161290863	Mesh	SetRibbonOrange	project://Models/SetRibbonOrange.plutomesh
+OUTPUT_HASH	project://Models/M_SetRibbonOrange_0.plutomaterial	770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720
+OUTPUT_HASH	project://Models/SetRibbonOrange.plutomesh	d007a55f5df76a10bf09af82cdfe375c19fefeb53d1869b8c5063d2e22782325

@@ -70,6 +70,24 @@ public sealed class SoundEmitterComponent : ComponentReference
         set => ScriptBridge.SetSoundEmitterRange(EntityId, ScriptBridge.SoundEmitterRange.Rolloff, value);
     }
 
+    /// <summary>
+    /// How strongly the pitch shifts with this sound's speed relative to the listener (Doppler), as a multiple of the
+    /// engine's: 1 by default, 0 off, around 3-5 for fast vehicles heard from outside. A sound moving with the
+    /// listener never shifts.
+    /// </summary>
+    public float DopplerScale
+    {
+        get => ComponentProperties.GetFloat(EntityId, "SoundEmitterComponent", "DopplerScale", 1.0f);
+        set => ComponentProperties.SetFloat(EntityId, "SoundEmitterComponent", "DopplerScale", value);
+    }
+
+    /// <summary>How much distance muffles this sound's high frequencies (0..4, 1 by default).</summary>
+    public float AirAbsorptionStrength
+    {
+        get => ComponentProperties.GetFloat(EntityId, "SoundEmitterComponent", "AirAbsorptionStrength", 1.0f);
+        set => ComponentProperties.SetFloat(EntityId, "SoundEmitterComponent", "AirAbsorptionStrength", value);
+    }
+
     public void Play() => ScriptBridge.SoundEmitterPlay(EntityId);
     public void PlayOneShot() => ScriptBridge.SoundEmitterPlayOneShot(EntityId);
     public void PlayOneShot(float volumeScale, float pitchScale) => ScriptBridge.SoundEmitterPlayOneShot(EntityId, volumeScale, pitchScale);

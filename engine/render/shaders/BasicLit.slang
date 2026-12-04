@@ -1719,7 +1719,8 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
 
     // Coverage must remain intact for these controlled cost comparisons.
     const bool skipDetailTextures = !transparentPass && pointParameters.w == 5.0 && shaderGraph.header.x == 0;
-    const bool glass = transparentPass && glassParameters.x > 0.5;
+    // kTranslucencyRefraction is false only in pipelines whose draw is not glass (TranslucencyFeatures.slang).
+    const bool glass = transparentPass && kTranslucencyRefraction && glassParameters.x > 0.5;
     // A two-sided surface (leaves) seen from behind shades its far side, whose normal is the near side's reversed.
     // Facing comes from the interpolated geometric normal rather than SV_IsFrontFace, which mirrored instances in a
     // batch drawn without culling invert. Without this, a leaf's underside kept the upper side's normal, facing away

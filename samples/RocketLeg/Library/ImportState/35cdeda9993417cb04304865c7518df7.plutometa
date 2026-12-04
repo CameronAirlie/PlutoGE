@@ -4,5 +4,5 @@ IMPORTER_VERSION	1
 IMPORT_STATE	1
 SOURCE	project://Models/GoalCheeks.glb
 GENERATION	65e4bf63ff8463c0ecb3f37f153835712e6d2a4e550aa1dceab50dbe8f3a0fed
-INPUT	"source" "C:/Users/cam/dev/PlutoGE/samples/RocketLeg/Assets/Models/GoalCheeks.glb" df18b41b1cec5be75a888a15aac2b46c887ed66f8a4e89ab66d0e92a3953b9ae
-INPUT	"source-metadata" "C:/Users/cam/dev/PlutoGE/samples/RocketLeg/Assets/Models/GoalCheeks.glb.plutometa" 876e3fe34273c43fdd71bd823f7c0c37f586b5c2bad4c17e5ba11ba74cae88b8
+INPUT	"source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/GoalCheeks.glb" df18b41b1cec5be75a888a15aac2b46c887ed66f8a4e89ab66d0e92a3953b9ae
+INPUT	"source-metadata" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/GoalCheeks.glb.plutometa" 876e3fe34273c43fdd71bd823f7c0c37f586b5c2bad4c17e5ba11ba74cae88b8

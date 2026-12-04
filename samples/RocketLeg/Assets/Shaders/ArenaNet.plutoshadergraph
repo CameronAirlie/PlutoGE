@@ -1,7 +1,7 @@
 ShaderGraphVersion=1
 Tessellation=0
 TextureParameter=Net|project://Textures/ArenaNet.png|0|0
-Unlit=0
+Unlit=1
 OutlineEnabled=0
 OutlineWidth=0.0199999996
 OutlineColor=0,0,0,1

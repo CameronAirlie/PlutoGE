@@ -192,6 +192,19 @@ namespace PlutoGE::scene
         m_overviewFile = std::move(file);
     }
 
+    void TerrainWorldComponent::SetOverviewAlbedoFiles(std::string pattern)
+    {
+        if (pattern == m_overviewAlbedoFiles)
+            return;
+        ClearOverview();
+        m_overviewAlbedoFiles = std::move(pattern);
+    }
+
+    std::string TerrainWorldComponent::OverviewAlbedoFile(TerrainTileCoord tile) const
+    {
+        return m_overviewAlbedoFiles.empty() ? std::string() : TerrainTileFile(m_overviewAlbedoFiles, tile);
+    }
+
     std::vector<Property> TerrainWorldComponent::Serialize() const
     {
         return {
@@ -206,6 +219,7 @@ namespace PlutoGE::scene
             {"TileSkirtDepth", PropertyType::Float, std::to_string(m_tileSkirtDepth)},
             {"OverviewFile", PropertyType::String, m_overviewFile},
             {"OverviewMaterial", PropertyType::String, m_overviewMaterial},
+            {"OverviewAlbedoFiles", PropertyType::String, m_overviewAlbedoFiles},
             {"OverviewSkirtDepth", PropertyType::Float, std::to_string(m_overviewSkirtDepth)},
             {"LoadRadius", PropertyType::Float, std::to_string(m_streaming.loadRadius)},
             {"UnloadRadius", PropertyType::Float, std::to_string(m_streaming.unloadRadius)},
@@ -220,7 +234,7 @@ namespace PlutoGE::scene
     {
         TerrainWorldGrid grid = m_grid;
         std::string tileFiles = m_tileFiles, overviewFile = m_overviewFile, tilePrefab = m_tilePrefab, tileMaterial = m_tileMaterial;
-        std::string overviewMaterial = m_overviewMaterial;
+        std::string overviewMaterial = m_overviewMaterial, overviewAlbedoFiles = m_overviewAlbedoFiles;
         float tileSkirt = m_tileSkirtDepth, overviewSkirt = m_overviewSkirtDepth;
         for (const auto &property : properties)
         {
@@ -235,6 +249,7 @@ namespace PlutoGE::scene
             else if (property.name == "TileSkirtDepth") tileSkirt = std::max(ParseFloat(property, tileSkirt), 0.0f);
             else if (property.name == "OverviewFile") overviewFile = property.value;
             else if (property.name == "OverviewMaterial") overviewMaterial = property.value;
+            else if (property.name == "OverviewAlbedoFiles") overviewAlbedoFiles = property.value;
             else if (property.name == "OverviewSkirtDepth") overviewSkirt = std::max(ParseFloat(property, overviewSkirt), 0.0f);
             else if (property.name == "LoadRadius") m_streaming.loadRadius = std::max(ParseFloat(property, m_streaming.loadRadius), 0.0f);
             else if (property.name == "UnloadRadius") m_streaming.unloadRadius = std::max(ParseFloat(property, m_streaming.unloadRadius), 0.0f);
@@ -246,7 +261,8 @@ namespace PlutoGE::scene
         // What tiles are built from changed: rebuild them.
         const bool rebuild = grid != m_grid || tileFiles != m_tileFiles || tilePrefab != m_tilePrefab || tileMaterial != m_tileMaterial ||
                              tileSkirt != m_tileSkirtDepth;
-        const bool overviewChanged = rebuild || overviewFile != m_overviewFile || overviewMaterial != m_overviewMaterial || overviewSkirt != m_overviewSkirtDepth;
+        const bool overviewChanged = rebuild || overviewFile != m_overviewFile || overviewMaterial != m_overviewMaterial ||
+                                     overviewAlbedoFiles != m_overviewAlbedoFiles || overviewSkirt != m_overviewSkirtDepth;
         if (rebuild)
             UnloadAll();
         if (overviewChanged)
@@ -258,6 +274,7 @@ namespace PlutoGE::scene
         m_tileSkirtDepth = tileSkirt;
         m_overviewFile = overviewFile;
         m_overviewMaterial = overviewMaterial;
+        m_overviewAlbedoFiles = overviewAlbedoFiles;
         m_overviewSkirtDepth = overviewSkirt;
     }
 
@@ -1156,6 +1173,13 @@ namespace PlutoGE::scene
                 const auto &material = !m_overviewMaterial.empty() ? m_overviewMaterial : m_tileMaterial;
                 if (!material.empty())
                     settings.push_back({"MaterialAsset", PropertyType::String, material});
+                // The tile's own colour image, when the world has one for it (after the material, which it tints).
+                if (auto albedo = OverviewAlbedoFile(coord); !albedo.empty())
+                {
+                    std::error_code ignored;
+                    if (std::filesystem::exists(ResolvePath(albedo), ignored))
+                        settings.push_back({"PaintedAlbedo", PropertyType::String, std::move(albedo)});
+                }
                 terrain->Deserialize(settings);
                 terrain->SetHeightData({std::move(part), {}});
                 // Under a loaded tile whose mesh draws, the detailed terrain draws instead.

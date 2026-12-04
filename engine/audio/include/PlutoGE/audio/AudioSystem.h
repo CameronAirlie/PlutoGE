@@ -49,6 +49,8 @@ namespace PlutoGE::audio
         float occlusion = 0.0f;
         float airAbsorptionStrength = 1.0f;
         float lowPassStrength = 0.0f;
+        // Multiplies the Doppler shift from this emitter's motion relative to the listener (1 = the engine's).
+        float dopplerScale = 1.0f;
     };
 
     class AudioSystem
@@ -87,6 +89,8 @@ namespace PlutoGE::audio
             float smoothedOcclusion = 0.0f;
             float smoothedAirAbsorption = 0.0f;
             float parameterUpdateAccumulator = 1.0f / 30.0f;
+            // Time since the source was last placed: what its last movement took (its velocity's divisor).
+            float secondsSinceSpatialUpdate = 0.0f;
             std::vector<float> dspMatrix;
         };
 
@@ -133,8 +137,10 @@ namespace PlutoGE::audio
         unsigned int m_openAlEnvironmentSlot = 0;
         bool m_hasOpenAlEnvironmentState = false;
         std::array<float, 7> m_openAlEnvironmentState{};
-        bool m_hasPreviousOpenAlListenerPosition = false;
-        glm::vec3 m_previousOpenAlListenerPosition{0.0f};
+        // The listener's motion this update (both backends): what Doppler and fast-mover placement are relative to.
+        bool m_hasPreviousListenerPosition = false;
+        glm::vec3 m_previousListenerPosition{0.0f};
+        glm::vec3 m_listenerVelocity{0.0f};
         std::array<std::uint8_t, 20> m_spatialAudioHandle{};
         std::unordered_map<std::string, AudioClip> m_clipCache;
         std::unordered_map<std::uint64_t, ActiveVoice> m_activeVoices;

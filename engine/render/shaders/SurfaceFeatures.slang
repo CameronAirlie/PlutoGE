@@ -50,6 +50,8 @@
 // casters remain in them, so a static receiver cannot shadow itself at a terminator. Off by default.
 [vk::constant_id(11)] const bool kSurfaceShadowMaskOnly = false;
 
+// Ids 12 upwards: the transparent pipeline's paths.
+#include "TranslucencyFeatures.slang"
 #include "SurfaceNormalMarks.slang"
 
 #endif

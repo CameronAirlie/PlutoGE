@@ -6,6 +6,7 @@
 #include <algorithm>
 #include "FoliageWindDraws.h"
 #include "SurfaceFeatures.h"
+#include "TranslucencyFeatures.h"
 #include "DeferredSurfaceLighting.h"
 #include "Shadowmask.h"
 
@@ -306,11 +307,13 @@ namespace PlutoGE::render
     {
         const std::uint32_t features = DrawSurfaceFeatures(m_surfaceFeatures, draw,
             SurfaceDrawContext{.lightmapSkyVisibility = m_surfaceLightmapSkyVisibility});
+        const std::uint32_t translucency = DrawTranslucencyFeatures(draw);
         const auto graphFragment = TransparentGraphFragmentVariant(m_graphVariants.get(), m_device->GetApi(), draw);
         if (EvaluatesGraph(draw))
             ++(graphFragment ? m_frameStats.graphSpecializedDraws : m_frameStats.graphInterpretedDraws);
-        const GeometryPipelineKey key{unsigned(draw.twoSided) | (unsigned(draw.seeThrough) << 1), features,
-                                      graphFragment ? ShaderGraphStructureHash(*draw.shaderGraphProgram) : 0};
+        // Pipeline state in the low bits, the translucency features above them; the surface features have their own field.
+        const GeometryPipelineKey key{unsigned(draw.twoSided) | (unsigned(draw.seeThrough) << 1) | (translucency << 2),
+                                      features, graphFragment ? ShaderGraphStructureHash(*draw.shaderGraphProgram) : 0};
         if (const auto found = m_transparentPipelines.find(key); found != m_transparentPipelines.end())
             return found->second.Get();
         auto descriptor = m_transparentDescriptor;
@@ -322,6 +325,7 @@ namespace PlutoGE::render
             ? (draw.twoSided ? "RHI see-through translucency (two sided)" : "RHI see-through translucency")
             : (draw.twoSided ? "RHI glass and translucency (two sided)" : "RHI glass and translucency");
         ApplySurfaceFeatures(descriptor, features);
+        ApplyTranslucencyFeatures(descriptor, translucency);
         auto pipeline = rhi::GraphicsPipeline(*m_device, m_device->CreateGraphicsPipeline(descriptor));
         const auto handle = pipeline.Get();
         m_transparentPipelines.emplace(key, std::move(pipeline));

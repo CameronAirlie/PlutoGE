@@ -4,5 +4,5 @@ IMPORTER_VERSION	1
 IMPORT_STATE	1
 SOURCE	project://Models/SetScreens.glb
 GENERATION	0a23402f98187b175729b6ab3a0fc7c93cd466f2ff7e0a4b9f6b973c20a27913
-INPUT	"source" "C:/Users/cam/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetScreens.glb" 3ae0a294d0b48e5d971859afdff5501090e09b558187cc68c35c912b989468b0
-INPUT	"source-metadata" "C:/Users/cam/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetScreens.glb.plutometa" b300f6a9799ee7611530497eab2df790d48e0c78f3db207a02bf3d26cdfb1349
+INPUT	"source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetScreens.glb" 3ae0a294d0b48e5d971859afdff5501090e09b558187cc68c35c912b989468b0
+INPUT	"source-metadata" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetScreens.glb.plutometa" b300f6a9799ee7611530497eab2df790d48e0c78f3db207a02bf3d26cdfb1349

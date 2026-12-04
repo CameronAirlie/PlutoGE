@@ -3518,6 +3518,7 @@ namespace PlutoGE::scene
                 emitterState.maxDistance = emitter->GetMaxDistance();
                 emitterState.rolloff = emitter->GetRolloff();
                 emitterState.airAbsorptionStrength = emitter->GetAirAbsorptionStrength();
+                emitterState.dopplerScale = emitter->GetDopplerScale();
                 emitterState.lowPassStrength = emitter->GetLowPassStrength();
 
                 bool hasAudiblePlayback = emitterState.playing && !emitterState.paused;
@@ -3594,6 +3595,7 @@ namespace PlutoGE::scene
                     oneShotState.maxDistance = emitter->GetMaxDistance();
                     oneShotState.rolloff = emitter->GetRolloff();
                     oneShotState.airAbsorptionStrength = emitter->GetAirAbsorptionStrength();
+                    oneShotState.dopplerScale = emitter->GetDopplerScale();
                     oneShotState.lowPassStrength = emitter->GetLowPassStrength();
                     oneShotState.occlusion = listenerState.active && oneShotState.spatialized ? emitterStates.back().occlusion : 0.0f;
                     emitterStates.push_back(std::move(oneShotState));

@@ -70,6 +70,12 @@ namespace PlutoGE::scene
         void SetOverviewFile(std::string file);
         const std::string &GetOverviewMaterial() const { return m_overviewMaterial; }
         void SetOverviewMaterial(std::string material) { m_overviewMaterial = std::move(material); }
+        // Optional colour images for the overview, one per tile, named by a pattern with {x} and {z} (like Tile Files):
+        // each overview tile shows its image as a painted albedo (top row at the tile's -Z edge) instead of the
+        // overview material's flat colour. Tiles whose image is missing keep the material.
+        const std::string &GetOverviewAlbedoFiles() const { return m_overviewAlbedoFiles; }
+        void SetOverviewAlbedoFiles(std::string pattern);
+        std::string OverviewAlbedoFile(TerrainTileCoord tile) const;
         bool GetStreamInEditor() const { return m_streamInEditor; }
         void SetStreamInEditor(bool stream) { m_streamInEditor = stream; }
 
@@ -230,6 +236,7 @@ namespace PlutoGE::scene
         float m_tileSkirtDepth = 2.0f;
         std::string m_overviewFile;
         std::string m_overviewMaterial;
+        std::string m_overviewAlbedoFiles;
         float m_overviewSkirtDepth = 20.0f;
         bool m_streamInEditor = true;
         std::optional<glm::vec3> m_viewerOverride;

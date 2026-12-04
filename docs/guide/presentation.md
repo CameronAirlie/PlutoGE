@@ -327,6 +327,17 @@ machine, enable Looping, Spatialized, and Play On Awake, and start with modest
 Volume. Walk toward and around it. If it remains inaudible, check clip assignment,
 active emitter/listener, playback state, gain, distance, and the audio device.
 
+**Doppler.** A spatialized sound's pitch shifts with its speed toward or away from the listener. The engine's
+strength is gentle (an OpenAL Doppler factor of 0.15, the same on the XAudio2 path). An emitter's **Doppler Scale**
+multiplies it for that sound: 1 is the default, 0 turns it off, and 3–5 suits fast vehicles heard from outside (a
+jet passing a still camera). The scale applies to the motion *relative* to the listener, so a sound moving with the
+listener, such as a car heard from its chase camera, never shifts at any scale. Velocities come from each frame's
+movement. A jump faster than 1200 m/s, such as a camera cut or a respawn, counts as a teleport and has no shift.
+Spatial sounds normally update 30 times a second. A sound moving faster than 10 m/s relative to the listener updates
+every frame, so its pitch and gain glide instead of stepping. The quicker a sound passes, the faster its pitch sweeps
+(about 2 × closest distance / speed), so keep cameras that watch fast vehicles pass some distance from their path.
+C#: `SoundEmitterComponent.DopplerScale`, and `AirAbsorptionStrength` (how much distance muffles the highs).
+
 Use `PlayOneShot()` for repeatable events such as clicks or impacts, `Play()` for
 ordinary playback, and `Stop()`/`Pause()` for their respective transport behavior.
 Volume and Pitch can be controlled from C#. Match footstep playback to animation

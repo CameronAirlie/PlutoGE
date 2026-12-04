@@ -1,0 +1,8 @@
+PLUTOARTIFACT	1
+KEY 90c199eb3da21a7f8ea061a4c1dcec7e86b34517d0ea85ed9d97fc742d47f281
+RECIPE "PlutoGE/model-legacy-layout" 10 "portable-native-v1" fead48360d4dd9ad8b628835914c3c0ac00f5f819bdea1724c818caeeac354c3
+INPUT "source" "C:/Users/cam/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetCrowdOrange.glb" df3bb835713b3275a821f807f73e1d6c99c99d6c978a56b2c3065bcb2ab9909e
+OUTPUT "Models/M_SetCrowdOrange_0.plutomaterial" 770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720
+OUTPUT "Models/SetCrowdOrange.glb.plutometa" 667698740361e6fd68006ff84128eb8e104d521db35829260c9f90ffd60c3b00
+OUTPUT "Models/SetCrowdOrange.plutomesh" b527bf898a5e8f48af880758238168c76e05169280a3a1ebe93576e5b3bd1f98
+OUTPUT "Models/SetCrowdOrange.plutomodel" faeeba2a9b72aa72ddbf0dad46555160675989caf1a839eb8cd46b7a03c298b6

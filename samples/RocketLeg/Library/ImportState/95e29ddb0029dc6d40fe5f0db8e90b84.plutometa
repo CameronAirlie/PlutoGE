@@ -4,5 +4,5 @@ IMPORTER_VERSION	1
 IMPORT_STATE	1
 SOURCE	project://Models/SetRoof.glb
 GENERATION	98efa97af7c8f97fba8e99874ce952d993ffbadeb0699d98574fc17f8db691aa
-INPUT	"source" "C:/Users/cam/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetRoof.glb" efa410d72b96ef8791c1618ccfb9ba488ac875305c3b506e40bdb58b67827566
-INPUT	"source-metadata" "C:/Users/cam/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetRoof.glb.plutometa" 69a1d134248d50af959aa864e80c2441914049a0d531037e41a319e0562546cd
+INPUT	"source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetRoof.glb" efa410d72b96ef8791c1618ccfb9ba488ac875305c3b506e40bdb58b67827566
+INPUT	"source-metadata" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetRoof.glb.plutometa" 69a1d134248d50af959aa864e80c2441914049a0d531037e41a319e0562546cd

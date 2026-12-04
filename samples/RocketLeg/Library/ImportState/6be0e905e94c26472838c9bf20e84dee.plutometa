@@ -4,5 +4,5 @@ IMPORTER_VERSION	1
 IMPORT_STATE	1
 SOURCE	project://Models/GoalFrameBlue.glb
 GENERATION	afbb0273030e1c26d4bffd40f443c8e163d83afba4d8950c6bb46c2afc477235
-INPUT	"source" "C:/Users/cam/dev/PlutoGE/samples/RocketLeg/Assets/Models/GoalFrameBlue.glb" dbcc213fff9679d443554a535f121e51041c6ea6b3497a5cbd27727d1c2d06fb
-INPUT	"source-metadata" "C:/Users/cam/dev/PlutoGE/samples/RocketLeg/Assets/Models/GoalFrameBlue.glb.plutometa" 4119db54e91cd49699afa9faec9eedf80e1cc213e92b8a918aec6b78bfc141e9
+INPUT	"source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/GoalFrameBlue.glb" dbcc213fff9679d443554a535f121e51041c6ea6b3497a5cbd27727d1c2d06fb
+INPUT	"source-metadata" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/GoalFrameBlue.glb.plutometa" 4119db54e91cd49699afa9faec9eedf80e1cc213e92b8a918aec6b78bfc141e9

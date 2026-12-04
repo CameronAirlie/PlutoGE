@@ -70,7 +70,7 @@ Parameter 3 "Half Resolution" "true" 0
 Parameter 3 "Indirect Only" "false" 0
 Effect "Bloom" 1 5
 Parameter 0 "Intensity" "0.050000" 0
-Parameter 0 "Threshold" "2.000000" 0
+Parameter 0 "Threshold" "3.000000" 0
 Parameter 0 "Soft Knee" "0.500000" 0
 Parameter 0 "Radius" "0.850000" 0
 Parameter 1 "Iterations" "6" 0

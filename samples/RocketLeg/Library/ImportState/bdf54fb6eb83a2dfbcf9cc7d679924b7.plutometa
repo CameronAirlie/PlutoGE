@@ -4,5 +4,5 @@ IMPORTER_VERSION	1
 IMPORT_STATE	1
 SOURCE	project://Models/ArenaTrimBlue.glb
 GENERATION	4a47481b2c81f786b7e09ff3a63605c13f66ed401a1e2f134b343f8fbfa91cba
-INPUT	"source" "C:/Users/cam/dev/PlutoGE/samples/RocketLeg/Assets/Models/ArenaTrimBlue.glb" 9c22a56aad41c9c8f143cb0f39cf28f9e4d39bbfd0ea78a9783b6eb736d14a37
-INPUT	"source-metadata" "C:/Users/cam/dev/PlutoGE/samples/RocketLeg/Assets/Models/ArenaTrimBlue.glb.plutometa" 7e25f6d2bc7a497d4735d5a6ff36598c540fa97fe8491193cfec251a455dd4a3
+INPUT	"source" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/ArenaTrimBlue.glb" 9c22a56aad41c9c8f143cb0f39cf28f9e4d39bbfd0ea78a9783b6eb736d14a37
+INPUT	"source-metadata" "C:/Users/Cameron.Airlie/dev/PlutoGE/samples/RocketLeg/Assets/Models/ArenaTrimBlue.glb.plutometa" 7e25f6d2bc7a497d4735d5a6ff36598c540fa97fe8491193cfec251a455dd4a3

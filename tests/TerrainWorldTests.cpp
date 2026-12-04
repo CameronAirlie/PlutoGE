@@ -12,6 +12,7 @@
 #include "PlutoGE/scene/components/TerrainComponent.h"
 #include "PlutoGE/scene/components/TerrainWorldComponent.h"
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -357,6 +358,46 @@ namespace
             reported = reported || message.find("tile_0_0_holes") != std::string::npos;
         Require(reported, "A damaged hole file is reported");
     }
+
+    void OverviewAlbedo()
+    {
+        const auto directory = TempDirectory();
+        const auto grid = SmallGrid();
+        const std::string overviewPath = (directory / "overview.plutoheight").string();
+        const auto written = TerrainWorldComponent::WriteWorldFiles(WorldField(grid), grid, (directory / "tile_{x}_{z}.plutoheight").string(),
+                                                                    overviewPath, 4);
+        Require(written.Ok(), "Writing the world: " + written.error);
+
+        Scene scene;
+        auto *worldEntity = scene.AddEntity(std::make_unique<Entity>(EntityConfig{.name = "World"}));
+        auto *component = worldEntity->CreateComponent<TerrainWorldComponent>();
+        component->SetGrid(grid);
+        component->SetOverviewFile(overviewPath);
+        Require(component->OverviewAlbedoFile({1, 0}).empty(), "No overview colour images by default");
+
+        const std::string pattern = "project://World/overview_{x}_{z}_albedo.png";
+        std::vector<Property> properties = component->Serialize();
+        for (auto &property : properties)
+            if (property.name == "OverviewAlbedoFiles")
+                property.value = pattern;
+        component->Deserialize(properties);
+        Require(component->GetOverviewAlbedoFiles() == pattern && component->OverviewAlbedoFile({2, 1}) == "project://World/overview_2_1_albedo.png",
+                "Each overview tile names its own colour image");
+        const auto saved = component->Serialize();
+        Require(std::ranges::any_of(saved, [&](const Property &property) { return property.name == "OverviewAlbedoFiles" && property.value == pattern; }),
+                "The pattern is saved with the world");
+
+        // The overview is built once; changing its images rebuilds it, and missing images leave the tiles as they were.
+        component->Update(0.016f);
+        auto *before = component->GetOverviewEntity({0, 0});
+        Require(before != nullptr, "The overview is built");
+        component->SetOverviewAlbedoFiles((directory / "missing_{x}_{z}.png").string());
+        Require(component->GetOverviewEntity({0, 0}) == nullptr, "Changing the images clears the overview");
+        component->Update(0.016f);
+        auto *rebuilt = component->GetOverviewEntity({0, 0});
+        Require(rebuilt && rebuilt->GetComponent<TerrainComponent>()->GetPaintedAlbedoPath().empty(),
+                "Overview tiles without an image keep the overview material");
+    }
 }
 
 int main()
@@ -369,6 +410,7 @@ int main()
         Skirts();
         Streaming();
         TileHoles();
+        OverviewAlbedo();
     }
     catch (const std::exception &error)
     {

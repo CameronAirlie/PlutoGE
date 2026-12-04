@@ -304,6 +304,32 @@ of a new feature set, for example when the first local light appears, so expect 
 `atlasOffsets` in the directional VSM filter was indexed by loop counters, so it lived in scratch memory. The corner
 loops now unroll and the reference path selects with constant indices; the image is unchanged.
 
+### Translucency specialisation
+
+The transparent pass (`Glass.slang`, `transparentMain`) shares one fragment shader between plain lit translucency
+(smoke cards, nets, tinted shells) and refractive glass. Transparent pipelines specialise their draw's translucency
+paths as well as the surface features (`src/TranslucencyFeatures.h`, `shaders/TranslucencyFeatures.slang`). Constant
+ids start at 12, after the surface constants, and `PlutoGETranslucencyFeaturesTests` checks that they never collide.
+
+- `kTranslucencyRefraction` (constant 12): the refracted, blurred background, the screen-space reflection trace,
+  absorption and the glass fog composite. Only `surfaceType` Glass keeps it.
+
+New paths append a bit to `TranslucencyFeature`, declare the matching constant, and are decided in
+`DrawTranslucencyFeatures`. As with surface features, a path may only be removed where the draw's data would skip it.
+
+The fog's sky light (`fogEnvironmentLighting`) is constant over a frame but evaluated the sky model in fourteen
+directions per call. That ran for every translucent pixel, particle and froxel. `SkyQuadrature` now caches it in the
+sky lighting atlas (`PLUTO_SKY_MEAN_RADIANCE_X`), next to the horizon ring the haze reads.
+
+RocketLeg arena (1600x900, Vega 8, frozen bench, lit net shell): transparency 5.31 -> 4.21 ms, volumetric fog
+4.78 -> 4.12 ms. Captures differ by at most 2 levels in 0.01% of pixels, from the atlas's half floats.
+
+The lit translucency variant is still one wave per SIMD (144 VGPRs, no scratch). Removing any one of the fog's
+scattering-volume read, its tail beyond the volume, the horizon haze, the march or the fog media leaves it at 143-144.
+So does computing the fog before shading. Removing all the fog (127 VGPRs) or the sky lighting (128) gives two waves and
+about 1.8 to 2.4 ms. The minimum lies just above 128, and the compiler then schedules for one wave. Evaluating the
+far fog (tail and haze) per vertex would get there, but changes the image and would need to be a quality option.
+
 ### Cascade caster LODs
 
 Instanced shadow-cascade casters with a LOD chain (foliage) drew every instance at the draw's single LOD, so a foliage

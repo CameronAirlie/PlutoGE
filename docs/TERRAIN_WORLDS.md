@@ -192,7 +192,10 @@ Navigation meshes are invalidated over a tile when it appears or goes.
 
 **Distance.** The world's **overview** (written by *Build World From Heightmap*, *Overview Detail* cells per tile) draws
 as one coarse terrain per tile wherever the detailed tile is not loaded, with a deep skirt hiding the seam; it hides
-when the tile is ready. Give it a plain far-terrain material with *Overview Material*. Detailed tiles have a smaller
+when the tile is ready. Give it a plain far-terrain material with *Overview Material*, and give it colour with
+*Overview Albedo Files*: a pattern with `{x}` and `{z}` (like *Tile Files*) naming one image per tile, shown over that
+overview tile as a painted albedo (top row at the tile's -Z edge; a few dozen pixels a side is plenty). Tiles whose image
+is missing keep the material's flat colour; changing the pattern rebuilds the overview. Detailed tiles have a smaller
 skirt (*Tile Skirt Depth*) against cracks where neighbours sit at different LODs. `SampleHeight` answers from loaded
 tiles, else the overview.
 
@@ -209,6 +212,7 @@ colour beyond it).
 - Tiles are axis-aligned and unscaled relative to the world entity; terrains are assumed unrotated by carving.
 - Procedural texturing and scatter regenerate a whole terrain (no dirty regions yet); scatter runs on one thread.
 - Biomes paint up to the terrain's 8 material layers.
-- The overview uses one material; a world colour map for it is not implemented.
+- The overview's colour comes from per-tile images (*Overview Albedo Files*) that something else must write; the editor
+  does not bake them from the tiles' layers yet.
 - `.plutoheight` files are listed as plain files in the Content Browser (no dedicated asset type yet).
 - Managed (C#) bindings for the new components and water queries are not written yet.

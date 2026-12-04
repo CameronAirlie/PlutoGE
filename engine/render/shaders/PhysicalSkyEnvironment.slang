@@ -132,6 +132,27 @@ float3 samplePhysicalSkyIrradiance(float3 normal)
     return irradiance / max(weightSum, 0.000001);
 }
 
+// The sky's mean radiance over the whole sphere, without a cosine: the 14-point rule's own weights (which sum to one).
+// Fog scatters it from every direction (FogEnvironment.slang). No sun or moon disc: they are the fog's direct light.
+float3 evaluatePhysicalSkyMeanRadiance()
+{
+    float3 radiance = 0.0;
+    for (int tap = 0; tap < 14; ++tap)
+        radiance += samplePhysicalSkyEnvironment(skyQuadratureDirections[tap], 0.0) * (tap < 6 ? 1.0 / 15.0 : 3.0 / 40.0);
+    return radiance;
+}
+
+// evaluatePhysicalSkyMeanRadiance, from the atlas when it holds it (SkyEnvironmentConfig.h PLUTO_SKY_MEAN_RADIANCE_X).
+// It is constant over the frame, so evaluating it per fog sample, particle or translucent pixel only repeated the work.
+float3 samplePhysicalSkyMeanRadiance()
+{
+#ifdef PLUTO_SKY_LIGHTING_ATLAS
+    if (physicalSkySettings.w > 0.5)
+        return loadSkyLightingAtlas(PLUTO_SKY_MEAN_RADIANCE_X + 0.5);
+#endif
+    return evaluatePhysicalSkyMeanRadiance();
+}
+
 
 // GGX importance-sampled convolution, using the same perceptual roughness as
 // captured environments. N=V=R is the split-sum prefilter convention. The sun

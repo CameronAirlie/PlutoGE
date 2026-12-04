@@ -49,6 +49,7 @@ namespace PlutoGE::scene
             {"OcclusionStrength", PropertyType::Float, std::to_string(m_occlusionStrength)},
             {"AirAbsorptionStrength", PropertyType::Float, std::to_string(m_airAbsorptionStrength)},
             {"LowPassStrength", PropertyType::Float, std::to_string(m_lowPassStrength)},
+            {"DopplerScale", PropertyType::Float, std::to_string(m_dopplerScale)},
         };
     }
 
@@ -103,6 +104,10 @@ namespace PlutoGE::scene
             else if (property.name == "LowPassStrength")
             {
                 SetLowPassStrength(std::stof(property.value));
+            }
+            else if (property.name == "DopplerScale")
+            {
+                SetDopplerScale(std::stof(property.value));
             }
         }
     }
@@ -240,6 +245,11 @@ namespace PlutoGE::scene
     void SoundEmitterComponent::SetOcclusionStrength(float occlusionStrength)
     {
         m_occlusionStrength = std::clamp(occlusionStrength, 0.0f, 4.0f);
+    }
+
+    void SoundEmitterComponent::SetDopplerScale(float dopplerScale)
+    {
+        m_dopplerScale = std::clamp(dopplerScale, 0.0f, 10.0f);
     }
 
     void SoundEmitterComponent::SetAirAbsorptionStrength(float airAbsorptionStrength)

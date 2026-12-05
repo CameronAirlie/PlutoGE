@@ -246,6 +246,34 @@ namespace
     }
 }
 
+// A burst emitted with a velocity carries it on top of the asset's own start velocity (tracers, flares).
+void CheckEmitVelocity()
+{
+    scene::Scene scene;
+    auto *entity = scene.AddEntity(std::make_unique<scene::Entity>());
+    auto *system = entity->CreateComponent<scene::ParticleSystemComponent>();
+    assets::ParticleSystemAsset asset;
+    asset.simulationSpace = assets::ParticleSimulationSpace::World;
+    asset.playOnAwake = false;
+    asset.emissionRateOverTime = 0.0f;
+    asset.startSpeed = 0.0f;
+    asset.startLifetime = 100.0f;
+    asset.gravityModifier = 0.0f;
+    asset.drag = 0.0f;
+    system->ApplyParticleSystemAsset(asset);
+    system->EmitAt({1.0f, 2.0f, 3.0f}, 3, {0.0f, 0.0f, -800.0f});
+    system->Update(0.1f);
+    int moving = 0;
+    for (const auto &particle : system->GetCpuParticles())
+        if (particle.active)
+        {
+            Require(Near(particle.velocity.z, -800.0f, 1e-2f) && Near(particle.position.z, 3.0f - 80.0f, 0.5f),
+                    "Emitted particles carry the burst's velocity: " + std::to_string(particle.velocity.z));
+            ++moving;
+        }
+    Require(moving == 3, "Every particle of the burst is emitted");
+}
+
 // Graphics quality's particle density reaches the simulation (Scene::SimulationDetail): emission over time and bursts
 // scale, a burst keeps at least one particle, and the scene clamps what it is given.
 void CheckSimulationDetail()
@@ -295,6 +323,7 @@ try
     CheckCameraVolumeSpawnAndPrewarm();
     CheckSceneWindScale();
     CheckSimulationDetail();
+    CheckEmitVelocity();
     std::cout << "AirborneParticleTests passed\n";
     return 0;
 }

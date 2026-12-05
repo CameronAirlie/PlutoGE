@@ -116,4 +116,10 @@ public sealed class ParticleSystemComponent : ComponentReference
     public void Emit(int count = 1) => ScriptBridge.ParticleSystemEmit(EntityId, count);
     public void Emit(Vector3 worldPosition, int count = 1) => ScriptBridge.ParticleSystemEmitAt(EntityId, worldPosition, count);
     public void EmitAt(Vector3 worldPosition, int count = 1) => Emit(worldPosition, count);
+    /// <summary>
+    /// Emits at a world position with <paramref name="velocity"/> added to each particle's own start velocity (its
+    /// shape's direction times Start Speed): tracer rounds, sparks thrown off a moving target, flares leaving a jet.
+    /// </summary>
+    public void Emit(Vector3 worldPosition, Vector3 velocity, int count = 1) =>
+        ScriptBridge.ParticleSystemEmitAt(EntityId, worldPosition, velocity, count);
 }

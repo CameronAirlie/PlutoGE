@@ -71,7 +71,9 @@ namespace PlutoGE::scene
         void Stop(bool clear = true);
         void Clear();
         void Emit(int count);
-        void EmitAt(const glm::vec3 &worldPosition, int count);
+        // Emits at a world position. `velocity` is added to each particle's own start velocity (its shape's direction
+        // times Start Speed), so a burst can carry what spawned it: tracer rounds, sparks off a moving target, flares.
+        void EmitAt(const glm::vec3 &worldPosition, int count, const glm::vec3 &velocity = glm::vec3(0.0f));
 
         bool IsPlaying() const { return m_playing; }
         int GetParticleCount() const { return m_particleCountEstimate; }
@@ -188,12 +190,13 @@ namespace PlutoGE::scene
         {
             glm::vec3 worldPosition{0.0f};
             int count = 0;
+            glm::vec3 velocity{0.0f};
         };
 
         void ResetPlaybackState(bool clearParticles);
         void UpdateCpuSimulation(float deltaTime);
         void SpawnCpuParticles(int count);
-        void SpawnCpuParticlesAt(const glm::vec3 &worldPosition, int count);
+        void SpawnCpuParticlesAt(const glm::vec3 &worldPosition, int count, const glm::vec3 &velocity = glm::vec3(0.0f));
         // Rate emission of a moving world-space emitter: the frame's particles spread along the path it moved, each
         // aged by how long before the frame's end it was born, so fast emitters leave a continuous trail, not clumps.
         void SpawnCpuParticlesAlongPath(const glm::vec3 &from, const glm::vec3 &to, int count, float elapsed);

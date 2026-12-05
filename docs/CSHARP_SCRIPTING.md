@@ -503,6 +503,21 @@ them. While the mesh has no geometry yet the collider has no body. Hosts built b
 
 Properties: `IsMainCamera`, `Fov`.
 
+Methods:
+
+```csharp
+bool TryViewportToWorldRay(Vector2 point, out Vector3 origin, out Vector3 direction)
+bool TryWorldToViewport(Vector3 world, out Vector3 viewport)
+bool TryGetPointerRay(out Vector3 origin, out Vector3 direction)
+```
+
+Viewport points are normalized to the game viewport: (0,0) top-left, (1,1) bottom-right. `TryWorldToViewport` is the
+inverse of `TryViewportToWorldRay`: `viewport.X`/`Y` say where a world point appears (outside 0..1 when it is off
+screen) and `viewport.Z` is its distance in front of the camera. It returns false for points level with or behind the
+camera. For HUD markers on a native canvas, place an element by anchor at `(viewport.X, 1 - viewport.Y)`: anchors are
+viewport units, so the marker stays on its target at any resolution and interface scale. Project in `OnLateUpdate`,
+after the camera has moved for the frame (or the marker trails it by a frame).
+
 ### LightComponent
 
 Properties: `Intensity`, `Color`.
@@ -700,7 +715,13 @@ void Clear()
 void Emit(int count = 1)
 void Emit(Vector3 worldPosition, int count = 1)
 void EmitAt(Vector3 worldPosition, int count = 1)
+void Emit(Vector3 worldPosition, Vector3 velocity, int count = 1)
 ```
+
+The last adds `velocity` to each particle's own start velocity (its shape's direction times Start Speed): tracer
+rounds, sparks thrown off a moving target, flares leaving an aircraft. With Start Speed 0 and a Point shape the
+particles move exactly at `velocity`; their Drag (`v *= exp(-Drag * dt)`) and Gravity Modifier then carry them, so a
+tracer can follow the same ballistics as a simulated round.
 
 Enums:
 

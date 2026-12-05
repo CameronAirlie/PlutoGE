@@ -7,6 +7,7 @@
 #include "PlutoGE/render/postprocess/IPostProcessEffect.h"
 
 #include <memory>
+#include <optional>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -76,6 +77,10 @@ namespace PlutoGE::scene
         bool RendersRuntimeUI() const { return m_renderRuntimeUI; }
 
         render::CameraData GetCameraData(int width, int height) const;
+        // Where a world point appears in a width x height view: x and y from the top-left, 0..1 across the view (as
+        // scripts' ViewportToWorldRay takes them; outside 0..1 when off screen), and z its distance in front of the
+        // camera along the view axis. Nothing for points level with or behind the camera.
+        std::optional<glm::vec3> WorldToViewport(const glm::vec3 &world, int width, int height) const;
 
         void AddPostProcessEffect(std::unique_ptr<render::IPostProcessEffect> effect);
         bool AddPostProcessEffectByType(std::string_view typeName);

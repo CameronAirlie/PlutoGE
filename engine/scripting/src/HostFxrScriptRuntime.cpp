@@ -154,7 +154,7 @@ namespace PlutoGE::scripting
         using register_animation_component_api_fn = int(PLUTO_HOST_CALL *)(void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *);
         using register_rigidbody_component_api_fn = int(PLUTO_HOST_CALL *)(void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *);
         using register_collider_component_api_fn = int(PLUTO_HOST_CALL *)(void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *);
-        using register_particle_system_component_api_fn = int(PLUTO_HOST_CALL *)(void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *);
+        using register_particle_system_component_api_fn = int(PLUTO_HOST_CALL *)(void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *);
         using register_sound_emitter_component_api_fn = int(PLUTO_HOST_CALL *)(void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *);
         using register_runtime_ui_api_fn = int(PLUTO_HOST_CALL *)(void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *);
         using register_advanced_ui_api_fn = int(PLUTO_HOST_CALL *)(void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *, void *);
@@ -280,6 +280,7 @@ namespace PlutoGE::scripting
         using rigidbody_force_at_position_fn = void(PLUTO_HOST_CALL *)(uint32_t, NativeVector3, NativeVector3);
         using set_component_string_fn = void(PLUTO_HOST_CALL *)(uint32_t, const char *);
         using particle_emit_at_fn = void(PLUTO_HOST_CALL *)(uint32_t, NativeVector3, int32_t);
+        using particle_emit_at_velocity_fn = void(PLUTO_HOST_CALL *)(uint32_t, NativeVector3, NativeVector3, int32_t);
         using set_animation_bool_parameter_fn = void(PLUTO_HOST_CALL *)(uint32_t, const char *, int32_t);
         using set_animation_float_parameter_fn = void(PLUTO_HOST_CALL *)(uint32_t, const char *, float);
         using set_animation_int_parameter_fn = void(PLUTO_HOST_CALL *)(uint32_t, const char *, int32_t);
@@ -1666,6 +1667,24 @@ namespace PlutoGE::scripting
             return 1;
         }
 
+        // The inverse of ViewportToWorldRay, in the same viewport: x, y 0..1 from the top-left, z the distance in front.
+        int32_t WorldToViewport(uint32_t entityId, NativeVector3 world, NativeVector3 *viewport)
+        {
+            if (!viewport || !IsFiniteVector3(world)) return 0;
+            auto *entity = FindEntity(entityId);
+            auto *camera = entity ? entity->GetComponent<scene::CameraComponent>() : nullptr;
+            if (!camera) return 0;
+            auto &engine = core::Engine::GetInstance();
+            const auto extents = engine.GetWindow().GetExtents();
+            glm::vec2 size(extents.width, extents.height), pointer{};
+            bool inside = false;
+            if (auto *scene = engine.GetScene()) (void)scene->GetRuntimeUIInputOverride(size, pointer, inside);
+            const auto point = camera->WorldToViewport(glm::vec3(world.x, world.y, world.z), static_cast<int>(size.x), static_cast<int>(size.y));
+            if (!point) return 0;
+            *viewport = {point->x, point->y, point->z};
+            return 1;
+        }
+
         // Graphics quality crosses the bridge as the keyed text of GraphicsQualitySettings.h (FormatGraphicsQuality,
         // ParseGraphicsQuality), UTF-8 without a terminator, so the layout never depends on the settings' order or
         // count. Each writer returns the byte length the text needs, writing it only when `capacity` holds it, and -1
@@ -2617,6 +2636,11 @@ namespace PlutoGE::scripting
             {
                 component->EmitAt(glm::vec3(position.x, position.y, position.z), count);
             }
+        }
+        void ParticleSystemEmitAtVelocity(uint32_t entityId, NativeVector3 position, NativeVector3 velocity, int32_t count)
+        {
+            if (auto *component = FindParticleSystem(entityId); component && IsFiniteVector3(position) && IsFiniteVector3(velocity))
+                component->EmitAt(glm::vec3(position.x, position.y, position.z), count, glm::vec3(velocity.x, velocity.y, velocity.z));
         }
         const char *GetParticleSystemAssetReference(uint32_t entityId)
         {
@@ -4012,7 +4036,7 @@ namespace PlutoGE::scripting
         register_window_api_fn registerAudioPreparationApi = nullptr;
         register_window_api_fn registerAudioOutputApi = nullptr;
         register_window_api_fn registerProfilingApi = nullptr;
-        register_window_api_fn registerPointerApi = nullptr;
+        int(PLUTO_HOST_CALL *registerPointerApi)(void *, void *, void *) = nullptr;
         int(PLUTO_HOST_CALL *registerWindowSizeApi)(void *, void *, void *) = nullptr;
         int(PLUTO_HOST_CALL *registerGraphicsQualityApi)(void *, void *, void *) = nullptr;
         int(PLUTO_HOST_CALL *registerDisplayApi)(void *, void *, void *) = nullptr;
@@ -5162,7 +5186,8 @@ namespace PlutoGE::scripting
         }
 
         if (!m_impl->registerPointerApi || m_impl->registerPointerApi(
-                reinterpret_cast<void *>(&GetViewportPointer), reinterpret_cast<void *>(&ViewportToWorldRay)) == 0)
+                reinterpret_cast<void *>(&GetViewportPointer), reinterpret_cast<void *>(&ViewportToWorldRay),
+                reinterpret_cast<void *>(&WorldToViewport)) == 0)
         {
             setManagedBridgeFailure("RegisterPointerApi");
             return false;
@@ -5520,7 +5545,8 @@ namespace PlutoGE::scripting
                 reinterpret_cast<void *>(static_cast<get_component_int_fn>(&GetParticleSystemSimulationSpace)),
                 reinterpret_cast<void *>(static_cast<set_component_int_fn>(&SetParticleSystemSimulationSpace)),
                 reinterpret_cast<void *>(static_cast<get_component_int_fn>(&GetParticleSystemShape)),
-                reinterpret_cast<void *>(static_cast<set_component_int_fn>(&SetParticleSystemShape))) == 0)
+                reinterpret_cast<void *>(static_cast<set_component_int_fn>(&SetParticleSystemShape)),
+                reinterpret_cast<void *>(static_cast<particle_emit_at_velocity_fn>(&ParticleSystemEmitAtVelocity))) == 0)
         {
             setManagedBridgeFailure("RegisterParticleSystemComponentApi");
             return false;

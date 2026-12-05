@@ -1,5 +1,6 @@
 #include "PlutoGE/scene/components/CameraComponent.h"
 #include "PlutoGE/scene/Entity.h"
+#include <cmath>
 #include "PlutoGE/scene/Scene.h"
 #include "PlutoGE/assets/PostProcessPresetAsset.h"
 #include "PlutoGE/core/Engine.h"
@@ -129,6 +130,22 @@ namespace PlutoGE::scene
 
             m_camera->GetCameraData(transform, 1, 1);
         }
+    }
+
+    std::optional<glm::vec3> CameraComponent::WorldToViewport(const glm::vec3 &world, int width, int height) const
+    {
+        if (width <= 0 || height <= 0)
+            return std::nullopt;
+        const auto data = GetCameraData(width, height);
+        const glm::vec4 view = data.view * glm::vec4(world, 1.0f);
+        const float depth = -view.z; // cameras look down their -Z
+        if (!(depth > 1e-6f))
+            return std::nullopt;
+        const glm::vec4 clip = data.projection * view;
+        if (std::abs(clip.w) < 1e-12f)
+            return std::nullopt;
+        const glm::vec2 ndc = glm::vec2(clip) / clip.w;
+        return glm::vec3(ndc.x * 0.5f + 0.5f, 0.5f - ndc.y * 0.5f, depth);
     }
 
     render::CameraData CameraComponent::GetCameraData(int width, int height) const

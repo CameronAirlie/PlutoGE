@@ -16,6 +16,7 @@
 #include "PlutoGE/scene/components/LightComponent.h"
 
 #include <array>
+#include <cmath>
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
@@ -396,10 +397,34 @@ void EnvironmentFollowsCameraTags()
     Require(render::CollectRhiOceans(scene, lighting, data.tagFilter).empty(), "Oceans must inherit excluded parent tags");
 }
 
+// WorldToViewport is ViewportToWorldRay run backwards: a point projects to where its ray comes from.
+void WorldToViewportRoundTrip()
+{
+    Scene scene;
+    auto *camera = AddCamera(scene, CameraRenderType::Base);
+    camera->GetOwner()->SetLocalTransform(Transform{.position = {10.0f, 2.0f, -4.0f}});
+    const auto ahead = camera->WorldToViewport({10.0f, 2.0f, -54.0f}, 1280, 720);
+    Require(ahead && std::abs(ahead->x - 0.5f) < 1e-4f && std::abs(ahead->y - 0.5f) < 1e-4f && std::abs(ahead->z - 50.0f) < 1e-3f,
+            "A point straight ahead projects to the viewport centre at its distance");
+    const auto upperRight = camera->WorldToViewport({14.0f, 5.0f, -24.0f}, 1280, 720);
+    Require(upperRight && upperRight->x > 0.5f && upperRight->y < 0.5f, "Right and up project right of centre and toward the top");
+    Require(!camera->WorldToViewport({10.0f, 2.0f, 20.0f}, 1280, 720), "Points behind the camera do not project");
+    // Back through the inverse view-projection, as the script bridge's ViewportToWorldRay does.
+    const auto data = camera->GetCameraData(1280, 720);
+    const auto inverse = glm::inverse(data.projection * data.view);
+    auto nearPoint = inverse * glm::vec4(upperRight->x * 2 - 1, 1 - upperRight->y * 2, 1, 1);
+    auto farPoint = inverse * glm::vec4(upperRight->x * 2 - 1, 1 - upperRight->y * 2, -1, 1);
+    const glm::vec3 origin = glm::vec3(nearPoint) / nearPoint.w;
+    const glm::vec3 ray = glm::normalize(glm::vec3(farPoint) / farPoint.w - origin);
+    const glm::vec3 toPoint = glm::normalize(glm::vec3(14.0f, 5.0f, -24.0f) - origin);
+    Require(glm::dot(ray, toPoint) > 0.99999f, "The viewport point's ray passes through the projected point");
+}
+
 int main()
 {
     try
     {
+        WorldToViewportRoundTrip();
         EnvironmentFollowsCameraTags();
         TagListsParseAndFormat();
         TagFilterInheritsAndExcludes();

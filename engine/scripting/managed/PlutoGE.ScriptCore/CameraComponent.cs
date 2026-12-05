@@ -18,6 +18,15 @@ public sealed class CameraComponent : ComponentReference
     public bool TryViewportToWorldRay(Vector2 point, out Vector3 origin, out Vector3 direction) =>
         ScriptBridge.TryViewportToWorldRay(EntityId, point, out origin, out direction);
 
+    /// <summary>
+    /// The inverse of <see cref="TryViewportToWorldRay"/>: where <paramref name="world"/> appears in the game viewport.
+    /// <c>viewport.X</c>/<c>Y</c> are normalized (top-left 0,0; bottom-right 1,1; outside 0..1 when off screen) and
+    /// <c>viewport.Z</c> is the distance in front of the camera along its view axis. False for points level with or
+    /// behind the camera. For HUD markers, multiply X and Y by the canvas size.
+    /// </summary>
+    public bool TryWorldToViewport(Vector3 world, out Vector3 viewport) =>
+        ScriptBridge.TryWorldToViewport(EntityId, world, out viewport);
+
     /// <summary>Returns false outside the game viewport, when unfocused, or when UI captures the pointer.</summary>
     public bool TryGetPointerRay(out Vector3 origin, out Vector3 direction)
     {

@@ -370,7 +370,7 @@ namespace PlutoGE::scene
         m_gpuSimulationTimeRemaining = std::max(m_gpuSimulationTimeRemaining, m_startLifetime * (1.0f + m_lifetimeVariation));
     }
 
-    void ParticleSystemComponent::EmitAt(const glm::vec3 &worldPosition, int count)
+    void ParticleSystemComponent::EmitAt(const glm::vec3 &worldPosition, int count, const glm::vec3 &velocity)
     {
         if (count <= 0)
         {
@@ -385,11 +385,11 @@ namespace PlutoGE::scene
         m_emitAtRequested = true;
         if (UsesCpuSimulation())
         {
-            SpawnCpuParticlesAt(worldPosition, count);
+            SpawnCpuParticlesAt(worldPosition, count, velocity);
             return;
         }
 
-        m_pendingEmitAtRequests.push_back({worldPosition, count});
+        m_pendingEmitAtRequests.push_back({worldPosition, count, velocity});
     }
 
     float ParticleSystemComponent::ConsumePendingDeltaTime()
@@ -592,7 +592,7 @@ namespace PlutoGE::scene
         }
     }
 
-    void ParticleSystemComponent::SpawnCpuParticlesAt(const glm::vec3 &worldPosition, int count)
+    void ParticleSystemComponent::SpawnCpuParticlesAt(const glm::vec3 &worldPosition, int count, const glm::vec3 &velocity)
     {
         if (count <= 0 || m_maxParticles <= 0)
         {
@@ -620,7 +620,7 @@ namespace PlutoGE::scene
 
             auto &particle = m_cpuParticles[static_cast<std::size_t>(particleIndex)];
             particle.position = worldPosition + emitterBasis * localOffset;
-            particle.velocity = spawnDirection * m_startSpeed * (1.0f + (Hash(seed + 20.0f) * 2.0f - 1.0f) * m_speedVariation);
+            particle.velocity = spawnDirection * m_startSpeed * (1.0f + (Hash(seed + 20.0f) * 2.0f - 1.0f) * m_speedVariation) + velocity;
             particle.color = m_startColor;
             particle.size = m_startSize * (1.0f + (Hash(seed + 21.0f) * 2.0f - 1.0f) * m_sizeVariation);
             particle.age = 0.0f;
@@ -707,7 +707,7 @@ namespace PlutoGE::scene
 
         for (const auto &request : m_pendingEmitAtRequests)
         {
-            SpawnCpuParticlesAt(request.worldPosition, request.count);
+            SpawnCpuParticlesAt(request.worldPosition, request.count, request.velocity);
         }
         m_pendingEmitAtRequests.clear();
 

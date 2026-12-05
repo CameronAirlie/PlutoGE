@@ -661,6 +661,7 @@ internal static unsafe partial class ScriptBridge
     private static delegate* unmanaged[Cdecl]<uint, void> _particleSystemClear;
     private static delegate* unmanaged[Cdecl]<uint, int, void> _particleSystemEmit;
     private static delegate* unmanaged[Cdecl]<uint, NativeVector3, int, void> _particleSystemEmitAt;
+    private static delegate* unmanaged[Cdecl]<uint, NativeVector3, NativeVector3, int, void> _particleSystemEmitAtVelocity;
     private static delegate* unmanaged[Cdecl]<uint, nint> _getParticleSystemAssetReference;
     private static delegate* unmanaged[Cdecl]<uint, nint, void> _setParticleSystemAssetReference;
     private static delegate* unmanaged[Cdecl]<uint, int> _getParticleSystemLooping;
@@ -1112,12 +1113,20 @@ internal static unsafe partial class ScriptBridge
 
     private static delegate* unmanaged[Cdecl]<NativeVector3> _getViewportPointer;
     private static delegate* unmanaged[Cdecl]<uint, NativeVector3, NativeVector3*, NativeVector3*, int> _viewportToWorldRay;
+    private static delegate* unmanaged[Cdecl]<uint, NativeVector3, NativeVector3*, int> _worldToViewport;
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)], EntryPoint = "RegisterPointerApi")]
     public static int RegisterPointerApi(delegate* unmanaged[Cdecl]<NativeVector3> pointer,
-        delegate* unmanaged[Cdecl]<uint, NativeVector3, NativeVector3*, NativeVector3*, int> ray)
+        delegate* unmanaged[Cdecl]<uint, NativeVector3, NativeVector3*, NativeVector3*, int> ray,
+        delegate* unmanaged[Cdecl]<uint, NativeVector3, NativeVector3*, int> worldToViewport)
     {
-        if (pointer == null || ray == null) return 0;
-        _getViewportPointer = pointer; _viewportToWorldRay = ray; return 1;
+        if (pointer == null || ray == null || worldToViewport == null) return 0;
+        _getViewportPointer = pointer; _viewportToWorldRay = ray; _worldToViewport = worldToViewport; return 1;
+    }
+    internal static bool TryWorldToViewport(uint entity, Vector3 world, out Vector3 viewport)
+    {
+        NativeVector3 point = default;
+        bool valid = _worldToViewport != null && _worldToViewport(entity, NativeVector3.FromManaged(world), &point) != 0;
+        viewport = new(point.X, point.Y, point.Z); return valid;
     }
     internal static bool TryGetViewportPointer(out Vector2 point)
     {
@@ -1615,7 +1624,8 @@ internal static unsafe partial class ScriptBridge
         delegate* unmanaged[Cdecl]<uint, int> getSimulationSpace,
         delegate* unmanaged[Cdecl]<uint, int, void> setSimulationSpace,
         delegate* unmanaged[Cdecl]<uint, int> getShape,
-        delegate* unmanaged[Cdecl]<uint, int, void> setShape)
+        delegate* unmanaged[Cdecl]<uint, int, void> setShape,
+        delegate* unmanaged[Cdecl]<uint, NativeVector3, NativeVector3, int, void> emitAtVelocity)
     {
         if (getPlaying == null || getParticleCount == null || play == null || pause == null || stop == null ||
             clear == null || emit == null || emitAt == null || getAssetReference == null || setAssetReference == null ||
@@ -1625,7 +1635,7 @@ internal static unsafe partial class ScriptBridge
             getStartSize == null || setStartSize == null || getGravityModifier == null || setGravityModifier == null ||
             getEmissionRate == null || setEmissionRate == null || getStartColor == null || setStartColor == null ||
             getShapeSize == null || setShapeSize == null || getSimulationSpace == null || setSimulationSpace == null ||
-            getShape == null || setShape == null)
+            getShape == null || setShape == null || emitAtVelocity == null)
         {
             SetError("Managed particle system component API registration received a null function pointer.");
             return 0;
@@ -1665,6 +1675,7 @@ internal static unsafe partial class ScriptBridge
         _setParticleSystemSimulationSpace = setSimulationSpace;
         _getParticleSystemShape = getShape;
         _setParticleSystemShape = setShape;
+        _particleSystemEmitAtVelocity = emitAtVelocity;
         _lastError = string.Empty;
         return 1;
     }
@@ -3167,6 +3178,11 @@ internal static unsafe partial class ScriptBridge
     internal static void ParticleSystemStop(uint entityId, bool clear) { if (_particleSystemStop != null) _particleSystemStop(entityId, clear ? 1 : 0); }
     internal static void ParticleSystemClear(uint entityId) { if (_particleSystemClear != null) _particleSystemClear(entityId); }
     internal static void ParticleSystemEmit(uint entityId, int count) { if (_particleSystemEmit != null) _particleSystemEmit(entityId, count); }
+    internal static void ParticleSystemEmitAt(uint entityId, Vector3 worldPosition, Vector3 velocity, int count)
+    {
+        if (_particleSystemEmitAtVelocity != null)
+            _particleSystemEmitAtVelocity(entityId, NativeVector3.FromManaged(worldPosition), NativeVector3.FromManaged(velocity), count);
+    }
     internal static void ParticleSystemEmitAt(uint entityId, Vector3 worldPosition, int count)
     {
         if (_particleSystemEmitAt != null)

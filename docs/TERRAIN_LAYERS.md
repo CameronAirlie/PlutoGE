@@ -28,7 +28,8 @@ with its material exactly as before.
 4. **Fill Terrain** gives a whole terrain to one layer. **Height Blend** above 0 lets the taller surface (by the
    layers' height maps) show through transitions, e.g. stones poking out of sand. **Detail Distance** (0 =
    unlimited) is how far from the camera the layers are drawn; beyond it, after a short fade, the terrain shows its
-   macro colour, which is much cheaper. **Paint Resolution** sets the weight map size (existing paint is resampled).
+   macro colour (each layer's mean colour by weight) and the layers' mean roughness by weight, which is much cheaper.
+   The terrain material's colour tints the layers at every distance; its roughness is not used. **Paint Resolution** sets the weight map size (existing paint is resampled).
 
 Strokes, Fill, Remove, reordering and resolution changes are single undo steps. Painting is saved to the weight map
 files when a stroke ends.
@@ -92,7 +93,12 @@ Notes for extending it:
   four with anti-tiling. Pixels a single layer covers (weight >= 254/255) take a one-layer path; elsewhere every
   layer's weight is read and the present layers are shaded, capped at the four strongest (`kTerrainShadedLayers`).
   Beyond `DetailDistance` the layers are skipped entirely: the last quarter of that distance fades to the macro
-  albedo, which the material already samples.
+  albedo, which the material already samples, and to each layer's mean roughness (`TerrainLayerStack::MeanRoughness`,
+  the shader's `terrainFarRoughness`) by the weight maps, two small fetches. Without it, distant ground shaded with the
+  material's own roughness (0.55 for the default material) and turned glossy at grazing angles.
+- **Asynchronous macro albedo.** A world's tiles rebuild their macro albedo on a worker (`SetAsyncMacroAlbedo`); each
+  `GetMacroAlbedo` call collects a finished build, so a tile whose biome paints it after its first macro was made
+  shows the painted colours past its detail distance, not the first layer's.
 - **What drives the cost** is how many layers overlap per pixel, so it is mostly an authoring choice. Soft, partial
   regions (e.g. grass painted at 85% over dust) make most of the ground a two- or three-layer blend; giving region
   interiors full coverage and keeping transitions narrow lets most pixels take the one-layer path. Measured on the

@@ -6,11 +6,14 @@
 #include "PlutoGE/scene/TerrainLayerStack.h"
 #include "PlutoGE/scene/TerrainWeightMap.h"
 
+#include <chrono>
+#include <cmath>
 #include <iostream>
 #include <map>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <thread>
 
 using namespace PlutoGE;
 
@@ -263,6 +266,62 @@ namespace
     }
 }
 
+namespace
+{
+    // A world's tiles build their macro albedo on a worker. A whole-map change after the first build (a streamed tile's
+    // biome painting it) must reach the texture: the finished build is collected even with nothing else pending.
+    // Each layer's mean roughness (map mean x Roughness) reaches the render set, for shading past the detail distance.
+    void AsyncMacroAndMeanRoughness()
+    {
+        auto red = SolidTexture(8, {255, 0, 0, 255});
+        auto blue = SolidTexture(8, {0, 0, 255, 255});
+        auto halfRough = SolidTexture(8, {128, 0, 0, 255});
+        std::map<std::string, const render::Texture *> textures{{"red", red.get()}, {"blue", blue.get()}, {"half", halfRough.get()}};
+        scene::TerrainLayerStack::Services services;
+        services.loadTexture = [&](const std::string &reference, render::TextureColorSpace) -> const render::Texture * {
+            const auto found = textures.find(reference);
+            return found == textures.end() ? nullptr : found->second;
+        };
+        scene::TerrainLayerStack stack(services);
+        stack.SetAsyncMacroAlbedo(true);
+        scene::TerrainLayer grass;
+        grass.albedoMap = "red";
+        grass.roughness = 0.8f; // no map: the Roughness alone
+        scene::TerrainLayer rock;
+        rock.albedoMap = "blue";
+        rock.roughnessMap = "half";
+        rock.roughness = 0.5f;
+        Require(stack.AddLayer(grass) && stack.AddLayer(rock), "Adding layers failed");
+        stack.SetWeightResolution(32);
+
+        const auto waitForMacro = [&](auto &&done) {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            while (std::chrono::steady_clock::now() < deadline)
+            {
+                if (const auto *macro = stack.GetMacroAlbedo(); macro && done(macro->GetRgba8Pixels()))
+                    return true;
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            return false;
+        };
+        Require(waitForMacro([](auto pixels) { return pixels.size() >= 4 && pixels[0] > 200 && pixels[2] < 50; }),
+                "The first asynchronous macro albedo never showed the first layer");
+
+        // The whole map changes once the macro exists: the rebuild must land.
+        scene::TerrainWeightMap painted(32);
+        painted.Fill(1);
+        stack.SetWeights(std::move(painted));
+        Require(waitForMacro([](auto pixels) { return pixels.size() >= 4 && pixels[2] > 200 && pixels[0] < 50; }),
+                "An asynchronous macro albedo rebuilt after a whole-map change was never shown");
+
+        const auto set = stack.GetRenderSet();
+        Require(set && set->layers.size() == 2, "Render set missing");
+        Require(std::abs(set->layers[0].meanRoughness - 0.8f) < 1.0e-3f, "A layer without a roughness map should use its Roughness");
+        Require(std::abs(set->layers[1].meanRoughness - 128.0f / 255.0f * 0.5f) < 1.0e-3f,
+                "A layer's mean roughness should be its map's mean times its Roughness");
+    }
+}
+
 int main()
 try
 {
@@ -271,6 +330,7 @@ try
     LayerStackRenderData();
     ArrayPacking();
     TextureRegionUpdates();
+    AsyncMacroAndMeanRoughness();
     std::cout << "Terrain layer tests passed\n";
     return 0;
 }

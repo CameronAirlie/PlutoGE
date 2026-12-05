@@ -120,6 +120,9 @@ namespace PlutoGE::scene
         // A layer's mean albedo (its map's average times its tint, linear): the colour it shows in the macro albedo,
         // past the Detail Distance. Just the tint without a map that loads.
         [[nodiscard]] glm::vec3 MeanLinearColour(std::size_t layer);
+        // A layer's mean roughness (its roughness map's average times its Roughness; the Roughness alone without a
+        // map): what it shows past the Detail Distance, like MeanLinearColour.
+        [[nodiscard]] float MeanRoughness(std::size_t layer);
 
     private:
         void MarkLayersChanged();
@@ -146,6 +149,7 @@ namespace PlutoGE::scene
         std::array<std::unique_ptr<render::Texture>, render::kTerrainWeightMaps> m_weightTextures;
         std::unique_ptr<render::Texture> m_macroAlbedo;
         std::vector<glm::vec3> m_meanColours;   // per layer, linear; empty when stale
+        std::vector<float> m_meanRoughness;     // per layer; empty when stale
         // Weight changes not yet in the weight textures and the macro albedo: everything, or a rectangle.
         bool m_weightTexturesStale = true;
         TerrainWeightRect m_weightTexturesDirty;

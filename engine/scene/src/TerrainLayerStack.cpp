@@ -288,6 +288,7 @@ namespace PlutoGE::scene
             surface.roughness = layer.roughness;
             surface.metallic = layer.metallic;
             surface.antiTiling = layer.antiTiling;
+            surface.meanRoughness = MeanRoughness(set->layers.size());
             set->layers.push_back(surface);
         }
         for (std::size_t plane = 0; plane < m_weightTextures.size(); ++plane)
@@ -300,7 +301,9 @@ namespace PlutoGE::scene
     {
         if (m_layers.empty())
             return nullptr;
-        if (m_macroStale || !m_macroDirty.Empty() || !m_macroAlbedo)
+        // A build still running on a worker is collected here too: without it, a texture rebuilt after a change (a
+        // streamed tile's biome painting its weights) would keep showing the colours from before the change.
+        if (m_macroStale || !m_macroDirty.Empty() || !m_macroAlbedo || m_macroBuild.valid())
             UpdateMacroAlbedo();
         return m_macroAlbedo.get();
     }
@@ -310,6 +313,7 @@ namespace PlutoGE::scene
         ++m_weightsRevision;
         m_renderSet.reset();
         m_meanColours.clear();
+        m_meanRoughness.clear();
         m_macroStale = true;
     }
 
@@ -381,6 +385,31 @@ namespace PlutoGE::scene
             }
         }
         return m_meanColours[layer];
+    }
+
+    float TerrainLayerStack::MeanRoughness(std::size_t layer)
+    {
+        if (m_meanRoughness.size() != m_layers.size())
+        {
+            core::CpuScope scope("TerrainLayers.MeanRoughness");
+            m_meanRoughness.assign(m_layers.size(), 1.0f);
+            for (std::size_t index = 0; index < m_layers.size(); ++index)
+            {
+                const auto &source = m_layers[index];
+                const auto *texture = source.roughnessMap.empty() || !m_services.loadTexture
+                    ? nullptr : m_services.loadTexture(source.roughnessMap, render::TextureColorSpace::Linear);
+                const auto pixels = texture ? texture->GetRgba8Pixels() : std::span<const unsigned char>{};
+                const std::size_t texels = pixels.size() / 4;
+                const std::size_t step = std::max<std::size_t>(1, texels / 65536);
+                double sum = 0.0;
+                std::size_t counted = 0;
+                for (std::size_t texel = 0; texel < texels; texel += step, ++counted)
+                    sum += pixels[texel * 4] / 255.0; // roughness is in red
+                const float mean = counted ? float(sum / double(counted)) : 1.0f;
+                m_meanRoughness[index] = std::clamp(mean * source.roughness, 0.04f, 1.0f);
+            }
+        }
+        return layer < m_meanRoughness.size() ? m_meanRoughness[layer] : 1.0f;
     }
 
     std::vector<unsigned char> TerrainLayerStack::MacroPixels(const render::TextureRect &rect)

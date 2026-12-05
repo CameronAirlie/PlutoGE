@@ -136,8 +136,9 @@ namespace PlutoGE::render
             std::array<glm::vec4, kMaxTerrainLayers> tint{};
             glm::vec4 parameters{0.0f}; // x layer count, y height blend
             glm::vec4 mapping{0.0f};    // x vertex layers, y triplanar, z triplanar sharpness
+            std::array<glm::vec4, kMaxTerrainLayers / 4> farRoughness{};
         };
-        static_assert(sizeof(BasicTerrainLayerParameters) == 16 * (2 * kMaxTerrainLayers + 2));
+        static_assert(sizeof(BasicTerrainLayerParameters) == 16 * (2 * kMaxTerrainLayers + 2 + kMaxTerrainLayers / 4));
 
         struct alignas(16) BasicMaterialParameters
         {
@@ -7485,6 +7486,7 @@ namespace PlutoGE::render
         BasicTerrainLayerParameters parameters;
         parameters.tiling = terrain.tiling;
         parameters.tint = terrain.tint;
+        parameters.farRoughness = terrain.farRoughness;
         if (!m_terrainAntiTiling)
             for (auto &tint : parameters.tint)
                 tint.w = 0.0f;

@@ -6,6 +6,7 @@
 #include "PlutoGE/core/CpuTrace.h"
 #include "PlutoGE/core/Engine.h"
 #include "PlutoGE/platform/ContentPack.h"
+#include "PlutoGE/render/Material.h"
 #include "PlutoGE/render/TextureManager.h"
 #include "PlutoGE/scene/Entity.h"
 #include "PlutoGE/scene/Scene.h"
@@ -235,10 +236,13 @@ namespace PlutoGE::scene
             {
                 look.smoothing = terrain->GetSurfaceSmoothing();
                 auto &layers = terrain->GetLayers();
+                // The tiles' material colour tints their layers (near and far), so it tints the overview too.
+                const auto *material = terrain->GetMaterial();
+                const glm::vec3 tileColour = material ? glm::vec3(material->ReadConfig().color) : glm::vec3(1.0f);
                 for (std::size_t layer = 0; layer < layers.GetLayers().size() && layer < TerrainWeightMap::kLayers; ++layer)
                 {
                     look.layerNames.push_back(layers.GetLayers()[layer].name);
-                    look.layerColours.push_back(layers.MeanLinearColour(layer));
+                    look.layerColours.push_back(layers.MeanLinearColour(layer) * tileColour);
                 }
             }
             look.procedural = source->GetComponent<ProceduralTerrainComponent>();

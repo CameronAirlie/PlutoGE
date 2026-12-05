@@ -1791,6 +1791,10 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
     // The layers replace the material maps; the material colour still tints the result. Beyond the detail distance
     // the material's own albedo (the terrain's macro colour, sampled above) stands in for them.
     const float terrainDetail = terrainDetailAmount(distance(cameraPositionAmbient.xyz, input.worldPosition));
+    // Past the detail distance the layers' mean roughness stands in for their maps, as the macro albedo does for
+    // their colours (the material's own roughness is not the ground's: distant ground would turn glossy).
+    if (terrainDetail < 1.0)
+        materialRoughness = terrainDistantRoughness(input.uv);
     if (terrainDetail > 0.0)
     {
         const TerrainSurface terrain = sampleTerrainLayers(input.uv, input.uv2, input.worldPosition, derivatives.worldDx, derivatives.worldDy,

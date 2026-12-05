@@ -917,6 +917,7 @@ namespace PlutoGE::render
                 terrain->tiling[index] = glm::vec4(1.0f / std::max(layer.tileSize, 0.001f), layer.normalStrength,
                                                    layer.roughness, layer.metallic);
                 terrain->tint[index] = glm::vec4(layer.tint, layer.antiTiling ? 1.0f : 0.0f);
+                terrain->farRoughness[index / 4][index % 4] = std::clamp(layer.meanRoughness, 0.04f, 1.0f);
             }
             terrain->owner = std::move(arrays);
             return terrain;

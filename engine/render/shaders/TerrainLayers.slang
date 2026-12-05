@@ -36,6 +36,7 @@ cbuffer TerrainLayerParameters : register(b25, space1)
     float4 terrainParameters;                // x layer count, y height blend, z detail distance (0 = everywhere), w fade
     float4 terrainMapping;                   // x weights (0 maps, 1 vertex layer), y projection (0 top-down, 1 triplanar),
                                              // z triplanar sharpness
+    float4 terrainFarRoughness[kTerrainMaxLayers / 4]; // each layer's mean roughness, for past the detail distance
 };
 
 struct TerrainSurface
@@ -213,6 +214,22 @@ float terrainDetailAmount(float cameraDistance)
 {
     const float limit = terrainParameters.z;
     return limit <= 0.0 || terrainVertexLayers() ? 1.0 : saturate((limit - cameraDistance) / max(terrainParameters.w, 0.001) + 1.0);
+}
+
+// The roughness past the detail distance, where the layers' maps are not read: each layer's mean roughness by its
+// painted weight (two small fetches), so distant ground is as rough as the layers the macro albedo stands for.
+float terrainDistantRoughness(float2 terrainUv)
+{
+    const float4 weights0 = terrainWeights0.SampleLevel(terrainUv, 0.0);
+    const float4 weights1 = terrainWeights1.SampleLevel(terrainUv, 0.0);
+    const uint count = min(uint(terrainParameters.x + 0.5), kTerrainMaxLayers);
+    const float4 mask0 = float4(count > 0 ? 1.0 : 0.0, count > 1 ? 1.0 : 0.0, count > 2 ? 1.0 : 0.0, count > 3 ? 1.0 : 0.0);
+    const float4 mask1 = float4(count > 4 ? 1.0 : 0.0, count > 5 ? 1.0 : 0.0, count > 6 ? 1.0 : 0.0, count > 7 ? 1.0 : 0.0);
+    const float total = dot(weights0, mask0) + dot(weights1, mask1);
+    // Unpainted texels show the first layer.
+    if (total <= kTerrainMinimumWeight)
+        return terrainFarRoughness[0].x;
+    return (dot(weights0 * mask0, terrainFarRoughness[0]) + dot(weights1 * mask1, terrainFarRoughness[1])) / total;
 }
 
 TerrainSurface terrainLayerSurface(float3 albedo, float3 normal, float roughness, float metallic)

@@ -530,6 +530,8 @@ namespace PlutoGE::render
         float detailFade = 0.0f;     // band beyond detailDistance over which the layers fade out
         std::array<glm::vec4, kMaxTerrainLayers> tiling{}; // x 1 / tile size, y normal strength, z roughness, w metallic
         std::array<glm::vec4, kMaxTerrainLayers> tint{};   // rgb tint, w anti-tiling (0 or 1)
+        // Each layer's roughness past the detail distance (TerrainLayerSurface::meanRoughness), four layers a vector.
+        std::array<glm::vec4, kMaxTerrainLayers / 4> farRoughness{};
         bool vertexLayers = false; // TerrainLayerWeights::VertexLayer
         bool triplanar = false;    // TerrainLayerProjection::Triplanar
         float triplanarSharpness = 4.0f;

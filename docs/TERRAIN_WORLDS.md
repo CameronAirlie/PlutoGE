@@ -207,8 +207,10 @@ ring from their neighbours' overview samples, so their edge normals match too.
 painting and biome changes show past the loaded tiles too (`TerrainWorldComponent::BakeOverview`):
 - **heights**: the overview file from every tile's heights, keeping its detail (cells per tile);
 - **colours**: the *Overview Albedo Files* image (`overview_albedo.png` beside the tiles when the world names none; one
-  per tile for older worlds): each tile's layer weights (its painted weight files, else what its biomes paint) in each layer's mean colour, which is the
-  colour the tile shows past its *Detail Distance*, with the biomes' trees over it as a canopy. The canopy is the
+  per tile for older worlds): each tile's layer weights (its painted weight files, else what its biomes paint) in each layer's mean colour,
+  tinted by the tiles' material colour, which is the colour the tile shows past its *Detail Distance*, with the biomes'
+  trees over it as a canopy. Keep the *Overview Material*'s colour white and its roughness near the layers' (it has
+  one roughness for all ground). The canopy is the
   expected cover of each scatter rule (its chance of a plant, times a crown of *Crown Size* x its footprint), in
   *Canopy Colour*. *Colour Detail* sets the pixels a tile (the world's image is at most 16384 pixels a side).
 

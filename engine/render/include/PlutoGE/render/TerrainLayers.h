@@ -31,6 +31,9 @@ namespace PlutoGE::render
         float roughness = 1.0f;             // multiplies the roughness map
         float metallic = 0.0f;
         bool antiTiling = false;            // stochastic tiling: hides the maps' repeats (two samples per map)
+        // The roughness the layer shows past the detail distance, where its maps are not read: the roughness map's
+        // mean times `roughness` (scene::TerrainLayerStack::MeanRoughness).
+        float meanRoughness = 1.0f;
     };
 
     // Where a surface's layer weights come from.

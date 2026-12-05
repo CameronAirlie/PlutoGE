@@ -245,6 +245,8 @@ namespace PlutoGE::render
                 HashBatchValue(hash, terrain->tiling[layer]);
                 HashBatchValue(hash, terrain->tint[layer]);
             }
+            for (const auto &roughness : terrain->farRoughness)
+                HashBatchValue(hash, roughness);
         }
         return hash;
     }

@@ -129,17 +129,29 @@ float4 fragmentMain(FullscreenVertexOutput input) : SV_Target
     }
     if (distance <= 0 || distance >= sceneDistance) return original;
     float3 localHit = origin + ray * distance;
-    wave = sampleWaves(localHit.xz);
+    // The pixel's footprint on the water, in local units: one pixel's width across the view, stretched
+    // along it by the grazing angle. Shading normals keep only the waves this footprint can resolve;
+    // heights are unfiltered, so the same sample validates the hit.
+    float rayLength = max(length(ray), .000001);
+    float across = distance * rayLength * 2.0 * pass.inverseResolution.y / max(abs(pass.projection[1][1]), .0001);
+    float along = across / max(abs(ray.y) / rayLength, .01);
+    float2 viewHorizontal = dot(ray.xz, ray.xz) > .0000001 ? normalize(ray.xz) : float2(1, 0);
+    float4 footprint = float4(float2(-viewHorizontal.y, viewHorizontal.x) * across, viewHorizontal * along);
+    wave = sampleWaves(localHit.xz, footprint);
     if (abs(localHit.y-wave.height*oceanDisplacementLod(distance)*damping) > .02 || !waterAt(localHit.xz)) return original;
     if (fogDepthPass) return float4(max(original.r, 1.0/(1.0+distance)), 0, 0, 1);
     float dx = wave.gradient.x*damping, dz = wave.gradient.y*damping;
-    // Small wind ripples enrich close reflections and fade before becoming subpixel noise.
-    float rippleFade = (1.0-smoothstep(20.0, 100.0, distance)) * saturate(abs(waves.x)*5.0);
+    float slopeVariance = wave.slopeVariance*damping*damping;
+    // Small wind ripples enrich close reflections; like the waves they fade once a pixel cannot resolve them.
+    float rippleScale = saturate(abs(waves.x)*5.0) * detail.x * sqrt(damping);
     float2 ripplePhase = float2(dot(localHit.xz,float2(2.8,1.7)), dot(localHit.xz,float2(-1.9,3.4)))
         + sunDirectionTime.w * waves.z * float2(-2.1,2.7);
-    float2 rippleSlope = (float2(2.8,1.7)*cos(ripplePhase.x) + float2(-1.9,3.4)*cos(ripplePhase.y)) * detail.x * rippleFade;
-    dx += rippleSlope.x*sqrt(damping);
-    dz += rippleSlope.y*sqrt(damping);
+    float2 rippleBand = float2(oceanWaveBand(float2(2.8,1.7)/3.276, 3.276, footprint),
+                               oceanWaveBand(float2(-1.9,3.4)/3.895, 3.895, footprint));
+    float2 rippleSlope = (float2(2.8,1.7)*cos(ripplePhase.x)*rippleBand.x + float2(-1.9,3.4)*cos(ripplePhase.y)*rippleBand.y) * rippleScale;
+    slopeVariance += .5*rippleScale*rippleScale*((1.0-rippleBand.x*rippleBand.x)*10.73 + (1.0-rippleBand.y*rippleBand.y)*15.17);
+    dx += rippleSlope.x;
+    dz += rippleSlope.y;
     // Rings from bodies touching the water (WaterEffectsComponent); they fade before turning into subpixel noise.
     float interactionFade = 1.0-smoothstep(60.0, 160.0, distance);
     OceanRippleSample interaction = sampleRipples(localHit.xz);
@@ -183,11 +195,19 @@ float4 fragmentMain(FullscreenVertexOutput input) : SV_Target
         ? waterCaustics(bottomLocal, sunDirectionTime.w) : 0.0;
     float3 bottomLighting = sceneTexture.Sample(refractedUv).rgb * (1.0 + sunlight * caustics);
     float3 refracted = bottomLighting * transmission + tint * (1.0-transmission);
-    float fresnel = .0204 + .9796 * pow(1.0 - saturate(dot(-worldRay,normal)), 5.0);
-    float3 reflectedDirection = reflect(worldRay, normal);
-    // Screen-space normal variance broadens distant highlights to suppress sparkle aliasing.
+    // Slope variance the footprint filtered out widens the GGX lobe (alpha^2 grows by the variance),
+    // so distant water becomes a soft sky reflection with a broad glitter path instead of speckle.
+    // Remaining screen-space normal variance still broadens what the filter kept.
     float variance = dot(ddx(normal), ddx(normal)) + dot(ddy(normal), ddy(normal));
-    float roughness = clamp(sqrt(pow(1.0-saturate(deepSmoothness.w), 2.0) + variance), .06, 1.0);
+    float baseAlpha = pow(1.0-saturate(deepSmoothness.w), 2.0);
+    float roughness = clamp(sqrt(sqrt(baseAlpha*baseAlpha + slopeVariance) + variance), .06, 1.0);
+    // Rough water reflects less at grazing angles than a mirror would.
+    float fresnel = .0204 + (max(1.0-roughness, .0204) - .0204) * pow(1.0 - saturate(dot(-worldRay,normal)), 5.0);
+    // A reflection that would leave below the horizon hits the next wave, not the ground under the sky
+    // model. Keep it just above the horizon, as the filtered surface it stands in for would.
+    float3 up = normalize(mul(float3(0,1,0), (float3x3)pass.worldToLocal));
+    float3 reflectedDirection = reflect(worldRay, normal);
+    reflectedDirection = normalize(reflectedDirection + up * max(.02 - dot(reflectedDirection, up), 0.0));
     float3 reflection = oceanEnvironment(reflectedDirection, roughness, ambient);
     float4 sceneReflection = oceanSceneReflection(worldHit,normal,reflectedDirection,roughness);
     reflection = lerp(reflection,sceneReflection.rgb,sceneReflection.a);

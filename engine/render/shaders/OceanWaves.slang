@@ -5,10 +5,23 @@ struct OceanWaveSample
     float2 gradient;
     float velocity;
     float crest;
+    float slopeVariance; // slope variance (both axes) removed by footprint filtering
 };
-OceanWaveSample sampleWaves(float2 position)
+// Fraction of a wave's slope a pixel can resolve. The footprint lanes hold the pixel's
+// world-space extent across (xy) and along (zw) the view, in the water's local xz plane.
+// Waves fade from about ten pixels per wavelength and are gone before the Nyquist limit.
+float oceanWaveBand(float2 direction, float waveNumber, float4 footprint)
 {
-    OceanWaveSample result = {0.0, float2(0.0), 0.0, 0.0};
+    float extent = length(float2(dot(direction, footprint.xy), dot(direction, footprint.zw)));
+    return 1.0 - smoothstep(.6, 2.2, waveNumber * extent);
+}
+// A zero footprint (the default) evaluates the exact surface that scene::SampleOceanSurface mirrors.
+// Rendering passes the pixel footprint: unresolvable slopes and curvature are removed and their
+// variance is returned, so shading can widen the specular lobe instead of aliasing into speckle.
+OceanWaveSample sampleWaves(float2 position, float4 footprint = float4(0.0))
+{
+    OceanWaveSample result = {0.0, float2(0.0), 0.0, 0.0, 0.0};
+    bool filtered = any(footprint != 0.0);
     for (int i = 0; i < 8; ++i)
     {
         float4 shape = waveShape[i], motion = waveMotion[i];
@@ -27,10 +40,14 @@ OceanWaveSample sampleWaves(float2 position)
         float cosine2 = cosine*cosine - sine*sine;
         float derivative = cosine + 4.0*motion.z*sine*cosine;
         float height = sine-motion.z*cosine2;
+        float band = filtered ? oceanWaveBand(shape.xy, shape.z, footprint) : 1.0;
+        float slopeAmplitude = shape.w*envelope*shape.z;
         result.height += shape.w*envelope*height;
-        result.gradient += shape.w*(envelope*derivative*phaseGradient+height*envelopeGradient);
+        result.gradient += band*shape.w*(envelope*derivative*phaseGradient+height*envelopeGradient);
         result.velocity -= shape.w*envelope*motion.y*derivative;
-        result.crest += shape.w*envelope*shape.z*(sine-4.0*motion.z*cosine2);
+        result.crest += band*slopeAmplitude*(sine-4.0*motion.z*cosine2);
+        // Mean squared derivative over a period is 1/2 + 2 choppiness^2.
+        result.slopeVariance += (1.0-band*band)*slopeAmplitude*slopeAmplitude*(.5+2.0*motion.z*motion.z);
     }
     result.crest = max(result.crest, 0.0);
     return result;

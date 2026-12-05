@@ -338,6 +338,35 @@ int main(int argc,char **argv) try
         atmosphere.clear();camera=oldCamera;lighting=oldLighting;
     }
     ocean->Deserialize(originalSettings);
+    // Distant water seen at a grazing angle packs many wavelengths into each pixel. Unfiltered normals
+    // alias into black-and-white speckle (some reflect below the horizon); filtered ones give a smooth
+    // sky reflection. The band within ten rows of the image centre is all distant water.
+    {
+        const auto oldCamera=camera;const auto oldLighting=lighting;
+        setOcean("WaveAmplitude","0.35");setOcean("WaveLength","22");setOcean("WaveChoppiness","0.45");
+        setOcean("WindSea","0.6");setOcean("RippleStrength","0.002");setOcean("CrestFoamIntensity","0");
+        lighting.cameraPosition={0,20,0};lighting.directionalIntensity=2;
+        camera.view=glm::lookAt(lighting.cameraPosition,lighting.cameraPosition+glm::vec3(0,-.12f,-1),glm::vec3(0,1,0));
+        const auto distant=render();
+        capture("ocean-grazing",distant);
+        const auto luminance=[&](int x,int y)
+        {
+            const auto pixel=(y*resolution+x)*4;
+            return std::to_integer<int>(distant[pixel])+std::to_integer<int>(distant[pixel+1])+std::to_integer<int>(distant[pixel+2]);
+        };
+        double difference=0,mean=0;int samples=0;
+        for(int y=resolution/2-10;y<resolution/2+10;++y)
+            for(int x=resolution/8;x<resolution*7/8;++x)
+            {
+                difference+=std::abs(luminance(x,y)-luminance(x+1,y))+std::abs(luminance(x,y)-luminance(x,y+1));
+                mean+=luminance(x,y);++samples;
+            }
+        difference/=2.0*samples;mean/=samples;
+        std::cout<<"Distant water neighbour difference: "<<difference<<" (mean luminance "<<mean<<")\n";
+        Check(mean>30,"Distant water lost its sky reflection");
+        Check(difference<mean*.06,"Distant water normals alias into speckle");
+        camera=oldCamera;lighting=oldLighting;ocean->Deserialize(originalSettings);
+    }
     lighting.physicalSkyExposure=.1f;
     Check(brightness(render())<brightness(skyLit),"Ocean ignores physical sky exposure");
     lighting.physicalSkyEnabled=false;

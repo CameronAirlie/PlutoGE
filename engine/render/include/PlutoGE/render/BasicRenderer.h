@@ -926,6 +926,10 @@ namespace PlutoGE::render
         // Crown normals (RenderCommand::foliageCrownNormals): xyz the crown's centre in the mesh's space, w the strength;
         // zero off. Impostor cards keep the strength and rebuild the crown from their atlas depth (BasicLit.slang).
         glm::vec4 foliageCrown{0.0f};
+        // The crown's shape: an upright ellipsoid's (horizontal / vertical semi-axis)^2, the weight the crown's normal
+        // gives height (FoliageCrown.slang foliageCrownOffset). 1 is a sphere; a tall conifer's is well below 1, so its
+        // flanks face out rather than up or down.
+        float foliageCrownVerticalScale = 1.0f;
         // Set on detail grass draws (built by the renderer from SetDetailGrass): the mesh is the clump, drawn through
         // the BasicLitGrass vertex stages from the generated instances rather than instanceModels.
         std::shared_ptr<const BasicDetailGrassDraw> detailGrass;

@@ -321,6 +321,7 @@ cbuffer MaterialParameters : register(b0, space1)
     float4 sheenParameters;         // rgb colour, a roughness
     float4 diffuseTransmissionParameters; // rgb colour, a factor (occlusionParameters.y: albedo tint)
     float4 foliageCrownParameters;  // crown centre in the mesh's space, strength (FoliageCrown.slang); -strength on cards
+    float4 foliageCrownShape;       // x the crown's vertical scale (FoliageCrown.slang foliageCrownOffset)
     FoliageWindParameters foliageWind; // FoliageWind.slang; zero unless the draw sways
 };
 FoliageWindParameters materialFoliageWind()
@@ -1382,7 +1383,9 @@ VertexOutput transformSurfaceVertex(VertexInput input, float4x4 objectModel, flo
 #ifndef PLUTO_BINDLESS_MATERIAL
     if (foliageCrownParameters.w > 0.0 && materialTwoSided != 0)
     {
-        const float3 crown = mul((float3x3)objectModel, input.position - foliageCrownParameters.xyz);
+        const float3 crown = mul((float3x3)objectModel,
+                                 foliageCrownOffset(input.position - foliageCrownParameters.xyz, float3(0.0, 1.0, 0.0),
+                                                    foliageCrownShape.x));
         if (dot(crown, crown) > 1e-12)
             output.worldNormal = foliageCrownNormal(output.worldNormal, normalize(crown), foliageCrownParameters.w);
     }
@@ -1783,13 +1786,15 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
         float3 tangentNormal = decodeMaterialNormal(normalTexel);
         if (flipNormalY != 0)
             tangentNormal.y = -tangentNormal.y;
-        // Impostor cards with crown normals: uv2 is the card position and the atlas alpha its depth (ImpostorLayout.h).
-#ifndef PLUTO_GLASS
-        if (foliageCrownParameters.w < 0.0)
-            tangentNormal = impostorCrownNormal(tangentNormal, input.uv2, normalTexel.w * 2.0 - 1.0, -foliageCrownParameters.w);
-#endif
         const float3 tangent = normalize(input.worldTangent.xyz);
         const float3 bitangent = normalize(cross(normal, tangent)) * input.worldTangent.w;
+        // Impostor cards with crown normals: uv2 is the card position and the atlas alpha its depth (ImpostorLayout.h).
+        // The crown's upright axis in the card's frame is the world's up there (a tree stands upright).
+#ifndef PLUTO_GLASS
+        if (foliageCrownParameters.w < 0.0)
+            tangentNormal = impostorCrownNormal(tangentNormal, input.uv2, normalTexel.w * 2.0 - 1.0, -foliageCrownParameters.w,
+                                                float3(tangent.y, bitangent.y, normal.y), foliageCrownShape.x);
+#endif
         normal = normalize(tangent * tangentNormal.x + bitangent * tangentNormal.y + normal * tangentNormal.z);
     }
     if (shadedBackFace)
@@ -2152,7 +2157,15 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
     }
     const float3 gridDiffuse = ambientGrid.irradiance * diffuseResponse;
     const float3 lightmapDiffuse = lightmap.radiance * diffuseResponse;
-    const float3 reflectionDirection = reflect(-viewDirection, normal);
+    // Crown leaves (meshes and cards) reflect about their leaves' facets, not the crown (foliageCrownSpecularNormal).
+    float3 specularNormal = normal;
+#ifndef PLUTO_GLASS
+    if (materialTwoSided != 0 && foliageCrownParameters.w != 0.0)
+        specularNormal = foliageCrownSpecularNormal(normal, viewDirection, abs(foliageCrownParameters.w));
+#endif
+    // Leaning toward the viewer only raises the facing, so this is ndotv wherever the normals agree.
+    const float specularNdotv = max(dot(specularNormal, viewDirection), ndotv);
+    const float3 reflectionDirection = reflect(-viewDirection, specularNormal);
     float3 ambient = 0.0;
     float3 environmentSpecular = 0.0;
     // The share of environmentSpecular that reflects the sky rather than captures.
@@ -2176,10 +2189,11 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
         if (skyLighting)
         {
             // Inside a volume, each lobe reflects only the sky its probes see.
-            const float skyVisibility = bakedSkyReflectionVisibility(ambientGrid, reflectionDirection, normal, materialRoughness);
+            const float skyVisibility = bakedSkyReflectionVisibility(ambientGrid, reflectionDirection, specularNormal,
+                                                                     materialRoughness);
             environmentSpecular = cloudySky(samplePhysicalSkySpecular(reflectionDirection, materialRoughness) *
                                                 physicalSkySettings.z, cloudLighting.overcast, cloudLighting) *
-                                  iblSpecularResponse(f0, materialRoughness, ndotv) * layerBaseScale * skyVisibility;
+                                  iblSpecularResponse(f0, materialRoughness, specularNdotv) * layerBaseScale * skyVisibility;
             if (layers.clearCoatActive)
                 environmentSpecular += cloudySky(samplePhysicalSkySpecular(reflectionDirection, layers.clearCoatRoughness) *
                                                      physicalSkySettings.z, cloudLighting.overcast, cloudLighting) *
@@ -2206,7 +2220,7 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
             const float3 diffuse = lightmap.present ? lightmapDiffuse
                 : gridCovered ? gridDiffuse : iblDiffuse(i, normal) * diffuseResponse;
             float3 specular = iblRadiance(i, input.worldPosition, reflectionDirection, materialRoughness) *
-                              iblSpecularResponse(f0, materialRoughness, ndotv) * layerBaseScale;
+                              iblSpecularResponse(f0, materialRoughness, specularNdotv) * layerBaseScale;
             if (layers.clearCoatActive)
                 specular += iblRadiance(i, input.worldPosition, reflectionDirection, layers.clearCoatRoughness) *
                             coatResponse;
@@ -2252,7 +2266,7 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
 #endif
     const float ambientOcclusion = materialOcclusion * skyOcclusion;
     ambient *= multiBounceOcclusion(ambientOcclusion, sampledColor.rgb);
-    environmentSpecular *= specularOcclusion(ambientOcclusion, ndotv, materialRoughness);
+    environmentSpecular *= specularOcclusion(ambientOcclusion, specularNdotv, materialRoughness);
     ambient += environmentSpecular;
     float3 directionalLighting=unshadowedDirectionalLighting * shadowVisibility;
     directionalLighting += transmittedSun * farSunVisibility * cloudLighting.sun * distantOcclusion.sun;

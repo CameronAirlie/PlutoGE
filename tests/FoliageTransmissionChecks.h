@@ -156,6 +156,44 @@ inline void CheckFoliageCrownNormals(PlutoGE::render::BasicRenderer &renderer, P
             "A leaf edge-on to a side sun must be lit as the top of its crown");
     Require(std::abs(crownFront - crownBehind) < 0.1 * crownFront,
             "With crown normals a leaf must shade alike from either side");
+
+    // Low on a tall crown's flank (its centre far above, a little behind): as a sphere the leaf leans down, out of a
+    // high sun in front; as the crown's upright ellipsoid (a conifer: 4x as tall as wide) it faces out and is lit, so a
+    // tree's lower half does not shade apart from its top.
+    leaf.foliageCrown = {0.0f, 6.0f, -1.0f, 1.0f};
+    leaf.foliageCrownVerticalScale = 1.0f;
+    const double sphereFlank = render(front, aboveInFront);
+    leaf.foliageCrownVerticalScale = 1.0f / 16.0f;
+    const double tallFlank = render(front, aboveInFront);
+    std::printf("Foliage crown normals: low flank %.4f as a sphere, %.4f as a tall crown (sun above, in front)\n",
+                sphereFlank, tallFlank);
+    Require(tallFlank > 0.05 && sphereFlank < 0.5 * tallFlank,
+            "A leaf low on a tall crown's flank must face out of the crown, not down");
+
+    // Reflections come from the leaves' facets, not the crown: a black leaf (reflections only) under a sky, seen from
+    // above at 45 degrees, as the top of a crown (centre below) and as its flank facing the viewer (centre behind).
+    // Reflected about the crown's normal, the top mirrored the sky and the flank the ground below the horizon, so a
+    // tree's top and lower half shaded apart; about the leaves' facets, both reflect alike.
+    scene.lighting.directionalIntensity = 0.0f;
+    scene.lighting.physicalSkyEnabled = true;
+    scene.lighting.physicalSkyExposure = 1.0f;
+    scene.lighting.physicalSkyParameters[0] = glm::vec4(glm::normalize(glm::vec3(0.5f, 0.6f, 0.3f)), 1);
+    scene.lighting.physicalSkyParameters[1] = {1, 0.98f, 0.95f, 0.65f};
+    scene.lighting.physicalSkyParameters[2] = {0.55f, 0.65f, 0.95f, 0.65f};
+    scene.lighting.physicalSkyParameters[3] = {0.012f, 0.015f, 0.02f, 1};
+    scene.lighting.physicalSkyParameters[4] = {8, 0.27f, 0.035f, 0};
+    scene.lighting.physicalSkyParameters[5] = {0.8f, 0.26f, 0, 0};
+    leaf.baseColor = {0.0f, 0.0f, 0.0f, 1.0f};
+    leaf.foliageCrownVerticalScale = 1.0f;
+    const glm::vec3 above{0.0f, 3.0f, 3.0f};
+    leaf.foliageCrown = {0.0f, -5.0f, 0.0f, 1.0f};
+    const double topReflection = render(above, aboveInFront);
+    leaf.foliageCrown = {0.0f, 0.0f, -5.0f, 1.0f};
+    const double flankReflection = render(above, aboveInFront);
+    std::printf("Foliage crown normals: reflection %.4f on a crown's top, %.4f on its flank (seen from above)\n",
+                topReflection, flankReflection);
+    Require(flankReflection > 1e-4 && std::abs(topReflection - flankReflection) < 0.15 * flankReflection,
+            "A crown's leaves must reflect alike all over the crown, not as the crown's smooth surface");
 }
 
 // A horizontal canopy above the ground under a sky of flat ambient light, seen from below. `source` is the ray source.

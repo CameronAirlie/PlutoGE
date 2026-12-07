@@ -3,6 +3,7 @@
 #include "PlutoGE/render/BasicRenderer.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace PlutoGE::render
 {
@@ -20,6 +21,8 @@ namespace PlutoGE::render
         // Crown normals (BasicDraw::foliageCrown): xyz the crown's centre in the mesh's space, w the strength. Impostor
         // cards negate the strength: they rebuild the crown from their atlas rather than the vertex position.
         glm::vec4 foliageCrown{0.0f};
+        // x: the crown's vertical scale (BasicDraw::foliageCrownVerticalScale); yzw unused.
+        glm::vec4 foliageCrownShape{1.0f, 0.0f, 0.0f, 0.0f};
     };
 
     inline BasicSurfaceParameters MakeBasicSurfaceParameters(const BasicDraw &draw)
@@ -42,7 +45,11 @@ namespace PlutoGE::render
                             std::clamp(draw.sheenRoughness, 0.0f, 1.0f)};
         const float crown = std::clamp(draw.foliageCrown.w, 0.0f, 1.0f);
         if (crown > 0.0f)
+        {
             parameters.foliageCrown = {glm::vec3(draw.foliageCrown), draw.impostor ? -crown : crown};
+            const float vertical = draw.foliageCrownVerticalScale;
+            parameters.foliageCrownShape.x = std::isfinite(vertical) ? std::clamp(vertical, 1.0f / 64.0f, 64.0f) : 1.0f;
+        }
         return parameters;
     }
 }

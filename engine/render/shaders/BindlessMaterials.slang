@@ -25,6 +25,7 @@ struct BindlessMaterial
     float4 sheenParameters;
     float4 diffuseTransmissionParameters;
     float4 foliageCrownParameters;
+    float4 foliageCrownShape;
 };
 
 struct BindlessInstance
@@ -97,6 +98,7 @@ static float4 clearCoatParameters;
 static float4 sheenParameters;
 static float4 diffuseTransmissionParameters;
 static float4 foliageCrownParameters;
+static float4 foliageCrownShape;
 static BindlessTexture baseColorTexture, normalTexture, metallicTexture, roughnessTexture, emissionTexture;
 static BindlessTexture occlusionTexture, clearCoatTexture, clearCoatRoughnessTexture, sheenColorTexture, sheenRoughnessTexture, diffuseTransmissionTexture;
 
@@ -143,6 +145,7 @@ void loadBindlessMaterial(uint index)
     sheenParameters = material.sheenParameters;
     diffuseTransmissionParameters = material.diffuseTransmissionParameters;
     foliageCrownParameters = material.foliageCrownParameters;
+    foliageCrownShape = material.foliageCrownShape;
     occlusionTexture.index = material.extraTextures[0].y;
     clearCoatTexture.index = material.extraTextures[0].z;
     clearCoatRoughnessTexture.index = material.extraTextures[0].w;

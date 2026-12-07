@@ -610,10 +610,13 @@ height.
 **Crown Normals** (foliage type, Rendering section; `FoliageTypeAsset::crownNormals`, `CROWN_NORMALS`, 0 to 1, default
 0) shades the leaves as one crown instead:
 
-- **The outward side.** Each two-sided leaf takes its side facing out of the crown, the mesh's bounding sphere, rather
-  than the side facing the camera.
-- **The lean.** That normal then leans toward the crown's normal, the direction from the crown's centre, by the
-  strength.
+- **The outward side.** Each two-sided leaf takes its side facing out of the crown rather than the side facing the
+  camera.
+- **The crown.** The crown is an upright ellipsoid about the mesh's bounding-sphere centre, as wide and as tall as the
+  mesh's submesh boxes. A tall conifer's flanks therefore face out, and only its tip and base turn up and down. A sphere
+  put the whole lower half of a tall tree on its underside, leaning down out of the sun and sky, so the tops and bottoms
+  of trees shaded apart.
+- **The lean.** That normal then leans toward the crown's normal (the ellipsoid's normal at the leaf) by the strength.
 - **The result.** The sunlit side of a tree is the side the sun is on, from wherever it is seen.
 
 Normal maps still add the leaves' detail on top. Trees made of cards want 0.6 to 1; 0 keeps each leaf's own normal.
@@ -623,16 +626,26 @@ How it works (`FoliageCrown.slang`):
 - **Meshes** lean per vertex (`transformSurfaceVertex`). Their leaves skip the flip toward the viewer, so the far side of
   a crown, seen through its gaps, keeps facing out. A normal facing away leans just into view, so specular never reaches
   the grazing Fresnel limit (`foliageCrownVisibleNormal`).
+- **Reflections.** The crown is a shape for diffuse light, not a smooth surface. Sky and capture reflections come from
+  the leaves' own facets, which face the viewer on average, so they use a normal whose crown share (the strength) leans
+  back toward the viewer (`foliageCrownSpecularNormal`). Reflected about the crown's normal, the top of a tree seen from
+  the ground mirrored the bright sky overhead while its flanks mirrored the horizon, so the top shaded pale grey above
+  a darker lower half.
 - **Impostor cards** lean per pixel in their frame's space. The crown's normal there is the card position and the
   atlas depth, so cards need no rebake.
 - **The data path.** The value travels as `RenderCommand::foliageCrownNormals`, then `BasicDraw::foliageCrown` (the
-  centre and strength), then the material's `foliageCrownParameters` lane. Cards negate the strength.
+  centre and strength), then the material's `foliageCrownParameters` lane. Cards negate the strength. The renderer
+  measures the shape as `BasicDraw::foliageCrownVerticalScale`, (horizontal / vertical semi-axis)^2, in the
+  `foliageCrownShape` lane (`foliageCrownOffset`).
 
 Limits:
 
-- The crown is the whole mesh's bounding sphere, so a tall conifer's lower crown leans down and lies in its own shade.
-- Only two-sided materials lean; trunks and branches keep their normals on meshes, while cards lean everything the
-  atlas holds.
+- Cards take the world's up as the crown's upright axis. Far away, where a card's shading frame tilts with the slope,
+  and on instances tilted off upright, the axis is off by that tilt.
+- Only leaves lean: two-sided, alpha-masked materials (`RhiSceneRenderer`). Trunks and branches keep their normals on
+  meshes even when imported two-sided, as Poly Haven trees are. On the crown's axis a trunk's crown direction is
+  straight up or down, so leaning one turned its lower half to the ground and black. Cards lean everything the atlas
+  holds.
 - Bindless draws (opaque, unmasked) never carry it.
 
 ### GPU instance culling

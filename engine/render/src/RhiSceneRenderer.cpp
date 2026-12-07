@@ -72,6 +72,25 @@ namespace PlutoGE::render
             return glm::vec4(command.mesh->GetBounds().center, strength);
         }
 
+        // BasicDraw::foliageCrownVerticalScale: the upright ellipsoid about the crown's centre that holds the mesh's
+        // submesh boxes, (horizontal / vertical semi-axis)^2. 1 (a sphere) when the submeshes carry no boxes.
+        float FoliageCrownVerticalScale(const RenderCommand &command)
+        {
+            if (!command.mesh) return 1.0f;
+            const glm::vec3 center = command.mesh->GetBounds().center;
+            glm::vec3 reach{0.0f};
+            for (std::size_t index = 0; index < command.mesh->GetSubmeshCount(); ++index)
+            {
+                const auto &submesh = command.mesh->GetSubmesh(index);
+                if (!submesh.hasBoundsExtents) continue;
+                reach = glm::max(reach, glm::max(glm::abs(submesh.boundsMin - center), glm::abs(submesh.boundsMax - center)));
+            }
+            const float horizontal = (std::max)(reach.x, reach.z);
+            if (!(horizontal > 0.0f) || !(reach.y > 0.0f)) return 1.0f;
+            const float ratio = horizontal / reach.y;
+            return std::clamp(ratio * ratio, 1.0f / 64.0f, 64.0f);
+        }
+
         // Whether a sampling site can take a block-compressed copy of a texture (RhiTextureCompression).
         enum class TextureUse : std::uint8_t
         {
@@ -1598,7 +1617,12 @@ namespace PlutoGE::render
                 draw.castsShadow = draw.castsShadow && command.castsShadow;
                 draw.staticGeometry = command.isStatic;
                 draw.foliageWind = command.foliageWind;
-                draw.foliageCrown = FoliageCrown(command);
+                // Only leaves lean on the crown: two-sided and alpha-masked. Imported trees often mark their trunks and
+                // branches two-sided too; on the crown's axis a trunk's crown direction is straight up or down, so its
+                // lower half faced the ground and went black. Impostor cards copy the leaves' draw (their owner).
+                if (draw.twoSided && draw.alphaMode == static_cast<std::uint32_t>(AlphaMode::Mask))
+                    draw.foliageCrown = FoliageCrown(command);
+                if (draw.foliageCrown.w > 0.0f) draw.foliageCrownVerticalScale = FoliageCrownVerticalScale(command);
                 draw.shadowBoundsCenter = command.worldBounds.center;
                 draw.shadowBoundsRadius = command.worldBounds.radius;
                 draw.firstIndex = firstIndex;

@@ -143,13 +143,20 @@ namespace PlutoGE::ui
             return true;
         }
 
-        bool EditRule(procedural::TerrainRule &rule, const std::vector<std::string> &masks)
+        // The names a rule can pick from: masks (Mask) and foliage types (Cover).
+        struct RuleChoices
         {
-            static constexpr std::array<const char *, 8> Inputs{"Constant", "Height", "Slope", "Curvature", "Noise", "Mask", "Distance",
-                                                                "Water Depth"};
+            const std::vector<std::string> &masks;
+            const std::vector<std::string> &foliageTypes;
+        };
+
+        bool EditRule(procedural::TerrainRule &rule, const RuleChoices &choices)
+        {
+            static constexpr std::array<const char *, procedural::RuleInputCount> Inputs{
+                "Constant", "Height", "Slope", "Curvature", "Noise", "Mask", "Distance", "Water Depth", "Cover"};
             static constexpr std::array<const char *, 2> Remaps{"Band", "Linear"};
             static constexpr std::array<const char *, 6> Blends{"Multiply", "Add", "Subtract", "Min", "Max", "Replace"};
-            static constexpr std::array<const char *, 3> NoiseTypes{"Value", "Fbm", "Ridged"};
+            static constexpr std::array<const char *, procedural::NoiseTypeCount> NoiseTypes{"Value", "Fbm", "Ridged", "Clumps"};
             bool changed = ImGui::Checkbox("##Enabled", &rule.enabled);
             ImGui::SameLine();
             ImGui::SetNextItemWidth(110.0f);
@@ -183,15 +190,34 @@ namespace PlutoGE::ui
                 auto type = static_cast<std::uint8_t>(rule.noise.type);
                 if (EditEnum("Noise", type, NoiseTypes))
                     rule.noise.type = static_cast<procedural::NoiseType>(type), changed = true;
-                changed |= ImGui::DragFloat("Scale", &rule.noise.scale, 0.5f, 0.1f, 10000.0f, "%.1f m");
-                changed |= ImGui::SliderInt("Octaves", &rule.noise.octaves, 1, 8);
+                if (rule.noise.type == procedural::NoiseType::Clumps)
+                {
+                    changed |= ImGui::DragFloat("Spacing", &rule.noise.scale, 0.5f, 0.1f, 10000.0f, "%.1f m");
+                    ImGui::SetItemTooltip("Distance between neighbouring clumps' centres.");
+                    changed |= ImGui::SliderFloat("Clump Size", &rule.noise.gain, procedural::MinClumpRadius, procedural::MaxClumpRadius, "%.2f");
+                    ImGui::SetItemTooltip("A clump's mean radius as a share of the spacing. Each clump varies around it.");
+                    changed |= ImGui::SliderInt("Edge Breakup", &rule.noise.octaves, 1, 8);
+                    ImGui::SetItemTooltip("1 keeps round clumps; higher values wobble their edges.");
+                }
+                else
+                {
+                    changed |= ImGui::DragFloat("Scale", &rule.noise.scale, 0.5f, 0.1f, 10000.0f, "%.1f m");
+                    changed |= ImGui::SliderInt("Octaves", &rule.noise.octaves, 1, 8);
+                }
                 int seed = static_cast<int>(rule.noise.seed);
                 if (ImGui::InputInt("Noise Seed", &seed))
                     rule.noise.seed = static_cast<std::uint32_t>(std::max(seed, 0)), changed = true;
                 break;
             }
             case procedural::RuleInput::Mask:
-                changed |= EditName("Mask", rule.source, masks);
+                changed |= EditName("Mask", rule.source, choices.masks);
+                break;
+            case procedural::RuleInput::Cover:
+                changed |= EditName("Plants", rule.source, choices.foliageTypes);
+                ImGui::SetItemTooltip("Whose crowns count: one foliage type, or (none) for every plant placed before this rule.");
+                changed |= ImGui::DragFloat("Reach", &rule.radius, 0.1f, 0.0f, 100.0f, "%.1f m");
+                ImGui::SetItemTooltip("How far past a crown's edge its cover eases out to 0.");
+                ImGui::TextDisabled("1 under crowns of plants placed before (larger spacing first).");
                 break;
             case procedural::RuleInput::Distance:
                 changed |= EditText("Source Tag", rule.source);
@@ -227,7 +253,9 @@ namespace PlutoGE::ui
             return changed;
         }
 
-        bool EditStack(const char *label, procedural::TerrainRuleStack &stack, const std::vector<std::string> &masks)
+        // `emptyMeaning` says what the stack gives with no rules.
+        bool EditStack(const char *label, procedural::TerrainRuleStack &stack, const RuleChoices &choices,
+                       const char *emptyMeaning = "(everywhere)")
         {
             bool changed = false;
             ImGui::PushID(label);
@@ -237,7 +265,7 @@ namespace PlutoGE::ui
             for (std::size_t index = 0; index < stack.rules.size(); ++index)
             {
                 ImGui::PushID(static_cast<int>(index));
-                changed |= EditRule(stack.rules[index], masks);
+                changed |= EditRule(stack.rules[index], choices);
                 ImGui::Indent();
                 if (index > 0 && ImGui::SmallButton("Up"))
                     move = std::pair{index, index - 1};
@@ -259,13 +287,13 @@ namespace PlutoGE::ui
             if (stack.rules.empty())
             {
                 ImGui::SameLine();
-                ImGui::TextDisabled("(everywhere)");
+                ImGui::TextDisabled("%s", emptyMeaning);
             }
             ImGui::PopID();
             return changed;
         }
 
-        bool EditScatter(procedural::ProceduralScatterRule &rule, FoliageChoices &foliage, const std::vector<std::string> &masks)
+        bool EditScatter(procedural::ProceduralScatterRule &rule, FoliageChoices &foliage, const RuleChoices &choices)
         {
             bool changed = EditFoliageType(rule, foliage);
             changed |= ImGui::DragFloat("Spacing", &rule.spacing, 0.05f, 0.25f, 500.0f, "%.2f m");
@@ -280,19 +308,26 @@ namespace PlutoGE::ui
             int seed = static_cast<int>(rule.seed);
             if (ImGui::InputInt("Seed", &seed))
                 rule.seed = static_cast<std::uint32_t>(std::max(seed, 0)), changed = true;
-            changed |= EditStack("Density Rules", rule.density, masks);
+            changed |= EditStack("Density Rules", rule.density, choices);
+            // Where in the Scale range each plant falls: 0 its bottom, 1 its top.
+            changed |= EditStack("Scale Rules", rule.scale, choices, "(scale at random)");
+            if (!rule.scale.rules.empty())
+            {
+                changed |= ImGui::SliderFloat("Scale Jitter", &rule.scaleJitter, 0.0f, 1.0f);
+                ImGui::SetItemTooltip("How far each plant's scale strays at random from where the scale rules put it.");
+            }
             return changed;
         }
 
         bool EditBiome(procedural::ProceduralBiome &biome, const std::vector<std::string> &layers, FoliageChoices &foliage,
-                       const std::vector<std::string> &masks)
+                       const RuleChoices &choices)
         {
             bool changed = EditText("Name", biome.name);
             changed |= ImGui::Checkbox("Enabled", &biome.enabled);
-            changed |= EditName("Mask", biome.mask, masks);
+            changed |= EditName("Mask", biome.mask, choices.masks);
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("Where the biome is, from a mask; (none) is everywhere the weight rules allow");
-            changed |= EditStack("Weight Rules", biome.weight, masks);
+            changed |= EditStack("Weight Rules", biome.weight, choices);
 
             if (ImGui::TreeNode("Layers", "Layers (%zu)", biome.layers.size()))
             {
@@ -304,7 +339,7 @@ namespace PlutoGE::ui
                     ImGui::Separator();
                     changed |= EditName("Terrain Layer", biome.layers[index].layer, layers);
                     if (index > 0)
-                        changed |= EditStack("Coverage Rules", biome.layers[index].coverage, masks);
+                        changed |= EditStack("Coverage Rules", biome.layers[index].coverage, choices);
                     else
                         ImGui::TextDisabled("Base layer: covers what the layers above leave");
                     if (ImGui::SmallButton("Remove Layer"))
@@ -324,7 +359,7 @@ namespace PlutoGE::ui
                 {
                     ImGui::PushID(static_cast<int>(index));
                     ImGui::Separator();
-                    changed |= EditScatter(biome.scatter[index], foliage, masks);
+                    changed |= EditScatter(biome.scatter[index], foliage, choices);
                     if (ImGui::SmallButton("Remove Scatter"))
                         remove = index;
                     ImGui::PopID();
@@ -547,7 +582,7 @@ namespace PlutoGE::ui
             if (ImGui::CollapsingHeader(title.c_str()))
             {
                 ImGui::Indent();
-                changed |= EditBiome(biome, layers, foliageChoices, masks);
+                changed |= EditBiome(biome, layers, foliageChoices, RuleChoices{masks, foliageChoices.types});
                 if (ImGui::Button("Remove Biome"))
                     removeBiome = index;
                 ImGui::Unindent();

@@ -117,6 +117,47 @@ inline void CheckFoliageDirectTransmission(PlutoGE::render::BasicRenderer &rende
     Require(Luminance(pointThrough) > 0.03, "A point light must shine through a transmissive leaf");
 }
 
+// Crown normals (FoliageCrown.slang): a two-sided leaf shades by the side of its crown it is on, not by which side of it
+// the camera sees. A leaf facing the camera, seen from the front and from behind. Under a sun above and in front, its own
+// normal turns toward each viewer, so only the front is lit. Leaning fully on a crown centred below it, the leaf shades
+// as the top of a crown: under a sun above and to the side (the two views are then mirror images, specular included)
+// both views are lit, and alike.
+inline void CheckFoliageCrownNormals(PlutoGE::render::BasicRenderer &renderer, PlutoGE::render::rhi::IRenderDevice &device)
+{
+    using namespace FoliageTransmissionChecks;
+    Require(renderer.Resize(96, 64), "Foliage viewport resize failed");
+    auto leafMesh = MakeQuad(renderer, {0, 0, 0}, {3, 0, 0}, {0, 3, 0});
+    BasicDraw leaf{.mesh = &leafMesh};
+    MakeLeaf(leaf, 0.0f);
+
+    Scene scene{renderer, device};
+    scene.lighting.ambientIntensity = 0.0f;
+    scene.lighting.contactShadowLength = 0.0f;
+    scene.lighting.shadowsEnabled = false;
+    scene.lighting.directionalIntensity = 4.0f;
+    const auto render = [&](glm::vec3 eye, glm::vec3 sunTravel)
+    {
+        scene.lighting.directionalDirection = glm::normalize(sunTravel);
+        scene.Look(eye, {0, 0, 0});
+        return Luminance(CentrePixel(renderer, scene.Render(std::span(&leaf, 1), {}, 3)));
+    };
+    const glm::vec3 front{0, 0, 4}, behind{0, 0, -4};
+    const glm::vec3 aboveInFront{0.0f, -1.0f, -1.0f}, aboveToTheSide{-1.0f, -1.0f, 0.0f};
+    const double ownFront = render(front, aboveInFront), ownBehind = render(behind, aboveInFront);
+    const double ownSide = render(front, aboveToTheSide);
+    leaf.foliageCrown = {0.0f, -5.0f, 0.0f, 1.0f};
+    const double crownFront = render(front, aboveToTheSide), crownBehind = render(behind, aboveToTheSide);
+    std::printf("Foliage crown normals: own normal %.4f front, %.4f behind (sun in front), %.4f (sun to the side); "
+                "crown %.4f front, %.4f behind (sun to the side)\n", ownFront, ownBehind, ownSide, crownFront, crownBehind);
+
+    Require(ownFront > 0.05 && ownBehind < 0.25 * ownFront,
+            "Without crown normals a leaf's lit side must follow the camera (the sun is in front of it)");
+    Require(crownFront > 0.05 && ownSide < 0.25 * crownFront,
+            "A leaf edge-on to a side sun must be lit as the top of its crown");
+    Require(std::abs(crownFront - crownBehind) < 0.1 * crownFront,
+            "With crown normals a leaf must shade alike from either side");
+}
+
 // A horizontal canopy above the ground under a sky of flat ambient light, seen from below. `source` is the ray source.
 // Solid layers must keep almost all sky from the ground; foliage layers must let much of it through, without changing
 // what solid surfaces block.

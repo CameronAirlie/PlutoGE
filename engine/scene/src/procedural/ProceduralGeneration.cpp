@@ -67,6 +67,86 @@ namespace PlutoGE::scene::procedural
             return {glm::degrees(std::atan2(unyawed.z, unyawed.y)), yawDegrees, -glm::degrees(std::asin(std::clamp(unyawed.x, -1.0f, 1.0f)))};
         }
 
+        // The inputs rules read during generation: the definition's inputs, with Cover from a cover source (nothing
+        // covered without one).
+        class CoverRuleInputs final : public IRuleInputs
+        {
+        public:
+            CoverRuleInputs(const IRuleInputs &base, const ICoverSource *cover) : m_base(base), m_cover(cover) {}
+            [[nodiscard]] float Mask(std::string_view name, glm::vec2 world) const override { return m_base.Mask(name, world); }
+            [[nodiscard]] float Distance(std::string_view source, glm::vec2 world, float limit) const override
+            {
+                return m_base.Distance(source, world, limit);
+            }
+            [[nodiscard]] std::uint32_t Seed() const override { return m_base.Seed(); }
+            [[nodiscard]] std::optional<float> WaterDepth(glm::vec2 world, float groundHeight) const override
+            {
+                return m_base.WaterDepth(world, groundHeight);
+            }
+            [[nodiscard]] float Cover(std::string_view type, glm::vec2 world, float reach) const override
+            {
+                return m_cover ? m_cover->Cover(type, world, reach) : 0.0f;
+            }
+
+        private:
+            const IRuleInputs &m_base;
+            const ICoverSource *m_cover;
+        };
+
+        // Cover from running sums of expected cover (ExpectedPlantCover), everything else from `base`. Types past
+        // PerTypeLimit count only toward the total.
+        class RunningCoverInputs final : public IRuleInputs
+        {
+        public:
+            static constexpr std::size_t PerTypeLimit = 64;
+            RunningCoverInputs(const IRuleInputs &base, const std::vector<std::string> &types,
+                               const std::array<float, PerTypeLimit> &perType, const float &total)
+                : m_base(base), m_types(types), m_perType(perType), m_total(total)
+            {
+            }
+            [[nodiscard]] float Mask(std::string_view name, glm::vec2 world) const override { return m_base.Mask(name, world); }
+            [[nodiscard]] float Distance(std::string_view source, glm::vec2 world, float limit) const override
+            {
+                return m_base.Distance(source, world, limit);
+            }
+            [[nodiscard]] std::uint32_t Seed() const override { return m_base.Seed(); }
+            [[nodiscard]] std::optional<float> WaterDepth(glm::vec2 world, float groundHeight) const override
+            {
+                return m_base.WaterDepth(world, groundHeight);
+            }
+            [[nodiscard]] float Cover(std::string_view type, glm::vec2, float) const override { return Read(type); }
+            [[nodiscard]] float Read(std::string_view type) const
+            {
+                if (type.empty())
+                    return std::min(m_total, 1.0f);
+                const auto found = std::find(m_types.begin(), m_types.end(), type);
+                const auto index = static_cast<std::size_t>(found - m_types.begin());
+                return found == m_types.end() || index >= PerTypeLimit ? 0.0f : std::min(m_perType[index], 1.0f);
+            }
+
+        private:
+            const IRuleInputs &m_base;
+            const std::vector<std::string> &m_types;
+            const std::array<float, PerTypeLimit> &m_perType;
+            const float &m_total;
+        };
+
+        // Cover rules naming a foliage type the component does not have read 0: say so.
+        void CheckCoverTypes(const TerrainRuleStack &stack, const std::vector<std::string> &foliageTypes, std::vector<std::string> &warnings)
+        {
+            for (const auto &rule : stack.rules)
+                if (rule.enabled && rule.input == RuleInput::Cover && !rule.source.empty() &&
+                    std::find(foliageTypes.begin(), foliageTypes.end(), rule.source) == foliageTypes.end())
+                    WarnOnce(warnings, "A Cover rule reads \"" + rule.source + "\", which is not one of the foliage component's types: it reads 0.");
+        }
+
+        // A scatter rule's crown radius at one instance scale: its footprint, the ground it keeps to itself.
+        float CrownRadius(const ProceduralScatterRule &rule)
+        {
+            const float spacing = std::max(rule.spacing, 0.25f);
+            return rule.footprint > 0.0f ? rule.footprint : spacing * 0.5f;
+        }
+
         void CheckInputs(const TerrainRuleStack &stack, const ProceduralInputs &inputs, std::vector<std::string> &warnings)
         {
             for (const auto &rule : stack.rules)
@@ -138,6 +218,127 @@ namespace PlutoGE::scene::procedural
         return count;
     }
 
+    PlantCover::PlantCover(std::vector<std::string> typeNames, float cellSize)
+        : m_typeNames(std::move(typeNames)), m_cellSize(std::max(cellSize, 0.5f))
+    {
+    }
+
+    std::uint64_t PlantCover::Key(int x, int z) const
+    {
+        return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(x)) << 32) | static_cast<std::uint32_t>(z);
+    }
+
+    void PlantCover::Add(glm::vec2 world, float crownRadius, std::size_t type)
+    {
+        crownRadius = std::max(crownRadius, 0.0f);
+        m_largestCrown = std::max(m_largestCrown, crownRadius);
+        const int x = static_cast<int>(std::floor(world.x / m_cellSize));
+        const int z = static_cast<int>(std::floor(world.y / m_cellSize));
+        m_cells[Key(x, z)].push_back({world, crownRadius, static_cast<std::uint32_t>(type)});
+        ++m_count;
+    }
+
+    float PlantCover::Cover(std::string_view type, glm::vec2 world, float reach) const
+    {
+        if (m_count == 0)
+            return 0.0f;
+        std::optional<std::uint32_t> only;
+        if (!type.empty())
+        {
+            const auto found = std::find(m_typeNames.begin(), m_typeNames.end(), type);
+            if (found == m_typeNames.end())
+                return 0.0f;
+            only = static_cast<std::uint32_t>(found - m_typeNames.begin());
+        }
+        reach = std::max(reach, 0.0f);
+        const float search = m_largestCrown + reach;
+        const int x0 = static_cast<int>(std::floor((world.x - search) / m_cellSize));
+        const int x1 = static_cast<int>(std::floor((world.x + search) / m_cellSize));
+        const int z0 = static_cast<int>(std::floor((world.y - search) / m_cellSize));
+        const int z1 = static_cast<int>(std::floor((world.y + search) / m_cellSize));
+        float cover = 0.0f;
+        for (int z = z0; z <= z1; ++z)
+            for (int x = x0; x <= x1; ++x)
+            {
+                const auto found = m_cells.find(Key(x, z));
+                if (found == m_cells.end())
+                    continue;
+                for (const auto &plant : found->second)
+                {
+                    if (only && plant.type != *only)
+                        continue;
+                    const float beyond = glm::distance(plant.world, world) - plant.crown;
+                    if (beyond <= 0.0f)
+                        return 1.0f;
+                    if (reach > 0.0f && beyond < reach)
+                        cover = std::max(cover, 1.0f - beyond / reach);
+                }
+            }
+        return cover;
+    }
+
+    ExpectedPlantCover::ExpectedPlantCover(const ProceduralTerrainDefinition &definition, const BiomeWeights &biomes,
+                                           const TerrainSurface &surface, const IRuleInputs &inputs,
+                                           std::vector<std::string> foliageTypes, float crownScale)
+        : m_definition(definition), m_biomes(biomes), m_surface(surface), m_inputs(inputs), m_foliageTypes(std::move(foliageTypes)),
+          m_crownScale(std::max(crownScale, 0.0f)), m_toLocal(glm::inverse(surface.LocalToWorld()))
+    {
+        for (std::size_t biome = 0; biome < definition.biomes.size(); ++biome)
+        {
+            if (!definition.biomes[biome].enabled)
+                continue;
+            for (const auto &rule : definition.biomes[biome].scatter)
+            {
+                const auto found = std::find(m_foliageTypes.begin(), m_foliageTypes.end(), rule.foliageType);
+                if (found != m_foliageTypes.end())
+                    m_entries.push_back({biome, &rule, static_cast<std::size_t>(found - m_foliageTypes.begin())});
+            }
+        }
+        // Scatter's order: larger plants first.
+        std::stable_sort(m_entries.begin(), m_entries.end(), [](const Entry &a, const Entry &b) { return a.rule->spacing > b.rule->spacing; });
+    }
+
+    float ExpectedPlantCover::Cover(std::string_view type, glm::vec2 world, float reach) const
+    {
+        if (m_entries.empty() || !m_surface.Valid())
+            return 0.0f;
+        // Running sums as the rules are walked: every type's, and per type. A rule reading Cover sees the rules before it.
+        std::array<float, RunningCoverInputs::PerTypeLimit> perType{};
+        float total = 0.0f;
+        const RunningCoverInputs running(m_inputs, m_foliageTypes, perType, total);
+        const glm::vec4 local4 = m_toLocal * glm::vec4(world.x, 0.0f, world.y, 1.0f);
+        const glm::vec2 local(local4.x, local4.z);
+        const glm::vec2 uv = local / m_surface.Extent();
+        const auto point = m_surface.PointAt(local);
+        reach = std::max(reach, 0.0f);
+        for (const auto &entry : m_entries)
+        {
+            const auto &rule = *entry.rule;
+            const float share = m_biomes.Sample(entry.biome, uv);
+            if (share <= 0.0f || point.slope < rule.slopeLimits.x || point.slope > rule.slopeLimits.y ||
+                point.height < rule.heightLimits.x || point.height > rule.heightLimits.y)
+                continue;
+            const float chance = std::clamp(share * rule.densityScale, 0.0f, 1.0f) * rule.density.Evaluate(point, running);
+            if (chance <= 0.0f)
+                continue;
+            const float spacing = std::max(rule.spacing, 0.25f);
+            const float crown = CrownRadius(rule) * m_crownScale * 0.5f * (rule.scaleRange.x + rule.scaleRange.y) + reach;
+            const float covered = chance * std::min(3.14159265f * crown * crown / (spacing * spacing), 1.0f);
+            total += covered;
+            if (entry.type < perType.size())
+                perType[entry.type] += covered;
+        }
+        return running.Read(type);
+    }
+
+    bool LayersUseCover(const ProceduralTerrainDefinition &definition)
+    {
+        return std::any_of(definition.biomes.begin(), definition.biomes.end(), [](const ProceduralBiome &biome) {
+            return biome.enabled && std::any_of(biome.layers.begin(), biome.layers.end(),
+                                                [](const ProceduralLayerRule &layer) { return layer.coverage.Uses(RuleInput::Cover); });
+        });
+    }
+
     BiomeWeights EvaluateBiomeWeights(const ProceduralTerrainDefinition &definition, const TerrainSurface &surface,
                                       const ProceduralInputs &inputs, int resolution)
     {
@@ -189,9 +390,11 @@ namespace PlutoGE::scene::procedural
 
     TerrainWeightMap BakeLayerWeights(const ProceduralTerrainDefinition &definition, const BiomeWeights &biomes,
                                       const TerrainSurface &surface, const ProceduralInputs &inputs,
-                                      const std::vector<std::string> &layerNames, std::vector<std::string> &warnings)
+                                      const std::vector<std::string> &layerNames, std::vector<std::string> &warnings,
+                                      const ICoverSource *cover)
     {
         const int resolution = std::max(biomes.Resolution(), 1);
+        const CoverRuleInputs ruleInputs(inputs, cover);
         constexpr std::size_t MaxLayers = TerrainWeightMap::kLayers;
 
         // Each biome's layer rules resolved to terrain layer indices (bottom to top); unknown layers are skipped.
@@ -243,7 +446,7 @@ namespace PlutoGE::scene::procedural
                     const auto &layers = resolved[biome];
                     for (std::size_t layer = layers.size(); layer-- > 1;)
                     {
-                        const float taken = layers[layer].coverage->Evaluate(point, inputs) * remaining;
+                        const float taken = layers[layer].coverage->Evaluate(point, ruleInputs) * remaining;
                         weights[layers[layer].index] += share * taken;
                         remaining -= taken;
                     }
@@ -290,7 +493,7 @@ namespace PlutoGE::scene::procedural
     std::vector<std::vector<ScatterInstance>> Scatter(const ProceduralTerrainDefinition &definition, const BiomeWeights &biomes,
                                                       const TerrainSurface &surface, const ProceduralInputs &inputs,
                                                       const std::vector<std::string> &foliageTypes, std::vector<std::string> &warnings,
-                                                      std::span<const WaterHabitat> habitats)
+                                                      std::span<const WaterHabitat> habitats, PlantCover *coverOut, float coverReach)
     {
         std::vector<std::vector<ScatterInstance>> result(foliageTypes.size());
         if (!surface.Valid())
@@ -318,6 +521,9 @@ namespace PlutoGE::scene::procedural
                     continue;
                 }
                 CheckInputs(rules[rule].density, inputs, warnings);
+                CheckInputs(rules[rule].scale, inputs, warnings);
+                CheckCoverTypes(rules[rule].density, foliageTypes, warnings);
+                CheckCoverTypes(rules[rule].scale, foliageTypes, warnings);
                 const auto type = static_cast<std::size_t>(found - foliageTypes.begin());
                 if (type < habitats.size() && habitats[type].mode == WaterHabitatMode::Underwater && !inputs.HasWater())
                     WarnOnce(warnings, "\"" + rules[rule].foliageType + "\" grows only under water, and the scene has no water.");
@@ -340,12 +546,31 @@ namespace PlutoGE::scene::procedural
         std::unordered_map<std::uint64_t, std::vector<Placed>> placed;
         float largestRadius = 0.0f;
 
+        // Cover: the plants placed so far, read by Cover rules (density and scale) and handed to layer rules. Only kept
+        // when something reads it; then candidates are evaluated over a margin past the terrain's edge as well, as far
+        // as a crown plus the longest reach, so plants near a seam see the neighbouring tile's.
+        PlantCover cover(foliageTypes);
+        float largestCrown = 0.0f;
+        for (const auto &entry : entries)
+        {
+            const auto &rule = definition.biomes[entry.biome].scatter[entry.rule];
+            coverReach = std::max({coverReach, rule.density.CoverReach(), rule.scale.CoverReach()});
+            largestCrown = std::max(largestCrown, CrownRadius(rule) * std::max(rule.scaleRange.x, rule.scaleRange.y));
+        }
+        const bool keepCover = coverOut != nullptr || std::any_of(entries.begin(), entries.end(), [&](const Entry &entry) {
+            const auto &rule = definition.biomes[entry.biome].scatter[entry.rule];
+            return rule.density.Uses(RuleInput::Cover) || rule.scale.Uses(RuleInput::Cover);
+        });
+        const float margin = keepCover ? largestCrown + coverReach : 0.0f;
+        const CoverRuleInputs ruleInputs(inputs, keepCover ? &cover : nullptr);
+
         const glm::vec2 extent = surface.Extent();
         const glm::mat4 &toWorld = surface.LocalToWorld();
         const glm::mat4 toLocal = glm::inverse(toWorld);
-        // The terrain's footprint in the world, to find the world grid cells over it.
+        // The terrain's footprint in the world (with the margin), to find the world grid cells over it.
         glm::vec2 worldLow(std::numeric_limits<float>::max()), worldHigh(std::numeric_limits<float>::lowest());
-        for (const glm::vec2 corner : {glm::vec2(0.0f), glm::vec2(extent.x, 0.0f), glm::vec2(0.0f, extent.y), extent})
+        for (const glm::vec2 corner : {glm::vec2(-margin), glm::vec2(extent.x + margin, -margin), glm::vec2(-margin, extent.y + margin),
+                                       extent + margin})
         {
             const glm::vec2 world = surface.LocalToWorldXZ(corner);
             worldLow = glm::min(worldLow, world);
@@ -373,32 +598,36 @@ namespace PlutoGE::scene::procedural
                     const glm::vec2 world((static_cast<float>(gx) + UnitFloat(cell(1))) * spacing, (static_cast<float>(gz) + UnitFloat(cell(2))) * spacing);
                     const glm::vec4 local4 = toLocal * glm::vec4(world.x, 0.0f, world.y, 1.0f);
                     const glm::vec2 local(local4.x, local4.z);
-                    // Half-open on the far edges: a candidate on a shared tile edge belongs to one tile only.
-                    if (local.x < 0.0f || local.y < 0.0f || local.x >= extent.x || local.y >= extent.y)
+                    // Half-open on the far edges: a candidate on a shared tile edge belongs to one tile only. Candidates in
+                    // the margin count for cover and footprints but belong to the neighbouring tile.
+                    const bool inside = local.x >= 0.0f && local.y >= 0.0f && local.x < extent.x && local.y < extent.y;
+                    if (!inside && (local.x < -margin || local.y < -margin || local.x >= extent.x + margin || local.y >= extent.y + margin))
                         continue;
                     const glm::vec2 uv = local / extent;
                     float chance = biomes.Sample(entry.biome, uv) * rule.densityScale;
                     if (chance <= 0.0f || UnitFloat(cell(3)) >= chance)
                         continue;
-                    ++inBiome;
+                    // The tallies explain a rule that places nothing on this terrain: margin candidates are not its own.
+                    const auto tally = [inside](std::size_t &count) { count += inside ? 1 : 0; };
+                    tally(inBiome);
                     const auto point = surface.PointAt(local);
                     if (point.slope < rule.slopeLimits.x || point.slope > rule.slopeLimits.y ||
                         point.height < rule.heightLimits.x || point.height > rule.heightLimits.y)
                     {
-                        ++byLimits;
+                        tally(byLimits);
                         continue;
                     }
                     if (entry.type < habitats.size() && habitats[entry.type].NeedsWater() &&
                         !habitats[entry.type].Accepts(inputs.WaterDepth(point.world, point.height)))
                     {
-                        ++byHabitat;
+                        tally(byHabitat);
                         continue;
                     }
                     // The density stack last: it is the most expensive test.
-                    chance *= rule.density.Evaluate(point, inputs);
+                    chance *= rule.density.Evaluate(point, ruleInputs);
                     if (UnitFloat(cell(3)) >= chance)
                     {
-                        ++byDensity;
+                        tally(byDensity);
                         continue;
                     }
 
@@ -419,7 +648,15 @@ namespace PlutoGE::scene::procedural
                         continue;
                     placed[cellKey(cx, cz)].push_back({local, footprint});
 
-                    const float scale = rule.scaleRange.x + (rule.scaleRange.y - rule.scaleRange.x) * UnitFloat(cell(4));
+                    // Where in the scale range: at random, or where the scale rules put it, varied by the jitter.
+                    float scaleAt = UnitFloat(cell(4));
+                    if (!rule.scale.rules.empty())
+                        scaleAt = std::clamp(rule.scale.Evaluate(point, ruleInputs) + (scaleAt - 0.5f) * std::max(rule.scaleJitter, 0.0f), 0.0f, 1.0f);
+                    const float scale = rule.scaleRange.x + (rule.scaleRange.y - rule.scaleRange.x) * scaleAt;
+                    if (keepCover)
+                        cover.Add(point.world, footprint * scale, entry.type);
+                    if (!inside)
+                        continue;
                     const float yaw = rule.randomYaw ? UnitFloat(cell(5)) * 360.0f : 0.0f;
                     const glm::vec3 normal = surface.NormalAt(local);
                     const glm::vec3 up = glm::normalize(glm::mix(glm::vec3(0.0f, 1.0f, 0.0f), normal, std::clamp(rule.alignToSlope, 0.0f, 1.0f)));
@@ -455,6 +692,8 @@ namespace PlutoGE::scene::procedural
                                            " of " + std::to_string(inBiome) + " candidates.");
             }
         }
+        if (coverOut)
+            *coverOut = std::move(cover);
         return result;
     }
 
@@ -476,11 +715,30 @@ namespace PlutoGE::scene::procedural
         const auto biomes = EvaluateBiomeWeights(definition, *input.surface, *input.inputs, input.weightResolution);
         const bool paints = std::any_of(definition.biomes.begin(), definition.biomes.end(),
                                         [](const ProceduralBiome &biome) { return !biome.layers.empty(); });
-        if (input.texture && paints && !input.layerNames.empty())
-            result.weights = BakeLayerWeights(definition, biomes, *input.surface, *input.inputs, input.layerNames, result.warnings);
-        if (input.scatter)
-            result.instances = Scatter(definition, biomes, *input.surface, *input.inputs, input.foliageTypes, result.warnings,
-                                       input.foliageHabitats);
+        const bool texture = input.texture && paints && !input.layerNames.empty();
+        // Layers that read Cover follow the plants: scatter first (even when only texturing, to know where plants grow).
+        const bool layersCover = texture && LayersUseCover(definition);
+        PlantCover cover(input.foliageTypes);
+        if (input.scatter || layersCover)
+        {
+            float layerReach = 0.0f;
+            if (layersCover)
+                for (const auto &biome : definition.biomes)
+                    for (const auto &layer : biome.layers)
+                    {
+                        layerReach = std::max(layerReach, layer.coverage.CoverReach());
+                        CheckCoverTypes(layer.coverage, input.foliageTypes, result.warnings);
+                    }
+            auto instances = Scatter(definition, biomes, *input.surface, *input.inputs, input.foliageTypes, result.warnings,
+                                     input.foliageHabitats, layersCover ? &cover : nullptr, layerReach);
+            if (input.scatter)
+                result.instances = std::move(instances);
+        }
+        if (layersCover && input.foliageTypes.empty())
+            WarnOnce(result.warnings, "Layer rules read Cover, but there is no foliage component beside the terrain: they read 0.");
+        if (texture)
+            result.weights = BakeLayerWeights(definition, biomes, *input.surface, *input.inputs, input.layerNames, result.warnings,
+                                              layersCover ? &cover : nullptr);
         return result;
     }
 }

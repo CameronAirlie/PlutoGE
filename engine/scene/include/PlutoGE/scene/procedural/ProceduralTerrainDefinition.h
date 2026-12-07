@@ -32,6 +32,11 @@ namespace PlutoGE::scene::procedural
         glm::vec2 slopeLimits{0.0f, 90.0f};
         glm::vec2 heightLimits{-1.0e6f, 1.0e6f};
         glm::vec2 scaleRange{0.8f, 1.2f};
+        // Where in scaleRange an instance falls: empty picks at random; otherwise the stack's value (0 the range's
+        // bottom, 1 its top) at the instance, moved up or down at random by up to half of scaleJitter. With a Clumps or
+        // Cover rule it grows large trees in the middle of stands and young ones at their edges.
+        TerrainRuleStack scale;
+        float scaleJitter = 0.5f;
         float alignToSlope = 0.0f;       // 0 grows upright, 1 along the surface normal
         float sink = 0.0f;               // metres below the surface, times the instance's scale
         bool randomYaw = true;

@@ -25,6 +25,8 @@ namespace PlutoGE::scene
             {"Noise Strength", PropertyType::Float, Text(s.noiseStrength)},
             {"Noise Scale", PropertyType::Float, Text(s.noiseScale)},
             {"Noise Wind", PropertyType::Vec2, Text(s.noiseWind)},
+            {"Forest Haze", PropertyType::Float, Text(s.forestHaze.strength)},
+            {"Forest Haze Fade", PropertyType::Float, Text(s.forestHaze.fade)},
             {"Volumetric Distance", PropertyType::Float, Text(s.volumetricDistance)},
             {"Step Count", PropertyType::Int, std::to_string(s.stepCount)},
             {"Shadow Step Stride", PropertyType::Int, std::to_string(s.shadowStepStride)},
@@ -55,6 +57,8 @@ namespace PlutoGE::scene
             else if (name == "Noise Strength") s.noiseStrength = Float(value, s.noiseStrength);
             else if (name == "Noise Scale") s.noiseScale = Float(value, s.noiseScale);
             else if (name == "Noise Wind") s.noiseWind = Vector<2>(value, s.noiseWind);
+            else if (name == "Forest Haze") s.forestHaze.strength = Float(value, s.forestHaze.strength);
+            else if (name == "Forest Haze Fade") s.forestHaze.fade = Float(value, s.forestHaze.fade);
             else if (name == "Volumetric Distance") s.volumetricDistance = Float(value, s.volumetricDistance);
             else if (name == "Step Count") s.stepCount = Int(value, s.stepCount);
             else if (name == "Shadow Step Stride") s.shadowStepStride = Int(value, s.shadowStepStride);

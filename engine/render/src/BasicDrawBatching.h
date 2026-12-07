@@ -66,7 +66,8 @@ namespace PlutoGE::render
             && a.contributesToGi == b.contributesToGi
             && (a.terrainLayers == b.terrainLayers ||
                 (a.terrainLayers && b.terrainLayers && *a.terrainLayers == *b.terrainLayers))
-            && a.foliageWind == b.foliageWind;
+            && a.foliageWind == b.foliageWind
+            && a.foliageCrown == b.foliageCrown;
     }
 
     // Batch only after per-object visibility/LOD selection. Shadow and GI source
@@ -217,6 +218,7 @@ namespace PlutoGE::render
             HashBatchValue(hash, draw.foliageWind.bendHeight);
             HashBatchValue(hash, draw.foliageWind.pivotHeight);
         }
+        HashBatchValue(hash, draw.foliageCrown);
         HashBatchValue(hash, draw.outlineWidth);
         HashBatchValue(hash, draw.outlineColor);
         HashBatchValue(hash, draw.twoSided);

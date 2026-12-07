@@ -787,6 +787,7 @@ namespace PlutoGE::scene
                                               ? m_castShadows
                                               : type.asset.shadows == FoliageShadowMode::On;
                     command.foliageWind = type.asset.wind;
+                    command.foliageCrownNormals = type.asset.crownNormals;
                     // The instance array is rebuilt (a new identity) whenever it changes, so the renderer may reuse
                     // its prepared packet, batches and shadow signatures for as long as this command lives.
                     command.sourceObject = render::RenderObjectIdentity().Value();
@@ -928,6 +929,7 @@ namespace PlutoGE::scene
             properties.push_back({prefix + "WindFlutter", PropertyType::Float, std::to_string(type.asset.wind.flutter)});
             properties.push_back({prefix + "WindBendHeight", PropertyType::Float, std::to_string(type.asset.wind.bendHeight)});
             properties.push_back({prefix + "WindPivotHeight", PropertyType::Float, std::to_string(type.asset.wind.pivotHeight)});
+            properties.push_back({prefix + "CrownNormals", PropertyType::Float, std::to_string(type.asset.crownNormals)});
             properties.push_back({prefix + "ProxyPrefab", PropertyType::String, type.asset.proxyPrefabReference});
             properties.push_back({prefix + "InteractionTags", PropertyType::String, JoinFoliageInteractionTags(type.asset.interactionTags)});
             if (detail == HeavyDetail::Shared)
@@ -1089,6 +1091,8 @@ namespace PlutoGE::scene
                     type.asset.wind.bendHeight = ParseFloatOr(property.value, type.asset.wind.bendHeight);
                 else if (fieldName == "WindPivotHeight")
                     type.asset.wind.pivotHeight = ParseFloatOr(property.value, type.asset.wind.pivotHeight);
+                else if (fieldName == "CrownNormals")
+                    type.asset.crownNormals = std::clamp(ParseFloatOr(property.value, 0.0f), 0.0f, 1.0f);
                 else if (fieldName == "ProxyPrefab")
                     type.asset.proxyPrefabReference = property.value;
                 else if (fieldName == "InteractionTags")

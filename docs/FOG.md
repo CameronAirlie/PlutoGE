@@ -85,6 +85,20 @@ their cone, and rect lights in front of them. C#: `LightComponent.VolumetricScat
 Lights with a shadow map (points casting shadows, and spots with virtual shadow maps) are shadowed in the fog: a lamp
 behind a wall does not glow on this side of it. Beyond the Volumetric Distance their glow continues unshadowed.
 
+## Forest haze
+
+Air under a forest canopy reads thicker than open air: trunks fade in steps and gaps between trees stop reading as
+see-through. The Height Fog's **Forest Haze** (0 to 1, default 0 = off) adds fog under the canopy that the distant
+shadows already build from foliage ([DISTANT_SHADOWS.md](DISTANT_SHADOWS.md)). The haze's extinction is that share of
+the canopy's own, so denser woods hold thicker haze and open ground none. A closed canopy of 20 m trees has an
+extinction of about 0.15 per metre, so Forest Haze 0.1 hides 95% of what lies 200 m into it; the inspector shows this
+distance. **Forest Haze Fade** (metres, default 8) is how far below the canopy's top the haze thins to nothing, so the
+crowns stay crisp from above.
+
+The haze is lit like the rest of the fog (sun shafts, shadows, history), with its sky and sun light dimmed by the
+canopy above it, so haze inside the woods lies in their shade. It needs a directional light with shadows and **Distant Canopy Shadows** on, and foliage that builds the canopy
+layer. C#: `HeightFogComponent.ForestHaze`, `ForestHazeFade`.
+
 ## Glass and particles
 
 Glass and particles take all of it between them and the camera: the height fog, fog volumes, light glow and Multiply
@@ -103,5 +117,11 @@ fog keeps its history. When more than 8 move at once, the whole fog starts over 
 - **Lights without a shadow map glow through walls**, within their range, as they light surfaces through them.
 - **Particles, and glass beyond the Volumetric Distance, see local media without noise or light shadows.**
 - **Volumes beyond the Volumetric Distance are smooth and their glow unshadowed.**
+- **Forest haze draws only within the Volumetric Distance**, thinning out over its last 30%, and only while the camera
+  is within that distance of the canopy layer. Beyond it the woods take the canopy's distant shadows and the overview's
+  colour instead. Particles, and glass beyond that distance, see no haze. Scenes seen from the air need a Volumetric
+  Distance of a kilometre or more for the haze to reach the woods (a fog of Density 0 spends it only on the haze).
+- **Strong haze frosts the canopy from above**: rays from high up skim the sunlit top of the haze. Keep Forest Haze
+  low (about 0.05) and the Fade deep (most of the trees' height) for scenes seen from the air.
 
 How it works: [dev/fog-froxels.md](dev/fog-froxels.md).

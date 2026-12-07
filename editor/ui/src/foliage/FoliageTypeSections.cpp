@@ -320,6 +320,11 @@ namespace PlutoGE::ui
             ImGui::SetItemTooltip("Multiplies the distance of this type's LOD and impostor switches: 2 keeps detail twice as far away.\n"
                                   "Triangles grow with its square. Floors such as Min Render LOD still apply.");
             changed |= DrawDistantCards(asset, context);
+            changed |= ImGui::SliderFloat("Crown Normals", &asset.crownNormals, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SetItemTooltip("Shades the leaves as one crown: their normals lean toward the tree's rounded outline, and the side\n"
+                                  "of a leaf facing out of the crown is lit, wherever the camera is. Leaf cards' own normals turn\n"
+                                  "toward the viewer, so a wood looks pale from above and dark side-on without this.\n"
+                                  "0.6 to 1 for trees made of cards; 0 keeps each leaf's normal. Impostor cards follow it.");
 
             int shadows = static_cast<int>(asset.shadows);
             if (ImGui::Combo("Shadows", &shadows, "Foliage Component's Setting\0Cast Shadows\0No Shadows\0"))

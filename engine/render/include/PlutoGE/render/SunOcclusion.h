@@ -86,6 +86,11 @@ namespace PlutoGE::render
         float canopyDensity = 1.0f;
         // Foliage shorter than this (metres) is undergrowth, not canopy.
         float canopyMinHeight = 3.0f;
+        // 0..1: how far the canopy dims sky light within its trees' own shadow reach, where the layer otherwise leaves
+        // surfaces alone (their shadows are in the shadow maps, but nothing there keeps sky light off a forest floor
+        // unless GI does). Past the reach the canopy always dims the sky fully. It scales all ambient light, GI's too:
+        // lower it where GI already darkens the woods.
+        float canopySkyOcclusion = 0.5f;
         // 0..1: distant impostors' shading tilts with the ground's slope, so woods on a slope turned from the sun
         // darken with it (BasicLitImpostor.slang). 0 keeps the trees upright.
         float impostorGroundShading = 0.5f;

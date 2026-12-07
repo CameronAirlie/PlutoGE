@@ -49,6 +49,9 @@ namespace PlutoGE::render
         bool terrainGeomorph = false;
         // How the geometry bends in the scene's wind (foliage types); disabled for everything else.
         FoliageWindResponse foliageWind{};
+        // Crown normals (docs/FOLIAGE.md), 0 to 1: how far a tree's two-sided leaves shade with the normal of its crown
+        // (the mesh's bounding sphere) rather than their own. 0 for everything but foliage types that set it.
+        float foliageCrownNormals = 0.0f;
         // Editor lighting preview: mode (0 off, 1 SH, 2 reflection, 3 rejected), source index.
         glm::vec2 probeDebug{0};
         // Optional producer-owned identity/revision for immutable rigid object

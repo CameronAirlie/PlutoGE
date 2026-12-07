@@ -328,7 +328,8 @@ namespace
             std::vector<std::string> ignored;
             const auto weights = EvaluateBiomeWeights(seamless, tile, inputs, 16);
             std::set<std::pair<int, int>> positions;
-            for (const auto &instance : Scatter(seamless, weights, tile, inputs, types, ignored)[1])
+            const auto scattered = Scatter(seamless, weights, tile, inputs, types, ignored);
+            for (const auto &instance : scattered[1])
                 positions.insert({static_cast<int>(std::lround((instance.position.x + offset.x) * 100.0f)),
                                   static_cast<int>(std::lround((instance.position.z + offset.y) * 100.0f))});
             return positions;
@@ -343,6 +344,249 @@ namespace
         std::erase_if(all, [](const auto &position) { return position.first >= 6400 || position.second >= 3200; });
         std::erase_if(tiles, [](const auto &position) { return position.second >= 3200; });
         Require(all == tiles, "Tiles must continue each other's scatter");
+    }
+
+    // Woodland structure (docs/dev/DENSE_WOODLAND_PLAN.md): clumps, plants that read the plants placed before them, and
+    // scale rules.
+    void ClumpNoise()
+    {
+        NoiseSettings clumps;
+        clumps.type = NoiseType::Clumps;
+        clumps.scale = 40.0f;
+        clumps.gain = 0.35f;
+        clumps.octaves = 1;
+        clumps.seed = 3;
+        Require(EvaluateNoise(clumps, {17.0f, 23.0f}) == EvaluateNoise(clumps, {17.0f, 23.0f}), "Clumps are deterministic");
+        int empty = 0, core = 0;
+        float low = 1.0f, high = 0.0f;
+        for (int z = 0; z < 100; ++z)
+            for (int x = 0; x < 100; ++x)
+            {
+                const float value = EvaluateNoise(clumps, {x * 4.0f, z * 4.0f});
+                low = std::min(low, value), high = std::max(high, value);
+                empty += value <= 0.0f ? 1 : 0;
+                core += value > 0.5f ? 1 : 0;
+            }
+        Require(low >= 0.0f && high <= 1.0f, "Clumps stay in 0..1");
+        Require(empty > 2000 && core > 300, "Clumps leave gaps between dense cores: " + std::to_string(empty) + " empty, " +
+                                                std::to_string(core) + " core of 10000");
+        Require(std::abs(EvaluateNoise(clumps, {100.0f, 100.0f}) - EvaluateNoise(clumps, {100.05f, 100.0f})) < 0.02f, "Clumps are continuous");
+        auto larger = clumps;
+        larger.gain = MaxClumpRadius;
+        int largerEmpty = 0;
+        for (int z = 0; z < 100; ++z)
+            for (int x = 0; x < 100; ++x)
+                largerEmpty += EvaluateNoise(larger, {x * 4.0f, z * 4.0f}) <= 0.0f ? 1 : 0;
+        Require(largerEmpty < empty, "Larger clumps leave less ground between them");
+        auto broken = clumps;
+        broken.octaves = 4;
+        Require(EvaluateNoise(broken, {57.0f, 11.0f}) != EvaluateNoise(clumps, {57.0f, 11.0f}) ||
+                    EvaluateNoise(broken, {91.0f, 33.0f}) != EvaluateNoise(clumps, {91.0f, 33.0f}),
+                "Edge breakup changes the clumps' outlines");
+    }
+
+    void PlantCoverQueries()
+    {
+        PlantCover cover({"Pine", "Fern"});
+        Require(cover.Cover({}, {0.0f, 0.0f}, 5.0f) == 0.0f, "Nothing placed covers nothing");
+        cover.Add({10.0f, 10.0f}, 2.0f, 0);
+        Require(cover.Count() == 1, "Count");
+        Require(cover.Cover({}, {11.0f, 10.0f}, 0.0f) == 1.0f, "Under a crown is covered");
+        Require(cover.Cover({}, {13.0f, 10.0f}, 0.0f) == 0.0f, "Past a crown with no reach is open");
+        Require(Near(cover.Cover({}, {13.0f, 10.0f}, 2.0f), 0.5f), "Cover eases out over the reach");
+        Require(cover.Cover({}, {15.0f, 10.0f}, 2.0f) == 0.0f, "Beyond the reach is open");
+        Require(cover.Cover("Pine", {11.0f, 10.0f}, 0.0f) == 1.0f && cover.Cover("Fern", {11.0f, 10.0f}, 0.0f) == 0.0f,
+                "Cover can read one type");
+        Require(cover.Cover("Oak", {11.0f, 10.0f}, 0.0f) == 0.0f, "Unknown types cover nothing");
+        cover.Add({-20.0f, -20.0f}, 1.0f, 1);
+        Require(cover.Cover({}, {-20.5f, -20.0f}, 0.0f) == 1.0f, "Negative cells are found");
+    }
+
+    // One biome on flat ground: trees on a coarse grid, ferns on a fine one that read the trees' cover.
+    ProceduralTerrainDefinition Woodland()
+    {
+        ProceduralTerrainDefinition definition;
+        definition.seed = 5;
+        definition.biomeBlend = 0.0f;
+        auto &biome = definition.biomes.emplace_back();
+        biome.name = "Wood";
+        biome.layers.push_back({"Grass", {}});
+        auto &floor = biome.layers.emplace_back();
+        floor.layer = "Floor";
+        auto under = TerrainRule::Make(RuleInput::Cover);
+        under.source = "Tree";
+        under.radius = 0.0f;
+        floor.coverage.rules.push_back(under);
+
+        auto &trees = biome.scatter.emplace_back();
+        trees.foliageType = "Tree";
+        trees.spacing = 12.0f;
+        trees.footprint = 2.5f;
+        trees.densityScale = 0.6f;
+        trees.scaleRange = {1.0f, 1.0f};
+        trees.seed = 1;
+        auto &ferns = biome.scatter.emplace_back();
+        ferns.foliageType = "Fern";
+        ferns.spacing = 1.5f;
+        ferns.footprint = 0.2f;
+        ferns.scaleRange = {0.5f, 1.5f};
+        ferns.seed = 2;
+        auto near = TerrainRule::Make(RuleInput::Cover);
+        near.source = "Tree";
+        near.radius = 1.0f;
+        ferns.density.rules.push_back(near);
+        return definition;
+    }
+
+    void CoverScatter()
+    {
+        const auto definition = Woodland();
+        const auto surface = Surface(65, 1.0f, [](float, float) { return 0.0f; });
+        ProceduralInputs inputs;
+        const auto biomes = EvaluateBiomeWeights(definition, surface, inputs, 32);
+        const std::vector<std::string> types{"Tree", "Fern"};
+        std::vector<std::string> warnings;
+        const auto grown = Scatter(definition, biomes, surface, inputs, types, warnings);
+        Require(grown == Scatter(definition, biomes, surface, inputs, types, warnings), "Cover scatter is deterministic");
+        Require(!grown[0].empty() && !grown[1].empty(), "Trees and ferns grow");
+
+        // Trees in the margin past the edge count too: collect every tree a fern could have seen by growing a larger
+        // terrain around this one.
+        const auto around = Surface(97, 1.0f, [](float, float) { return 0.0f; }, {-16.0f, 0.0f, -16.0f});
+        const auto aroundBiomes = EvaluateBiomeWeights(definition, around, inputs, 32);
+        const auto aroundTrees = Scatter(definition, aroundBiomes, around, inputs, types, warnings)[0];
+        for (const auto &fern : grown[1])
+        {
+            bool near = false;
+            for (const auto &tree : aroundTrees)
+                near |= glm::distance(glm::vec2(fern.position.x, fern.position.z),
+                                      glm::vec2(tree.position.x - 16.0f, tree.position.z - 16.0f)) <= 2.5f + 1.0f + 1e-3f;
+            Require(near, "Every fern grows under or beside a tree's crown");
+        }
+
+        auto open = definition;
+        open.biomes[0].scatter[1].density.rules[0].invert = true;
+        const auto clearing = Scatter(open, biomes, surface, inputs, types, warnings);
+        Require(clearing[0] == grown[0], "Ferns do not move the trees placed before them");
+        for (const auto &fern : clearing[1])
+            for (const auto &tree : grown[0])
+                Require(glm::distance(glm::vec2(fern.position.x, fern.position.z), glm::vec2(tree.position.x, tree.position.z)) > 2.5f - 1e-3f,
+                        "Inverted cover keeps ferns out from under the crowns");
+
+        // Scale rules: a constant puts every plant at that point of its range; jitter strays from it.
+        auto sized = definition;
+        sized.biomes[0].scatter[1].scale.rules.push_back(TerrainRule::Make(RuleInput::Constant));
+        sized.biomes[0].scatter[1].scaleJitter = 0.0f;
+        // Kept in locals: a range-for over Scatter(...)[1] would read a destroyed temporary.
+        const auto top = Scatter(sized, biomes, surface, inputs, types, warnings);
+        Require(top[1].size() == grown[1].size(), "Scale rules do not change where plants grow");
+        for (const auto &fern : top[1])
+            Require(Near(fern.scale.x, 1.5f), "A scale rule of 1 grows the range's top");
+        sized.biomes[0].scatter[1].scale.rules[0].constant = 0.0f;
+        const auto bottom = Scatter(sized, biomes, surface, inputs, types, warnings);
+        for (const auto &fern : bottom[1])
+            Require(Near(fern.scale.x, 0.5f), "A scale rule of 0 grows the range's bottom");
+        sized.biomes[0].scatter[1].scale.rules[0].constant = 0.5f;
+        sized.biomes[0].scatter[1].scaleJitter = 0.5f;
+        float low = 10.0f, high = 0.0f;
+        const auto jittered = Scatter(sized, biomes, surface, inputs, types, warnings);
+        for (const auto &fern : jittered[1])
+            low = std::min(low, fern.scale.x), high = std::max(high, fern.scale.x);
+        Require(low >= 0.75f - 1e-3f && high <= 1.25f + 1e-3f && high - low > 0.2f,
+                "Jitter strays up to half its width either way: " + std::to_string(low) + ".." + std::to_string(high));
+
+        // Asking for the cover hands back every plant placed, the margin's included.
+        auto plain = definition;
+        plain.biomes[0].scatter[1].density.rules.clear();
+        PlantCover kept(types);
+        const auto placed = Scatter(plain, biomes, surface, inputs, types, warnings, {}, &kept, 0.0f);
+        Require(kept.Count() >= placed[0].size() + placed[1].size(), "Asking for the cover hands back every plant placed");
+
+        warnings.clear();
+        auto unknown = definition;
+        unknown.biomes[0].scatter[1].density.rules[0].source = "Oak";
+        (void)Scatter(unknown, biomes, surface, inputs, types, warnings);
+        Require(std::any_of(warnings.begin(), warnings.end(), [](const std::string &warning) { return warning.find("Oak") != std::string::npos; }),
+                "Cover of a type the component lacks warns");
+    }
+
+    void CoverLayers()
+    {
+        const auto definition = Woodland();
+        const auto surface = Surface(65, 1.0f, [](float, float) { return 0.0f; });
+        ProceduralInputs inputs;
+        ProceduralGenerationInput input;
+        input.definition = &definition;
+        input.surface = &surface;
+        input.inputs = &inputs;
+        input.layerNames = {"Grass", "Floor"};
+        input.foliageTypes = {"Tree", "Fern"};
+        input.weightResolution = 64;
+        const auto result = Generate(input);
+        Require(result.weights && !result.instances[0].empty(), "Woodland generates");
+        // Texel centres sit at (i + 0.5) / 64 of the 64 m terrain: texel i covers metres i..i+1.
+        for (const auto &tree : result.instances[0])
+        {
+            const int x = std::clamp(static_cast<int>(tree.position.x), 0, 63), z = std::clamp(static_cast<int>(tree.position.z), 0, 63);
+            Require(result.weights->GetWeight(x, z, 1) == 255, "The forest floor lies under every tree");
+        }
+        // Away from the edges, where trees in the margin past them may reach in.
+        int open = 0;
+        for (int z = 4; z < 60; ++z)
+            for (int x = 4; x < 60; ++x)
+            {
+                const glm::vec2 centre(x + 0.5f, z + 0.5f);
+                bool covered = false;
+                for (const auto &tree : result.instances[0])
+                    covered |= glm::distance(centre, glm::vec2(tree.position.x, tree.position.z)) < 2.5f + 0.75f;
+                if (!covered)
+                {
+                    Require(result.weights->GetWeight(x, z, 0) == 255, "Away from the trees the ground stays grass");
+                    ++open;
+                }
+            }
+        Require(open > 100, "The wood has open ground to check");
+
+        // Texturing alone still finds the trees, and grows nothing.
+        auto textureOnly = input;
+        textureOnly.scatter = false;
+        const auto painted = Generate(textureOnly);
+        Require(painted.instances.empty() && painted.weights && *painted.weights == *result.weights,
+                "Texturing alone paints the same floor");
+
+        // Where no plants are placed, the expected cover stands in (the overview bake).
+        const auto biomes = EvaluateBiomeWeights(definition, surface, inputs, 32);
+        const ExpectedPlantCover expected(definition, biomes, surface, inputs, input.foliageTypes);
+        const float trees = expected.Cover("Tree", {32.0f, 32.0f}, 0.0f);
+        // Tree chance 0.6 times a 2.5 m crown's share of a 12 m cell.
+        Require(Near(trees, 0.6f * 3.14159265f * 2.5f * 2.5f / 144.0f, 1e-3f), "Expected tree cover: " + std::to_string(trees));
+        Require(expected.Cover({}, {32.0f, 32.0f}, 0.0f) > trees, "Every type's cover includes the ferns");
+        Require(expected.Cover("Oak", {32.0f, 32.0f}, 0.0f) == 0.0f, "Unknown types are expected nowhere");
+        std::vector<std::string> warnings;
+        const auto far = BakeLayerWeights(definition, biomes, surface, inputs, input.layerNames, warnings, &expected);
+        const int floor = far.GetWeight(16, 16, 1);
+        Require(floor > 0 && floor < 255, "Expected cover paints a partial floor: " + std::to_string(floor));
+    }
+
+    void WoodlandFormat()
+    {
+        const auto plainText = TwoBiomes().Encode();
+        Require(plainText.find("radius=") == std::string::npos && plainText.find("scaleJitter") == std::string::npos &&
+                    plainText.find("SCALERULE") == std::string::npos,
+                "Definitions without the woodland features write the text they always did");
+        auto definition = Woodland();
+        definition.biomes[0].scatter[1].density.rules[0].radius = 2.25f;
+        auto clumps = TerrainRule::Make(RuleInput::Noise);
+        clumps.noise.type = NoiseType::Clumps;
+        clumps.noise.gain = 0.4f;
+        definition.biomes[0].scatter[0].density.rules.push_back(clumps);
+        definition.biomes[0].scatter[0].scale.rules.push_back(clumps);
+        definition.biomes[0].scatter[0].scaleJitter = 0.3f;
+        const auto text = definition.Encode();
+        const auto decoded = ProceduralTerrainDefinition::Decode(text);
+        Require(decoded && *decoded == definition, "Cover, clumps and scale rules round-trip:\n" + text);
+        Require(decoded->biomes[0].scatter[0].density.rules.size() == 1 && decoded->biomes[0].scatter[0].scale.rules.size() == 1,
+                "Scale rules stay apart from density rules");
     }
 
     void ComponentGeneration()
@@ -420,6 +664,11 @@ int main()
         DefinitionFormat();
         BiomesAndTexturing();
         Scattering();
+        ClumpNoise();
+        PlantCoverQueries();
+        CoverScatter();
+        CoverLayers();
+        WoodlandFormat();
         ComponentGeneration();
     }
     catch (const std::exception &error)

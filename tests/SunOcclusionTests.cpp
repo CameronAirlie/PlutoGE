@@ -158,10 +158,14 @@ namespace
         wild.canopyMinHeight = -2.0f;
         wild.impostorGroundShading = std::nanf("");
         wild.resolution = 1;
+        wild.canopySkyOcclusion = 3.0f;
         const auto sane = wild.Sanitized();
         Require(sane.canopyDensity == DistantShadowSettings::MaxCanopyDensity && sane.canopyMinHeight == 0.0f &&
-                    sane.impostorGroundShading == 0.0f && sane.resolution == DistantShadowSettings::MinResolution,
+                    sane.impostorGroundShading == 0.0f && sane.resolution == DistantShadowSettings::MinResolution &&
+                    sane.canopySkyOcclusion == 1.0f,
                 "Settings clamp to their ranges");
+        wild.canopySkyOcclusion = std::nanf("");
+        Require(wild.Sanitized().canopySkyOcclusion == DistantShadowSettings{}.canopySkyOcclusion, "A broken sky occlusion takes its default");
         Require(DistantShadowSettings{}.Sanitized() == DistantShadowSettings{}, "Defaults are in range");
     }
 
@@ -185,6 +189,14 @@ namespace
                 "The canopy fades in past its trees' own shadow distance");
         Require(PackDistantShadowLanes(lighting, &terrain, &canopy, 0.0f).canopy.w == 0.0f,
                 "Trees without shadows of their own are canopy from the camera on");
+        Require(Near(lanes.canopySky.x, DistantShadowSettings{}.canopySkyOcclusion), "The canopy dims the sky near the camera by default");
+        lighting.distantShadows.canopySkyOcclusion = 0.0f;
+        Require(PackDistantShadowLanes(lighting, &terrain, &canopy, 350.0f).canopySky.x == 0.0f, "Near sky occlusion can be turned off");
+        lighting.distantShadows.canopySkyOcclusion = 0.8f;
+        Require(PackDistantShadowLanes(lighting, &terrain, nullptr, 350.0f).canopySky.x == 0.0f, "No canopy layer dims no sky");
+        lighting.distantShadows.canopy = false;
+        Require(PackDistantShadowLanes(lighting, &terrain, &canopy, 350.0f).canopySky.x == 0.0f, "Canopy shadows off dims no sky");
+        lighting.distantShadows = {};
 
         lighting.distantShadows.terrain = false;
         const auto groundOnly = PackDistantShadowLanes(lighting, &terrain, nullptr, 0.0f);

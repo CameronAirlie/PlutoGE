@@ -5,6 +5,7 @@
 #include "PlutoGE/render/BasicRenderer.h"
 #include "PlutoGE/render/GraphicsQuality.h"
 #include "PlutoGE/render/HeightFog.h"
+#include "PlutoGE/render/SunOcclusion.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -13,6 +14,7 @@
 #include <cmath>
 #include <utility>
 #include <iostream>
+#include <memory>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -185,6 +187,36 @@ void CheckFogMedia(PlutoGE::render::BasicRenderer &renderer, ReadPixels readPixe
             expect(pixel(far, 16, 16), std::exp(-1.0f), 0.04f, "A fog volume beyond the volumetric distance must draw" + mode);
         }
         lighting.fogVolumes.clear();
+
+        // Forest haze (ForestHaze.h): under a canopy layer of extinction 0.1 per metre, strength 0.5 adds 0.05 per
+        // metre, so the unlit 20 m to the white wall dim it to exp(-1). It thins over `fade` metres below the canopy's
+        // top, and air above the canopy, or outside its grid, stays clear.
+        {
+            const auto canopy = [](float top, glm::vec2 origin)
+            {
+                auto layer = std::make_shared<CanopySunOcclusion>();
+                layer->grid = {origin, 200.0f, 4};
+                layer->texels.assign(16, glm::vec2(top, 0.1f));
+                layer->revision = static_cast<std::uint64_t>(top + 1000.0f + origin.x);
+                return SunOcclusionLayers{.canopy = std::move(layer)};
+            };
+            wall.emission = {1, 1, 1};
+            lighting.forestHaze = {.strength = 0.5f, .fade = 8.0f};
+            renderer.SetSunOcclusion(canopy(30.0f, {-100.0f, -100.0f}));
+            expect(pixel(render(fogSettings, frames), 16, 16), std::exp(-1.0f), 0.04f,
+                   "Forest haze must fill the air under the canopy" + mode);
+            renderer.SetSunOcclusion(canopy(4.0f, {-100.0f, -100.0f}));
+            expect(pixel(render(fogSettings, frames), 16, 16), std::exp(-0.5f), 0.04f,
+                   "Forest haze must thin toward the canopy's top" + mode);
+            renderer.SetSunOcclusion(canopy(-10.0f, {-100.0f, -100.0f}));
+            expect(pixel(render(fogSettings, frames), 16, 16), 1.0f, 0.02f, "Air above the canopy must stay clear" + mode);
+            renderer.SetSunOcclusion(canopy(30.0f, {1000.0f, 1000.0f}));
+            expect(pixel(render(fogSettings, frames), 16, 16), 1.0f, 0.02f, "Air outside the canopy layer must stay clear" + mode);
+            lighting.forestHaze = {};
+            renderer.SetSunOcclusion(canopy(30.0f, {-100.0f, -100.0f}));
+            expect(pixel(render(fogSettings, frames), 16, 16), 1.0f, 0.02f, "Forest haze off must leave the air clear" + mode);
+            renderer.SetSunOcclusion({});
+        }
     }
 
     // Phase 5: glass and particles take the fog volumes between them and the camera. A glowing red box from 4 to 8 m

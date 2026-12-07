@@ -3,6 +3,8 @@
 #include "PlutoGE/render/BasicRenderer.h"
 #include "PlutoGE/render/FogMediaConfig.h"
 #include "PlutoGE/render/FogVolume.h"
+#include "PlutoGE/render/ForestHaze.h"
+#include "PlutoGE/render/SunOcclusion.h"
 
 #include <glm/glm.hpp>
 
@@ -42,6 +44,11 @@ namespace PlutoGE::render
         // x the farthest distance from the camera any volume or glowing light reaches (rays whose march ends beyond it
         // skip the analytic tail); yzw reserved.
         glm::vec4 reach{0.0f};
+        // Forest haze (ApplyForestHaze): the canopy layer's grid (xy world XZ origin, z extent, 0 without haze), and
+        // x the haze's share of the canopy's extinction, y the metres below the canopy's top over which it thins, z its reach
+        // (the volumetric distance), over whose last 30% it thins out.
+        glm::vec4 canopyGrid{0.0f};
+        glm::vec4 forestHaze{0.0f};
         // Volumetric scattering of local light id i in [i / 4][i % 4] (the frame's packed light order).
         std::array<glm::vec4, PLUTO_FOG_LIGHT_SCATTERING_ROWS> lightScattering{};
         std::array<FogMediaVolumeParameters, PLUTO_FOG_MAX_VOLUMES> volumes{};
@@ -87,4 +94,10 @@ namespace PlutoGE::render
                                                            std::span<const FogMediaFootprint> current);
     // Writes `motion` into the block (froxels.w and motion).
     void ApplyFogMediaMotion(FogMediaParameters &parameters, const FogMediaMotion &motion);
+
+    // Adds forest haze to the block when `haze` is on and the canopy layer (`canopy`, null without one) lies within
+    // `volumetricDistance` of the camera: the haze is a local medium within the froxels' span, so it makes the block
+    // active and widens that span to the camera's whole volumetric distance. Nothing beyond the distance draws it.
+    void ApplyForestHaze(FogMediaParameters &parameters, const ForestHazeSettings &haze, const SunOcclusionGrid *canopy,
+                         const glm::vec3 &camera, float volumetricDistance);
 }

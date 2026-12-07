@@ -41,6 +41,16 @@ namespace PlutoGE::render
         result.volumetricDistance = Clamp(volumetricDistance, defaults.volumetricDistance, 0.1f, kMaxVolumetricDistance);
         result.stepCount = std::clamp(stepCount, kMinStepCount, kMaxStepCount);
         result.shadowStepStride = std::clamp(shadowStepStride, kMinShadowStepStride, kMaxShadowStepStride);
+        result.forestHaze = forestHaze.Sanitized();
+        return result;
+    }
+
+    ForestHazeSettings ForestHazeSettings::Sanitized() const noexcept
+    {
+        const ForestHazeSettings defaults;
+        ForestHazeSettings result;
+        result.strength = Clamp(strength, defaults.strength, 0.0f, MaxStrength);
+        result.fade = Clamp(fade, defaults.fade, MinFade, MaxFade);
         return result;
     }
 

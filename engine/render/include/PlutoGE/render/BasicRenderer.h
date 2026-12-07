@@ -13,6 +13,7 @@
 #include "PlutoGE/render/FoliageWind.h"
 #include "PlutoGE/render/SceneWeather.h"
 #include "PlutoGE/render/FogVolume.h"
+#include "PlutoGE/render/ForestHaze.h"
 #include "PlutoGE/render/ImpostorLayout.h"
 #include "PlutoGE/render/LocalLight.h"
 #include "PlutoGE/render/LodDistanceScale.h"
@@ -878,6 +879,9 @@ namespace PlutoGE::render
         // Wind response (RenderCommand::foliageWind). Every pass deforms enabled draws the same way, with the
         // scene's wind from BasicLighting::wind (FoliageWindDraws.h).
         FoliageWindResponse foliageWind{};
+        // Crown normals (RenderCommand::foliageCrownNormals): xyz the crown's centre in the mesh's space, w the strength;
+        // zero off. Impostor cards keep the strength and rebuild the crown from their atlas depth (BasicLit.slang).
+        glm::vec4 foliageCrown{0.0f};
         // Set on detail grass draws (built by the renderer from SetDetailGrass): the mesh is the clump, drawn through
         // the BasicLitGrass vertex stages from the generated instances rather than instanceModels.
         std::shared_ptr<const BasicDetailGrassDraw> detailGrass;
@@ -1029,6 +1033,9 @@ namespace PlutoGE::render
         // draw limit in view (SelectFogVolumes, FogVolumeDrawDistance); without a fog pass they draw nothing, which
         // ResolveFogEffects prevents by adding one.
         std::vector<FogVolume> fogVolumes;
+        // Haze under forest canopies (the scene's Height Fog, ForestHaze.h), drawn by the fog pass where the canopy
+        // layer of the distant shadows covers the woods (FogMedia.h ApplyForestHaze). Off by default.
+        ForestHazeSettings forestHaze{};
         std::vector<BasicPointLight> pointLights;
         // Spot sources for voxel GI; direct surface lighting has its own light path.
         struct SpotLight { BasicPointLight light; glm::vec3 direction{0,-1,0}; SpotCone cone; };
@@ -1368,6 +1375,8 @@ namespace PlutoGE::render
         // The terrain sun occlusion layer in volumetric fog, water and particles (DirectionalVolumeShadow.slang
         // sunOcclusionTerrain, SunOcclusion.h).
         static constexpr std::uint32_t TerrainSunOcclusionSlot = 17;
+        // The canopy layer in volumetric fog, for its forest haze (VolumetricFog.slang fogCanopyOcclusion).
+        static constexpr std::uint32_t FogCanopyOcclusionSlot = 19;
         // The sun occlusion layers on surfaces (SurfaceSunOcclusion.slang; set 0 bindings 46 and 47, equal to the slots
         // as set-0 bindings are OpenGL texture units). Only vertex stages read them: the lit fragment stages are at
         // OpenGL's limit of 32 samplers per stage.

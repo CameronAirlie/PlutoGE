@@ -4,6 +4,7 @@
 
 #include <glm/glm.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -39,6 +40,14 @@ namespace PlutoGE::scene::procedural
             (void)world, (void)groundHeight;
             return std::nullopt;
         }
+        // 0..1: how much of a world (x, z) lies under the crowns of plants already placed (only those of foliage type
+        // `type` unless it is empty), easing out to 0 at `reach` metres beyond a crown's edge. Scatter and the
+        // overview bake supply it (ICoverSource in ProceduralGeneration.h); nothing is placed by default.
+        [[nodiscard]] virtual float Cover(std::string_view type, glm::vec2 world, float reach) const
+        {
+            (void)type, (void)world, (void)reach;
+            return 0.0f;
+        }
     };
 
     // What the Water Depth input reads where no water covers a point: far above any water, so Band ranges over
@@ -55,7 +64,9 @@ namespace PlutoGE::scene::procedural
         Mask,
         Distance,
         WaterDepth, // metres of still water above the ground (negative above the water's level); NoWaterDepth on dry land
+        Cover,      // 0..1 under the crowns of plants placed before (IRuleInputs::Cover): understory, forest floor
     };
+    inline constexpr std::size_t RuleInputCount = 9;
 
     enum class RuleRemap : std::uint8_t
     {
@@ -85,7 +96,8 @@ namespace PlutoGE::scene::procedural
         float falloff = 0.0f;
         bool invert = false;
         NoiseSettings noise; // the Noise input
-        std::string source;  // the Mask input's mask, or the Distance input's source
+        std::string source;  // the Mask input's mask, the Distance input's source, or the Cover input's foliage type (empty: all)
+        float radius = 4.0f; // the Cover input's reach beyond a crown's edge, metres
         RuleBlend blend = RuleBlend::Multiply;
         float opacity = 1.0f;
 
@@ -107,6 +119,8 @@ namespace PlutoGE::scene::procedural
 
         [[nodiscard]] float Evaluate(const TerrainPoint &point, const IRuleInputs &inputs) const;
         [[nodiscard]] bool Uses(RuleInput input) const;
+        // The farthest reach of its enabled Cover rules (0 without any).
+        [[nodiscard]] float CoverReach() const;
         bool operator==(const TerrainRuleStack &) const = default;
     };
 

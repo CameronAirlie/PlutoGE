@@ -62,6 +62,16 @@ namespace PlutoGE::render
 {
     namespace
     {
+        // BasicDraw::foliageCrown for a command: its crown is the mesh's bounding sphere, the same for every LOD and
+        // submesh, so a tree's leaves and its impostor's cards shade around one centre.
+        glm::vec4 FoliageCrown(const RenderCommand &command)
+        {
+            const float strength = std::isfinite(command.foliageCrownNormals)
+                ? std::clamp(command.foliageCrownNormals, 0.0f, 1.0f) : 0.0f;
+            if (strength <= 0.0f || !command.mesh) return glm::vec4(0.0f);
+            return glm::vec4(command.mesh->GetBounds().center, strength);
+        }
+
         // Whether a sampling site can take a block-compressed copy of a texture (RhiTextureCompression).
         enum class TextureUse : std::uint8_t
         {
@@ -1582,6 +1592,7 @@ namespace PlutoGE::render
                 draw.castsShadow = draw.castsShadow && command.castsShadow;
                 draw.staticGeometry = command.isStatic;
                 draw.foliageWind = command.foliageWind;
+                draw.foliageCrown = FoliageCrown(command);
                 draw.shadowBoundsCenter = command.worldBounds.center;
                 draw.shadowBoundsRadius = command.worldBounds.radius;
                 draw.firstIndex = firstIndex;

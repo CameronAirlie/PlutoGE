@@ -83,12 +83,17 @@ namespace PlutoGE::scene::procedural
             std::string &m_out;
         };
 
-        void WriteRules(std::string &out, const TerrainRuleStack &stack)
+        // Scale rules have a record of their own, so readers from before them skip the lines rather than reading them as
+        // the scatter's density rules.
+        constexpr std::string_view RuleRecord = "RULE", ScaleRuleRecord = "SCALERULE";
+
+        void WriteRules(std::string &out, const TerrainRuleStack &stack, std::string_view kind = RuleRecord)
         {
             for (const auto &rule : stack.rules)
             {
                 const auto &noise = rule.noise;
-                Record(out, "RULE")
+                Record record(out, kind);
+                record
                     .Field("enabled", rule.enabled ? "1" : "0")
                     .Field("input", ToString(rule.input))
                     .Field("constant", Number(rule.constant))
@@ -102,6 +107,9 @@ namespace PlutoGE::scene::procedural
                                         Number(noise.lacunarity) + "," + Number(noise.gain) + "," + Number(noise.seed))
                     .Field("blend", ToString(rule.blend))
                     .Field("opacity", Number(rule.opacity));
+                // Only Cover reads the radius: other rules keep the text they had before it.
+                if (rule.input == RuleInput::Cover)
+                    record.Field("radius", Number(rule.radius));
             }
         }
 
@@ -182,6 +190,7 @@ namespace PlutoGE::scene::procedural
             ReadText(fields, "source", rule.source);
             ReadEnum(fields, "blend", rule.blend, &ParseRuleBlend);
             Read(fields, "opacity", rule.opacity);
+            Read(fields, "radius", rule.radius);
             if (const auto noise = fields.find("noise"); noise != fields.end())
             {
                 const auto parts = Split(noise->second, ',');
@@ -239,19 +248,26 @@ namespace PlutoGE::scene::procedural
             }
             for (const auto &scatter : biome.scatter)
             {
-                Record(out, "SCATTER")
-                    .Text("type", scatter.foliageType)
-                    .Field("spacing", Number(scatter.spacing))
-                    .Field("footprint", Number(scatter.footprint))
-                    .Field("density", Number(scatter.densityScale))
-                    .Field("slope", Pair(scatter.slopeLimits))
-                    .Field("height", Pair(scatter.heightLimits))
-                    .Field("scale", Pair(scatter.scaleRange))
-                    .Field("align", Number(scatter.alignToSlope))
-                    .Field("sink", Number(scatter.sink))
-                    .Field("yaw", scatter.randomYaw ? "1" : "0")
-                    .Field("seed", Number(scatter.seed));
+                {
+                    // Scoped: the record ends its line when it goes, before the rules that follow it.
+                    Record record(out, "SCATTER");
+                    record.Text("type", scatter.foliageType)
+                        .Field("spacing", Number(scatter.spacing))
+                        .Field("footprint", Number(scatter.footprint))
+                        .Field("density", Number(scatter.densityScale))
+                        .Field("slope", Pair(scatter.slopeLimits))
+                        .Field("height", Pair(scatter.heightLimits))
+                        .Field("scale", Pair(scatter.scaleRange))
+                        .Field("align", Number(scatter.alignToSlope))
+                        .Field("sink", Number(scatter.sink))
+                        .Field("yaw", scatter.randomYaw ? "1" : "0")
+                        .Field("seed", Number(scatter.seed));
+                    // Only with scale rules, which it varies: scatter without them keeps the text it had before.
+                    if (!scatter.scale.rules.empty())
+                        record.Field("scaleJitter", Number(scatter.scaleJitter));
+                }
                 WriteRules(out, scatter.density);
+                WriteRules(out, scatter.scale, ScaleRuleRecord);
             }
         }
         return out;
@@ -361,10 +377,13 @@ namespace PlutoGE::scene::procedural
                 Read(fields, "sink", scatter.sink);
                 ReadBool(fields, "yaw", scatter.randomYaw);
                 Read(fields, "seed", scatter.seed);
+                Read(fields, "scaleJitter", scatter.scaleJitter);
                 rules = &scatter.density;
             }
-            else if (kind == "RULE" && rules)
+            else if (kind == RuleRecord && rules)
                 rules->rules.push_back(ReadRule(fields));
+            else if (kind == ScaleRuleRecord && !definition.biomes.empty() && !definition.biomes.back().scatter.empty())
+                definition.biomes.back().scatter.back().scale.rules.push_back(ReadRule(fields));
             // Anything else comes from a newer writer and is skipped.
         }
         if (!sawHeader)

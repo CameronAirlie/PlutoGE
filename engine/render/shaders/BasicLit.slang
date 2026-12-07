@@ -7,6 +7,7 @@ float4 shaderGraphTexture(int slot, float2 uv);
 #include "ShaderGraphEvaluation.slang"
 #endif
 #include "FoliageWind.slang"
+#include "FoliageCrown.slang"
 #include "ShaderCodeSize.slang"
 #include "SurfaceFeatures.slang"
 #include "VirtualShadowCommon.slang"
@@ -319,6 +320,7 @@ cbuffer MaterialParameters : register(b0, space1)
     float4 clearCoatParameters;     // x factor, y roughness
     float4 sheenParameters;         // rgb colour, a roughness
     float4 diffuseTransmissionParameters; // rgb colour, a factor (occlusionParameters.y: albedo tint)
+    float4 foliageCrownParameters;  // crown centre in the mesh's space, strength (FoliageCrown.slang); -strength on cards
     FoliageWindParameters foliageWind; // FoliageWind.slang; zero unless the draw sways
 };
 FoliageWindParameters materialFoliageWind()
@@ -1374,6 +1376,16 @@ VertexOutput transformSurfaceVertex(VertexInput input, float4x4 objectModel, flo
     output.probeDebug = debugParameters.zw;
     output.outlineWidth = debugParameters.y;
     output.worldNormal = normalize(mul((float3x3)objectModel, input.normal));
+    // Crown normals (FoliageCrown.slang). Bindless draws load their material per fragment only; GpuDrivenOpaque::Eligible
+    // keeps two-sided crown draws off that path.
+#ifndef PLUTO_BINDLESS_MATERIAL
+    if (foliageCrownParameters.w > 0.0 && materialTwoSided != 0)
+    {
+        const float3 crown = mul((float3x3)objectModel, input.position - foliageCrownParameters.xyz);
+        if (dot(crown, crown) > 1e-12)
+            output.worldNormal = foliageCrownNormal(output.worldNormal, normalize(crown), foliageCrownParameters.w);
+    }
+#endif
     output.uv = input.uv;
     output.uv2 = input.uv2;
     output.lightmapUv = lightmapCoordinate(input.uv2, lightmapScaleOffset);
@@ -1457,6 +1469,28 @@ SurfaceDerivatives surfaceDerivatives(VertexOutput input)
     if (lodDitherDiscards(input.lodFade, input.position.xy))
         discard;
     return result;
+}
+
+// How much alpha-tested (Mask) coverage sharpens per mip level of the base colour texture (maskedCoverageAlpha).
+static const float MaskedCoverageMipScale = 0.25;
+
+// The alpha a Mask material tests against its cutoff (SurfaceCoverage.slang). Mipmaps average a leaf card's alpha
+// with the gaps around it, so at a distance thin leaves, needles and grass fall below the cutoff and vanish: a far
+// tree mesh thins to its bare branches while its impostor, baked from the full-size texture, stays solid. Raising
+// the alpha with the mip level being sampled keeps about the coverage of the full-size texture at every distance,
+// in the colour, depth and shadow passes alike. Textures without mips, or seen at full size, are unchanged.
+float maskedCoverageAlpha(float alpha, SurfaceDerivatives derivatives)
+{
+#ifdef PLUTO_BINDLESS_MATERIAL
+    const float2 size = baseColorTexture.Size();
+#else
+    uint width, height;
+    baseColorTexture.GetDimensions(width, height);
+    const float2 size = float2(width, height);
+#endif
+    const float2 dx = derivatives.uvDx * size, dy = derivatives.uvDy * size;
+    const float level = max(0.5 * log2(max(max(dot(dx, dx), dot(dy, dy)), 1.0e-8)), 0.0);
+    return alpha * (1.0 + level * MaskedCoverageMipScale);
 }
 
 // The directional light's shadow at a receiver, through virtual shadow maps or cascades as the frame selects:
@@ -1730,21 +1764,37 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
     // batch drawn without culling invert. Without this, a leaf's underside kept the upper side's normal, facing away
     // from the viewer: its specular reached the grazing Fresnel limit and mirrored the sky in grey.
     const float3 toCamera = cameraPositionAmbient.xyz - input.worldPosition;
-    const bool shadedBackFace = materialTwoSided != 0 && dot(input.worldNormal, toCamera) < 0.0;
+    // Leaves with crown normals (FoliageCrown.slang) keep their crown's side instead: turning the far side of a crown,
+    // seen through its gaps, toward the viewer would bring back the view dependence the crown removes.
+    // Glass (PLUTO_GLASS) never shades leaves, so it compiles crown normals out.
+#ifdef PLUTO_GLASS
+    const bool crownLeaves = false;
+#else
+    const bool crownLeaves = materialTwoSided != 0 && foliageCrownParameters.w > 0.0;
+#endif
+    const bool shadedBackFace = materialTwoSided != 0 && !crownLeaves && dot(input.worldNormal, toCamera) < 0.0;
     // The receiver orientation (shadow bias, probe hemispheres) follows the side being shaded.
     const float3 geometricNormal = shadedBackFace ? -input.worldNormal : input.worldNormal;
     float3 normal = normalize(input.worldNormal);
     if (hasNormalTexture != 0 && !skipDetailTextures)
     {
-        float3 tangentNormal = decodeMaterialNormal(normalTexture.SampleGrad(input.uv * uvScale, derivatives.uvDx, derivatives.uvDy));
+        const float4 normalTexel = normalTexture.SampleGrad(input.uv * uvScale, derivatives.uvDx, derivatives.uvDy);
+        float3 tangentNormal = decodeMaterialNormal(normalTexel);
         if (flipNormalY != 0)
             tangentNormal.y = -tangentNormal.y;
+        // Impostor cards with crown normals: uv2 is the card position and the atlas alpha its depth (ImpostorLayout.h).
+#ifndef PLUTO_GLASS
+        if (foliageCrownParameters.w < 0.0)
+            tangentNormal = impostorCrownNormal(tangentNormal, input.uv2, normalTexel.w * 2.0 - 1.0, -foliageCrownParameters.w);
+#endif
         const float3 tangent = normalize(input.worldTangent.xyz);
         const float3 bitangent = normalize(cross(normal, tangent)) * input.worldTangent.w;
         normal = normalize(tangent * tangentNormal.x + bitangent * tangentNormal.y + normal * tangentNormal.z);
     }
     if (shadedBackFace)
         normal = -normal;
+    else if (crownLeaves)
+        normal = foliageCrownVisibleNormal(normal, normalize(toCamera));
     else if ((transparentPass || alphaMode == 2) && dot(normal, toCamera) < 0.0)
         normal = -normal;
     float sampledMetallic = 1.0;

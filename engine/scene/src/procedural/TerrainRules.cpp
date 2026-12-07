@@ -25,10 +25,11 @@ namespace PlutoGE::scene::procedural
             return std::nullopt;
         }
 
-        constexpr std::array<std::string_view, 8> InputNames{"Constant", "Height", "Slope", "Curvature", "Noise", "Mask", "Distance", "WaterDepth"};
+        constexpr std::array<std::string_view, RuleInputCount> InputNames{"Constant", "Height", "Slope", "Curvature", "Noise", "Mask", "Distance",
+                                                                           "WaterDepth", "Cover"};
         constexpr std::array<std::string_view, 2> RemapNames{"Band", "Linear"};
         constexpr std::array<std::string_view, 6> BlendNames{"Multiply", "Add", "Subtract", "Min", "Max", "Replace"};
-        constexpr std::array<std::string_view, 3> NoiseNames{"Value", "Fbm", "Ridged"};
+        constexpr std::array<std::string_view, NoiseTypeCount> NoiseNames{"Value", "Fbm", "Ridged", "Clumps"};
     }
 
     TerrainRule TerrainRule::Make(RuleInput input)
@@ -54,6 +55,7 @@ namespace PlutoGE::scene::procedural
             break;
         case RuleInput::Noise:
         case RuleInput::Mask:
+        case RuleInput::Cover:
             rule.remap = RuleRemap::Linear;
             rule.min = 0.0f;
             rule.max = 1.0f;
@@ -95,6 +97,7 @@ namespace PlutoGE::scene::procedural
         case RuleInput::Mask: value = inputs.Mask(source, point.world); break;
         case RuleInput::Distance: value = inputs.Distance(source, point.world, DistanceLimit()); break;
         case RuleInput::WaterDepth: value = inputs.WaterDepth(point.world, point.height).value_or(NoWaterDepth); break;
+        case RuleInput::Cover: value = inputs.Cover(source, point.world, std::max(radius, 0.0f)); break;
         case RuleInput::Constant: break;
         }
 
@@ -135,6 +138,15 @@ namespace PlutoGE::scene::procedural
     bool TerrainRuleStack::Uses(RuleInput input) const
     {
         return std::any_of(rules.begin(), rules.end(), [input](const TerrainRule &rule) { return rule.enabled && rule.input == input; });
+    }
+
+    float TerrainRuleStack::CoverReach() const
+    {
+        float reach = 0.0f;
+        for (const auto &rule : rules)
+            if (rule.enabled && rule.input == RuleInput::Cover)
+                reach = std::max(reach, std::max(rule.radius, 0.0f));
+        return reach;
     }
 
     std::string_view ToString(RuleInput input) { return InputNames[static_cast<std::size_t>(input)]; }

@@ -239,6 +239,55 @@ namespace
         const auto overflow = render::CompareFogMediaFootprints({}, render::FogMediaFootprints(many, {}, 1.0f));
         Check(overflow.overflow && overflow.spheres.empty(), "Too many changes at once start the whole volume over");
     }
+
+    // Forest haze (ForestHaze.h): settings ranges, and the media block it joins near the canopy layer.
+    void ForestHaze()
+    {
+        render::ForestHazeSettings wild;
+        wild.strength = 9.0f;
+        wild.fade = -3.0f;
+        const auto sane = wild.Sanitized();
+        Check(sane.strength == render::ForestHazeSettings::MaxStrength && sane.fade == render::ForestHazeSettings::MinFade,
+              "Forest haze clamps to its ranges");
+        wild.strength = std::nanf("");
+        Check(!wild.Sanitized().Active(), "A broken strength turns the haze off");
+        Check(!render::ForestHazeSettings{}.Active() && render::HeightFogSettings{}.forestHaze == render::ForestHazeSettings{},
+              "Height fog has no forest haze by default");
+        render::HeightFogSettings fog;
+        fog.forestHaze.strength = 2.0f;
+        Check(fog.Sanitized().forestHaze.strength == 1.0f, "Height fog sanitizes its haze");
+
+        const render::SunOcclusionGrid canopy{{1000.0f, 1000.0f}, 500.0f, 64};
+        render::ForestHazeSettings haze;
+        haze.strength = 0.1f;
+        haze.fade = 6.0f;
+        render::FogMediaParameters none;
+        none.froxels = {0.0f, 1.0f, 0.0f, 0.0f};
+        auto media = none;
+        render::ApplyForestHaze(media, haze, &canopy, {1200.0f, 50.0f, 1200.0f}, 80.0f);
+        Check(media.Active() && media.forestHaze == glm::vec4(0.1f, 6.0f, 80.0f, 0.0f) &&
+                  media.canopyGrid == glm::vec4(1000.0f, 1000.0f, 500.0f, 0.0f),
+              "Inside the canopy layer the haze joins the media");
+        Check(media.froxels.y == 0.0f && media.froxels.z == 80.0f, "The haze spans the whole volumetric distance");
+
+        auto nearby = none;
+        render::ApplyForestHaze(nearby, haze, &canopy, {950.0f, 50.0f, 1200.0f}, 80.0f);
+        Check(nearby.Active(), "Within the volumetric distance of the layer's edge the haze draws");
+        auto far = none;
+        render::ApplyForestHaze(far, haze, &canopy, {800.0f, 50.0f, 1200.0f}, 80.0f);
+        Check(!far.Active() && far.forestHaze == glm::vec4(0.0f), "Far from the layer there is no haze");
+
+        auto off = none;
+        render::ApplyForestHaze(off, {}, &canopy, {1200.0f, 50.0f, 1200.0f}, 80.0f);
+        render::ApplyForestHaze(off, haze, nullptr, {1200.0f, 50.0f, 1200.0f}, 80.0f);
+        Check(!off.Active(), "No haze without strength or a canopy layer");
+
+        auto withVolumes = none;
+        withVolumes.header.w = 1.0f;
+        withVolumes.froxels = {0.0f, 20.0f, 140.0f, 0.0f};
+        render::ApplyForestHaze(withVolumes, haze, &canopy, {1200.0f, 50.0f, 1200.0f}, 80.0f);
+        Check(withVolumes.froxels.y == 0.0f && withVolumes.froxels.z == 140.0f, "The span keeps the volumes' farther reach");
+    }
 }
 
 int main()
@@ -250,6 +299,7 @@ try
     FogVolumeSelection();
     FogMediaPacking();
     FogMediaMotionTracking();
+    ForestHaze();
     std::cout << "FogMediaTests passed\n";
     return 0;
 }

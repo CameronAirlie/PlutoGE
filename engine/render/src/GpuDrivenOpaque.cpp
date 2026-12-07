@@ -242,8 +242,11 @@ namespace PlutoGE::render
 
     bool GpuDrivenOpaque::Eligible(const BasicDraw &draw) noexcept
     {
-        // Bindless materials carry no wind constants (BasicLit.slang materialFoliageWind).
+        // Bindless materials carry no wind constants (BasicLit.slang materialFoliageWind), and their vertex stage does
+        // not load the material, so it cannot lean leaves on a crown (FoliageCrown.slang).
+        const bool crownLeaves = draw.twoSided && draw.foliageCrown.w > 0.0f;
         return draw.mesh && draw.mesh->IsValid() && !draw.shaderGraphProgram && !draw.terrainLayers && !HasFoliageWind(draw) &&
+               !crownLeaves &&
                draw.surfaceType == 0 && draw.alphaMode == 0 && !draw.outlinePass &&
                (!draw.instanceModels || draw.instanceModels->size() == 1);
     }

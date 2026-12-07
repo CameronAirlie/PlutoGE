@@ -13,6 +13,7 @@
 #include "FogRenderingChecks.h"
 #include "FogAmbientVolumeChecks.h"
 #include "FogMediaChecks.h"
+#include "DistantShadowChecks.h"
 #include "CloudShadowChecks.h"
 #include "CloudTemporalChecks.h"
 #include "InstanceLodChecks.h"
@@ -407,6 +408,7 @@ void main() { outputColor = vec4(vertexColor, 1.0); auxiliaryColor = vec4(1.0 - 
         if (argc > 1 && std::string_view(argv[1]) == "--foliage-transmission")
         {
             CheckFoliageDirectTransmission(basicRenderer, device);
+            CheckFoliageCrownNormals(basicRenderer, device);
             CheckFoliageCanopyGi(basicRenderer, device, PlutoGE::render::DdgiRaySource::Voxels);
             return glGetError() == GL_NO_ERROR ? 0 : 1;
         }
@@ -913,6 +915,17 @@ void main() { outputColor = vec4(vertexColor, 1.0); auxiliaryColor = vec4(1.0 - 
         if (argc > 1 && std::string_view(argv[1]) == "--fog-media")
         {
             CheckFogMedia(basicRenderer, [&](render::rhi::TextureHandle texture)
+            {
+                std::vector<unsigned char> pixels(basicRenderer.GetWidth() * basicRenderer.GetHeight() * 4);
+                glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(device.GetTextureNativeHandle(texture)));
+                glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+                return pixels;
+            });
+            return 0;
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "--distant-shadows")
+        {
+            CheckDistantCanopySky(basicRenderer, [&](render::rhi::TextureHandle texture)
             {
                 std::vector<unsigned char> pixels(basicRenderer.GetWidth() * basicRenderer.GetHeight() * 4);
                 glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(device.GetTextureNativeHandle(texture)));

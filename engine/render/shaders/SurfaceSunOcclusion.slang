@@ -5,9 +5,11 @@
 // and 47 (SurfaceTerrainOcclusionSlot, SurfaceCanopyOcclusionSlot). The includer first includes SurfaceFeatures.slang
 // and SceneLightingParameters.slang.
 //
-// The layers are read per vertex (distantSunLayers), one unfiltered texel each, and only evaluated per fragment
-// (evaluateDistantSunOcclusion): the lit fragment stages are at OpenGL's limit of 32 samplers, the layers are about a
-// terrain cell per texel, as fine as the distant geometry they shade, and triangles interpolate between vertices.
+// The layers are read per vertex (distantSunLayers) and only evaluated per fragment (evaluateDistantSunOcclusion): the
+// lit fragment stages are at OpenGL's limit of 32 samplers, and triangles interpolate between vertices. The terrain
+// layer is read one unfiltered texel at a time, about a terrain cell each, as fine as the distant geometry it shades.
+// The canopy layer is blended from four texels: each of its texels averages many crowns, and read unfiltered, trees and
+// the ground under them would shade in squares.
 #ifndef PLUTO_SURFACE_SUN_OCCLUSION
 #define PLUTO_SURFACE_SUN_OCCLUSION
 #include "SunOcclusion.slang"
@@ -37,6 +39,22 @@ bool distantLayerReaches(float4 layer, float viewDistance)
     return layer.z > 0.0 && viewDistance + max(0.1 * layer.w, 32.0) >= layer.w;
 }
 
+// How far the canopy dims sky light at a camera distance: fully past its fade, and by the near sky occlusion
+// (distantCanopySky.x) inside the trees' own shadow reach, where shadow maps cover the sun but nothing covers the sky.
+float canopySkyWeight(float viewDistance)
+{
+    if (distantCanopyShadow.z <= 0.0)
+        return 0.0;
+    return max(distantShadowWeight(distantCanopyShadow, distantShadowParameters.y, viewDistance), saturate(distantCanopySky.x));
+}
+
+// Whether a vertex `viewDistance` from the camera reads the canopy layer: within reach of its fade, or anywhere while
+// it dims the sky near the camera (distantCanopySky.x).
+bool distantCanopyReaches(float viewDistance)
+{
+    return distantLayerReaches(distantCanopyShadow, viewDistance) || (distantCanopyShadow.z > 0.0 && distantCanopySky.x > 0.0);
+}
+
 // The distant layers at a vertex, for the fragment stage to interpolate (VertexOutput.distantSunLayers). All zeros
 // leaves a surface clear, so a vertex path that does not call this stays unshadowed:
 //   x  how far the terrain occluder rises above the vertex, plus DistantShadowRiseRange (0: far below it);
@@ -60,9 +78,29 @@ float4 distantSunLayers(float3 worldPosition)
         // A band a tenth of a texel deep: flat ground clears its own grid by the sun's rise over a texel.
         layers.w = max(distantTerrainShadow.z / (float)max(width, 1u) * 0.1, 0.5);
     }
-    if (distantLayerReaches(distantCanopyShadow, viewDistance) &&
-        sunOcclusionNearest(surfaceCanopyOcclusion, worldPosition.xz, distantCanopyShadow.xy, distantCanopyShadow.z, texel))
-        layers.yz = canopySlabMoments(texel.xy);
+    // The canopy is read near the camera too when it dims the sky there.
+    float2 moments;
+    if (distantCanopyReaches(viewDistance) &&
+        canopyMomentsFiltered(surfaceCanopyOcclusion, worldPosition.xz, distantCanopyShadow.xy, distantCanopyShadow.z, moments))
+        layers.yz = moments;
+    return layers;
+}
+
+// distantSunLayers for a tree drawn as one piece (an impostor card), whose surfaces are its crown's outside: the canopy
+// is read once, at the tree's centre, and taken as the depth of canopy above the crown's top for the whole tree. Read
+// per vertex, the card's corners would sit at different depths in the slab, which shades its lower half as if buried in
+// the wood, while a mesh of the same tree shows its sunlit outside. yz then hold (depth, 0): canopyOpticalDepth returns
+// the depth at any height.
+float4 distantSunLayersForCrown(float3 worldPosition, float3 treeCentre, float crownTop)
+{
+    float4 layers = distantSunLayers(worldPosition);
+    layers.yz = 0.0;
+    if (!kSurfaceDistantShadows)
+        return layers;
+    float2 moments;
+    if (distantCanopyReaches(length(cameraPositionAmbient.xyz - treeCentre)) &&
+        canopyMomentsFiltered(surfaceCanopyOcclusion, treeCentre.xz, distantCanopyShadow.xy, distantCanopyShadow.z, moments))
+        layers.yz = float2(canopyOpticalDepth(moments, crownTop), 0.0);
     return layers;
 }
 
@@ -79,7 +117,13 @@ DistantSunOcclusion evaluateDistantSunOcclusion(float4 layers, float3 position, 
     DistantSunOcclusion result;
     result.sun = 1.0;
     result.sky = 1.0;
-    if (!kSurfaceDistantShadows || toSun.y <= 0.0)
+    if (!kSurfaceDistantShadows)
+        return result;
+    // Sky light is taken straight down through the slab, whatever the sun does.
+    const float skyWeight = canopySkyWeight(viewDistance);
+    const float depth = skyWeight > 0.0 ? canopyOpticalDepth(layers.yz, position.y) : 0.0;
+    result.sky = lerp(1.0, exp(-depth), skyWeight);
+    if (toSun.y <= 0.0)
         return result;
     const float terrainWeight = distantTerrainShadowActive()
         ? distantShadowWeight(distantTerrainShadow, distantShadowParameters.x, viewDistance) : 0.0;
@@ -88,14 +132,10 @@ DistantSunOcclusion evaluateDistantSunOcclusion(float4 layers, float3 position, 
         const float visibility = saturate(0.5 - (layers.x - DistantShadowRiseRange) / layers.w);
         result.sun *= lerp(1.0, visibility, terrainWeight);
     }
+    // Sunlight crosses the slab slanted by the sun's elevation, only past the trees' own shadows.
     const float canopyWeight = distantShadowWeight(distantCanopyShadow, distantShadowParameters.y, viewDistance);
     if (canopyWeight > 0.0)
-    {
-        // Sunlight crosses the slab slanted by the sun's elevation; sky light is taken straight down.
-        const float depth = canopyOpticalDepth(layers.yz, position.y);
-        result.sun *= lerp(1.0, exp(-depth / max(toSun.y, 0.05)), canopyWeight);
-        result.sky *= lerp(1.0, exp(-depth), canopyWeight);
-    }
+        result.sun *= lerp(1.0, exp(-canopyOpticalDepth(layers.yz, position.y) / max(toSun.y, 0.05)), canopyWeight);
     return result;
 }
 

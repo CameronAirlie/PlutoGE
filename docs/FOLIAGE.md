@@ -239,6 +239,7 @@ COLLISION_CENTER	0	1.5	0
 COLLISION_CAPSULE	0.4	3
 WIND_ENABLED	0
 WIND_RESPONSE	0.5	0.5	1	0
+CROWN_NORMALS	0.7
 PROXY_PREFAB	project://Nodes/Oak.plutoprefab
 INTERACTION_TAGS	Chop
 ```
@@ -554,6 +555,56 @@ frame nearest the view. Its fragments are BasicLitStandard's unchanged, with the
 maps, so cards light, fog and receive shadows like the meshes. Cards skip shadow casting, GI and VSM receiver depth:
 those keep the mesh at the cluster's shadow LOD.
 
+A tree must look the same as a mesh and as a card, or woods show bands where they swap:
+
+- **Coverage.** The atlas is baked from the full-size leaf texture, but a mesh far away samples its leaf cards' small
+  mips, which average leaves with the gaps around them. With a plain alpha test the leaves fall below the cutoff and the
+  mesh thins to bare branches. Mask materials therefore raise the tested alpha by a quarter per mip level sampled
+  (`maskedCoverageAlpha` in `BasicLit.slang`, used by `SurfaceCoverage.slang` in the colour, depth and shadow passes),
+  which keeps about the full-size coverage at any distance.
+- **Distant shadows.** Cards take the canopy layer's depth above their crown's top, not at each corner
+  ([DISTANT_SHADOWS.md](DISTANT_SHADOWS.md#how-it-works)).
+
+### Crown normals
+
+A tree's colour must not depend on where it is seen from either. Two-sided leaves shade the side the camera sees, so
+their normals turn toward the viewer, both on meshes and in the impostor bake. On trees made of leaf and needle cards
+the cards' own normals carry little meaning, so a tree ends up lit as a disc facing the camera:
+
+- **from above** its normals point up toward a high sun, so it is pale;
+- **side-on** they point level at the camera, so it is dark whenever the sun is not behind the camera.
+
+A wood seen from the air then changes colour with distance (farther trees are seen more side-on) and with the camera's
+height.
+
+**Crown Normals** (foliage type, Rendering section; `FoliageTypeAsset::crownNormals`, `CROWN_NORMALS`, 0 to 1, default
+0) shades the leaves as one crown instead:
+
+- **The outward side.** Each two-sided leaf takes its side facing out of the crown, the mesh's bounding sphere, rather
+  than the side facing the camera.
+- **The lean.** That normal then leans toward the crown's normal, the direction from the crown's centre, by the
+  strength.
+- **The result.** The sunlit side of a tree is the side the sun is on, from wherever it is seen.
+
+Normal maps still add the leaves' detail on top. Trees made of cards want 0.6 to 1; 0 keeps each leaf's own normal.
+
+How it works (`FoliageCrown.slang`):
+
+- **Meshes** lean per vertex (`transformSurfaceVertex`). Their leaves skip the flip toward the viewer, so the far side of
+  a crown, seen through its gaps, keeps facing out. A normal facing away leans just into view, so specular never reaches
+  the grazing Fresnel limit (`foliageCrownVisibleNormal`).
+- **Impostor cards** lean per pixel in their frame's space. The crown's normal there is the card position and the
+  atlas depth, so cards need no rebake.
+- **The data path.** The value travels as `RenderCommand::foliageCrownNormals`, then `BasicDraw::foliageCrown` (the
+  centre and strength), then the material's `foliageCrownParameters` lane. Cards negate the strength.
+
+Limits:
+
+- The crown is the whole mesh's bounding sphere, so a tall conifer's lower crown leans down and lies in its own shade.
+- Only two-sided materials lean; trunks and branches keep their normals on meshes, while cards lean everything the
+  atlas holds.
+- Bindless draws (opaque, unmasked) never carry it.
+
 ### GPU instance culling
 
 On by default where the device has compute and the `InstanceCulling` shaders load (`RhiRenderService` and
@@ -810,6 +861,8 @@ command cache. Physics collision cells themselves are cached and revisioned.
 - `editor/ui/src/foliage/FoliageDiagnostics.cpp` (setup checks; add new checks here)
 - `engine/render/src/InstanceBinning.h`, `engine/render/src/InstanceBinning.cpp`
 - `engine/render/include/PlutoGE/render/GraphicsQuality.h` (foliage detail per tier)
+- `engine/render/shaders/FoliageCrown.slang` (crown normals; `CheckFoliageCrownNormals` in
+  `tests/FoliageTransmissionChecks.h`, run by `--foliage-transmission`)
 - `tests/FoliageCollisionTests.cpp`, `tests/FoliageEditingTests.cpp`, `tests/FoliageProxyTests.cpp`,
   `tests/managed/PlutoGE.FoliageSmokeTests`
 - `tests/InstanceLodChecks.h`, `tests/GpuInstanceCullingChecks.h`, `tests/GpuInstanceBatchingChecks.h`

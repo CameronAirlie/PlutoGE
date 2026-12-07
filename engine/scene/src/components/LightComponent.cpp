@@ -238,6 +238,7 @@ namespace PlutoGE::scene
             properties.push_back({"Distant Canopy Shadows", PropertyType::Bool, distant.canopy ? "true" : "false"});
             properties.push_back({"Canopy Density", PropertyType::Float, std::to_string(distant.canopyDensity)});
             properties.push_back({"Canopy Minimum Height", PropertyType::Float, std::to_string(distant.canopyMinHeight)});
+            properties.push_back({"Canopy Sky Occlusion", PropertyType::Float, std::to_string(distant.canopySkyOcclusion)});
             properties.push_back({"Impostor Ground Shading", PropertyType::Float, std::to_string(distant.impostorGroundShading)});
             properties.push_back({"Distant Shadow Resolution", PropertyType::Int, std::to_string(distant.resolution)});
         }
@@ -411,6 +412,8 @@ namespace PlutoGE::scene
                 m_config.directionalShadowSettings.distant.canopyDensity = std::stof(property.value);
             else if (property.name == "Canopy Minimum Height")
                 m_config.directionalShadowSettings.distant.canopyMinHeight = std::stof(property.value);
+            else if (property.name == "Canopy Sky Occlusion")
+                m_config.directionalShadowSettings.distant.canopySkyOcclusion = std::stof(property.value);
             else if (property.name == "Impostor Ground Shading")
                 m_config.directionalShadowSettings.distant.impostorGroundShading = std::stof(property.value);
             else if (property.name == "Distant Shadow Resolution")

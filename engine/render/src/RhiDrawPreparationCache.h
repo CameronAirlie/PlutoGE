@@ -56,7 +56,8 @@ namespace PlutoGE::render
                        lod == listLod && input.minShadowLodIndex == command.minShadowLodIndex &&
                        input.castsShadow == command.castsShadow && input.isStatic == command.isStatic &&
                        input.probeDebug == command.probeDebug &&
-                       input.foliageWind == command.foliageWind && input.lodDistanceScale == command.lodDistanceScale;
+                       input.foliageWind == command.foliageWind && input.lodDistanceScale == command.lodDistanceScale &&
+                       input.foliageCrownNormals == command.foliageCrownNormals;
                 if (!common) return false;
                 // A producer revision vouches for array contents, not for which array is attached.
                 if (command.sourceObject && command.sourceRevision)

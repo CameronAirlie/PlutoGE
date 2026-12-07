@@ -72,6 +72,13 @@ public sealed class HeightFogComponent : RegisteredComponent
     /// <summary>Drift of the patches along X and Z, in metres per second.</summary>
     public Vector2 NoiseWind { get => GetVector2("Noise Wind"); set => SetVector2("Noise Wind", value); }
 
+    /// <summary>Haze under forest canopies, 0 to 1: a share of the canopy's own density, so denser woods hold thicker haze.
+    /// Needs the directional light's distant canopy shadows. 0 turns it off.</summary>
+    public float ForestHaze { get => GetFloat("Forest Haze"); set => SetFloat("Forest Haze", value); }
+
+    /// <summary>Metres below the canopy's top over which the forest haze thins to nothing.</summary>
+    public float ForestHazeFade { get => GetFloat("Forest Haze Fade"); set => SetFloat("Forest Haze Fade", value); }
+
     /// <summary>Metres from the camera within which shadows, noise and shadowed light glow shape the fog; beyond it the fog,
     /// fog volumes and light glow continue smooth.</summary>
     public float VolumetricDistance { get => GetFloat("Volumetric Distance"); set => SetFloat("Volumetric Distance", value); }

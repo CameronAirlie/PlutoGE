@@ -133,6 +133,25 @@ namespace PlutoGE::render
         return motion;
     }
 
+    void ApplyForestHaze(FogMediaParameters &parameters, const ForestHazeSettings &authored, const SunOcclusionGrid *canopy,
+                         const glm::vec3 &camera, float volumetricDistance)
+    {
+        const auto haze = authored.Sanitized();
+        if (!haze.Active() || !canopy || !canopy->Valid() || !(volumetricDistance > 0.0f))
+            return;
+        // How far the camera is from the canopy grid's square, across the ground.
+        const glm::vec2 position(camera.x, camera.z);
+        const glm::vec2 outside = glm::max(glm::max(canopy->origin - position, position - (canopy->origin + canopy->extent)), 0.0f);
+        if (glm::length(outside) > volumetricDistance)
+            return;
+        parameters.header.w = 1.0f;
+        // The haze reaches from the camera to the end of the froxels' span, whatever other media reach.
+        parameters.froxels.y = 0.0f;
+        parameters.froxels.z = std::max(parameters.froxels.z, volumetricDistance);
+        parameters.canopyGrid = {canopy->origin.x, canopy->origin.y, canopy->extent, 0.0f};
+        parameters.forestHaze = {haze.strength, haze.fade, volumetricDistance, 0.0f};
+    }
+
     void ApplyFogMediaMotion(FogMediaParameters &parameters, const FogMediaMotion &motion)
     {
         const auto count = std::min<std::size_t>(motion.spheres.size(), PLUTO_FOG_MAX_MOTION);

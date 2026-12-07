@@ -24,6 +24,7 @@ struct BindlessMaterial
     float4 clearCoatParameters;
     float4 sheenParameters;
     float4 diffuseTransmissionParameters;
+    float4 foliageCrownParameters;
 };
 
 struct BindlessInstance
@@ -58,6 +59,12 @@ struct BindlessTexture
     {
         return bindlessTextures[NonUniformResourceIndex(index)].SampleLevel(uv, level);
     }
+    float2 Size()
+    {
+        uint width, height;
+        bindlessTextures[NonUniformResourceIndex(index)].GetDimensions(width, height);
+        return float2(width, height);
+    }
 };
 
 static float4 baseColor;
@@ -89,6 +96,7 @@ static float4 occlusionParameters;
 static float4 clearCoatParameters;
 static float4 sheenParameters;
 static float4 diffuseTransmissionParameters;
+static float4 foliageCrownParameters;
 static BindlessTexture baseColorTexture, normalTexture, metallicTexture, roughnessTexture, emissionTexture;
 static BindlessTexture occlusionTexture, clearCoatTexture, clearCoatRoughnessTexture, sheenColorTexture, sheenRoughnessTexture, diffuseTransmissionTexture;
 
@@ -134,6 +142,7 @@ void loadBindlessMaterial(uint index)
     clearCoatParameters = material.clearCoatParameters;
     sheenParameters = material.sheenParameters;
     diffuseTransmissionParameters = material.diffuseTransmissionParameters;
+    foliageCrownParameters = material.foliageCrownParameters;
     occlusionTexture.index = material.extraTextures[0].y;
     clearCoatTexture.index = material.extraTextures[0].z;
     clearCoatRoughnessTexture.index = material.extraTextures[0].w;

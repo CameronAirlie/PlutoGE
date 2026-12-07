@@ -39,7 +39,9 @@ VertexOutput impostorCard(uint vertexId, uint instanceId)
     output.currentClip = mul(motionViewProjection, worldPosition);
     output.previousClip = mul(previousViewProjection, mul(instance.previousModel, modelCorner));
     output.worldPosition = worldPosition.xyz;
-    output.distantSunLayers = distantSunLayers(worldPosition.xyz);
+    // The whole card takes the canopy above its crown's top, as the outside of the tree's mesh does.
+    const float crownTop = worldCenter.y + boundsRadius * length(float3(linear[0][1], linear[1][1], linear[2][1]));
+    output.distantSunLayers = distantSunLayersForCrown(worldPosition.xyz, worldCenter, crownTop);
     // Far away the card's shading frame tilts with the ground under the tree (SurfaceSunOcclusion.slang
     // impostorShadingUp), so the baked normals light a wood on a slope as the slope is lit.
     const float3 shadingUp = impostorShadingUp(worldCenter);
@@ -47,6 +49,8 @@ VertexOutput impostorCard(uint vertexId, uint instanceId)
     output.worldTangent = float4(normalize(rotateFromUp(mul(linear, basis.right), shadingUp)), 1.0);
     // Frame (x, y) occupies atlas cell (x, y); rows run down the image, against the frame's up axis.
     output.uv = (frame + float2(corner.x * 0.5 + 0.5, 0.5 - corner.y * 0.5)) / framesPerSide;
+    // The card position, for crown normals (FoliageCrown.slang impostorCrownNormal); cards are never lightmapped.
+    output.uv2 = corner;
     output.lodFade = instanceLodFade(instanceId);
     return output;
 }

@@ -94,6 +94,7 @@ namespace
         asset.collisionRadius = 0.4f;
         asset.collisionHeight = 3.0f;
         asset.wind = render::FoliageWindPresetResponse(render::FoliageWindPreset::Tree, 6.0f);
+        asset.crownNormals = 0.7f;
         return asset;
     }
 
@@ -125,6 +126,7 @@ namespace
         Require(one.submeshIndex == 4 && one.submeshIndices == std::vector<int>{4}, "One part should set the single index too");
         Require(one.shadows == FoliageShadowMode::Inherit && one.maxShadowDistance == 0.0f,
                 "Files written before shadow settings follow the component");
+        Require(one.crownNormals == 0.0f, "Files written before crown normals keep each leaf's normal");
         Require(ParseFoliageShadowMode(FoliageShadowModeName(FoliageShadowMode::On)) == FoliageShadowMode::On &&
                     ParseFoliageShadowMode("Bogus") == FoliageShadowMode::Inherit,
                 "Shadow mode names round trip, and unknown ones inherit");
@@ -169,12 +171,14 @@ namespace
         }
 
         std::stringstream hostile;
-        hostile << "PLUTOFOLIAGE\t2\nSCALE_RANGE\t5\t1\nCOLLISION_CAPSULE\t1\t0.5\nLOD_DISTANCE_SCALE\t1000\nCELL_SIZE\t-3\n";
+        hostile << "PLUTOFOLIAGE\t2\nSCALE_RANGE\t5\t1\nCOLLISION_CAPSULE\t1\t0.5\nLOD_DISTANCE_SCALE\t1000\nCELL_SIZE\t-3\n"
+                   "CROWN_NORMALS\t4\n";
         FoliageTypeAsset clamped;
         ReadFoliageTypeAsset(hostile, clamped);
         Require(Near(clamped.minScale, 1.0f) && Near(clamped.maxScale, 5.0f), "A reversed scale range should be put in order");
         Require(clamped.collisionHeight >= clamped.collisionRadius * 2.0f, "A capsule should hold its own radius");
-        Require(Near(clamped.lodDistanceScale, render::MaxLodDistanceScale) && clamped.cellSize >= 1.0f, "Values should be clamped");
+        Require(Near(clamped.lodDistanceScale, render::MaxLodDistanceScale) && clamped.cellSize >= 1.0f &&
+                    Near(clamped.crownNormals, 1.0f), "Values should be clamped");
     }
 
     // Render clusters regroup what draws, one command per cluster and mesh part, without moving collision cells.

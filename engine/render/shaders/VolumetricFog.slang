@@ -55,6 +55,10 @@ float fogDensityScale(float3 position, float fade)
     return 1.0 + strength * clamp((noise - 0.5) * 4.0, -1.0, 1.0);
 }
 
+// The canopy layer of the distant shadows (SunOcclusion.h CanopySunOcclusion: x the slab's top, y its extinction per
+// metre), for forest haze. Bound only to fog pipelines.
+[[vk::binding(19, 0)]] Sampler2D fogCanopyOcclusion : register(t19, space0);
+
 // Terrain sun occlusion (DirectionalVolumeShadow.slang): lanes 4.w and 5.w hold the grid's world XZ origin, 7.w its
 // extent (0 = off).
 float fogTerrainSunVisibility(float3 position)
@@ -156,6 +160,46 @@ float fogMediaWeight(float distance, bool media)
     return 1.0;
 }
 
+// Haze under forest canopies (docs/FOG.md, Forest haze) at a point: its extinction per metre, a share of the canopy's
+// own (fogMediaForestHaze.x) that thins over the metres below the canopy's top (y) and over the last part of its reach
+// (z), and the share of the sky (`canopySky`) and of the sun toward `toSun` (`canopySun`) the canopy lets down to the
+// point, so haze inside the woods lies in their shade. The layer's four texels are blended, so the haze has no steps.
+float forestHaze(float3 position, float3 toSun, out float canopySky, out float canopySun)
+{
+    canopySky = 1.0;
+    canopySun = 1.0;
+    if (fogMediaForestHaze.x <= 0.0 || fogMediaCanopyGrid.z <= 0.0)
+        return 0.0;
+    // The haze has no distant model, so it thins out over the last 30% of its reach instead of ending in a line.
+    const float reach = fogMediaForestHaze.z;
+    const float reachFade = reach > 0.0 ? saturate((reach - length(position - pass.cameraPosition.xyz)) / (0.3 * reach)) : 1.0;
+    if (reachFade <= 0.0)
+        return 0.0;
+    const SunOcclusionTexels texels = sunOcclusionTexels(fogCanopyOcclusion, position.xz, fogMediaCanopyGrid.xy,
+                                                         fogMediaCanopyGrid.z);
+    if (!texels.inside)
+        return 0.0;
+    const float fade = max(fogMediaForestHaze.y, 0.01);
+    float density = 0.0;
+    float2 moments = 0.0;
+    [unroll] for (int corner = 0; corner < 4; ++corner)
+    {
+        const int2 offset = int2(corner & 1, corner >> 1);
+        const float2 slab = sunOcclusionTexel(fogCanopyOcclusion, texels, offset);
+        const float weight = (offset.x == 1 ? texels.weight.x : 1.0 - texels.weight.x) *
+                             (offset.y == 1 ? texels.weight.y : 1.0 - texels.weight.y);
+        if (slab.y <= 0.0)
+            continue;
+        density += weight * slab.y * saturate((slab.x - position.y) / fade);
+        moments += weight * canopySlabMoments(slab);
+    }
+    const float depth = canopyOpticalDepth(moments, position.y);
+    canopySky = exp(-depth);
+    // The slant path toward the sun crosses the same layer over 1 / sin(elevation) times the depth.
+    canopySun = exp(-depth / max(toSun.y, 0.2));
+    return fogMediaForestHaze.x * density * reachFade;
+}
+
 // One cell of the march: the light the height fog scatters toward the camera per unit opacity and its density
 // variation, both faded by `detailWeight` toward the distant model (mean density, shadowed only by terrain); and the
 // local medium there (fog volumes and the glow of local lights, FogMedia.slang), faded by `mediaWeight`: rgb the
@@ -230,6 +274,13 @@ FogCell evaluateFogCell(FogRayLighting ray, float3 position, float detailWeight,
                                          fogMediaIncident(ray, incident), fogMediaHeightFog(ray, position, cell.densityScale),
                                          mediaWeight, multiplier);
     cell.densityScale *= multiplier;
+    // Forest haze: lit as the height fog is, with the sky and sun the canopy lets down, and cleared by Multiply volumes
+    // as every fog is.
+    float canopySky, canopySun;
+    const float haze = forestHaze(position, ray.lightDirection, canopySky, canopySun) * mediaWeight * multiplier;
+    if (haze > 0.0)
+        cell.medium += float4(haze * (ray.lighting.ambientAlbedo * incident.sky * canopySky +
+                                      ray.lighting.sunRadiance * incident.sun * canopySun), haze);
     return cell;
 }
 

@@ -139,39 +139,6 @@ namespace PlutoGE::scene
             std::vector<std::string> foliageTypes;
         };
 
-        // Expected share of a texel's ground hidden by the biomes' plants: each scatter rule's chance of a plant per
-        // candidate, times the crown's area over the candidate cell's.
-        float ExpectedCanopy(const procedural::ProceduralTerrainDefinition &definition, const procedural::BiomeWeights &biomes,
-                             const procedural::TerrainPoint &point, const procedural::IRuleInputs &inputs, int x, int z,
-                             const std::vector<std::string> &foliageTypes, float crownSize)
-        {
-            if (crownSize <= 0.0f)
-                return 0.0f;
-            float cover = 0.0f;
-            for (std::size_t biome = 0; biome < definition.biomes.size(); ++biome)
-            {
-                const auto &source = definition.biomes[biome];
-                const float share = biomes.At(biome, x, z);
-                if (!source.enabled || share <= 0.0f)
-                    continue;
-                for (const auto &rule : source.scatter)
-                {
-                    if (std::find(foliageTypes.begin(), foliageTypes.end(), rule.foliageType) == foliageTypes.end())
-                        continue;
-                    if (point.slope < rule.slopeLimits.x || point.slope > rule.slopeLimits.y || point.height < rule.heightLimits.x ||
-                        point.height > rule.heightLimits.y)
-                        continue;
-                    const float chance = std::clamp(share * rule.densityScale, 0.0f, 1.0f) * rule.density.Evaluate(point, inputs);
-                    if (chance <= 0.0f)
-                        continue;
-                    const float spacing = std::max(rule.spacing, 0.25f);
-                    const float footprint = rule.footprint > 0.0f ? rule.footprint : spacing * 0.5f;
-                    const float crown = footprint * crownSize * 0.5f * (rule.scaleRange.x + rule.scaleRange.y);
-                    cover += chance * std::min(3.14159265f * crown * crown / (spacing * spacing), 1.0f);
-                }
-            }
-            return std::clamp(cover, 0.0f, 1.0f);
-        }
     }
 
     std::string TerrainWorldComponent::DefaultOverviewFile() const
@@ -363,15 +330,23 @@ namespace PlutoGE::scene
                 if (definition)
                 {
                     biomes = procedural::EvaluateBiomeWeights(*definition, job.prepared->surface, *job.prepared->inputs, resolution);
+                    // No instances here: layers that read Cover take what the rules are expected to grow.
+                    const procedural::ExpectedPlantCover expected(*definition, biomes, job.prepared->surface, *job.prepared->inputs,
+                                                                  look.foliageTypes);
                     if (!job.painted && !look.layerNames.empty() &&
                         std::any_of(definition->biomes.begin(), definition->biomes.end(), [](const auto &biome) { return !biome.layers.empty(); }))
                         generated = procedural::BakeLayerWeights(*definition, biomes, job.prepared->surface, *job.prepared->inputs,
-                                                                 look.layerNames, job.warnings);
+                                                                 look.layerNames, job.warnings, &expected);
                     job.warnings.insert(job.warnings.end(), job.prepared->warnings.begin(), job.prepared->warnings.end());
                 }
                 const TerrainWeightMap *weights = job.painted ? &*job.painted : generated ? &*generated : nullptr;
 
                 const glm::vec2 extent(static_cast<float>(samples - 1) * m_grid.cellSize);
+                // The canopy's share of each texel: the plants' expected cover, crowns scaled by the bake's crown size.
+                std::optional<procedural::ExpectedPlantCover> canopyCover;
+                if (definition && !look.foliageTypes.empty() && m_overviewBake.crownSize > 0.0f)
+                    canopyCover.emplace(*definition, biomes, job.prepared->surface, *job.prepared->inputs, look.foliageTypes,
+                                        m_overviewBake.crownSize);
                 std::vector<std::uint8_t> pixels(static_cast<std::size_t>(resolution) * resolution * 3);
                 for (int z = 0; z < resolution; ++z)
                     for (int x = 0; x < resolution; ++x)
@@ -395,12 +370,10 @@ namespace PlutoGE::scene
                             else
                                 colour = look.layerColours.front();
                         }
-                        if (definition && !look.foliageTypes.empty())
+                        if (canopyCover)
                         {
-                            const auto point = job.prepared->surface.PointAt(uv * extent);
-                            const float cover = ExpectedCanopy(*definition, biomes, point, *job.prepared->inputs, x, z, look.foliageTypes,
-                                                               m_overviewBake.crownSize);
-                            colour = glm::mix(colour, canopy, cover);
+                            const glm::vec2 world = job.prepared->surface.LocalToWorldXZ(uv * extent);
+                            colour = glm::mix(colour, canopy, canopyCover->Cover({}, world, 0.0f));
                         }
                         // A painted albedo's top row is the terrain's -Z edge: rows go with z, unflipped.
                         auto *pixel = &pixels[(static_cast<std::size_t>(z) * resolution + x) * 3];

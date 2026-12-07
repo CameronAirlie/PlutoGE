@@ -85,6 +85,8 @@ cbuffer CameraParameters : register(b0, space0)
     float4 distantTerrainShadow;
     float4 distantCanopyShadow;
     float4 distantShadowParameters;
+    // x how far the canopy dims sky light inside its trees' own shadow reach (0..1); yzw reserved.
+    float4 distantCanopySky;
 };
 
 // Local light types, as BasicRenderer packs them into pointDirectionSpot.w: points, then spots, then rectangles.

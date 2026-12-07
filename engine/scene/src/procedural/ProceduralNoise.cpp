@@ -45,6 +45,44 @@ namespace PlutoGE::scene::procedural
             const float a = corner(0, 0), b = corner(1, 0), c = corner(0, 1), d = corner(1, 1);
             return (a + (b - a) * tx) + ((c + (d - c) * tx) - (a + (b - a) * tx)) * tz;
         }
+
+        // Soft blobs on a jittered unit lattice: each cell holds one clump with its own centre, radius (`radius` times
+        // 0.6..1.4) and strength (0.55..1). The value is the strongest clump's dome (smoothstep from its edge to its
+        // centre) at the point. `warp` (0..1) wobbles the edges by moving the distance with value noise. A radius
+        // below one cell keeps every clump within reach of the 3 x 3 cells around the point.
+        float ClumpNoise(glm::vec2 position, float radius, int octaves, std::uint32_t seed)
+        {
+            float warp = 0.0f;
+            if (octaves > 1)
+            {
+                float amplitude = 0.5f, total = 0.0f;
+                glm::vec2 q = position * 3.0f;
+                for (int octave = 1; octave < octaves; ++octave)
+                {
+                    warp += (ValueNoise(q, Hash(seed, 0x5eedu, static_cast<std::uint32_t>(octave))) - 0.5f) * amplitude;
+                    total += amplitude;
+                    amplitude *= 0.5f;
+                    q = glm::vec2(q.x * 0.8f - q.y * 0.6f, q.x * 0.6f + q.y * 0.8f) * 2.0f + glm::vec2(5.31f, 9.17f);
+                }
+                warp /= total; // -0.5..0.5
+            }
+            const float cellX = std::floor(position.x), cellZ = std::floor(position.y);
+            float value = 0.0f;
+            for (int dz = -1; dz <= 1; ++dz)
+                for (int dx = -1; dx <= 1; ++dx)
+                {
+                    const auto x = static_cast<std::uint32_t>(static_cast<std::int64_t>(cellX + static_cast<float>(dx)) & 0xffffff);
+                    const auto z = static_cast<std::uint32_t>(static_cast<std::int64_t>(cellZ + static_cast<float>(dz)) & 0xffffff);
+                    const auto cell = [&](std::uint32_t salt) { return UnitFloat(Hash(seed, x, z, salt)); };
+                    const glm::vec2 centre(cellX + static_cast<float>(dx) + cell(1), cellZ + static_cast<float>(dz) + cell(2));
+                    const float clumpRadius = radius * (0.6f + 0.8f * cell(3));
+                    const float strength = 0.55f + 0.45f * cell(4);
+                    const float distance = glm::length(position - centre) / clumpRadius + warp * 0.6f;
+                    const float t = std::clamp(1.0f - distance, 0.0f, 1.0f);
+                    value = std::max(value, strength * t * t * (3.0f - 2.0f * t));
+                }
+            return value;
+        }
     }
 
     std::uint32_t Hash(std::uint32_t a, std::uint32_t b, std::uint32_t c, std::uint32_t d)
@@ -83,6 +121,8 @@ namespace PlutoGE::scene::procedural
 
         if (settings.type == NoiseType::Value)
             return ValueNoise(p, seed);
+        if (settings.type == NoiseType::Clumps)
+            return ClumpNoise(p, std::clamp(settings.gain, MinClumpRadius, MaxClumpRadius), octaves, seed);
 
         float sum = 0.0f;
         float amplitude = 1.0f;

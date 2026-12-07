@@ -116,10 +116,11 @@ IDs with bit 63 set, derived from where they grow, so regenerating replaces exac
 | Height | World height of the surface (m) |
 | Slope | Degrees from horizontal |
 | Curvature | Laplacian of the surface: positive in hollows and valleys, negative on ridges |
-| Noise | Value, fBm or ridged noise in world space (scale in metres, octaves, seed) |
+| Noise | Value, fBm, ridged or clumps noise in world space (scale in metres, octaves, seed) |
 | Mask | A named mask image |
 | Distance | Distance to splines tagged (or named) the rule's source, from their edge (rivers, roads, trails) |
 | Water Depth | Metres of still water above the ground, negative above the water's level, -1e6 on dry land ([Water](WATER.md#foliage-and-water)) |
+| Cover | 0..1 under the crowns of plants placed before the rule (one foliage type, or all), easing to 0 over its Reach past them |
 
 *Band* remaps give 1 between Min and Max, easing to 0 over Falloff; *Linear* maps Min..Max to 0..1 (for noise and
 masks). Blends: Multiply (a filter), Add, Subtract, Min, Max, Replace, each with an opacity. An empty stack is 1.
@@ -133,6 +134,22 @@ takes the rest. Where no biome paints, the terrain's first layer shows.
 continue each other's pattern and an instance belongs to exactly one tile. A candidate grows when a hashed roll is
 below biome weight x density x density rules, within the slope and height limits, and clear of the footprints of
 instances already placed (larger plants are placed first). Scale, yaw, slope alignment and sinking are per rule.
+
+**Woods that read as dense.** A wood looks dense because of how its trees group and what grows between them, more
+than because of how many trees it has. Three rule features shape that:
+
+- **Clumps noise** gives soft blobs about *Spacing* apart, each with its own size (*Clump Size*, a share of the
+  spacing) and strength, with gaps between them. Multiply a tree's density by it to group trees into stands with
+  clearings instead of an even plantation. *Edge Breakup* above 1 wobbles the stands' outlines.
+- **Cover** reads the plants already placed. Scatter places larger spacing first, so a sapling or fern rule can read
+  the trees' cover: Multiply to grow it under and beside their crowns, or Invert to keep it to the gaps. A *layer* rule
+  can read Cover too: the forest floor then lies exactly under the trees, so the woods' noise does not have to be
+  copied into the layer. A crown is the rule's Footprint times the instance's scale. Cover looks past a tile's edge
+  (candidates over a margin are evaluated but not kept), so seams stay consistent. Bake Overview, which places no
+  plants, reads the cover the rules are expected to grow.
+- **Scale Rules** pick where in its Scale range each plant falls (0 the bottom, 1 the top), varied by *Scale Jitter*.
+  With a Clumps or Cover rule, stands get large trees in their middle and young ones at their edges. Without scale
+  rules the scale is random, as before.
 
 **Masks** are images placed over a world rectangle; a zero size spans the terrain being generated. Masks are decoded
 once and shared by every tile.
@@ -234,5 +251,8 @@ colour beyond it).
 - Procedural texturing and scatter regenerate a whole terrain (no dirty regions yet); scatter runs on one thread.
 - Biomes paint up to the terrain's 8 material layers.
 - Bake Overview is not automatic: bake again after editing tiles. Its canopy is one colour for every plant.
+- Cover reads plants placed by the same Procedural Terrain only, not hand-painted foliage. Plants in the margin past a
+  tile's edge are evaluated with the edge's heights and biome weights, so a seam can differ slightly from what the
+  neighbouring tile grows.
 - `.plutoheight` files are listed as plain files in the Content Browser (no dedicated asset type yet).
 - Managed (C#) bindings for the new components and water queries are not written yet.

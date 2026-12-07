@@ -317,9 +317,10 @@ namespace PlutoGE::render
             glm::vec4 distantTerrainShadow{0.0f};
             glm::vec4 distantCanopyShadow{0.0f};
             glm::vec4 distantShadowParameters{0.0f};
+            glm::vec4 distantCanopySky{0.0f};
         };
         static_assert(sizeof(BasicFrameParameters) ==
-                      6864 + 16 * PLUTO_LIGHT_VISIBILITY_ID_ROWS + 16 * PLUTO_SKY_LANE_COUNT + sizeof(CloudOcclusionParameters));
+                      6880 + 16 * PLUTO_LIGHT_VISIBILITY_ID_ROWS + 16 * PLUTO_SKY_LANE_COUNT + sizeof(CloudOcclusionParameters));
         static_assert(PLUTO_MAX_LOCAL_LIGHTS == 32, "Frame parameters carry 32 local lights");
 
         // The SurfaceFeature bits whose BasicLit paths this frame's parameters can reach (SurfaceFeatures.slang states
@@ -1347,6 +1348,10 @@ namespace PlutoGE::render
                         {31, 0, 31, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment});
                     postDescriptor.resourceBindings.push_back(
                         {TerrainSunOcclusionSlot, 0, TerrainSunOcclusionSlot, rhi::ResourceBindingType::SampledTexture,
+                         rhi::ShaderStageMask::Fragment});
+                    // The canopy layer, for forest haze (VolumetricFog.slang forestHaze).
+                    postDescriptor.resourceBindings.push_back(
+                        {FogCanopyOcclusionSlot, 0, FogCanopyOcclusionSlot, rhi::ResourceBindingType::SampledTexture,
                          rhi::ShaderStageMask::Fragment});
                     // Fog volumes and light glow (FogMedia.slang), and local lights' point shadows in it.
                     postDescriptor.resourceBindings.push_back(
@@ -2932,6 +2937,7 @@ namespace PlutoGE::render
             frameParameters.distantTerrainShadow = lanes.terrain;
             frameParameters.distantCanopyShadow = lanes.canopy;
             frameParameters.distantShadowParameters = lanes.parameters;
+            frameParameters.distantCanopySky = lanes.canopySky;
         }
         {
             const auto &baked = lighting.bakedLighting;
@@ -5684,6 +5690,10 @@ namespace PlutoGE::render
                 fogMedia = PackFogMedia(volumes, lighting, effect.parameters[6].y, glm::vec3(m_postProcessCameraPosition),
                                         effect.parameters[1].z);
                 fogMediaFootprints = FogMediaFootprints(volumes, lighting, effect.parameters[6].y);
+                // Haze under the woods' canopy layer is a medium of its own within the volumetric distance.
+                ApplyForestHaze(fogMedia, lighting.forestHaze,
+                                m_canopyOcclusionTexture.Present() ? &m_canopyOcclusionTexture.grid : nullptr,
+                                glm::vec3(m_postProcessCameraPosition), effect.parameters[1].z);
                 // Views with media take the media passes, which views without compile away; without them media do
                 // not draw.
                 if (fogMedia.Active() && m_fogMediaMarchPipelines[reducedVolume ? 1 : 0])
@@ -5839,6 +5849,9 @@ namespace PlutoGE::render
             const auto bindFogLighting = [&]
             {
                 BindSunOcclusionMaps(commands);
+                commands.BindTexture(FogCanopyOcclusionSlot,
+                                     m_canopyOcclusionTexture.Present() ? m_canopyOcclusionTexture.texture.Get() : m_fallbackDataTexture.Get(),
+                                     m_shadowSampler.Get());
                 commands.BindTexture(15, m_cloudNoise->Texture(), m_cloudNoise->Sampler());
                 commands.BindTexture(31, m_frameDiffuseProbeAtlas ? m_frameDiffuseProbeAtlas : m_fallbackTexture.Get(),
                                      m_vctVolumeSampler.Get());

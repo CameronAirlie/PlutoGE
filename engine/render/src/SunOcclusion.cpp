@@ -12,6 +12,7 @@ namespace PlutoGE::render
         const auto finite = [](float value, float fallback) { return std::isfinite(value) ? value : fallback; };
         result.canopyDensity = std::clamp(finite(canopyDensity, 1.0f), 0.0f, MaxCanopyDensity);
         result.canopyMinHeight = std::max(finite(canopyMinHeight, 3.0f), 0.0f);
+        result.canopySkyOcclusion = std::clamp(finite(canopySkyOcclusion, 0.5f), 0.0f, 1.0f);
         result.impostorGroundShading = std::clamp(finite(impostorGroundShading, 0.0f), 0.0f, 1.0f);
         result.resolution = std::clamp(resolution, MinResolution, MaxResolution);
         return result;

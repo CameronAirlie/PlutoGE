@@ -81,6 +81,11 @@ namespace PlutoGE::scene
 
         // How the type bends in the scene's wind (WindComponent); off by default, so existing types stay still.
         render::FoliageWindResponse wind{};
+        // Crown normals, 0 to 1 (docs/FOLIAGE.md): how far the type's two-sided leaves shade with the normal of the
+        // tree's crown (its mesh's bounding sphere) instead of their own. Leaf cards' own normals face whoever looks
+        // at them, so without this a wood's colour changes with the view: pale from above, dark side-on. Trees made
+        // of cards want 0.6 to 1; 0 (the default) keeps each leaf's normal.
+        float crownNormals = 0.0f;
 
         // Interaction: the prefab an instance is swapped for when gameplay needs a full entity there (felling a tree,
         // opening a bush). Empty leaves the type as scenery. See FoliageProxies.h.

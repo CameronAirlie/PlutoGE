@@ -89,6 +89,7 @@ namespace PlutoGE::scene
         asset.collisionRadius = (std::max)(Finite(asset.collisionRadius, 0.35f), 0.01f);
         asset.collisionHeight = (std::max)(Finite(asset.collisionHeight, 2.0f), asset.collisionRadius * 2.0f);
         asset.wind = asset.wind.Sanitized();
+        asset.crownNormals = std::clamp(Finite(asset.crownNormals, 0.0f), 0.0f, 1.0f);
         SanitizeWaterHabitat(asset.waterHabitat);
         asset.interactionTags = ParseFoliageInteractionTags(JoinFoliageInteractionTags(asset.interactionTags));
     }
@@ -162,6 +163,7 @@ namespace PlutoGE::scene
         add(before.wind.flutter != after.wind.flutter, {"WindFlutter"});
         add(before.wind.bendHeight != after.wind.bendHeight, {"WindBendHeight"});
         add(before.wind.pivotHeight != after.wind.pivotHeight, {"WindPivotHeight"});
+        add(before.crownNormals != after.crownNormals, {"CrownNormals"});
         add(before.proxyPrefabReference != after.proxyPrefabReference, {"ProxyPrefab"});
         add(before.interactionTags != after.interactionTags, {"InteractionTags"});
         return changed;
@@ -204,7 +206,9 @@ namespace PlutoGE::scene
                << "COLLISION_CAPSULE\t" << asset.collisionRadius << '\t' << asset.collisionHeight << '\n'
                << "WIND_ENABLED\t" << (asset.wind.enabled ? 1 : 0) << '\n'
                << "WIND_RESPONSE\t" << asset.wind.stiffness << '\t' << asset.wind.flutter << '\t'
-               << asset.wind.bendHeight << '\t' << asset.wind.pivotHeight << '\n';
+               << asset.wind.bendHeight << '\t' << asset.wind.pivotHeight << '\n'
+               // Readers that predate it skip the record; files without it keep each leaf's normal.
+               << "CROWN_NORMALS\t" << asset.crownNormals << '\n';
         // Readers that predate proxies skip the record, so it needs no new version.
         if (!asset.proxyPrefabReference.empty()) output << "PROXY_PREFAB\t" << asset.proxyPrefabReference << '\n';
         // Likewise for tags: older readers skip the record and the type is found only by rays.
@@ -286,6 +290,7 @@ namespace PlutoGE::scene
             else if (key == "WIND_ENABLED") { int enabled = 0; stream >> enabled; loaded.wind.enabled = enabled != 0; }
             else if (key == "WIND_RESPONSE")
                 stream >> loaded.wind.stiffness >> loaded.wind.flutter >> loaded.wind.bendHeight >> loaded.wind.pivotHeight;
+            else if (key == "CROWN_NORMALS") stream >> loaded.crownNormals;
             else if (key == "PROXY_PREFAB") loaded.proxyPrefabReference = RestOfLine(stream);
             else if (key == "INTERACTION_TAGS") loaded.interactionTags = ParseFoliageInteractionTags(RestOfLine(stream));
         }

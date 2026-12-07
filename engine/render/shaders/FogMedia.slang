@@ -55,6 +55,11 @@ cbuffer FogMediaParameters
     float4 fogMediaFroxels;
     // x the farthest distance from the camera any medium reaches: segments starting beyond it hold none.
     float4 fogMediaReach;
+    // Forest haze (render/src/atmosphere/FogMedia.h ApplyForestHaze; VolumetricFog.slang forestHaze): the canopy layer's
+    // grid (xy origin, z extent, 0 without haze), and x the haze's share of the canopy's extinction, y the metres below
+    // the canopy's top over which it thins, z its reach (it thins out over the last 30%).
+    float4 fogMediaCanopyGrid;
+    float4 fogMediaForestHaze;
     float4 fogLightScattering[PLUTO_FOG_LIGHT_SCATTERING_ROWS];
     FogMediaVolume fogMediaVolumes[PLUTO_FOG_MAX_VOLUMES];
     // Bounding spheres (xyz centre, w radius) of media that moved, appeared or went away since the previous frame:

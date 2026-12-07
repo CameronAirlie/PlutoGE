@@ -1,5 +1,7 @@
 #pragma once
 
+#include "PlutoGE/render/ForestHaze.h"
+
 #include <glm/glm.hpp>
 
 #include <cstddef>
@@ -44,6 +46,9 @@ namespace PlutoGE::render
         float noiseStrength = 0.5f;
         float noiseScale = 40.0f;    // feature size in metres
         glm::vec2 noiseWind{1.5f, 0.5f}; // metres per second along X and Z
+
+        // Haze under forest canopies, lit like this fog (ForestHaze.h). Off by default.
+        ForestHazeSettings forestHaze;
 
         // Quality. Within Volumetric Distance of the camera the fog takes shadows, noise and shadowed light glow (its
         // froxel volume); beyond it the height fog, fog volumes and light glow continue analytically.

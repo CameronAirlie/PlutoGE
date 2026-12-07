@@ -17,6 +17,9 @@ namespace PlutoGE::render
         glm::vec4 clearCoat{0.0f}; // x factor, y roughness
         glm::vec4 sheen{0.0f};     // rgb colour, a roughness
         glm::vec4 diffuseTransmission{0.0f}; // rgb colour, a factor
+        // Crown normals (BasicDraw::foliageCrown): xyz the crown's centre in the mesh's space, w the strength. Impostor
+        // cards negate the strength: they rebuild the crown from their atlas rather than the vertex position.
+        glm::vec4 foliageCrown{0.0f};
     };
 
     inline BasicSurfaceParameters MakeBasicSurfaceParameters(const BasicDraw &draw)
@@ -37,6 +40,9 @@ namespace PlutoGE::render
                                 0.0f, 0.0f};
         parameters.sheen = {glm::clamp(draw.sheenColor, glm::vec3(0.0f), glm::vec3(1.0f)),
                             std::clamp(draw.sheenRoughness, 0.0f, 1.0f)};
+        const float crown = std::clamp(draw.foliageCrown.w, 0.0f, 1.0f);
+        if (crown > 0.0f)
+            parameters.foliageCrown = {glm::vec3(draw.foliageCrown), draw.impostor ? -crown : crown};
         return parameters;
     }
 }

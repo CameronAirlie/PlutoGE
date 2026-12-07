@@ -102,6 +102,25 @@ float2 canopySlabMoments(float2 slab)
     return slab.y > 0.0 ? float2(slab.y * slab.x, slab.y) : float2(0.0, 0.0);
 }
 
+// The canopy layer's slab moments at a world XZ position, blended from its four nearest texels (moments blend
+// linearly, and empty texels add nothing, so woods' edges fade over a texel instead of stepping). Read unfiltered, the
+// layer's texels, each averaging many crowns, show as squares of lighter and darker wood. False off the layer.
+bool canopyMomentsFiltered(Sampler2D layer, float2 worldXz, float2 origin, float extent, out float2 moments)
+{
+    moments = 0.0;
+    const SunOcclusionTexels texels = sunOcclusionTexels(layer, worldXz, origin, extent);
+    if (!texels.inside)
+        return false;
+    [unroll] for (int corner = 0; corner < 4; ++corner)
+    {
+        const int2 offset = int2(corner & 1, corner >> 1);
+        const float weight = (offset.x == 1 ? texels.weight.x : 1.0 - texels.weight.x) *
+                             (offset.y == 1 ? texels.weight.y : 1.0 - texels.weight.y);
+        moments += weight * canopySlabMoments(sunOcclusionTexel(layer, texels, offset));
+    }
+    return true;
+}
+
 // Vertical optical depth of canopy above height `height` from canopySlabMoments: exact under a closed canopy, and 0
 // above its top.
 float canopyOpticalDepth(float2 moments, float height)

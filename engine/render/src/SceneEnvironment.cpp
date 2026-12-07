@@ -197,6 +197,9 @@ namespace PlutoGE::render
         lighting.wind = BuildSceneWind(scene);
         lighting.weather = BuildSceneWeather(scene);
         lighting.fogVolumes = BuildSceneFogVolumes(scene);
+        // The Height Fog's forest haze is drawn with the fog volumes (FogMedia.h ApplyForestHaze).
+        if (const auto fog = BuildSceneHeightFog(scene, nullptr))
+            lighting.forestHaze = fog->forestHaze.Sanitized();
         ResolveBakedLighting(lighting, scene, directional);
         return lighting;
     }

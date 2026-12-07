@@ -29,6 +29,7 @@ These are properties of a **Directional Light** with shadows on, in the inspecto
 | Distant Canopy Shadows | on | Woods dim the sun and sky under them past their trees' own shadow distance. |
 | Canopy Density | 1 | Scales the canopy's extinction (0–4). Higher values darken the forest floor and make woods cast more solid shadows. |
 | Canopy Minimum Height | 3 m | Foliage shorter than this is undergrowth and is not part of the canopy. |
+| Canopy Sky Occlusion | 0.5 | How far the canopy dims sky light near the camera, inside the trees' own shadow reach (0–1). See below. |
 | Impostor Ground Shading | 0.5 | How far distant impostors tilt their shading toward the ground's normal (0 upright, 1 fully with the slope). |
 | Distant Shadow Resolution | 1024 | Upper limit on the layers' texels per side (64–2048). The grid is never finer than the finest terrain cell. |
 
@@ -45,6 +46,10 @@ than replacing them.
 - The **canopy** layer fades in across the last quarter of the trees' own shadow reach: the largest Max Shadow Distance
   among foliage types that cast shadows, capped by the light's Shadow Distance. Closer than that, the trees' own shadows
   are in the shadow maps.
+- The canopy's **sky** term does not wait for the fade. Near the camera, the trees' shadow maps keep the sun off the
+  forest floor, but nothing keeps the sky off it unless GI does, so woods read as lit clearings. There the canopy dims
+  sky light by **Canopy Sky Occlusion** (0 off, 1 as fully as far away); past the fade it dims it fully. It scales all
+  ambient light on the surface, GI's included, so lower it in scenes whose GI already darkens the woods.
 - **Impostor ground shading** fades in with the canopy layer, or with the terrain layer when there is no canopy, so
   trees near the camera stay upright like their meshes.
 
@@ -68,10 +73,19 @@ terrain, and builds two layers on it (`render/SunOcclusion.h`):
   height (`CanopyOccluderHeight`) is raised into the terrain occluders, so dense woods cast shadows as terrain does.
 
 The renderer uploads the layers as RG32F textures. Surfaces read them in their vertex stages, at set 0 bindings 46
-(terrain) and 47 (canopy). The lit fragment stages are at OpenGL's limit of 32 samplers. The layers' texels are about a
-terrain cell, as coarse as the distant geometry they shade. Each vertex passes on how far the terrain occluder rises
-over it and the canopy's slab moments (`VertexOutput.distantSunLayers`). The fragment compares those against its own
-height, so shadow edges and canopy depth are still resolved per pixel. Fog and particles read the terrain layer at
+(terrain) and 47 (canopy). The lit fragment stages are at OpenGL's limit of 32 samplers. Each vertex passes on how far
+the terrain occluder rises over it and the canopy's slab moments (`VertexOutput.distantSunLayers`). The fragment
+compares those against its own height, so shadow edges and canopy depth are still resolved per pixel.
+
+- The terrain layer is read one texel per vertex: its texels are about a terrain cell, as coarse as the distant
+  geometry they shade.
+- The canopy layer is blended from four texels (`canopyMomentsFiltered`; moments blend linearly). Its texels can be
+  much coarser than a crown (about 24 m on a 24 km world at 1024 texels), and read one texel at a time, the trees and
+  the floor under them shaded in squares.
+- Impostor cards read the canopy once per tree, at its centre, and take the depth of canopy above the crown's top for
+  the whole card (`distantSunLayersForCrown`). A card's corners sit at different heights in the slab, so read per
+  vertex its lower half was shaded as if buried in the wood, and impostor bands came out darker than the tree's mesh,
+  whose visible outside is near the top. Fog and particles read the terrain layer at
 slot 17. The shaders are:
 
 | Shader | Role |
@@ -103,6 +117,11 @@ appends one `CanopyContributor` per independent group of trees:
   are soft over a texel and miss features smaller than one.
 - The canopy is a slab: it does not show individual trees' shadows, and gaps narrower than a texel are filled in.
 - A streaming world's grid covers the terrain tiles currently loaded.
+- The layers are built only while the sun is above the horizon, so the canopy dims no sky light at night.
+- Near the camera the canopy's sky term is as coarse as the layer: it darkens the ground under a stand, not the shade of
+  each crown.
+- An impostor takes one canopy depth for the whole tree, at its crown's top (the top of its bounding sphere): a tree
+  shorter than its neighbours is dimmed by the canopy above it, but its own lower branches are not.
 - The layers are sampled at vertices: a large triangle spanning a shadow edge blurs it across the triangle. A new
   vertex path that builds a `VertexOutput` must call `distantSunLayers`, or its surfaces stay unshadowed. All zeros
   means clear.
@@ -113,4 +132,5 @@ appends one `CanopyContributor` per independent group of trees:
 | --- | --- |
 | `PlutoGESunOcclusionTests` | The occluder sweep (shadow behind a ridge, lit ground in front, own height excluded). Canopy coverage and slab resolution. Settings sanitising. Lane fades and their caps. The builder end to end over a terrain and a painted wood: layer on the first frame, cached when unchanged, minimum height, clearing. |
 | `PlutoGEFogFroxelTests` | Fog under the terrain layer (`tests/FogRenderingChecks.h`). |
+| `PlutoGE{Vulkan,OpenGL}DistantShadowRenderTests` | Canopy Sky Occlusion dims a surface under the canopy near the camera, scaled by the setting (`tests/DistantShadowChecks.h`). |
 | `PlutoGEGraphicsQualityTests` | The `distantShadows` setting in the table. |

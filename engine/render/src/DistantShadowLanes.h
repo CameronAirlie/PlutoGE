@@ -1,7 +1,7 @@
 #pragma once
 
-// The frame's distant shadow lanes (SceneLightingParameters.slang distantTerrainShadow, distantCanopyShadow and
-// distantShadowParameters; SunOcclusion.slang reads them). Kept apart from BasicRenderer so the fades are testable.
+// The frame's distant shadow lanes (SceneLightingParameters.slang distantTerrainShadow, distantCanopyShadow,
+// distantShadowParameters and distantCanopySky; SunOcclusion.slang reads them). Kept apart from BasicRenderer so the fades are testable.
 
 #include "PlutoGE/render/BasicRenderer.h"
 #include "PlutoGE/render/SunOcclusion.h"
@@ -19,6 +19,9 @@ namespace PlutoGE::render
         // x the terrain fade's length, y the canopy fade's, z impostor ground shading (0..1), w 1 when the terrain layer
         // shadows surfaces (it may be bound only for the impostors' ground).
         glm::vec4 parameters{0.0f};
+        // x how far the canopy dims sky light inside its trees' shadow reach (DistantShadowSettings::canopySkyOcclusion;
+        // 0 without a canopy layer); yzw reserved.
+        glm::vec4 canopySky{0.0f};
 
         [[nodiscard]] bool Active() const noexcept { return terrain.z > 0.0f || canopy.z > 0.0f; }
     };
@@ -53,6 +56,7 @@ namespace PlutoGE::render
             const float reach = std::min(std::max(canopyShadowReach, 0.0f), shadowDistance);
             lanes.canopy = {canopy->origin.x, canopy->origin.y, canopy->extent, fadeStart(reach)};
             lanes.parameters.y = fadeLength(reach);
+            lanes.canopySky.x = settings.canopySkyOcclusion;
         }
         return lanes;
     }

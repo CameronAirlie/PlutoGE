@@ -227,6 +227,27 @@ namespace PlutoGE::ui
                 Controls::Tip("Drift of the patches along X and Z.");
             }
 
+            if (Section("Forest Haze", false))
+            {
+                auto &haze = settings.forestHaze;
+                controls.Slider("Strength##ForestHaze", haze.strength, 0.0f, render::ForestHazeSettings::MaxStrength, "%.3f",
+                                "Haze in the air under forest canopies, a share of the leaves' own density: denser woods hold\n"
+                                "thicker haze. Lit like this fog, with the sky the canopy lets through and the trees' shadows.\n"
+                                "0 turns it off.");
+                controls.Drag("Fade##ForestHaze", haze.fade, 0.1f, render::ForestHazeSettings::MinFade,
+                              render::ForestHazeSettings::MaxFade, "%.1f m",
+                              "Metres below the canopy's top over which the haze thins to nothing.");
+                if (haze.Active())
+                {
+                    // A closed canopy of 20 m trees at the default canopy density (SunOcclusion.cpp ResolveCanopyTexels).
+                    constexpr float ClosedCanopyExtinction = 3.0f / 20.0f;
+                    ImGui::TextDisabled("Under a closed 20 m canopy, 95%% hidden at %.0f m.",
+                                        3.0f / (haze.strength * ClosedCanopyExtinction));
+                }
+                ImGui::TextDisabled("Needs the sun's Distant Canopy Shadows (the canopy layer). Drawn within the\n"
+                                    "Volumetric Distance.");
+            }
+
             if (Section("Quality", false))
             {
                 controls.Drag("Volumetric Distance", settings.volumetricDistance, 1.0f,

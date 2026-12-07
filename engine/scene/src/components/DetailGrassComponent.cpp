@@ -71,6 +71,7 @@ namespace PlutoGE::scene
             visit.String("Name", grass.name);
             visit.Bool("Enabled", grass.enabled);
             visit.String("DensityLayer", layer.densityLayer);
+            visit.String("ExcludeLayers", layer.excludeLayers);
             visit.String("Material", layer.materialAsset);
             visit.Float("Density", grass.density);
             visit.Float("WeightThreshold", grass.weightThreshold);
@@ -191,6 +192,25 @@ namespace PlutoGE::scene
         m_areaSize = {clean(size.x), clean(size.y)};
     }
 
+    std::uint32_t DetailGrassComponent::ExcludedTerrainLayers(std::string_view names, std::span<const TerrainLayer> terrainLayers)
+    {
+        std::uint32_t bits = 0;
+        while (!names.empty())
+        {
+            const auto comma = names.find(',');
+            auto name = names.substr(0, comma);
+            names = comma == std::string_view::npos ? std::string_view{} : names.substr(comma + 1);
+            while (!name.empty() && name.front() == ' ')
+                name.remove_prefix(1);
+            while (!name.empty() && name.back() == ' ')
+                name.remove_suffix(1);
+            for (std::size_t index = 0; index < terrainLayers.size() && index < 32; ++index)
+                if (!name.empty() && terrainLayers[index].name == name)
+                    bits |= 1u << index;
+        }
+        return bits;
+    }
+
     void DetailGrassComponent::GetGroundCover(std::span<const TerrainLayer> terrainLayers,
                                               std::vector<render::TerrainGroundCover> &covers) const
     {
@@ -210,7 +230,9 @@ namespace PlutoGE::scene
                     continue;
                 terrainLayer = static_cast<int>(found - terrainLayers.begin());
             }
-            covers.push_back(render::DetailGrassGroundCover(layer.settings, terrainLayer));
+            auto cover = render::DetailGrassGroundCover(layer.settings, terrainLayer);
+            cover.excludedLayers = ExcludedTerrainLayers(layer.excludeLayers, terrainLayers);
+            covers.push_back(cover);
         }
     }
 

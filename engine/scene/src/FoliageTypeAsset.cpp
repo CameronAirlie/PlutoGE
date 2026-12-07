@@ -71,6 +71,16 @@ namespace PlutoGE::scene
         return FoliageShadowMode::Inherit;
     }
 
+    std::string_view FoliageCollisionShapeName(FoliageCollisionShape shape)
+    {
+        return shape == FoliageCollisionShape::Box ? "Box" : "Capsule";
+    }
+
+    FoliageCollisionShape ParseFoliageCollisionShape(std::string_view name)
+    {
+        return name == "Box" ? FoliageCollisionShape::Box : FoliageCollisionShape::Capsule;
+    }
+
     void SanitizeFoliageTypeAsset(FoliageTypeAsset &asset)
     {
         const float minScale = (std::max)(Finite(asset.minScale, 1.0f), 0.0001f);
@@ -88,6 +98,10 @@ namespace PlutoGE::scene
         asset.maxShadowDistance = (std::max)(Finite(asset.maxShadowDistance, 0.0f), 0.0f);
         asset.collisionRadius = (std::max)(Finite(asset.collisionRadius, 0.35f), 0.01f);
         asset.collisionHeight = (std::max)(Finite(asset.collisionHeight, 2.0f), asset.collisionRadius * 2.0f);
+        if (asset.collisionShape != FoliageCollisionShape::Box)
+            asset.collisionShape = FoliageCollisionShape::Capsule;
+        for (int axis = 0; axis < 3; ++axis)
+            asset.collisionBoxSize[axis] = (std::max)(Finite(asset.collisionBoxSize[axis], 1.0f), 0.01f);
         asset.wind = asset.wind.Sanitized();
         asset.crownNormals = std::clamp(Finite(asset.crownNormals, 0.0f), 0.0f, 1.0f);
         SanitizeWaterHabitat(asset.waterHabitat);
@@ -158,6 +172,8 @@ namespace PlutoGE::scene
         add(before.collisionCenter != after.collisionCenter, {"CollisionCenter"});
         add(before.collisionRadius != after.collisionRadius, {"CollisionRadius"});
         add(before.collisionHeight != after.collisionHeight, {"CollisionHeight"});
+        add(before.collisionShape != after.collisionShape, {"CollisionShape"});
+        add(before.collisionBoxSize != after.collisionBoxSize, {"CollisionBoxSize"});
         add(before.wind.enabled != after.wind.enabled, {"WindEnabled"});
         add(before.wind.stiffness != after.wind.stiffness, {"WindStiffness"});
         add(before.wind.flutter != after.wind.flutter, {"WindFlutter"});
@@ -204,6 +220,9 @@ namespace PlutoGE::scene
                << "COLLISION_ENABLED\t" << (asset.collisionEnabled ? 1 : 0) << '\n'
                << "COLLISION_CENTER\t" << asset.collisionCenter.x << '\t' << asset.collisionCenter.y << '\t' << asset.collisionCenter.z << '\n'
                << "COLLISION_CAPSULE\t" << asset.collisionRadius << '\t' << asset.collisionHeight << '\n'
+               // Readers that predate it skip the record and keep the capsule.
+               << "COLLISION_BOX\t" << FoliageCollisionShapeName(asset.collisionShape) << '\t' << asset.collisionBoxSize.x << '\t'
+               << asset.collisionBoxSize.y << '\t' << asset.collisionBoxSize.z << '\n'
                << "WIND_ENABLED\t" << (asset.wind.enabled ? 1 : 0) << '\n'
                << "WIND_RESPONSE\t" << asset.wind.stiffness << '\t' << asset.wind.flutter << '\t'
                << asset.wind.bendHeight << '\t' << asset.wind.pivotHeight << '\n'
@@ -286,6 +305,12 @@ namespace PlutoGE::scene
             else if (key == "COLLISION_ENABLED") { int enabled = 0; stream >> enabled; loaded.collisionEnabled = enabled != 0; }
             else if (key == "COLLISION_CENTER") stream >> loaded.collisionCenter.x >> loaded.collisionCenter.y >> loaded.collisionCenter.z;
             else if (key == "COLLISION_CAPSULE") stream >> loaded.collisionRadius >> loaded.collisionHeight;
+            else if (key == "COLLISION_BOX")
+            {
+                std::string shape;
+                stream >> shape >> loaded.collisionBoxSize.x >> loaded.collisionBoxSize.y >> loaded.collisionBoxSize.z;
+                loaded.collisionShape = ParseFoliageCollisionShape(shape);
+            }
             // Version 1 files written before wind have neither record and load with wind off.
             else if (key == "WIND_ENABLED") { int enabled = 0; stream >> enabled; loaded.wind.enabled = enabled != 0; }
             else if (key == "WIND_RESPONSE")

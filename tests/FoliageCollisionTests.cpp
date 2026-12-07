@@ -45,6 +45,44 @@ int main()
         return 1;
     }
 
+    {
+        // Box collision: sized in the mesh's units, scaled and turned with each instance (buildings).
+        auto *townEntity = scene.AddEntity(std::make_unique<Entity>(EntityConfig{.name = "Town"}));
+        townEntity->SetPosition({0, 0, 100});
+        auto *town = townEntity->CreateComponent<FoliageComponent>();
+        auto &row = town->AddType("Terrace");
+        row.asset.collisionEnabled = true;
+        row.asset.collisionShape = FoliageCollisionShape::Box;
+        row.asset.collisionCenter = {0, 5, 0};
+        row.asset.collisionBoxSize = {30, 10, 12};
+        row.instances.push_back(FoliageInstance{.id = 1, .rotationDegrees = {0, 90, 0}, .scale = {0.5f, 1, 1}});
+        town->RestoreInstanceSnapshot(town->CaptureInstanceSnapshot());
+        // Turned a quarter, its 30 m frontage (15 m at half scale) runs along z, and its 12 m depth along x.
+        PhysicsRaycastHit boxHit;
+        if (!scene.Raycast({20, 5, 106}, {-1, 0, 0}, 40, boxHit) || boxHit.entityId != townEntity->GetID() ||
+            std::abs(boxHit.point.x - 6.0f) > 0.05f)
+        {
+            std::cerr << "Raycast did not hit the side of the foliage box (at x " << boxHit.point.x << ").\n";
+            return 1;
+        }
+        if (scene.Raycast({20, 5, 109}, {-1, 0, 0}, 40, boxHit) || scene.Raycast({20, 10.5f, 100}, {-1, 0, 0}, 40, boxHit))
+        {
+            std::cerr << "The foliage box did not take the instance's scale, or reached above its height.\n";
+            return 1;
+        }
+        Scene copyScene;
+        auto *copyEntity = copyScene.AddEntity(std::make_unique<Entity>(EntityConfig{.name = "Copy"}));
+        auto *copy = copyEntity->CreateComponent<FoliageComponent>();
+        copy->Deserialize(town->Serialize());
+        if (copy->GetTypeCount() != 1 || copy->GetType(0)->asset.collisionShape != FoliageCollisionShape::Box ||
+            copy->GetType(0)->asset.collisionBoxSize != glm::vec3(30, 10, 12))
+        {
+            std::cerr << "The foliage box did not round-trip through the component.\n";
+            return 1;
+        }
+        townEntity->SetActive(false);
+    }
+
     owner->SetPosition({10, 0, 0});
     if (!scene.Raycast({10, 1, 5}, {0, 0, -1}, 10, hit) || hit.entityId != owner->GetID())
     {

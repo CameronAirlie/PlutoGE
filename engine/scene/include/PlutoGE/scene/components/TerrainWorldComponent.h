@@ -143,6 +143,21 @@ namespace PlutoGE::scene
         // The ground at a world position: the detailed tile when loaded, else the overview. Nothing off the world.
         [[nodiscard]] std::optional<float> SampleHeight(glm::vec3 worldPosition) const;
 
+        // The ground over a world rectangle as the tiles' height files hold it (not the loaded tiles, which are only
+        // near the viewer): world heights on the tiles' sample grid, for placing things anywhere in the world
+        // (settlements). Tiles are read in parallel; where a tile's file is missing there is no ground.
+        struct WorldHeights
+        {
+            glm::vec2 origin{0.0f}; // world x, z of sample (0, 0)
+            float cellSize = 1.0f;
+            int width = 0;
+            int depth = 0;
+            std::vector<float> heights; // world y, row by row along +z; NaN where there is no tile
+            // Bilinear; nothing outside the rectangle or next to a missing tile.
+            [[nodiscard]] std::optional<float> Sample(glm::vec2 world) const;
+        };
+        [[nodiscard]] std::optional<WorldHeights> ReadWorldHeights(glm::vec2 worldMin, glm::vec2 worldMax, std::string *error = nullptr) const;
+
         // ---- where tiles come from -------------------------------------------------------------------------------
         // The Tile Template: an inactive child entity (tagged TileTemplateTag) whose components every tile copies:
         // terrain settings and material layers, collider, foliage types, detail grass, biomes. Edited like any entity;

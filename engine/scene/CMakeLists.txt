@@ -28,6 +28,7 @@ add_library(PlutoGEScene
     src/procedural/ProceduralInputs.cpp
     src/procedural/ProceduralTerrainDefinition.cpp
     src/procedural/ProceduralGeneration.cpp
+    src/procedural/SettlementLayout.cpp
     src/procedural/MeshFracture.cpp
     src/volume/VolumeGrid.cpp
     src/volume/VolumeChunk.cpp
@@ -46,6 +47,8 @@ add_library(PlutoGEScene
     src/components/VolumeStampComponent.cpp
     src/Shatter.cpp
     src/components/ProceduralTerrainComponent.cpp
+    src/components/SettlementComponent.cpp
+    src/components/TerrainWorldHeights.cpp
     src/WaterBodies.cpp
     src/water/WaterSurfaceSnapshot.cpp
     src/water/WaterHabitat.cpp

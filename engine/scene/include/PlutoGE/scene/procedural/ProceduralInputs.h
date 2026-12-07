@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PlutoGE/scene/TerrainHeightData.h"
+#include "PlutoGE/scene/procedural/SettlementLayout.h"
 #include "PlutoGE/scene/procedural/TerrainRules.h"
 
 #include <glm/glm.hpp>
@@ -124,15 +125,23 @@ namespace PlutoGE::scene::procedural
         // The water bodies Water Depth rules and foliage habitats read (a copy, safe on worker threads).
         void SetWater(std::shared_ptr<const water::WaterSurfaceSnapshot> water) { m_water = std::move(water); }
         [[nodiscard]] bool HasWater() const;
+        // The scene's settlements, for Settlement rules and the overview bake's roofs (shared, read-only).
+        void SetSettlements(std::shared_ptr<const SettlementSet> settlements) { m_settlements = std::move(settlements); }
+        [[nodiscard]] const SettlementSet *Settlements() const { return m_settlements.get(); }
 
         [[nodiscard]] float Mask(std::string_view name, glm::vec2 world) const override;
         [[nodiscard]] float Distance(std::string_view source, glm::vec2 world, float limit) const override;
         [[nodiscard]] std::uint32_t Seed() const override { return m_seed; }
         [[nodiscard]] std::optional<float> WaterDepth(glm::vec2 world, float groundHeight) const override;
+        [[nodiscard]] float Settlement(std::string_view query, glm::vec2 world) const override
+        {
+            return m_settlements ? m_settlements->Coverage(query, world) : 0.0f;
+        }
 
     private:
         std::uint32_t m_seed = 0;
         std::shared_ptr<const water::WaterSurfaceSnapshot> m_water;
+        std::shared_ptr<const SettlementSet> m_settlements;
         std::map<std::string, std::shared_ptr<const ProceduralMask>, std::less<>> m_masks;
         PolylineDistanceSet m_distances;
     };

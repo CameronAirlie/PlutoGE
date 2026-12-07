@@ -10,6 +10,7 @@
 #include "PlutoGE/scene/components/TerrainComponent.h"
 #include "PlutoGE/scene/components/TerrainVolumeComponent.h"
 #include "PlutoGE/scene/components/TerrainWorldComponent.h"
+#include "PlutoGE/scene/procedural/SettlementLayout.h"
 #include "PlutoGE/ui/AssetReferencePicker.h"
 #include "PlutoGE/ui/ComponentInspectors.h"
 #include "PlutoGE/ui/EditorShell.h"
@@ -153,7 +154,7 @@ namespace PlutoGE::ui
         bool EditRule(procedural::TerrainRule &rule, const RuleChoices &choices)
         {
             static constexpr std::array<const char *, procedural::RuleInputCount> Inputs{
-                "Constant", "Height", "Slope", "Curvature", "Noise", "Mask", "Distance", "Water Depth", "Cover"};
+                "Constant", "Height", "Slope", "Curvature", "Noise", "Mask", "Distance", "Water Depth", "Cover", "Settlement"};
             static constexpr std::array<const char *, 2> Remaps{"Band", "Linear"};
             static constexpr std::array<const char *, 6> Blends{"Multiply", "Add", "Subtract", "Min", "Max", "Replace"};
             static constexpr std::array<const char *, procedural::NoiseTypeCount> NoiseTypes{"Value", "Fbm", "Ridged", "Clumps"};
@@ -219,6 +220,29 @@ namespace PlutoGE::ui
                 ImGui::SetItemTooltip("How far past a crown's edge its cover eases out to 0.");
                 ImGui::TextDisabled("1 under crowns of plants placed before (larger spacing first).");
                 break;
+            case procedural::RuleInput::Settlement:
+            {
+                // The source is a part ("Streets") or one settlement's part ("Lyon:Streets").
+                const auto colon = rule.source.find(':');
+                std::string town = colon == std::string::npos ? std::string() : rule.source.substr(0, colon);
+                const std::string partText = colon == std::string::npos ? rule.source : rule.source.substr(colon + 1);
+                auto part = static_cast<std::uint8_t>(procedural::ParseSettlementPart(partText).value_or(procedural::SettlementPart::Urban));
+                static constexpr std::array<const char *, procedural::SettlementPartCount> Parts{"Urban", "Streets", "Blocks",
+                                                                                                 "Plazas", "Parks", "Roofs", "Density"};
+                bool edited = EditEnum("Part", part, Parts);
+                ImGui::SetItemTooltip("Urban: the whole built-up area. Streets: streets and boulevards. Blocks: the ground of built "
+                                      "blocks. Roofs: under buildings. Density: 1 in the old core, 0 at the edge of town.");
+                edited |= EditText("Settlement", town);
+                ImGui::SetItemTooltip("The Settlement entity's name, or empty for every settlement in the scene.");
+                if (edited)
+                {
+                    const auto partName = std::string(procedural::ToString(static_cast<procedural::SettlementPart>(part)));
+                    rule.source = town.empty() ? partName : town + ":" + partName;
+                    changed = true;
+                }
+                ImGui::TextDisabled("0..1 with soft edges; invert it to keep plants out of town.");
+                break;
+            }
             case procedural::RuleInput::Distance:
                 changed |= EditText("Source Tag", rule.source);
                 if (ImGui::IsItemHovered())

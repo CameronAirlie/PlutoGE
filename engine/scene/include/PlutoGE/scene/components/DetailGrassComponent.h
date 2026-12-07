@@ -7,6 +7,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace PlutoGE::scene
@@ -33,6 +34,8 @@ namespace PlutoGE::scene
             std::string densityLayer;
             // Material asset the clumps shade with; empty uses render::DetailGrassDefaultMaterial.
             std::string materialAsset;
+            // Terrain layers it keeps off, comma separated (streets, paving): their painted weight takes it away.
+            std::string excludeLayers;
 
             bool operator==(const Layer &) const = default;
         };
@@ -81,6 +84,8 @@ namespace PlutoGE::scene
         // A layer whose terrain layer is not among `terrainLayers` grows nothing, so it is left out. Fills `covers`
         // (cleared first), so a caller asking every frame reuses its storage.
         void GetGroundCover(std::span<const TerrainLayer> terrainLayers, std::vector<render::TerrainGroundCover> &covers) const;
+        // A bit per terrain layer named in `names` (comma separated, as Layer::excludeLayers); unknown names are skipped.
+        [[nodiscard]] static std::uint32_t ExcludedTerrainLayers(std::string_view names, std::span<const TerrainLayer> terrainLayers);
 
     private:
         static Layer Sanitized(Layer layer);

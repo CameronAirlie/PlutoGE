@@ -127,6 +127,11 @@ namespace PlutoGE::render
             const float weight = layer < layerWeights.size() ? layerWeights[layer] : 0.0f;
             mask = std::clamp((weight - cover.weightThreshold) / std::max(1.0f - cover.weightThreshold, 1.0e-4f), 0.0f, 1.0f);
         }
+        float away = 0.0f;
+        for (std::size_t layer = 0; layer < layerWeights.size() && layer < 32; ++layer)
+            if ((cover.excludedLayers >> layer) & 1u)
+                away += layerWeights[layer];
+        mask *= std::clamp(1.0f - away, 0.0f, 1.0f);
         const float cosMax = std::cos(glm::radians(cover.maxSlopeDegrees));
         const float cosFade = std::cos(glm::radians(std::max(cover.maxSlopeDegrees - 10.0f, 0.0f)));
         mask *= std::clamp((normalY - cosMax) / std::max(cosFade - cosMax, 1.0e-4f), 0.0f, 1.0f);

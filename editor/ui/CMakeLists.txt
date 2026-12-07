@@ -132,6 +132,7 @@ add_library(PlutoGEEditorUI
     src/inspectors/ComponentInspectors.cpp
     src/inspectors/DetailGrassInspector.cpp
     src/inspectors/ProceduralTerrainInspector.cpp
+    src/inspectors/SettlementInspector.cpp
     src/inspectors/TerrainInspector.cpp
     src/terrain/TerrainEditTool.cpp
     src/terrain/TerrainCreation.cpp

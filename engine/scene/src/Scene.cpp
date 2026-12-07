@@ -546,13 +546,21 @@ namespace PlutoGE::scene
                 const float scaleX = glm::length(glm::vec3(instance.worldTransform[0]));
                 const float scaleY = glm::length(glm::vec3(instance.worldTransform[1]));
                 const float scaleZ = glm::length(glm::vec3(instance.worldTransform[2]));
-                const float radius = (std::max)(instance.radius * (std::max)(scaleX, scaleZ), 0.01f);
-                const float height = (std::max)(instance.height * scaleY, radius * 2.0f);
-                auto capsule = std::make_unique<btCapsuleShape>(radius, height - radius * 2.0f);
                 btTransform childTransform;
                 childTransform.setIdentity();
                 childTransform.setOrigin(ToBullet(glm::vec3(instance.worldTransform * glm::vec4(instance.center, 1.0f))));
                 childTransform.setRotation(ToBulletRotation(instance.worldTransform));
+                if (instance.box)
+                {
+                    const glm::vec3 half = glm::max(instance.boxSize * glm::vec3(scaleX, scaleY, scaleZ) * 0.5f, glm::vec3(0.005f));
+                    auto box = std::make_unique<btBoxShape>(btVector3(half.x, half.y, half.z));
+                    compound->addChildShape(childTransform, box.get());
+                    data.ownedChildShapes.push_back(std::move(box));
+                    continue;
+                }
+                const float radius = (std::max)(instance.radius * (std::max)(scaleX, scaleZ), 0.01f);
+                const float height = (std::max)(instance.height * scaleY, radius * 2.0f);
+                auto capsule = std::make_unique<btCapsuleShape>(radius, height - radius * 2.0f);
                 compound->addChildShape(childTransform, capsule.get());
                 data.ownedChildShapes.push_back(std::move(capsule));
             }

@@ -27,6 +27,7 @@
 #include "PlutoGE/scene/components/NavigationMeshComponent.h"
 #include "PlutoGE/scene/components/OceanComponent.h"
 #include "PlutoGE/scene/components/ProceduralTerrainComponent.h"
+#include "PlutoGE/scene/components/SettlementComponent.h"
 #include "PlutoGE/scene/components/RiverComponent.h"
 #include "PlutoGE/scene/components/WaterEffectsComponent.h"
 #include "PlutoGE/scene/components/WaterInteractorComponent.h"
@@ -176,6 +177,8 @@ namespace PlutoGE::scene
             // Biomes paint the terrain of their own entity and fill the foliage beside it.
             auto &procedural = registry.Register<ProceduralTerrainComponent>("ProceduralTerrainComponent", "Procedural Terrain");
             procedural.canAdd = HasSibling<TerrainComponent>;
+            // A town laid out around its entity; its buildings go in the Foliage component beside it.
+            registry.Register<SettlementComponent>("SettlementComponent", "Settlement");
 
             // Created only by PromoteFoliageInstance, so it has no Add Component menu item.
             registry.Register<FoliageProxyComponent>("FoliageProxyComponent", "Foliage Proxy");
@@ -221,6 +224,7 @@ namespace PlutoGE::scene
             registry.AddMenuItem<FoliageComponent>("Rendering/Foliage");
             registry.AddMenuItem<DetailGrassComponent>("Rendering/Detail Grass");
             registry.AddMenuItem<ProceduralTerrainComponent>("Rendering/Procedural Terrain");
+            registry.AddMenuItem<SettlementComponent>("Rendering/Settlement");
             registry.AddMenuItem<ClothComponent>("Rendering/Cloth");
             registry.AddMenuItem<ParticleSystemComponent>("Rendering/Particle System");
             registry.AddMenuItem<CameraComponent>("Rendering/Camera");

@@ -795,6 +795,8 @@ namespace PlutoGE::render
         // weight map and its layer's channel). Without one it grows everywhere.
         rhi::TextureHandle density;
         glm::vec4 densityChannel{1.0f, 0.0f, 0.0f, 0.0f};
+        // Added to the dot product: 1 with negative channels grows everywhere but on those layers (Exclude Layers).
+        float densityBias = 0.0f;
         // The ground's colour over the same UVs (the terrain's macro albedo, sRGB), for the roots; optional.
         rhi::TextureHandle groundAlbedo;
         DetailGrassLayer layer;

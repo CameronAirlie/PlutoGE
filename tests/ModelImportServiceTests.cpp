@@ -7,6 +7,7 @@
 #include "PlutoGE/asset_import/ImportWatch.h"
 #include "PlutoGE/asset_import/ImportDependencyIndex.h"
 #include "PlutoGE/asset_import/ModelObjectExtractionService.h"
+#include <cctype>
 #include <chrono>
 #include <condition_variable>
 #include <thread>
@@ -14,6 +15,7 @@
 #include "PlutoGE/asset_import/AssetMigrationBackup.h"
 #include "PlutoGE/asset_import/ProjectImportLock.h"
 #include "PlutoGE/asset_import/ModelImportService.h"
+#include "PlutoGE/asset_import/ModelSourceSnapshot.h"
 #include "PlutoGE/asset_import/ImportedTextureWriter.h"
 #include "PlutoGE/import/ImpostorBaker.h"
 #include "PlutoGE/import/MeshImporter.h"
@@ -94,6 +96,28 @@ int main()
     using namespace PlutoGE;
     try
     {
+        // A texture beside the model's folder keeps its own identity however the project path's drive letter is
+        // spelled (s: or S:): lexically different roots once gave every such texture the same empty key.
+        {
+            Scratch scratch;
+            const auto model = scratch.root / "Assets" / "Models" / "House" / "House.gltf";
+            const auto textures = scratch.root / "Assets" / "Models" / "Textures";
+            std::filesystem::create_directories(model.parent_path());
+            std::filesystem::create_directories(textures);
+            Write(textures / "Atlas_ORM.png", "x");
+            Write(textures / "Atlas_Normal.png", "x");
+            auto spelled = model.string();
+            if (spelled.size() > 1 && spelled[1] == ':')
+                spelled[0] = static_cast<char>(std::islower(static_cast<unsigned char>(spelled[0])) ? std::toupper(spelled[0]) : std::tolower(spelled[0]));
+            assetimport::ImportedTextureData orm, normal;
+            orm.sourcePath = (textures / "Atlas_ORM.png").string();
+            normal.sourcePath = (textures / "Atlas_Normal.png").string();
+            const auto ormKey = assetimport::GetModelTextureSourceKey(spelled, orm, 1);
+            const auto normalKey = assetimport::GetModelTextureSourceKey(spelled, normal, 0);
+            Require(ormKey == "texture/file/../Textures/Atlas_ORM.png/space/0" && ormKey != normalKey,
+                    "Texture keys must not depend on the drive letter's case: " + ormKey + " / " + normalKey);
+        }
+
         // The impostor's surface atlas carries the materials' maps (occlusion R, roughness G, metalness B), 1 where a
         // material has none, and the transmission weight in A on alpha-tested materials only.
         {

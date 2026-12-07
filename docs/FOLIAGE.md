@@ -32,9 +32,11 @@ Then configure and paint the foliage:
    `FoliageComponent`.
 2. Drag the tree mesh or model from the Content Browser onto the inspector's
    type list. This adds a type named after it.
-3. Open the type's **Collision** section and turn on **Capsule Collision**.
+3. Open the type's **Collision** section and turn on **Collision**.
 4. Set **Center**, **Radius**, and **Height** so the capsule surrounds the
-   trunk. Keep the capsule tight and exclude branches and leaves.
+   trunk. Keep the capsule tight and exclude branches and leaves. For
+   buildings, rocks and other blocky meshes pick the **Box** shape instead and
+   set its **Size** (full width, height and depth).
 5. Leave **Cell Size**, under **Rendering**, at `32` initially. Smaller cells
    make local edits and physics rebuilds more granular, while larger cells
    create fewer Bullet objects.
@@ -43,6 +45,10 @@ Then configure and paint the foliage:
 
 Collision is configured independently for every foliage type. Leave it disabled
 for grass, flowers, and other small decorative meshes.
+
+Capsules are in world units and ignore each instance's scale, because paint scale
+often converts a mesh's import units. Boxes are in the mesh's own units and scale,
+turn and move with each instance, so one box fits a building at any scale.
 
 ## The foliage tool
 
@@ -139,7 +145,7 @@ choose a mode, and apply it:
 **Selected Type** applies it to the selected foliage type, **All Types** to every type
 on the entity, and **Whole Scene** to every foliage type on every entity in the scene.
 Instances scale around their own pivots, so they stay where they are. Each application
-is one undo step. Collision capsules are in world units and do not change; resize them
+is one undo step. Collision capsules are in world units and do not change (boxes follow the scale); resize them
 under the type's **Collision** section. From C++, use
 `FoliageComponent::ApplyInstanceScaleEdit`.
 

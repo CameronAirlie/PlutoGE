@@ -78,6 +78,36 @@ namespace PlutoGE::render
                     field.densityChannel = glm::vec4(0.0f);
                     field.densityChannel[static_cast<int>(terrainLayer % 4)] = 1.0f;
                 }
+                // Kept off some layers (streets): 1 minus their weights, where they share one weight map with the
+                // density layer (or with each other, growing everywhere else).
+                if (!areaMask && !flat && set && !layer.excludeLayers.empty())
+                {
+                    const auto excluded = scene::DetailGrassComponent::ExcludedTerrainLayers(layer.excludeLayers, terrainLayers);
+                    int map = -1;
+                    if (!layer.densityLayer.empty())
+                    {
+                        const auto found = std::find_if(terrainLayers.begin(), terrainLayers.end(),
+                                                        [&](const auto &terrainLayer) { return terrainLayer.name == layer.densityLayer; });
+                        map = found == terrainLayers.end() ? -1 : static_cast<int>(found - terrainLayers.begin()) / 4;
+                    }
+                    for (std::uint32_t bit = 0; bit < 32 && map < 0; ++bit)
+                        if ((excluded >> bit) & 1u)
+                            map = static_cast<int>(bit / 4);
+                    const auto *weights = map >= 0 && static_cast<std::size_t>(map) < set->weightMaps.size() ? set->weightMaps[map] : nullptr;
+                    const auto handle = weights ? resolvers.texture(weights, false) : rhi::TextureHandle{};
+                    if (handle && ((excluded >> (map * 4)) & 0xfu) != 0)
+                    {
+                        if (!field.density)
+                        {
+                            field.density = handle;
+                            field.densityChannel = glm::vec4(0.0f);
+                            field.densityBias = 1.0f;
+                        }
+                        for (int channel = 0; channel < 4; ++channel)
+                            if ((excluded >> (map * 4 + channel)) & 1u)
+                                field.densityChannel[channel] = -1.0f;
+                    }
+                }
                 if (!layer.materialAsset.empty())
                     if (const auto *material = core::Engine::GetInstance().GetAssetManager().LoadMaterialAsset(layer.materialAsset))
                         field.material = resolvers.material(material);

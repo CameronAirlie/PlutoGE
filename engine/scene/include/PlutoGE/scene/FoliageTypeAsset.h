@@ -25,6 +25,16 @@ namespace PlutoGE::scene
     // Unknown names give Inherit.
     [[nodiscard]] FoliageShadowMode ParseFoliageShadowMode(std::string_view name);
 
+    // The collision body each instance of a type gets.
+    enum class FoliageCollisionShape : std::uint8_t
+    {
+        Capsule,
+        Box,
+    };
+    [[nodiscard]] std::string_view FoliageCollisionShapeName(FoliageCollisionShape shape);
+    // Unknown names give Capsule.
+    [[nodiscard]] FoliageCollisionShape ParseFoliageCollisionShape(std::string_view name);
+
     // Everything that defines one kind of plant, independent of where it is placed. A FoliageType owns one of these;
     // with a non-empty `assetReference` the values come from that .plutofoliage file, and otherwise from the scene.
     struct FoliageTypeAsset
@@ -75,9 +85,13 @@ namespace PlutoGE::scene
 
         // Collision.
         bool collisionEnabled = false;
+        // A capsule (in world units, ignoring the instance's scale: trunks) or a box (in the mesh's units, scaled with
+        // the instance: buildings and rocks).
+        FoliageCollisionShape collisionShape = FoliageCollisionShape::Capsule;
         glm::vec3 collisionCenter{0.0f, 1.0f, 0.0f};
         float collisionRadius = 0.35f;
         float collisionHeight = 2.0f;
+        glm::vec3 collisionBoxSize{1.0f, 2.0f, 1.0f}; // the box's full width, height and depth
 
         // How the type bends in the scene's wind (WindComponent); off by default, so existing types stay still.
         render::FoliageWindResponse wind{};

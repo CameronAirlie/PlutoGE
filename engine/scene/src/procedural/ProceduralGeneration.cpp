@@ -83,6 +83,7 @@ namespace PlutoGE::scene::procedural
             {
                 return m_base.WaterDepth(world, groundHeight);
             }
+            [[nodiscard]] float Settlement(std::string_view query, glm::vec2 world) const override { return m_base.Settlement(query, world); }
             [[nodiscard]] float Cover(std::string_view type, glm::vec2 world, float reach) const override
             {
                 return m_cover ? m_cover->Cover(type, world, reach) : 0.0f;
@@ -114,6 +115,7 @@ namespace PlutoGE::scene::procedural
             {
                 return m_base.WaterDepth(world, groundHeight);
             }
+            [[nodiscard]] float Settlement(std::string_view query, glm::vec2 world) const override { return m_base.Settlement(query, world); }
             [[nodiscard]] float Cover(std::string_view type, glm::vec2, float) const override { return Read(type); }
             [[nodiscard]] float Read(std::string_view type) const
             {

@@ -414,6 +414,30 @@ namespace
         Require(covers.size() == 2 && covers[0].terrainLayer == 1 && covers[1].terrainLayer == -1,
                 "Layers on missing terrain layers and disabled layers cover nothing");
 
+        // Keeping off layers (streets): the cover gives way where they are painted, and only there.
+        Require(DetailGrassComponent::ExcludedTerrainLayers(" Rock , Snow,Forest floor", terrainLayers) == 3u &&
+                    DetailGrassComponent::ExcludedTerrainLayers("", terrainLayers) == 0u,
+                "Excluded layer names become a bit per terrain layer; unknown names are skipped");
+        auto offStreets = tuftCover;
+        offStreets.excludedLayers = 1u; // "Rock" stands in for a street
+        const std::array<float, 2> street{1.0f, 0.0f}, verge{0.0f, 1.0f}, kerb{0.5f, 0.5f};
+        Require(render::ApplyTerrainGroundCover(brown, std::span(&offStreets, 1), street, 1.0f, 0.0f) == brown,
+                "Excluded layers keep the cover off");
+        Require(render::ApplyTerrainGroundCover(brown, std::span(&offStreets, 1), verge, 1.0f, 0.0f) ==
+                    render::ApplyTerrainGroundCover(brown, std::span(&tuftCover, 1), verge, 1.0f, 0.0f),
+                "Away from excluded layers the cover is unchanged");
+        Require(render::TerrainGroundCoverShare(offStreets, kerb, 1.0f, 0.0f, 30.0f) <
+                    render::TerrainGroundCoverShare(tuftCover, kerb, 1.0f, 0.0f, 30.0f),
+                "Half an excluded layer thins the cover");
+        DetailGrassComponent::Layer keptOff{tufts, "", ""};
+        keptOff.excludeLayers = "Rock";
+        component.SetLayers({keptOff});
+        component.GetGroundCover(terrainLayers, covers);
+        Require(covers.size() == 1 && covers[0].excludedLayers == 1u, "The component passes its excluded layers to the cover");
+        DetailGrassComponent reread;
+        reread.Deserialize(component.Serialize());
+        Require(reread.GetLayers().front().excludeLayers == "Rock", "Excluded layers round-trip");
+
         DetailGrassComponent::Layer distant{meadow, "", ""};
         distant.settings.distantCover = 0.4f;
         component.SetLayers({distant});

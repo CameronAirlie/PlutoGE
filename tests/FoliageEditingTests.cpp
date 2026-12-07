@@ -93,6 +93,8 @@ namespace
         asset.collisionCenter = {0.0f, 1.5f, 0.25f};
         asset.collisionRadius = 0.4f;
         asset.collisionHeight = 3.0f;
+        asset.collisionShape = FoliageCollisionShape::Box;
+        asset.collisionBoxSize = {4.0f, 6.0f, 2.0f};
         asset.wind = render::FoliageWindPresetResponse(render::FoliageWindPreset::Tree, 6.0f);
         asset.crownNormals = 0.7f;
         return asset;

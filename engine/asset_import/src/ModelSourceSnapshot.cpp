@@ -8,9 +8,23 @@ namespace PlutoGE::assetimport
     std::string GetModelTextureSourceKey(const std::filesystem::path &source,
         const ImportedTextureData &texture, std::size_t index)
     {
-        auto key = texture.sourcePath.empty() ? "texture/embedded/" + std::to_string(index) :
-            "texture/file/" + std::filesystem::path(texture.sourcePath).lexically_relative(source.parent_path()).generic_string();
-        return key + "/space/" + std::to_string(static_cast<unsigned>(texture.colorSpace));
+        if (texture.sourcePath.empty())
+            return "texture/embedded/" + std::to_string(index) + "/space/" + std::to_string(static_cast<unsigned>(texture.colorSpace));
+        const std::filesystem::path path(texture.sourcePath);
+        auto relative = path.lexically_relative(source.parent_path());
+        // Paths spelled differently (a drive letter's case on Windows: "s:" against "S:") relate only once resolved.
+        // Without this every texture outside the model's folder got the same empty key, and so one identity.
+        if (relative.empty())
+        {
+            std::error_code pathError, baseError;
+            const auto resolvedPath = std::filesystem::weakly_canonical(path, pathError);
+            const auto resolvedBase = std::filesystem::weakly_canonical(source.parent_path(), baseError);
+            if (!pathError && !baseError)
+                relative = resolvedPath.lexically_relative(resolvedBase);
+        }
+        if (relative.empty())
+            relative = path.filename();
+        return "texture/file/" + relative.generic_string() + "/space/" + std::to_string(static_cast<unsigned>(texture.colorSpace));
     }
     namespace
     {

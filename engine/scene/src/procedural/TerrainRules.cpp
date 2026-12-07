@@ -26,7 +26,7 @@ namespace PlutoGE::scene::procedural
         }
 
         constexpr std::array<std::string_view, RuleInputCount> InputNames{"Constant", "Height", "Slope", "Curvature", "Noise", "Mask", "Distance",
-                                                                           "WaterDepth", "Cover"};
+                                                                           "WaterDepth", "Cover", "Settlement"};
         constexpr std::array<std::string_view, 2> RemapNames{"Band", "Linear"};
         constexpr std::array<std::string_view, 6> BlendNames{"Multiply", "Add", "Subtract", "Min", "Max", "Replace"};
         constexpr std::array<std::string_view, NoiseTypeCount> NoiseNames{"Value", "Fbm", "Ridged", "Clumps"};
@@ -56,6 +56,7 @@ namespace PlutoGE::scene::procedural
         case RuleInput::Noise:
         case RuleInput::Mask:
         case RuleInput::Cover:
+        case RuleInput::Settlement:
             rule.remap = RuleRemap::Linear;
             rule.min = 0.0f;
             rule.max = 1.0f;
@@ -74,6 +75,8 @@ namespace PlutoGE::scene::procedural
         case RuleInput::Constant:
             break;
         }
+        if (input == RuleInput::Settlement)
+            rule.source = "Streets";
         return rule;
     }
 
@@ -98,6 +101,7 @@ namespace PlutoGE::scene::procedural
         case RuleInput::Distance: value = inputs.Distance(source, point.world, DistanceLimit()); break;
         case RuleInput::WaterDepth: value = inputs.WaterDepth(point.world, point.height).value_or(NoWaterDepth); break;
         case RuleInput::Cover: value = inputs.Cover(source, point.world, std::max(radius, 0.0f)); break;
+        case RuleInput::Settlement: value = inputs.Settlement(source, point.world); break;
         case RuleInput::Constant: break;
         }
 

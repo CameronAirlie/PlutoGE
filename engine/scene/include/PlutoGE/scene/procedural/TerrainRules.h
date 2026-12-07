@@ -48,6 +48,13 @@ namespace PlutoGE::scene::procedural
             (void)type, (void)world, (void)reach;
             return 0.0f;
         }
+        // 0..1: how much of a world (x, z) is a part of the scene's settlements (SettlementLayout.h): `query` is a
+        // part ("Streets") or a settlement's part ("Lyon:Streets"). No settlements by default.
+        [[nodiscard]] virtual float Settlement(std::string_view query, glm::vec2 world) const
+        {
+            (void)query, (void)world;
+            return 0.0f;
+        }
     };
 
     // What the Water Depth input reads where no water covers a point: far above any water, so Band ranges over
@@ -65,8 +72,9 @@ namespace PlutoGE::scene::procedural
         Distance,
         WaterDepth, // metres of still water above the ground (negative above the water's level); NoWaterDepth on dry land
         Cover,      // 0..1 under the crowns of plants placed before (IRuleInputs::Cover): understory, forest floor
+        Settlement, // 0..1 of a part of the scene's settlements (IRuleInputs::Settlement): streets, blocks, the town
     };
-    inline constexpr std::size_t RuleInputCount = 9;
+    inline constexpr std::size_t RuleInputCount = 10;
 
     enum class RuleRemap : std::uint8_t
     {
@@ -96,7 +104,9 @@ namespace PlutoGE::scene::procedural
         float falloff = 0.0f;
         bool invert = false;
         NoiseSettings noise; // the Noise input
-        std::string source;  // the Mask input's mask, the Distance input's source, or the Cover input's foliage type (empty: all)
+        // The Mask input's mask, the Distance input's source, the Cover input's foliage type (empty: all), or the
+        // Settlement input's part ("Streets", or "Name:Streets" for one settlement).
+        std::string source;
         float radius = 4.0f; // the Cover input's reach beyond a crown's edge, metres
         RuleBlend blend = RuleBlend::Multiply;
         float opacity = 1.0f;

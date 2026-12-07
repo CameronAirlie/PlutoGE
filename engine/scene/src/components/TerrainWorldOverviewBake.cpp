@@ -352,6 +352,9 @@ namespace PlutoGE::scene
                 if (definition && !look.foliageTypes.empty() && m_overviewBake.crownSize > 0.0f)
                     canopyCover.emplace(*definition, biomes, job.prepared->surface, *job.prepared->inputs, look.foliageTypes,
                                         m_overviewBake.crownSize);
+                const procedural::SettlementSet *settlements = job.prepared ? job.prepared->inputs->Settlements() : nullptr;
+                if (settlements && settlements->Empty())
+                    settlements = nullptr;
                 std::vector<std::uint8_t> pixels(static_cast<std::size_t>(resolution) * resolution * 3);
                 for (int z = 0; z < resolution; ++z)
                     for (int x = 0; x < resolution; ++x)
@@ -400,6 +403,25 @@ namespace PlutoGE::scene
                         {
                             const glm::vec2 world = job.prepared->surface.LocalToWorldXZ(uv * extent);
                             colour = glm::mix(colour, canopy, canopyCover->Cover({}, world, 0.0f));
+                        }
+                        // Settlements' roofs: the share of the texel under buildings (4 x 4 samples, as texels are
+                        // larger than a house), in each settlement's roof colour.
+                        if (settlements)
+                        {
+                            float roofs = 0.0f;
+                            glm::vec3 roofColour(0.0f);
+                            for (int sz = 0; sz < 4; ++sz)
+                                for (int sx = 0; sx < 4; ++sx)
+                                {
+                                    const glm::vec2 sub((static_cast<float>(x) + (static_cast<float>(sx) + 0.5f) / 4.0f) / resolution,
+                                                        (static_cast<float>(z) + (static_cast<float>(sz) + 0.5f) / 4.0f) / resolution);
+                                    glm::vec3 sampleColour(0.0f);
+                                    const float cover = settlements->Roofs(job.prepared->surface.LocalToWorldXZ(sub * extent), sampleColour);
+                                    roofs += cover;
+                                    roofColour += sampleColour * cover;
+                                }
+                            if (roofs > 1e-4f)
+                                colour = glm::mix(colour, roofColour / roofs, roofs / 16.0f);
                         }
                         // A painted albedo's top row is the terrain's -Z edge: rows go with z, unflipped.
                         auto *pixel = &pixels[(static_cast<std::size_t>(z) * resolution + x) * 3];

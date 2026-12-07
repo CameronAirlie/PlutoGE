@@ -252,7 +252,7 @@ namespace PlutoGE::render
             parameters.color = glm::vec4(layer.color, layer.dryAmount);
             parameters.dryColor = glm::vec4(layer.dryColor, layer.colorJitter);
             parameters.surface = {1.0f / layer.patchSize, field.groundAlbedo ? 1.0f : 0.0f, clump.source.radius,
-                                  field.density ? 1.0f : 0.0f};
+                                  field.density ? 1.0f + field.densityBias : 0.0f};
             parameters.lods = {layer.lod1Distance, layer.lod2Distance, layer.minAltitude, layer.maxAltitude};
             parameters.water = {field.heights->waterDepths.empty() ? 0.0f : 1.0f, layer.shoreMargin, DetailGrassShoreFade,
                                 layer.growUnderWater ? 0.0f : 1.0f};

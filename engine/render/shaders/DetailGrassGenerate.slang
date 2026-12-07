@@ -19,7 +19,7 @@ struct DetailGrassGenerateParameters
     float4 densityChannel;         // dotted with the density map texel; unused without a map
     float4 color;                  // healthy linear albedo, w dry share
     float4 dryColor;               // dry linear albedo, w colour jitter
-    float4 surface;                // x 1 / patch size, y 1 with a ground albedo map, z clump radius (m), w 1 with a density map
+    float4 surface;                // x 1 / patch size, y 1 with a ground albedo map, z clump radius (m), w 1 + density bias with a density map, else 0
     float4 lods;                   // x LOD 1 distance, y LOD 2 distance, z min altitude, w max altitude (world)
     float4 water;                  // x 1 with water depths, y shore margin (m), z shore fade (m), w 1 to keep out of water
     uint4 lattice;                 // x rings, y top level, z seed, w first argument word of this field
@@ -173,7 +173,7 @@ void generateMain(uint3 id : SV_DispatchThreadID)
     float mask = 1.0;
     if (grass.surface.w > 0.5)
     {
-        const float weight = dot(densityMap.SampleLevel(uv, 0.0), grass.densityChannel);
+        const float weight = dot(densityMap.SampleLevel(uv, 0.0), grass.densityChannel) + (grass.surface.w - 1.0);
         mask = saturate((weight - grass.placement.x) / max(1.0 - grass.placement.x, 1.0e-4));
     }
     mask *= saturate((ground.normal.y - grass.placement.y) / max(grass.placement.z - grass.placement.y, 1.0e-4));

@@ -711,6 +711,44 @@ namespace PlutoGE::ui
             }
             ImGui::SetItemTooltip("The terrain layer whose paint is this grass's density: paint that layer to grow it,\n"
                                   "erase it to clear it. Everywhere ignores the paint.");
+            // Layers it keeps off (streets, paving), as a comma separated list of names.
+            {
+                std::vector<std::string> excluded;
+                for (std::size_t begin = 0; begin <= layer.excludeLayers.size();)
+                {
+                    const auto end = std::min(layer.excludeLayers.find(',', begin), layer.excludeLayers.size());
+                    auto name = layer.excludeLayers.substr(begin, end - begin);
+                    name.erase(0, name.find_first_not_of(' '));
+                    name.erase(name.find_last_not_of(' ') + 1);
+                    if (!name.empty())
+                        excluded.push_back(name);
+                    begin = end + 1;
+                }
+                std::string preview;
+                for (const auto &name : excluded)
+                    preview += (preview.empty() ? "" : ", ") + name;
+                if (ImGui::BeginCombo("Keeps Off", preview.empty() ? "(nothing)" : preview.c_str()))
+                {
+                    for (const auto &name : terrain.names)
+                    {
+                        bool on = std::find(excluded.begin(), excluded.end(), name) != excluded.end();
+                        if (ImGui::Checkbox(name.c_str(), &on))
+                        {
+                            if (on)
+                                excluded.push_back(name);
+                            else
+                                std::erase(excluded, name);
+                            layer.excludeLayers.clear();
+                            for (const auto &kept : excluded)
+                                layer.excludeLayers += (layer.excludeLayers.empty() ? "" : ",") + kept;
+                            controls.changed = true;
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+                ImGui::SetItemTooltip("Terrain layers this grass stays off (streets, paving): their paint takes it away.\n"
+                                      "Layers in the same group of four as the Grows On layer (or as each other) apply.");
+            }
             if (!resolves)
                 ImGui::TextColored(ImVec4(0.98f, 0.7f, 0.25f, 1.0f), "%s The terrain has no layer \"%s\": nothing grows.", icons::Warning,
                                    layer.densityLayer.c_str());

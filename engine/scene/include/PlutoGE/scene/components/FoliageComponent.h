@@ -60,6 +60,9 @@ namespace PlutoGE::scene
         glm::vec3 center{0.0f};
         float radius = 0.35f;
         float height = 2.0f;
+        // A box instead of the capsule: its full size in the instance's units (worldTransform carries its scale).
+        bool box = false;
+        glm::vec3 boxSize{1.0f};
     };
 
     struct FoliageCollisionCell
@@ -298,6 +301,15 @@ namespace PlutoGE::scene
         std::uint64_t GetRevision() const { return m_revision; }
 
         std::size_t GetTypeCount() const { return m_types.size(); }
+        // Whether instances placed by a generator (procedural IDs) are saved with the scene. A generator that places
+        // its instances again whenever the scene loads (a settlement) turns this off, so the scene stays small. Not
+        // saved itself; on by default.
+        void SetSaveProceduralInstances(bool save)
+        {
+            if (save != m_saveProceduralInstances)
+                m_saveProceduralInstances = save, ++m_instanceTextRevision;
+        }
+        bool GetSaveProceduralInstances() const { return m_saveProceduralInstances; }
         int GetSelectedTypeIndex() const { return m_selectedTypeIndex; }
         void SetSelectedTypeIndex(int index);
         FoliageType *GetType(std::size_t index);
@@ -381,6 +393,7 @@ namespace PlutoGE::scene
         std::uint64_t m_revision = 1;
         // Changes only when instance values do. m_revision also moves for rebuilds that keep them (physics, restores).
         std::uint64_t m_instanceTextRevision = 1;
+        bool m_saveProceduralInstances = true;
         mutable std::uint64_t m_collisionCacheRevision = 0;
         mutable glm::mat4 m_collisionCacheOwnerTransform{0.0f};
         mutable std::vector<FoliageCollisionCell> m_cachedCollisionCells;

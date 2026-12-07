@@ -358,12 +358,23 @@ namespace PlutoGE::ui
     {
         return Section("Collision", ImGuiTreeNodeFlags_None, context, [&]
         {
-            bool changed = ImGui::Checkbox("Capsule Collision", &asset.collisionEnabled);
-            ImGui::SetItemTooltip("One static capsule per instance. Fit it to the trunk; leave grass and flowers without it.");
+            bool changed = ImGui::Checkbox("Collision", &asset.collisionEnabled);
+            ImGui::SetItemTooltip("One static body per instance. Fit it to the trunk; leave grass and flowers without it.");
             ImGui::BeginDisabled(!asset.collisionEnabled);
+            static constexpr const char *Shapes[] = {"Capsule", "Box"};
+            int shape = static_cast<int>(asset.collisionShape);
+            if (ImGui::Combo("Shape", &shape, Shapes, IM_ARRAYSIZE(Shapes)))
+                asset.collisionShape = static_cast<scene::FoliageCollisionShape>(shape), changed = true;
+            ImGui::SetItemTooltip("Capsule: in metres, whatever the instance's scale (trunks).\n"
+                                  "Box: in the mesh's units, scaled with each instance (buildings, rocks).");
             changed |= ImGui::DragFloat3("Center", &asset.collisionCenter.x, 0.05f);
-            changed |= ImGui::DragFloat("Radius", &asset.collisionRadius, 0.02f, 0.01f, 100.0f);
-            changed |= ImGui::DragFloat("Height", &asset.collisionHeight, 0.05f, 0.02f, 500.0f);
+            if (asset.collisionShape == scene::FoliageCollisionShape::Box)
+                changed |= ImGui::DragFloat3("Size", &asset.collisionBoxSize.x, 0.05f, 0.01f, 1000.0f);
+            else
+            {
+                changed |= ImGui::DragFloat("Radius", &asset.collisionRadius, 0.02f, 0.01f, 100.0f);
+                changed |= ImGui::DragFloat("Height", &asset.collisionHeight, 0.05f, 0.02f, 500.0f);
+            }
             ImGui::EndDisabled();
             return changed;
         });

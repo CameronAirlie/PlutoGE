@@ -7,6 +7,7 @@
 #include "PlutoGE/scene/Entity.h"
 #include "PlutoGE/scene/Scene.h"
 #include "PlutoGE/scene/components/FoliageComponent.h"
+#include "PlutoGE/scene/components/SettlementComponent.h"
 #include "PlutoGE/scene/components/SplineComponent.h"
 #include "PlutoGE/scene/components/TerrainComponent.h"
 
@@ -268,8 +269,12 @@ namespace PlutoGE::scene
                 CollectDistanceSources(scatter.density, sources);
         }
         if (const auto *scene = owner->GetScene())
+        {
             for (const auto &source : sources)
                 AddSplineSources(*scene, source, prepared.inputs->Distances());
+            // Settlements: Settlement rules read their streets and blocks, and the overview bake their roofs.
+            prepared.inputs->SetSettlements(SettlementComponent::Collect(*scene));
+        }
 
         for (const auto &layer : terrain->GetLayers().GetLayers())
             prepared.layerNames.push_back(layer.name);

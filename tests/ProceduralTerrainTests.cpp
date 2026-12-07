@@ -7,8 +7,10 @@
 #include "PlutoGE/scene/Scene.h"
 #include "PlutoGE/scene/components/FoliageComponent.h"
 #include "PlutoGE/scene/components/ProceduralTerrainComponent.h"
+#include "PlutoGE/scene/components/SettlementComponent.h"
 #include "PlutoGE/scene/components/TerrainComponent.h"
 #include "PlutoGE/scene/procedural/ProceduralGeneration.h"
+#include "PlutoGE/scene/procedural/SettlementLayout.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -16,6 +18,7 @@
 #include <iostream>
 #include <memory>
 #include <set>
+#include <unordered_set>
 #include <stdexcept>
 #include <string>
 
@@ -652,6 +655,216 @@ namespace
                 "The component round-trips");
         Require(!copy->Prepare(), "Without a terrain there is nothing to prepare");
     }
+    // A town's building list: dense rows in the core, houses outside, slabs, halls and a church.
+    std::vector<SettlementBuildingType> TownBuildings()
+    {
+        return {
+            {"Terrace", SettlementBuildingRole::Terrace, {30.0f, 12.0f}, {0.35f, 1.0f}, 1.0f},
+            {"House", SettlementBuildingRole::House, {14.0f, 11.0f}, {0.0f, 0.5f}, 1.0f},
+            {"Slab", SettlementBuildingRole::Tower, {48.0f, 14.0f}, {0.2f, 0.8f}, 1.0f},
+            {"Hall", SettlementBuildingRole::Industrial, {40.0f, 30.0f}, {0.0f, 0.6f}, 1.0f},
+            {"Church", SettlementBuildingRole::Landmark, {20.0f, 50.0f}, {0.5f, 1.0f}, 1.0f},
+        };
+    }
+
+    SettlementSettings Town()
+    {
+        SettlementSettings settings;
+        settings.seed = 11;
+        settings.radius = 600.0f;
+        settings.buildings = TownBuildings();
+        return settings;
+    }
+
+    // Flat land at 10 m with the sea (below the water level) east of x = 300.
+    std::optional<float> Coast(glm::vec2 world) { return world.x > 300.0f ? -5.0f : 10.0f; }
+
+    void SettlementFormat()
+    {
+        auto buildings = TownBuildings();
+        buildings[0].foliageType = "Old Row = A"; // escaped
+        const auto text = EncodeSettlementBuildings(buildings);
+        Require(DecodeSettlementBuildings(text) == buildings, "The building list round-trips:\n" + text);
+        Require(DecodeSettlementBuildings("").empty(), "No text, no buildings");
+        for (std::size_t part = 0; part < SettlementPartCount; ++part)
+            Require(ParseSettlementPart(ToString(static_cast<SettlementPart>(part))) == static_cast<SettlementPart>(part), "Part names");
+        for (std::size_t role = 0; role < SettlementBuildingRoleCount; ++role)
+            Require(ParseSettlementBuildingRole(ToString(static_cast<SettlementBuildingRole>(role))) == static_cast<SettlementBuildingRole>(role),
+                    "Role names");
+        Require(!ParseSettlementPart("Harbour"), "Unknown parts do not parse");
+    }
+
+    void SettlementLayouts()
+    {
+        const glm::vec2 centre(0.0f, 0.0f);
+        const auto layout = SettlementLayout::Generate(Town(), centre, Coast);
+        const auto again = SettlementLayout::Generate(Town(), centre, Coast);
+        const auto &buildings = layout->Buildings();
+        Require(buildings.size() > 150, "A town has many buildings: " + std::to_string(buildings.size()));
+        Require(buildings.size() == again->Buildings().size(), "Layouts are deterministic");
+        for (std::size_t index = 0; index < buildings.size(); ++index)
+            Require(buildings[index].id == again->Buildings()[index].id && buildings[index].position == again->Buildings()[index].position &&
+                        buildings[index].yaw == again->Buildings()[index].yaw,
+                    "The same settings give the same buildings");
+        auto other = Town();
+        other.seed = 12;
+        const auto reseeded = SettlementLayout::Generate(other, centre, Coast);
+        Require(reseeded->Buildings().size() != buildings.size() || reseeded->Buildings()[0].position != buildings[0].position,
+                "Another seed, another town");
+
+        std::unordered_set<std::uint64_t> ids;
+        std::array<std::size_t, 5> byType{};
+        for (const auto &building : buildings)
+        {
+            Require(IsProceduralFoliageInstanceId(building.id) && ids.insert(building.id).second, "Building IDs are generated and unique");
+            Require(building.position.x < 300.0f && Near(building.position.y, 9.85f, 0.01f), "Buildings stand on dry ground (sunk 15 cm): type " + std::to_string(building.type) + " at " + std::to_string(building.position.x) + ", " +
+                        std::to_string(building.position.y) + ", " + std::to_string(building.position.z));
+            Require(building.position.x >= layout->BoundsMin().x && building.position.z >= layout->BoundsMin().y &&
+                        building.position.x <= layout->BoundsMax().x && building.position.z <= layout->BoundsMax().y,
+                    "Buildings lie in the layout's bounds");
+            Require(building.type < byType.size(), "Building types index the list");
+            ++byType[building.type];
+            Require(layout->Coverage(SettlementPart::Roofs, {building.position.x, building.position.z}) > 0.99f, "Roofs cover buildings");
+            Require(layout->Coverage(SettlementPart::Streets, {building.position.x, building.position.z}) < 0.01f, "Buildings keep off streets");
+        }
+        Require(byType[0] > byType[1] && byType[0] > 50, "The dense town is mostly terraces");
+        Require(byType[1] > 0, "Houses fill the outskirts");
+
+        // Streets and blocks share the town between them, and nothing is laid out at sea or far away.
+        int streets = 0, blocks = 0, both = 0, samples = 0;
+        for (float z = -150.0f; z <= 150.0f; z += 3.0f)
+            for (float x = -150.0f; x <= 150.0f; x += 3.0f)
+            {
+                const float street = layout->Coverage(SettlementPart::Streets, {x, z});
+                const float block = layout->Coverage(SettlementPart::Blocks, {x, z});
+                streets += street > 0.5f, blocks += block > 0.5f, both += street > 0.5f && block > 0.5f, ++samples;
+                Require(layout->Coverage(SettlementPart::Urban, {x, z}) >= std::max(street, block) - 1e-4f, "Urban covers its parts");
+            }
+        const float streetShare = static_cast<float>(streets) / static_cast<float>(samples);
+        Require(streetShare > 0.1f && streetShare < 0.5f, "The core is a quarter or so streets: " + std::to_string(streetShare));
+        Require(blocks > samples / 3 && both == 0, "Blocks fill the rest, apart from the streets");
+        Require(layout->Coverage(SettlementPart::Urban, {450.0f, 0.0f}) == 0.0f, "Nothing is laid out at sea");
+        Require(layout->Coverage(SettlementPart::Urban, {3000.0f, 0.0f}) == 0.0f && layout->Coverage(SettlementPart::Urban, {-3000.0f, 0.0f}) == 0.0f,
+                "Nothing is laid out past the edge");
+
+        // Without building types the streets are still laid out.
+        auto bare = Town();
+        bare.buildings.clear();
+        const auto empty = SettlementLayout::Generate(bare, centre, Coast);
+        Require(empty->Buildings().empty() && empty->Stats().blocks > 0, "A town without building types has blocks only");
+    }
+
+    struct SettlementInputs final : IRuleInputs
+    {
+        std::shared_ptr<const SettlementSet> set;
+        float Mask(std::string_view, glm::vec2) const override { return 0.0f; }
+        float Distance(std::string_view, glm::vec2, float limit) const override { return limit; }
+        std::uint32_t Seed() const override { return 1; }
+        float Settlement(std::string_view query, glm::vec2 world) const override { return set ? set->Coverage(query, world) : 0.0f; }
+    };
+
+    void SettlementRules()
+    {
+        const auto layout = SettlementLayout::Generate(Town(), {0.0f, 0.0f}, Coast);
+        auto set = std::make_shared<SettlementSet>();
+        set->Add("Lyon", layout);
+        SettlementInputs inputs;
+        inputs.set = set;
+        auto rule = TerrainRule::Make(RuleInput::Settlement);
+        Require(rule.source == "Streets" && rule.remap == RuleRemap::Linear, "A new Settlement rule reads the streets");
+        int matched = 0;
+        for (float x = -100.0f; x <= 100.0f; x += 7.0f)
+        {
+            TerrainPoint point;
+            point.world = {x, 13.0f};
+            const float streets = layout->Coverage(SettlementPart::Streets, point.world);
+            Require(Near(rule.Evaluate(point, inputs), streets), "The rule reads the coverage");
+            rule.source = "Lyon:Streets";
+            Require(Near(rule.Evaluate(point, inputs), streets), "A settlement's own part");
+            rule.source = "Paris:Streets";
+            Require(rule.Evaluate(point, inputs) == 0.0f, "Another settlement's part is nowhere here");
+            rule.source = "Streets";
+            matched += streets > 0.5f;
+        }
+        Require(matched > 0, "The sampled line crosses a street");
+        auto keepOut = TerrainRule::Make(RuleInput::Settlement);
+        keepOut.source = "Urban";
+        keepOut.invert = true;
+        TerrainPoint inTown, outOfTown;
+        outOfTown.world = {-3000.0f, 0.0f};
+        Require(keepOut.Evaluate(inTown, inputs) < 0.01f && keepOut.Evaluate(outOfTown, inputs) > 0.99f, "An inverted Urban rule keeps out of town");
+        Require(set->Coverage("Harbour", {0.0f, 0.0f}) == 0.0f, "Unknown parts read 0");
+        glm::vec3 colour(0.0f);
+        const auto &first = layout->Buildings().front();
+        Require(set->Roofs({first.position.x, first.position.z}, colour) > 0.99f && colour == layout->LinearRoofColour(),
+                "The overview bake reads the roofs and their colour");
+
+        // The rule round-trips through the definition's text.
+        ProceduralTerrainDefinition definition;
+        definition.biomes.push_back({});
+        definition.biomes[0].name = "Town";
+        definition.biomes[0].weight.rules.push_back(keepOut);
+        const auto decoded = ProceduralTerrainDefinition::Decode(definition.Encode());
+        Require(decoded && *decoded == definition, "Settlement rules round-trip:\n" + definition.Encode());
+    }
+
+    void SettlementComponents()
+    {
+        Scene scene;
+        auto *entity = scene.AddEntity(std::make_unique<Entity>(EntityConfig{.name = "Lyon"}));
+        entity->SetPosition({100.0f, 10.0f, 50.0f});
+        auto *foliage = entity->CreateComponent<FoliageComponent>();
+        foliage->AddType("Terrace");
+        foliage->AddType("House");
+        auto manual = foliage->CaptureInstanceSnapshot();
+        manual[1].push_back({7, {1.0f, 0.0f, 1.0f}, {}, glm::vec3(1.0f)});
+        foliage->RestoreInstanceSnapshot(manual);
+
+        auto *settlement = entity->CreateComponent<SettlementComponent>();
+        auto settings = Town();
+        settings.buildings.resize(2); // Terrace and House, matching the foliage types
+        settings.buildings.push_back({"Tram Depot", SettlementBuildingRole::Industrial, {40.0f, 30.0f}, {0.0f, 0.6f}, 1.0f});
+        settlement->SetSettings(settings);
+        Require(!settlement->HasGenerated() && settlement->RequiresFrameUpdate(), "A new settlement generates on its first update");
+        const auto result = settlement->Generate();
+        Require(settlement->HasGenerated() && settlement->IsUpToDate() && !settlement->RequiresFrameUpdate(), "Generated");
+        bool missingType = false, flat = false;
+        for (const auto &warning : result.warnings)
+            missingType |= warning.find("Tram Depot") != std::string::npos, flat |= warning.find("flat") != std::string::npos;
+        Require(missingType && flat, "Missing building types and the missing terrain are reported");
+        const std::size_t placed = foliage->GetType(0)->instances.size() + foliage->GetType(1)->instances.size() - 1;
+        Require(result.buildings > 100 && placed == result.buildings, "The buildings join the foliage: " + std::to_string(result.buildings));
+        Require(std::any_of(foliage->GetType(1)->instances.begin(), foliage->GetType(1)->instances.end(),
+                            [](const FoliageInstance &instance) { return instance.id == 7; }),
+                "Hand-placed instances are kept");
+        // Instances are local to the entity: a building at the town's middle sits near the entity's origin, on the ground.
+        const auto layout = settlement->GetLayout();
+        Require(layout && layout->Centre() == glm::vec2(100.0f, 50.0f), "The town is laid out around its entity");
+        Require(std::all_of(foliage->GetType(0)->instances.begin(), foliage->GetType(0)->instances.end(),
+                            [](const FoliageInstance &instance) { return Near(instance.position.y, -0.15f, 0.01f); }),
+                "Buildings stand on the flat ground at the entity's height, sunk a little into it");
+        settlement->Generate();
+        Require(foliage->GetType(0)->instances.size() + foliage->GetType(1)->instances.size() - 1 == placed,
+                "Regenerating replaces the buildings");
+
+        // The buildings are not saved; the settings are.
+        Require(!foliage->GetSaveProceduralInstances(), "Generated buildings are not saved with the scene");
+        Scene other;
+        auto *copyEntity = other.AddEntity(std::make_unique<Entity>(EntityConfig{.name = "Copy"}));
+        auto *copy = copyEntity->CreateComponent<SettlementComponent>();
+        copy->Deserialize(settlement->Serialize());
+        Require(copy->GetSettings() == settlement->GetSettings(), "The settings round-trip");
+
+        const auto set = SettlementComponent::Collect(scene);
+        Require(set && set->Coverage("Lyon:Urban", {100.0f, 50.0f}) > 0.99f && set->Coverage("Paris:Urban", {100.0f, 50.0f}) == 0.0f,
+                "Collect names settlements after their entities");
+
+        settings.seed = 99;
+        settlement->SetSettings(settings);
+        Require(!settlement->IsUpToDate(), "New settings need generating again");
+        entity->SetPosition({120.0f, 10.0f, 50.0f});
+        Require(settlement->GetLayout()->Centre() == glm::vec2(120.0f, 50.0f), "Moving the entity moves the town");
+    }
 }
 
 int main()
@@ -670,6 +883,10 @@ int main()
         CoverLayers();
         WoodlandFormat();
         ComponentGeneration();
+        SettlementFormat();
+        SettlementLayouts();
+        SettlementRules();
+        SettlementComponents();
     }
     catch (const std::exception &error)
     {

@@ -53,13 +53,14 @@ namespace PlutoGE::scene
             try { return std::stof(text); } catch (...) { return fallback; }
         }
 
-        std::string SerializeInstances(const std::vector<FoliageInstance> &instances)
+        std::string SerializeInstances(const std::vector<FoliageInstance> &instances, bool procedural = true)
         {
             constexpr std::size_t kTypicalRecordBytes = 90;
             std::string output;
             output.reserve(instances.size() * kTypicalRecordBytes);
             for (const auto &instance : instances)
             {
+                if (!procedural && IsProceduralFoliageInstanceId(instance.id)) continue;
                 if (!output.empty()) output.push_back(';');
                 AppendNumber(output, instance.id);
                 const float values[9]{instance.position.x, instance.position.y, instance.position.z,
@@ -541,6 +542,8 @@ namespace PlutoGE::scene
                 mix(&instance.center, sizeof(instance.center));
                 mix(&instance.radius, sizeof(instance.radius));
                 mix(&instance.height, sizeof(instance.height));
+                mix(&instance.box, sizeof(instance.box));
+                mix(&instance.boxSize, sizeof(instance.boxSize));
             }
             // Never 0, so a default-constructed record never matches a real cell.
             return hash == 0 ? 1 : hash;
@@ -929,6 +932,14 @@ namespace PlutoGE::scene
                                   std::to_string(type.asset.collisionCenter.z)});
             properties.push_back({prefix + "CollisionRadius", PropertyType::Float, std::to_string(type.asset.collisionRadius)});
             properties.push_back({prefix + "CollisionHeight", PropertyType::Float, std::to_string(type.asset.collisionHeight)});
+            // Only boxes write these, so scenes of capsule types save as they always did.
+            if (type.asset.collisionShape == FoliageCollisionShape::Box)
+            {
+                properties.push_back({prefix + "CollisionShape", PropertyType::String, "Box"});
+                properties.push_back({prefix + "CollisionBoxSize", PropertyType::Vec3,
+                                      std::to_string(type.asset.collisionBoxSize.x) + "," + std::to_string(type.asset.collisionBoxSize.y) +
+                                          "," + std::to_string(type.asset.collisionBoxSize.z)});
+            }
             properties.push_back({prefix + "WindEnabled", PropertyType::Bool, type.asset.wind.enabled ? "true" : "false"});
             properties.push_back({prefix + "WindStiffness", PropertyType::Float, std::to_string(type.asset.wind.stiffness)});
             properties.push_back({prefix + "WindFlutter", PropertyType::Float, std::to_string(type.asset.wind.flutter)});
@@ -940,7 +951,9 @@ namespace PlutoGE::scene
             if (detail == HeavyDetail::Shared)
             {
                 Property instances{prefix + "Instances", PropertyType::String};
-                instances.sharedValue = type.instancesText.Get(m_instanceTextRevision, [&type] { return SerializeInstances(type.instances); });
+                instances.sharedValue = type.instancesText.Get(m_instanceTextRevision, [&type, procedural = m_saveProceduralInstances] {
+                    return SerializeInstances(type.instances, procedural);
+                });
                 properties.push_back(std::move(instances));
             }
         }
@@ -1086,6 +1099,17 @@ namespace PlutoGE::scene
                     type.asset.collisionRadius = (std::max)(0.01f, std::stof(property.value));
                 else if (fieldName == "CollisionHeight")
                     type.asset.collisionHeight = (std::max)(type.asset.collisionRadius * 2.0f, std::stof(property.value));
+                else if (fieldName == "CollisionShape")
+                    type.asset.collisionShape = ParseFoliageCollisionShape(property.value);
+                else if (fieldName == "CollisionBoxSize")
+                {
+                    std::istringstream sizeStream(property.value);
+                    char separator = 0;
+                    glm::vec3 size = type.asset.collisionBoxSize;
+                    sizeStream >> size.x >> separator >> size.y >> separator >> size.z;
+                    if (sizeStream || sizeStream.eof())
+                        type.asset.collisionBoxSize = glm::max(size, glm::vec3(0.01f));
+                }
                 else if (fieldName == "WindEnabled")
                     type.asset.wind.enabled = property.value == "true" || property.value == "1";
                 else if (fieldName == "WindStiffness")
@@ -2070,14 +2094,18 @@ namespace PlutoGE::scene
                 // often serves as a mesh import unit conversion (for example
                 // 0.01 for centimetre-authored vegetation), so applying it to
                 // the capsule makes otherwise correctly sized colliders tiny.
+                // Boxes are authored in the mesh's units and fit it at any scale (buildings, rocks).
+                const bool box = type.asset.collisionShape == FoliageCollisionShape::Box;
                 const glm::mat4 transform = ComposeInstanceTransform(
-                    ownerTransform, instance, glm::vec3(0.0f), false);
+                    ownerTransform, instance, glm::vec3(0.0f), box);
                 cell.instances.push_back(FoliageCollisionInstance{
                     .instanceId = instance.id,
                     .worldTransform = transform,
                     .center = type.asset.collisionCenter,
                     .radius = type.asset.collisionRadius,
                     .height = type.asset.collisionHeight,
+                    .box = box,
+                    .boxSize = type.asset.collisionBoxSize,
                 });
             }
         }
@@ -2328,7 +2356,9 @@ namespace PlutoGE::scene
         const bool instancesAffected = before.cellSize != current.cellSize || before.collisionEnabled != current.collisionEnabled ||
                                        before.collisionCenter != current.collisionCenter ||
                                        before.collisionRadius != current.collisionRadius ||
-                                       before.collisionHeight != current.collisionHeight;
+                                       before.collisionHeight != current.collisionHeight ||
+                                       before.collisionShape != current.collisionShape ||
+                                       before.collisionBoxSize != current.collisionBoxSize;
         if (instancesAffected) MarkInstancesDirty();
         else MarkRenderCommandsDirty();
     }

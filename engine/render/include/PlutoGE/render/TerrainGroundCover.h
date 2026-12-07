@@ -17,6 +17,7 @@ namespace PlutoGE::render
     struct TerrainGroundCover
     {
         int terrainLayer = -1;          // whose painted weight is the density; -1 grows everywhere
+        std::uint32_t excludedLayers = 0; // a bit per terrain layer whose painted weight keeps it away (streets)
         float weightThreshold = 0.2f;   // weight below which nothing grows; above it the cover ramps to full
         float maxSlopeDegrees = 45.0f;  // steeper ground thins out to nothing over the last 10 degrees
         float minAltitude = -10000.0f, maxAltitude = 10000.0f, altitudeFade = 4.0f; // world height band

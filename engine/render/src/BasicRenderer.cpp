@@ -7504,7 +7504,10 @@ namespace PlutoGE::render
             const bool onLayer = cover.terrainLayer >= 0 && cover.terrainLayer < static_cast<int>(layerCount);
             vectors[0] = glm::vec4(cover.color, std::clamp(cover.dryAmount, 0.0f, 1.0f));
             vectors[1] = glm::vec4(cover.dryColor, std::clamp(cover.roughness, 0.04f, 1.0f));
-            vectors[2] = glm::vec4(onLayer ? static_cast<float>(cover.terrainLayer) : -1.0f, std::clamp(cover.weightThreshold, 0.0f, 0.95f),
+            // x packs the layer (+1, 0 for none) in its low four bits and the excluded layers' bits above them.
+            const std::uint32_t excluded = cover.excludedLayers & ((1u << std::min<std::uint32_t>(layerCount, kMaxTerrainLayers)) - 1u);
+            const auto where = static_cast<float>((onLayer ? static_cast<std::uint32_t>(cover.terrainLayer) + 1u : 0u) | (excluded << 4u));
+            vectors[2] = glm::vec4(where, std::clamp(cover.weightThreshold, 0.0f, 0.95f),
                                    std::cos(glm::radians(maxSlope)), std::cos(glm::radians(std::max(maxSlope - 10.0f, 0.0f))));
             vectors[3] = glm::vec4(cover.minAltitude, cover.maxAltitude, std::max(cover.altitudeFade, 1.0e-3f),
                                    std::clamp(cover.clustering, 0.0f, 1.0f));

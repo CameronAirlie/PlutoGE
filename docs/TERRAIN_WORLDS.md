@@ -121,6 +121,7 @@ IDs with bit 63 set, derived from where they grow, so regenerating replaces exac
 | Distance | Distance to splines tagged (or named) the rule's source, from their edge (rivers, roads, trails) |
 | Water Depth | Metres of still water above the ground, negative above the water's level, -1e6 on dry land ([Water](WATER.md#foliage-and-water)) |
 | Cover | 0..1 under the crowns of plants placed before the rule (one foliage type, or all), easing to 0 over its Reach past them |
+| Settlement | 0..1 of a part of the scene's towns: Urban, Streets, Blocks, Plazas, Parks or Roofs, of every settlement or one (`Lyon:Streets`) ([Settlements](SETTLEMENTS.md)) |
 
 *Band* remaps give 1 between Min and Max, easing to 0 over Falloff; *Linear* maps Min..Max to 0..1 (for noise and
 masks). Blends: Multiply (a filter), Add, Subtract, Min, Max, Replace, each with an opacity. An empty stack is 1.

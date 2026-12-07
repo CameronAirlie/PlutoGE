@@ -462,7 +462,7 @@ void applyTerrainGroundCover(float2 terrainUv, float3 worldPosition, float3 worl
         const uint base = cover * kTerrainGroundCoverVectors;
         const float4 look = terrainCoverData[base];         // rgb colour, w dry share
         const float4 dryLook = terrainCoverData[base + 1];  // rgb dry colour, w roughness
-        const float4 where = terrainCoverData[base + 2];    // x terrain layer (-1 everywhere), y threshold, z cos max slope, w cos fade end
+        const float4 where = terrainCoverData[base + 2];    // x terrain layer + 1 (0 everywhere) | excluded layer bits << 4, y threshold, z cos max slope, w cos fade end
         const float4 band = terrainCoverData[base + 3];     // x min altitude, y max altitude, z altitude fade, w bare share
         const float4 extent = terrainCoverData[base + 4];   // x 1 / patch size, y side depth, z top depth, w draw distance (m)
         const float4 shade = terrainCoverData[base + 5];    // x root tint toward the ground, y mean occlusion, zw seed (16 bits each)
@@ -474,8 +474,19 @@ void applyTerrainGroundCover(float2 terrainUv, float3 worldPosition, float3 worl
                        max(PLUTO_DETAIL_GRASS_DISTANCE_FADE * drawDistance, 1.0e-3))
             : 1.0;
         float mask = fade;
-        if (where.x > -0.5)
-            mask *= saturate((terrainWeight(weights0, weights1, uint(where.x + 0.5)) - where.y) / max(1.0 - where.y, 1.0e-4));
+        const uint code = uint(where.x + 0.5);
+        if ((code & 15u) != 0u)
+            mask *= saturate((terrainWeight(weights0, weights1, (code & 15u) - 1u) - where.y) / max(1.0 - where.y, 1.0e-4));
+        // Layers it keeps off (streets, paving): their weight takes it away.
+        const uint excluded = code >> 4u;
+        if (excluded != 0u)
+        {
+            float away = 0.0;
+            for (uint layer = 0; layer < 8u; ++layer)
+                if ((excluded >> layer) & 1u)
+                    away += terrainWeight(weights0, weights1, layer);
+            mask *= saturate(1.0 - away);
+        }
         mask *= saturate((normal.y - where.z) / max(where.w - where.z, 1.0e-4));
         const float altitudeFade = max(band.z, 1.0e-3);
         mask *= saturate((worldPosition.y - band.x) / altitudeFade + 1.0) * saturate((band.y - worldPosition.y) / altitudeFade + 1.0);

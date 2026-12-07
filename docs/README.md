@@ -53,6 +53,7 @@ Inspector. Other code blocks are explicitly identified as fragments.
 | Large worlds: 16-bit heightmap import, height files, biomes, lakes and rivers, streamed terrain tiles, distant terrain | [Terrain worlds](TERRAIN_WORLDS.md) |
 | Caves, pits and dug ground on a terrain (3D ground over the heightfield) | [Terrain volumes](TERRAIN_VOLUMES.md) |
 | Instanced vegetation and collision | [Foliage](FOLIAGE.md) |
+| Towns and cities: street layouts, buildings, streets painted by terrain rules | [Settlements](SETTLEMENTS.md) |
 | Dense grass generated on the GPU over a terrain | [Detail grass](DETAIL_GRASS.md) |
 | Wind and swaying vegetation | [Foliage wind](FOLIAGE_WIND.md) |
 | Light through leaves and canopies, on voxel and hardware GI | [Foliage transmission](FOLIAGE_TRANSMISSION.md) |

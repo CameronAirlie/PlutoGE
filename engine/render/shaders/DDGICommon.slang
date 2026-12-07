@@ -36,6 +36,8 @@
                               // w visibility range (spacing units)
     float4 ddgiBias;          // x normal bias, y view bias (spacing units), z minimum normal bias, w minimum view
                               // bias (world units)
+    float4 ddgiSurfaceRegions[3]; // where the ray source's tolerance is coarser: xyz origin, w size, finest first
+    float4 ddgiSurface;       // x regions, y tolerances across each region (ddgiMinimumBias)
     float4 ddgiState;         // x relocation (0 off, 1 on, 2 also out of thin surfaces), y classification, z min frontface distance (spacing units),
                               // w multiple-bounce gain (hits reflect the volume's irradiance)
     float4 ddgiApply;         // x intensity, y debug view, z debug probe radius (spacing units), w probes to reset
@@ -71,6 +73,25 @@ float ddgiFixedRayReach(uint cascade)
     return max(PLUTO_DDGI_CLASSIFICATION_REACH, ddgiState.z) * ddgiCascadeOrigins[cascade].w;
 }
 float ddgiSpacing(uint cascade) { return ddgiCascadeOrigins[cascade].w; }
+
+// The least offset that separates the two sides of a surface at `position`: one and a half times the ray source's
+// surface tolerance there (ddgiBias.z where it is the same everywhere). The voxel scene's cascades coarsen outwards, and
+// a floor in an outer one is a slab of its voxels: lookups biased by the finest voxel stayed inside that slab, where its
+// probes see them as occluded, and open ground in the coarser probe cascades went dark.
+float ddgiMinimumBias(float3 position)
+{
+    const uint regions = uint(ddgiSurface.x + 0.5);
+    for (uint region = 0; region < regions; ++region)
+    {
+        const float4 box = ddgiSurfaceRegions[region];
+        const float3 local = (position - box.xyz) / box.w;
+        // Beyond every region the coarsest one's tolerance still holds.
+        if ((all(local >= 0.0) && all(local < 1.0)) || region + 1 == regions)
+            return max(ddgiBias.z, 1.5 * box.w / max(ddgiSurface.y, 1.0));
+    }
+    return ddgiBias.z;
+}
+
 // Probes in all cascades.
 uint ddgiProbeCount() { return ddgiVolume.z; }
 uint ddgiCascadeOf(uint index) { return index / ddgiVolume.y; }
@@ -227,8 +248,9 @@ struct DdgiCell
 bool ddgiCell(uint cascade, float3 position, float3 normal, float3 viewDirection, out DdgiCell cell)
 {
     const float spacing = ddgiSpacing(cascade);
-    cell.biasedPosition = position + normal * max(ddgiBias.x * spacing, ddgiBias.z) +
-                          viewDirection * max(ddgiBias.y * spacing, ddgiBias.w);
+    const float minimumBias = ddgiMinimumBias(position);
+    cell.biasedPosition = position + normal * max(ddgiBias.x * spacing, minimumBias) +
+                          viewDirection * max(ddgiBias.y * spacing, minimumBias);
     cell.local = (cell.biasedPosition - ddgiCascadeOrigins[cascade].xyz) / spacing;
     cell.base = clamp(int3(floor(cell.local)), int3(0), ddgiCounts.xyz - 2);
     return all(cell.local >= 0.0) && all(cell.local <= float3(ddgiCounts.xyz - 1));

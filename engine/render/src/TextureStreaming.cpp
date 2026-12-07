@@ -11,11 +11,10 @@
 
 namespace PlutoGE::render
 {
-    TextureStreamingSettings TextureStreamingSettings::FromEnvironment()
+    TextureStreamingSettings TextureStreamingSettings::FromEnvironment(TextureStreamingSettings settings)
     {
-        TextureStreamingSettings settings;
-        if (const char *value = std::getenv("PLUTO_TEXTURE_STREAMING"))
-            settings.enabled = std::string_view(value) == "1";
+        if (const char *value = std::getenv("PLUTO_TEXTURE_STREAMING"); value && (*value == '0' || *value == '1'))
+            settings.enabled = *value == '1';
         if (const char *value = std::getenv("PLUTO_TEXTURE_STREAMING_BUDGET_MB"))
         {
             const long long megabytes = std::atoll(value);

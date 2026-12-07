@@ -205,7 +205,8 @@ namespace PlutoGE::render
         }
         // Replaces the matching BasicLighting fields (occlusion culling) of every view rendered. The image is
         // unchanged, so temporal history survives a change.
-        void SetRenderingSettings(const RenderingSettings &settings) noexcept { m_renderingSettings = settings; }
+        // Also applies the project's texture streaming choice (RenderingSettings::textureStreaming).
+        void SetRenderingSettings(const RenderingSettings &settings);
         RhiSceneRenderer();
         ~RhiSceneRenderer();
         using TexturePixelReader = std::function<std::vector<std::byte>(const Texture &)>;

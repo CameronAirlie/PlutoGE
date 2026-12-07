@@ -1022,6 +1022,16 @@ namespace PlutoGE::assets
                     std::clamp(manifest.rendering.rayTracedMinimumInstanceRadius, 0.0f, 16.0f);
                 continue;
             }
+            // TEXTURE_STREAMING <0|1> [budget MB, 0 = from the device]
+            if (tokens[0] == "TEXTURE_STREAMING" && tokens.size() >= 2)
+            {
+                manifest.rendering.textureStreaming = tokens[1] == "1";
+                int budget = 0;
+                if (tokens.size() >= 3 && ParseInteger(tokens[2], budget))
+                    manifest.rendering.textureStreamingBudgetMB = static_cast<std::uint32_t>(
+                        std::clamp(budget, 0, static_cast<int>(render::RenderingSettings::MaxTextureStreamingBudgetMB)));
+                continue;
+            }
             if (tokens[0] == "TRACED_SHADOW_LIGHTS" && tokens.size() >= 2)
             {
                 int lights = 0;
@@ -1449,6 +1459,8 @@ namespace PlutoGE::assets
         output << "SHADOW_CASTER_MIN_TEXELS\t" << m_manifest.rendering.shadowCasterMinimumTexels << '\n';
         output << "RAY_TRACED_MIN_INSTANCE_RADIUS\t" << m_manifest.rendering.rayTracedMinimumInstanceRadius << '\n';
         output << "TRACED_SHADOW_LIGHTS\t" << m_manifest.rendering.tracedShadowLights << '\n';
+        output << "TEXTURE_STREAMING\t" << (m_manifest.rendering.textureStreaming ? "1" : "0") << '\t'
+               << m_manifest.rendering.textureStreamingBudgetMB << '\n';
         output << "RAY_TRACED_GEOMETRY_DETAIL\t"
                << render::RayTracedGeometryDetailName(m_manifest.rendering.rayTracedGeometryDetail) << '\n';
         output << "RUNTIME_RENDER_SCALE\t" << std::clamp(m_manifest.runtimeRenderScale, 0.5f, 1.0f) << '\n';

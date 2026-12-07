@@ -42,7 +42,12 @@ Other controls:
 - **Normal Bias** and **View Bias** (in probe spacings) move lookups off the surface so probes behind it are not seen.
   The renderer never uses less than one and a half voxels for either, which is as sharply as the voxel scene places
   surfaces. A smaller view offset lit inside corners from probes outside the room (Medium's default view bias is only
-  0.6 units against 0.75-unit voxels).
+  0.6 units against 0.75-unit voxels). The voxel is the one of the voxel cascade holding the surface
+  (`ddgiMinimumBias`), not the finest: the outer cascades' voxels are two and four times as coarse, and a floor there
+  is a slab of them. Offset by the finest voxel, lookups on open ground beyond the finest voxel cascade stayed inside
+  that slab and fell to 0.4 of the light hardware rays gave the same ground (now within 2%). The same rule means two
+  surfaces closer than one and a half of those voxels (a floor and a roof 1 unit above it, at 0.75-unit voxels) read
+  as one slab: the lookup lands above both.
 - **Leak Reduction** (default 0.3, 0 to turn off) stops light leaking into rooms from probes outside them. Each
   lookup weighs its eight surrounding probes by exact visibility from the [probe occlusion volume](#leak-reduction)
   and, when less than this share of their weight can see the surface, fades with that share instead of spreading the
@@ -206,7 +211,9 @@ implements `Trace` with the bindings and output of `DDGIVoxelTrace.slang`: negat
 inside geometry, `PLUTO_DDGI_MISS_DISTANCE` (`DdgiConfig.h`) for rays that see the sky, which reflection occlusion
 counts, and a finite distance for rays that leave the scene below the horizon. It also implements `TraceVisibility`,
 writing each listed probe's visibility from the sub-cells around it into the probe occlusion volume
-(`DdgiVisibilityInputs` documents the layout). The voxel and hardware sources (above) are the two implementations;
+(`DdgiVisibilityInputs` documents the layout). `SurfaceTolerance` is how finely it places surfaces, and
+`SurfaceToleranceRegions` where that coarsens (the voxel source's outer cascades); lookups offset by one and a half
+times the tolerance where they are. The voxel and hardware sources (above) are the two implementations;
 scheduling, blending, relocation, classification, sampling and the editor are shared.
 
 The scene each source traces is also what traced shadows for local lights test against the next frame

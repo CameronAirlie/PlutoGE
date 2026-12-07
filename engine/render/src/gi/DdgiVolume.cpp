@@ -185,6 +185,10 @@ namespace PlutoGE::render
         // adjacent wall's voxels, and only probes seeing outside lit them.
         const float minimumBias = 1.5f * m_surfaceTolerance;
         parameters.bias = {m_settings.normalBias, m_settings.viewBias, minimumBias, minimumBias};
+        // Where the source's tolerance is coarser (the voxel scene's outer cascades), the minimum follows it there
+        // (DDGICommon.slang ddgiMinimumBias).
+        parameters.surfaceRegions = m_surfaceRegions.boxes;
+        parameters.surface = {static_cast<float>(m_surfaceRegions.count), m_surfaceRegions.resolution, 0.0f, 0.0f};
         // Relocation: 0 off, 1 on, 2 also out of thin surfaces.
         const float relocation = !m_settings.relocation ? 0.0f : m_settings.relocateFromThinSurfaces ? 2.0f : 1.0f;
         parameters.state = {relocation, m_settings.classification ? 1.0f : 0.0f,
@@ -258,6 +262,7 @@ namespace PlutoGE::render
                     m_listed.push_back(m_cascades[index].GlobalIndex(probe));
             }
             m_surfaceTolerance = rays.SurfaceTolerance();
+            m_surfaceRegions = rays.SurfaceToleranceRegions();
         }
         m_upload = m_listed;
         m_upload.insert(m_upload.end(), m_entered.begin(), m_entered.end());

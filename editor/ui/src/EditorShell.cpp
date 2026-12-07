@@ -5528,6 +5528,20 @@ namespace PlutoGE::ui
                             if (ImGui::SliderInt("##TracedShadowLights", &tracedShadowLights, 0,
                                                  static_cast<int>(render::RenderingSettings::MaxTracedShadowLights)))
                                 projectRendering.tracedShadowLights = static_cast<std::uint32_t>(tracedShadowLights);
+                            widgets::SettingsRow("Texture streaming",
+                                "Block-compressed material textures keep only the mip levels their objects show on "
+                                "screen, within a video memory budget. Far and unseen textures give their largest levels "
+                                "back and stream them in again when needed, so large worlds fit in less video memory.");
+                            ImGui::Checkbox("##TextureStreaming", &projectRendering.textureStreaming);
+                            ImGui::BeginDisabled(!projectRendering.textureStreaming);
+                            widgets::SettingsRow("Streaming budget",
+                                "Video memory streamed textures may use. Auto sizes it from what the graphics card "
+                                "reports free, less 256 MB of headroom.");
+                            int streamingBudget = static_cast<int>(projectRendering.textureStreamingBudgetMB);
+                            if (ImGui::SliderInt("##TextureStreamingBudget", &streamingBudget, 0, 16384,
+                                                 streamingBudget == 0 ? "Auto" : "%d MB"))
+                                projectRendering.textureStreamingBudgetMB = static_cast<std::uint32_t>((std::max)(streamingBudget, 0));
+                            ImGui::EndDisabled();
                             widgets::EndSettingsTable();
                         }
                         widgets::EndCard();

@@ -3,10 +3,23 @@
 #include "PlutoGE/render/rhi/RenderDevice.h"
 #include "PlutoGE/render/rhi/Resource.h"
 
+#include <glm/glm.hpp>
+
+#include <array>
 #include <cstdint>
 
 namespace PlutoGE::render
 {
+    // Where a ray source's surface tolerance coarsens: up to three nested boxes (xyz origin, w size), finest first, each
+    // `resolution` tolerances across. Beyond the last box its tolerance still holds. A source whose tolerance is the
+    // same everywhere has none.
+    struct DdgiSurfaceRegions
+    {
+        std::array<glm::vec4, 3> boxes{};
+        std::uint32_t count = 0;
+        float resolution = 0.0f;
+    };
+
     // What a DDGI ray source is given to trace one frame's probe updates. Bindings follow DDGIVoxelTrace.slang:
     // slot 0 the volume parameters (DDGICommon.slang), 1 the listed probes, 2 the ray buffer, 3 the probe states.
     struct DdgiTraceInputs
@@ -59,6 +72,9 @@ namespace PlutoGE::render
         // World distance within which the source cannot place surfaces precisely (a voxel; near zero for triangle
         // ray tracing). Visibility tests are no sharper, so the volume never offsets its lookups by less.
         [[nodiscard]] virtual float SurfaceTolerance() const noexcept = 0;
+        // Where the tolerance is coarser than SurfaceTolerance (the voxel scene's outer cascades). Lookups and probes
+        // there use the tolerance of the region holding them.
+        [[nodiscard]] virtual DdgiSurfaceRegions SurfaceToleranceRegions() const noexcept { return {}; }
         // Records the trace outside rendering. The volume orders the ray buffer's writes before its own reads.
         virtual void Trace(rhi::ICommandContext &commands, const DdgiTraceInputs &inputs) = 0;
         // Records the occlusion trace outside rendering (DdgiVisibilityInputs). Visibility must be exact rather than

@@ -34,7 +34,8 @@ namespace PlutoGE::render
         bool operator==(const TextureStreamingSettings &) const = default;
 
         // PLUTO_TEXTURE_STREAMING=1 enables, =0 disables; PLUTO_TEXTURE_STREAMING_BUDGET_MB sets budgetBytes.
-        [[nodiscard]] static TextureStreamingSettings FromEnvironment();
+        // `base` with PLUTO_TEXTURE_STREAMING (0 or 1) and PLUTO_TEXTURE_STREAMING_BUDGET_MB applied where they are set.
+        [[nodiscard]] static TextureStreamingSettings FromEnvironment(TextureStreamingSettings base = {});
     };
 
     struct StreamedTexture

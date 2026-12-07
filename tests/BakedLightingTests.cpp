@@ -376,8 +376,9 @@ namespace
         const float skyOpen = skyUp(atlas, shadow.TopFace(*baked, 0.1f, 0.1f));
         const float skyUnderBox = skyUp(atlas, shadow.TopFace(*baked, 0.5f, 0.5f));
         Require(skyOpen > 0.85f, "Open floor should see the sky: " + std::to_string(skyOpen));
-        // The denoiser spreads the 2 m occluder's texels into the open floor around it, so only ask for a clear dip.
-        Require(skyUnderBox < skyOpen - 0.15f, "The box should hide part of the sky from the floor under it: " + std::to_string(skyUnderBox));
+        // The denoiser keeps that occlusion (its value stop does not average the open floor into it).
+        Require(std::abs(skyUnderBox - 0.556f) < 0.08f, "The box should hide a third of the sky from the floor under it: " +
+                                                            std::to_string(skyUnderBox));
         // Unfiltered, the texel under the box's centre holds the visibility the box leaves.
         auto settings = shadow.scene.GetBakedLighting()->GetBakeSettings();
         settings.denoise = false;
@@ -642,6 +643,81 @@ namespace
         std::cout << "PASS mixed shadows setting\n";
     }
 
+    // The denoiser removes sampling noise from the open floor without washing out the box's contact occlusion: against
+    // a converged, unfiltered reference, a low-sample bake is closer once denoised both in the open and near the box,
+    // and the floor under the box keeps the occlusion the box gives it.
+    void CheckDenoiserKeepsContactDetail()
+    {
+        ShadowScene shadow(render::LightBakeMode::Mixed);
+        Require(scene::SceneBaker().Bake(shadow.scene, LightmapOnly()).succeeded, "Denoiser bake failed");
+        constexpr int kSide = 40; // the floor's top face at 4 texels per metre
+        struct Field
+        {
+            std::vector<float> sky, irradiance; // sky visibility along the floor's normal, irradiance luminance
+        };
+        const auto bake = [&](bool denoise, int samples)
+        {
+            auto *component = shadow.scene.GetBakedLighting();
+            auto settings = component->GetBakeSettings();
+            settings.denoise = denoise;
+            settings.skyVisibilitySamples = samples;
+            settings.indirectSamples = samples;
+            component->SetBakeSettings(settings);
+            Require(scene::SceneBaker().Bake(shadow.scene, LightmapOnly()).succeeded, "Denoiser comparison bake failed");
+            const auto *baked = shadow.scene.GetBakedLighting();
+            const auto &atlas = *baked->GetBake().atlas;
+            Field field;
+            for (int y = 0; y < kSide; ++y)
+                for (int x = 0; x < kSide; ++x)
+                {
+                    const auto uv = shadow.TopFace(*baked, (x + 0.5f) / kSide, (y + 0.5f) / kSide);
+                    field.sky.push_back(Channel(atlas, uv, 3, render::LightmapEncoding::SkyVisibility) +
+                                        Channel(atlas, uv, 1, render::LightmapEncoding::SkyVisibility));
+                    field.irradiance.push_back(Luminance(atlas, uv));
+                }
+            return field;
+        };
+        // RMS error against the reference over the open floor (2.5 m or more from the box's axis) or near the box.
+        const auto error = [&](const std::vector<float> &values, const std::vector<float> &reference, bool open)
+        {
+            double sum = 0.0;
+            int count = 0;
+            for (int y = 0; y < kSide; ++y)
+                for (int x = 0; x < kSide; ++x)
+                {
+                    const float distance = std::max(std::abs((x + 0.5f) / kSide - 0.5f), std::abs((y + 0.5f) / kSide - 0.5f)) * 10.0f;
+                    if ((distance > 2.5f) != open || distance > 4.6f) // the face's edge texels hold the dilated border
+                        continue;
+                    const auto index = std::size_t(y) * kSide + x;
+                    sum += double(values[index] - reference[index]) * (values[index] - reference[index]);
+                    ++count;
+                }
+            return float(std::sqrt(sum / std::max(count, 1)));
+        };
+        const auto centre = [&](const std::vector<float> &values)
+        {
+            constexpr int c = kSide / 2;
+            return 0.25f * (values[(c - 1) * kSide + c - 1] + values[(c - 1) * kSide + c] + values[c * kSide + c - 1] + values[c * kSide + c]);
+        };
+        const Field reference = bake(false, 1024), raw = bake(false, 32), denoised = bake(true, 32);
+        const float skyOpen = error(denoised.sky, reference.sky, true), skyNear = error(denoised.sky, reference.sky, false);
+        const float lightOpen = error(denoised.irradiance, reference.irradiance, true);
+        const float lightNear = error(denoised.irradiance, reference.irradiance, false);
+        Require(skyOpen < 0.4f * error(raw.sky, reference.sky, true),
+                "The denoiser leaves sky visibility noise on the open floor: " + std::to_string(skyOpen));
+        Require(lightOpen < 0.6f * error(raw.irradiance, reference.irradiance, true),
+                "The denoiser leaves irradiance noise on the open floor: " + std::to_string(lightOpen));
+        // A filter that blurs across the occlusion gradient is no closer to the reference near the box than the noise.
+        Require(skyNear < 0.6f * error(raw.sky, reference.sky, false),
+                "The denoiser blurs the sky occlusion near the box: " + std::to_string(skyNear));
+        Require(lightNear < 0.75f * error(raw.irradiance, reference.irradiance, false),
+                "The denoiser blurs the irradiance near the box: " + std::to_string(lightNear));
+        Require(std::abs(centre(denoised.sky) - centre(reference.sky)) < 0.07f,
+                "The denoiser washes out the sky occlusion under the box: " + std::to_string(centre(denoised.sky)) + " instead of " +
+                    std::to_string(centre(reference.sky)));
+        std::cout << "PASS denoiser keeps contact detail\n";
+    }
+
 }
 
 int main()
@@ -662,6 +738,7 @@ int main()
         CheckUnusableTargetsReported();
         CheckMixedShadowsSetting();
         CheckShadowmaskBake();
+        CheckDenoiserKeepsContactDetail();
     }
     catch (const std::exception &error)
     {

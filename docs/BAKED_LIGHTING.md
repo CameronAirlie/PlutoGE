@@ -125,7 +125,7 @@ Pixels are written by `BasicLit.slang` into the albedo target (`LightmapSampling
 | Reflection Occlusion | 1 | How strongly the sky visibility layer occludes sky reflections (0 to 1), as an ambient volume's setting does. Applies without a rebake. |
 | Bounces | 2 | Diffuse bounces. 1 is light reflected once off a surface. |
 | Bounce Strength | 1 | Scales every bounce. 1 is physically based. |
-| Denoise | on | Edge-aware filtering of the gathered light within each draw. |
+| Denoise | on | Edge-stopping filtering of the gathered light and sky visibility within each draw: removes sampling noise, keeps contact occlusion (see below). |
 
 ## How it works
 
@@ -144,7 +144,22 @@ Pixels are written by `BasicLit.slang` into the albedo target (`LightmapSampling
     L1 form the probes store;
   - cosine-weighted, stratified gather rays that read sky radiance when they escape. At surfaces they hit, they add that
     surface's emission and the direct light of every Mixed and Baked light, then bounce on.
-- The gathered light is denoised edge-aware within each draw, and each draw is dilated into its padding.
+- The gathered (indirect) light and the sky visibility layer are denoised within each draw, then each draw is dilated
+  into its padding. Direct light and the shadow mask are not filtered. The denoiser is an edge-stopping à-trous filter
+  in the manner of SVGF: three passes of a 5 x 5 B3-spline kernel at steps of 1, 2 and 4 texels, where a neighbour
+  counts only when it is
+  - the same surface: same draw, normals within a few degrees (`facing^8`), on the texel's plane (a Gaussian of the
+    plane distance in texels), and no farther in the world than its atlas distance allows, so charts that sit side by
+    side in the atlas but apart in the world never mix;
+  - within the texel's sampling noise: each texel records the variance of its estimate (the per-sample spread of the
+    gathered luminance, or of each sky ray's share of the visibility along the normal, over the sample count), and a
+    neighbour's weight falls off as `exp(-|difference| / (sigma * stddev))` with the variance blurred over 3 x 3
+    texels. The filtered variance is carried into the next pass, so each pass is stricter than the last.
+
+  Noise on flat, open surfaces averages away, while gradients the samples resolve (the occlusion under a table, a
+  bounce-lit corner) survive: a 2 m box held 1 m over a floor keeps its sky occlusion (0.59 against the converged
+  0.56; the earlier geometry-only filter gave 0.77). The variance is the independent-sample one, which overstates the
+  noise of the stratified sequences, so the stop's sigma is 1. The passes run in parallel over atlas rows.
 - Probes (`BuildProbeVolume`) add the Baked lights' direct light, so moving objects receive it, and record how much of
   the Mixed sun reaches each probe (`BakedProbeVolume::sunVisibility`, soft shadow rays), for shadowmask. The sun is the
   one whose static shadow the lightmap's mask holds (`FindShadowMaskLight`).

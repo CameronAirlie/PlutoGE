@@ -123,6 +123,8 @@ int main()
     project.GetManifest().rendering.shadowCasterMinimumTexels = 2.5f;
     project.GetManifest().rendering.rayTracedMinimumInstanceRadius = 0.75f;
     project.GetManifest().rendering.rayTracedGeometryDetail = PlutoGE::render::RayTracedGeometryDetail::AsDrawn;
+    project.GetManifest().rendering.textureStreaming = true;
+    project.GetManifest().rendering.textureStreamingBudgetMB = 3072;
     project.GetManifest().loadingScreen = "project://UI/loading.plutoloading";
     assert(project.Save(&error));
     auto reloadedProject = Project::Load(projectPath, &error);
@@ -141,6 +143,8 @@ int main()
     assert(reloadedProject->GetManifest().runtimeUpscaleSharpness == 0.4f);
     assert(reloadedProject->GetManifest().rendering.occlusionCulling == PlutoGE::render::OcclusionMode::Cull);
     assert(reloadedProject->GetManifest().rendering == project.GetManifest().rendering);
+    assert(reloadedProject->GetManifest().rendering.textureStreaming &&
+           reloadedProject->GetManifest().rendering.textureStreamingBudgetMB == 3072);
 
     const auto legacyProjectPath = projectRoot / "LegacyProject.plutoproject";
     std::ofstream legacyProject(legacyProjectPath);
@@ -150,6 +154,8 @@ int main()
     auto reloadedLegacyProject = Project::Load(legacyProjectPath, &error);
     assert(reloadedLegacyProject);
     assert(reloadedLegacyProject->GetManifest().loadingScreen.empty());
+    // Texture streaming is opt-in: projects saved before it existed keep every level resident.
+    assert(!reloadedLegacyProject->GetManifest().rendering.textureStreaming);
     // Vulkan is the only backend: manifests without (or with a legacy OpenGL) GRAPHICS_API load as Vulkan.
     assert(reloadedLegacyProject->GetManifest().graphicsApi == PlutoGE::render::rhi::GraphicsApi::Vulkan);
     const std::string sourceReference = "project://SourceModels/Robot/Robot.fbx";

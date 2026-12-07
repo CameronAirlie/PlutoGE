@@ -239,6 +239,16 @@ namespace PlutoGE::render
         m_textureCache->compression = std::make_shared<RhiTextureCompression>(*m_device, m_textureCompressionSettings);
     }
 
+    void RhiSceneRenderer::SetRenderingSettings(const RenderingSettings &settings)
+    {
+        m_renderingSettings = settings;
+        // The project decides whether textures stream and their budget; the environment variables still override it.
+        auto streaming = m_textureStreamingSettings;
+        streaming.enabled = settings.textureStreaming;
+        streaming.budgetBytes = std::uint64_t{settings.textureStreamingBudgetMB} << 20;
+        SetTextureStreaming(TextureStreamingSettings::FromEnvironment(streaming));
+    }
+
     void RhiSceneRenderer::SetTextureStreaming(const TextureStreamingSettings &settings)
     {
         m_textureStreamingSettings = settings;

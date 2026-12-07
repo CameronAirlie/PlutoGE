@@ -35,6 +35,13 @@ namespace PlutoGE::render
         // letting such lights through walls as before.
         static constexpr std::uint32_t MaxTracedShadowLights = PLUTO_LIGHT_VISIBILITY_SLOTS;
         std::uint32_t tracedShadowLights = 8;
+        // Mip streaming of block-compressed material textures (TextureStreaming.h, docs/TEXTURE_STREAMING.md): each
+        // texture keeps only the levels its draws show, within a video memory budget, and far or unseen textures give
+        // their largest levels back. PLUTO_TEXTURE_STREAMING=0/1 overrides it.
+        bool textureStreaming = false;
+        // Video memory streamed textures may use, in MB. 0 sizes it from what the device reports free.
+        std::uint32_t textureStreamingBudgetMB = 0;
+        static constexpr std::uint32_t MaxTextureStreamingBudgetMB = 65536;
 
         bool operator==(const RenderingSettings &) const = default;
 

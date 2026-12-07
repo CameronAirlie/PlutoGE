@@ -54,6 +54,17 @@ namespace PlutoGE::scene::lightmap
         }
         float Unit(std::uint32_t value) { return float(Hash(value) >> 8) / float(1u << 24); }
 
+        float Luminance(const glm::vec3 &value) { return glm::dot(value, glm::vec3(0.2126f, 0.7152f, 0.0722f)); }
+
+        // The variance of a mean of `count` samples, from their sum and sum of squares.
+        float SampleMeanVariance(double sum, double squares, std::size_t count)
+        {
+            if (count < 2)
+                return 0.0f;
+            const double n = double(count), mean = sum / n;
+            return float(std::max(squares / n - mean * mean, 0.0) / (n - 1.0));
+        }
+
         glm::vec3 CosineDirection(const glm::vec3 &normal, float u, float v)
         {
             glm::vec3 tangent, bitangent;
@@ -165,6 +176,10 @@ namespace PlutoGE::scene::lightmap
                 glm::vec3 indirect{0.0f};
                 float shadowMask = 1.0f;
                 glm::vec4 skyVisibility{0.0f, 0.0f, 0.0f, 1.0f}; // LightmapEncoding::SkyVisibility
+                // Sampling variance of the estimates (per-sample spread / sample count) of what the denoiser compares:
+                // the indirect light's luminance and the sky visibility seen along the texel's normal.
+                float indirectVariance = 0.0f;
+                float skyVariance = 0.0f;
             };
 
             [[nodiscard]] bool BakesSkyVisibility() const noexcept { return !m_skyDirections.empty(); }
@@ -172,13 +187,16 @@ namespace PlutoGE::scene::lightmap
             // The share of the sky a texel sees by direction (SkyVisibilityAccumulator), from rays spread evenly over
             // the sphere as the probes trace them: those below the surface are blocked by it. The direction set turns
             // per texel, so its pattern becomes noise the denoiser removes rather than bands.
-            glm::vec4 IntegrateSkyVisibility(const Texel &texel, const glm::vec3 &origin, std::uint32_t texelIndex) const
+            glm::vec4 IntegrateSkyVisibility(const Texel &texel, const glm::vec3 &origin, std::uint32_t texelIndex,
+                                             float &variance) const
             {
                 const std::uint32_t seed = Hash(texelIndex * 7919u + 17u);
                 const glm::vec3 axis = glm::normalize(glm::vec3(Unit(seed), Unit(seed ^ 0x51ed27u), Unit(seed ^ 0x2c1b3cu)) - 0.5f +
                                                       glm::vec3(1.0e-4f));
                 const glm::mat3 rotation = glm::mat3(glm::rotate(glm::mat4(1.0f), 6.2831853f * Unit(seed ^ 0x9e37u), axis));
                 render::SkyVisibilityAccumulator sky;
+                // Each ray's share of the visibility along the normal (SkyVisibilityAccumulator: 1 + 2 cos per visible ray).
+                double sum = 0.0, squares = 0.0;
                 for (const auto &base : m_skyDirections)
                 {
                     const glm::vec3 direction = rotation * base;
@@ -187,9 +205,17 @@ namespace PlutoGE::scene::lightmap
                         sky.Add(direction, false);
                         continue;
                     }
-                    sky.Add(direction, !bake::TraceOcclusion(origin, direction, std::numeric_limits<float>::max(),
-                                                             *m_input.triangles, *m_input.acceleration, m_input.textures));
+                    const bool visible = !bake::TraceOcclusion(origin, direction, std::numeric_limits<float>::max(),
+                                                               *m_input.triangles, *m_input.acceleration, m_input.textures);
+                    sky.Add(direction, visible);
+                    if (visible)
+                    {
+                        const double share = 1.0 + 2.0 * double(glm::dot(direction, texel.normal));
+                        sum += share;
+                        squares += share * share;
+                    }
                 }
+                variance = SampleMeanVariance(sum, squares, m_skyDirections.size());
                 return sky.Result();
             }
 
@@ -200,7 +226,7 @@ namespace PlutoGE::scene::lightmap
                 const auto &lights = *m_input.lights;
                 const glm::vec3 origin = texel.position + texel.geometricNormal * texel.rayEpsilon;
                 if (BakesSkyVisibility())
-                    result.skyVisibility = IntegrateSkyVisibility(texel, origin, texelIndex);
+                    result.skyVisibility = IntegrateSkyVisibility(texel, origin, texelIndex, result.skyVariance);
                 for (std::size_t index = 0; index < lights.size(); ++index)
                 {
                     const auto &light = lights[index];
@@ -225,6 +251,7 @@ namespace PlutoGE::scene::lightmap
                     const std::uint32_t seed = Hash(texelIndex * 9781u + 1u);
                     const float rotateU = Unit(seed), rotateV = Unit(seed ^ 0x68bc21ebu);
                     glm::vec3 sum(0.0f);
+                    double luminanceSquares = 0.0;
                     for (int sample = 0; sample < samples; ++sample)
                     {
                         const float u = std::fmod((float(sample) + 0.5f) / float(samples) + rotateU, 1.0f);
@@ -233,9 +260,13 @@ namespace PlutoGE::scene::lightmap
                         // A direction under the triangle's plane would start inside the surface.
                         if (glm::dot(direction, texel.geometricNormal) <= 0.0f)
                             continue;
-                        sum += TracePath(origin, direction, seed + std::uint32_t(sample) * 7919u);
+                        const glm::vec3 radiance = TracePath(origin, direction, seed + std::uint32_t(sample) * 7919u);
+                        sum += radiance;
+                        const double luminance = Luminance(radiance);
+                        luminanceSquares += luminance * luminance;
                     }
                     result.indirect = sum / float(samples);
+                    result.indirectVariance = SampleMeanVariance(Luminance(sum), luminanceSquares, std::size_t(samples));
                 }
                 return result;
             }
@@ -245,19 +276,92 @@ namespace PlutoGE::scene::lightmap
             std::vector<glm::vec3> m_skyDirections;
         };
 
-        // Edge-aware a-trous filter over one target's covered texels: neighbours on the same plane facing the same way
-        // average, so the gathered noise smooths without blurring creases or contact edges.
-        template<class Value>
+        // The value stop admits neighbours within this many standard deviations of a texel's estimate. The variance
+        // is the independent-sample one, which overstates the noise of the stratified sequences (several times for
+        // the sky directions), so 1 is already permissive; larger values blur contact occlusion again.
+        constexpr float kDenoiseValueSigma = 1.0f;
+        // Passes of the a-trous filter (steps 1, 2 and 4 texels: a reach of 14 texels).
+        constexpr int kDenoisePasses = 3;
+
+        // Edge-stopping a-trous filter (as SVGF) over each target's covered texels. Neighbours average only when they
+        // lie on the same surface (normal, plane and world-distance stops: charts side by side in the atlas but apart
+        // in the world never mix) and their values differ by no more than the texels' sampling noise explains (the
+        // value stop, scaled by the estimate's standard deviation). The filtered variance is carried through the
+        // passes, so each pass is stricter than the last: noise smooths away while the occlusion and shadow gradients
+        // the samples resolve stay. `scalar(value, texel)` is the quantity `variance` describes and the stop compares.
         // targetTexelWorldSize: metres per texel of each target (targets can have their own Lightmap Scale).
-        void Denoise(std::vector<Value> &values, const std::vector<Texel> &texels, std::uint32_t width, std::uint32_t height,
+        template<class Value, class Scalar>
+        void Denoise(std::vector<Value> &values, std::vector<float> variance, const Scalar &scalar,
+                     const std::vector<Texel> &texels, std::uint32_t width, std::uint32_t height,
                      const std::vector<float> &targetTexelWorldSize)
         {
             constexpr float kernel[3] = {3.0f / 8.0f, 1.0f / 4.0f, 1.0f / 16.0f};
-            std::vector<Value> filtered(values.size());
-            for (int pass = 0; pass < 3; ++pass)
+            const std::size_t count = values.size();
+            // How much two texels `atlasDistance` texels apart are the same surface (0: not at all).
+            const auto geometry = [&](const Texel &center, const Texel &neighbour, float atlasDistance)
+            {
+                if (neighbour.target != center.target)
+                    return 0.0f;
+                const float texelSize = std::max(targetTexelWorldSize[center.target], 1.0e-4f);
+                const glm::vec3 offset = neighbour.position - center.position;
+                const float reach = (2.0f * atlasDistance + 1.0f) * texelSize;
+                if (glm::dot(offset, offset) > reach * reach)
+                    return 0.0f;
+                const float facing = std::max(glm::dot(center.normal, neighbour.normal), 0.0f);
+                const float facing2 = facing * facing, facing4 = facing2 * facing2;
+                const float plane = std::abs(glm::dot(center.geometricNormal, offset)) / texelSize;
+                return facing4 * facing4 * std::exp(-plane * plane);
+            };
+            const auto rows = [&](auto &&row)
+            {
+                bake::ParallelFor(height, bake::ResolveBakeWorkerCount(height, 8),
+                                  [&](std::size_t y, std::size_t) { row(static_cast<std::uint32_t>(y)); });
+            };
+            std::vector<float> scalars(count, 0.0f);
+            const auto updateScalars = [&]
+            {
+                rows([&](std::uint32_t y)
+                {
+                    for (std::uint32_t x = 0; x < width; ++x)
+                    {
+                        const auto index = std::size_t(y) * width + x;
+                        if (texels[index].target >= 0)
+                            scalars[index] = scalar(values[index], texels[index]);
+                    }
+                });
+            };
+            updateScalars();
+            std::vector<Value> filtered(count);
+            std::vector<float> filteredVariance(count, 0.0f), smoothVariance(count, 0.0f);
+            for (int pass = 0; pass < kDenoisePasses; ++pass)
             {
                 const int step = 1 << pass;
-                for (std::uint32_t y = 0; y < height; ++y)
+                // The stop reads the variance blurred over 3 x 3 texels: one texel's estimate of it is itself noisy.
+                rows([&](std::uint32_t y)
+                {
+                    for (std::uint32_t x = 0; x < width; ++x)
+                    {
+                        const auto index = std::size_t(y) * width + x;
+                        if (texels[index].target < 0)
+                            continue;
+                        float sum = 0.0f, weightSum = 0.0f;
+                        for (int dy = -1; dy <= 1; ++dy)
+                            for (int dx = -1; dx <= 1; ++dx)
+                            {
+                                const int sx = int(x) + dx, sy = int(y) + dy;
+                                if (sx < 0 || sy < 0 || sx >= int(width) || sy >= int(height))
+                                    continue;
+                                const auto neighbourIndex = std::size_t(sy) * width + std::size_t(sx);
+                                const float weight = (dx == 0 ? 0.5f : 0.25f) * (dy == 0 ? 0.5f : 0.25f) *
+                                                     geometry(texels[index], texels[neighbourIndex], std::sqrt(float(dx * dx + dy * dy)));
+                                sum += variance[neighbourIndex] * weight;
+                                weightSum += weight;
+                            }
+                        smoothVariance[index] = weightSum > 0.0f ? sum / weightSum : variance[index];
+                    }
+                });
+                rows([&](std::uint32_t y)
+                {
                     for (std::uint32_t x = 0; x < width; ++x)
                     {
                         const auto index = std::size_t(y) * width + x;
@@ -265,11 +369,14 @@ namespace PlutoGE::scene::lightmap
                         if (center.target < 0)
                         {
                             filtered[index] = values[index];
+                            filteredVariance[index] = variance[index];
                             continue;
                         }
-                        const float planeScale = 1.0f / std::max(targetTexelWorldSize[center.target], 1.0e-4f);
+                        const float centerScalar = scalars[index];
+                        const float valueScale = 1.0f / (kDenoiseValueSigma * std::sqrt(smoothVariance[index]) +
+                                                         1.0e-2f * std::abs(centerScalar) + 1.0e-6f);
                         Value sum(0.0f);
-                        float weightSum = 0.0f;
+                        float weightSum = 0.0f, varianceSum = 0.0f;
                         for (int dy = -2; dy <= 2; ++dy)
                             for (int dx = -2; dx <= 2; ++dx)
                             {
@@ -277,19 +384,22 @@ namespace PlutoGE::scene::lightmap
                                 if (sx < 0 || sy < 0 || sx >= int(width) || sy >= int(height))
                                     continue;
                                 const auto neighbourIndex = std::size_t(sy) * width + std::size_t(sx);
-                                const auto &neighbour = texels[neighbourIndex];
-                                if (neighbour.target != center.target)
+                                float weight = kernel[std::abs(dx)] * kernel[std::abs(dy)] *
+                                               geometry(center, texels[neighbourIndex], float(step) * std::sqrt(float(dx * dx + dy * dy)));
+                                if (weight <= 0.0f)
                                     continue;
-                                const float facing = std::max(glm::dot(center.normal, neighbour.normal), 0.0f);
-                                const float plane = std::abs(glm::dot(center.geometricNormal, neighbour.position - center.position)) * planeScale;
-                                const float weight = kernel[std::abs(dx)] * kernel[std::abs(dy)] * std::pow(facing, 8.0f) *
-                                                     std::exp(-plane * plane);
+                                weight *= std::exp(-std::abs(scalars[neighbourIndex] - centerScalar) * valueScale);
                                 sum += values[neighbourIndex] * weight;
                                 weightSum += weight;
+                                varianceSum += weight * weight * variance[neighbourIndex];
                             }
-                        filtered[index] = weightSum > 0.0f ? sum / weightSum : values[index];
+                        filtered[index] = sum / weightSum;
+                        filteredVariance[index] = varianceSum / (weightSum * weightSum);
                     }
+                });
                 values.swap(filtered);
+                variance.swap(filteredVariance);
+                updateScalars();
             }
         }
     }
@@ -541,6 +651,7 @@ namespace PlutoGE::scene::lightmap
         std::vector<glm::vec3> direct(texelCount, glm::vec3(0.0f)), indirect(texelCount, glm::vec3(0.0f));
         std::vector<float> mask(texelCount, 1.0f);
         std::vector<glm::vec4> sky(texelCount, glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+        std::vector<float> indirectVariance(texelCount, 0.0f), skyVariance(texelCount, 0.0f);
         const Integrator integrator(input);
         const auto workers = bake::ResolveBakeWorkerCount(covered.size(), 64);
         bake::ParallelFor(covered.size(), workers, [&](std::size_t task, std::size_t) {
@@ -552,6 +663,8 @@ namespace PlutoGE::scene::lightmap
             indirect[index] = result.indirect;
             mask[index] = result.shadowMask;
             sky[index] = result.skyVisibility;
+            indirectVariance[index] = result.indirectVariance;
+            skyVariance[index] = result.skyVariance;
             if (progress)
                 progress->completedTexels.fetch_add(1, std::memory_order_relaxed);
         });
@@ -563,9 +676,12 @@ namespace PlutoGE::scene::lightmap
         for (std::size_t targetIndex = 0; targetIndex < targets.size(); ++targetIndex)
             texelWorldSize[targetIndex] = 1.0f / std::max(layout.texelsPerUnit * targets[targetIndex].texelScale, 1.0e-3f);
         if (input.settings.denoise && input.settings.indirectSamples > 0)
-            Denoise(indirect, texels, width, height, texelWorldSize);
+            Denoise(indirect, std::move(indirectVariance), [](const glm::vec3 &value, const Texel &) { return Luminance(value); },
+                    texels, width, height, texelWorldSize);
         if (input.settings.denoise && integrator.BakesSkyVisibility())
-            Denoise(sky, texels, width, height, texelWorldSize);
+            Denoise(sky, std::move(skyVariance),
+                    [](const glm::vec4 &value, const Texel &texel) { return value.w + glm::dot(glm::vec3(value), texel.normal); },
+                    texels, width, height, texelWorldSize);
 
         // One layer per encoding, each dilated into its targets' padding and chart gutters.
         const auto addLayer = [&](render::LightmapEncoding encoding, const auto &valueAt)

@@ -2,8 +2,18 @@
 
 Block-compressed material textures keep only the mip levels their draws need, within a memory budget. A texture seen
 up close gets its full resolution. One far away, or off screen when memory is short, keeps its smaller levels only.
-This first version is **off by default**. Turn it on with `PLUTO_TEXTURE_STREAMING=1` or
-`RhiSceneRenderer::SetTextureStreaming`.
+It is **off by default**.
+
+## Turning it on
+
+- **Editor:** Project Settings > Rendering > **Texture streaming**. **Streaming budget** sets the video memory it may
+  use; Auto sizes it from what the device reports free.
+- **Manifest:** `TEXTURE_STREAMING <0|1> <budget MB>` in the `.plutoproject` (`RenderingSettings::textureStreaming`
+  and `textureStreamingBudgetMB`). Exported games use the project's choice.
+- **Environment, for testing:** `PLUTO_TEXTURE_STREAMING=0` or `1` and `PLUTO_TEXTURE_STREAMING_BUDGET_MB` override the
+  project in the editor and the runtime.
+- **Code:** `RhiSceneRenderer::SetTextureStreaming` sets every field (bias, minimum size, timings). Renderers that
+  receive `SetRenderingSettings` take the project's on/off state and budget from it.
 
 Background: [assessment](dev/texture-streaming-assessment.md). It builds on [texture compression](TEXTURE_COMPRESSION.md),
 whose stored chains (the `%TEMP%` cache, or a game's cooked pack) are what streaming reloads levels from.

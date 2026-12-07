@@ -27,6 +27,8 @@ namespace PlutoGE::render
         std::array<glm::vec4, 3> rotation{};
         glm::vec4 blend{0.0f};
         glm::vec4 bias{0.0f};
+        std::array<glm::vec4, 3> surfaceRegions{};
+        glm::vec4 surface{0.0f};
         glm::vec4 state{0.0f};
         glm::vec4 apply{0.0f};
         glm::vec4 reflection{0.0f};
@@ -39,7 +41,7 @@ namespace PlutoGE::render
         CloudOcclusionParameters clouds{};
     };
     static_assert(sizeof(DdgiGpuParameters) ==
-                  16 * (16 + 2 * PLUTO_DDGI_MAX_CASCADES + PLUTO_SKY_LANE_COUNT) + sizeof(CloudOcclusionParameters));
+                  16 * (20 + 2 * PLUTO_DDGI_MAX_CASCADES + PLUTO_SKY_LANE_COUNT) + sizeof(CloudOcclusionParameters));
 
     // What rays that leave the scene see: the physical sky, or the flat ambient term without it. Matches the
     // environment the geometry pass lights surfaces with, so an unoccluded volume reproduces that lighting.
@@ -128,6 +130,7 @@ namespace PlutoGE::render
         std::vector<std::uint32_t> m_listed, m_entered, m_upload, m_scratch;
         std::uint64_t m_updates = 0;
         float m_surfaceTolerance = 0.0f;
+        DdgiSurfaceRegions m_surfaceRegions;
         bool m_hasResources = false, m_resetAll = true;
         Stats m_stats;
     };

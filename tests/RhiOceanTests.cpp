@@ -282,6 +282,30 @@ int main(int argc,char **argv) try
     Check(render(std::span(&bottom,1))!=noShoreFoam,"Shore foam does not render");
     capture("ocean-shore",render(std::span(&bottom,1)));
     ocean->Deserialize(originalSettings);
+    // Refraction bends the view by the waves' tilt only. Calm water must show the floor and the shoreline where
+    // they are; a whole-normal offset drew a shifted copy of the bank inside the water (FlyingDemo shores).
+    {
+        setOcean("WaveAmplitude","0");setOcean("RippleStrength","0");setOcean("FoamIntensity","0");
+        setOcean("CrestFoamIntensity","0");setOcean("CausticsIntensity","0");setOcean("ReflectionStrength","0");
+        setOcean("ContactDistance","0");setOcean("MaxVisibilityDepth","10");
+        render::Material bankMaterial({.color={.9f,.8f,.2f,1}}), floorMaterial({.color={.1f,.3f,.8f,1}});
+        std::array<render::RenderCommand,2> shore{box,box};
+        shore[0].material=&bankMaterial;
+        shore[0].model=glm::scale(glm::translate(glm::mat4(1),glm::vec3(0,1,-5)),glm::vec3(20,3,2));
+        shore[0].worldBounds={{0,1,-5},21};
+        shore[1].material=&floorMaterial;
+        shore[1].model=glm::scale(glm::translate(glm::mat4(1),glm::vec3(0,-2,0)),glm::vec3(20,1,20));
+        shore[1].worldBounds={{0,-2,0},29};
+        for(auto &command:shore){command.previousModel=command.model;command.previousWorldBounds=command.worldBounds;}
+        setOcean("RefractionStrength","0");const auto straight=render(shore);
+        setOcean("RefractionStrength","0.05");const auto refracted=render(shore);
+        capture("ocean-calm-refraction",refracted);
+        int largest=0;
+        for(std::size_t i=0;i<straight.size();++i)
+            largest=std::max(largest,std::abs(std::to_integer<int>(straight[i])-std::to_integer<int>(refracted[i])));
+        Check(largest<=1,"Calm water refraction shifts the floor and shoreline");
+        ocean->Deserialize(originalSettings);
+    }
     // A shadow-only overhead caster isolates water lighting from opaque scene pixels.
     lighting.directionalDirection={0,-1,0};
     lighting.ambientIntensity=.1f;

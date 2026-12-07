@@ -34,9 +34,13 @@ float oceanWallContact(float3 world)
         }
     return 1.0-smoothstep(0.0,contact.x,nearest);
 }
-float4 oceanSceneReflection(float3 world, float3 normal, float3 direction, float roughness)
+float4 oceanSceneReflection(float3 world, float3 normal, float3 direction, float roughness, float viewDistance)
 {
     if (reflections.x<=0) return 0;
+    // Reflection Distance covers near water. Far away it spans only a few pixels on screen, so the bank's
+    // reflection ended in a hard edge just below the shoreline, like a second strip of water. Distant rays
+    // march at least twice as far as the water is from the camera.
+    float range = max(reflections.y, viewDistance*2.0);
     float3 origin = world+normal*.04;
     float previous = 0;
     const int steps = clamp(int(reflections.w),8,64);
@@ -44,7 +48,7 @@ float4 oceanSceneReflection(float3 world, float3 normal, float3 direction, float
     for (int step=1;step<=steps;++step)
     {
         float fraction = float(step)/float(steps);
-        float travel = .05+reflections.y*fraction*fraction;
+        float travel = .05+range*fraction*fraction;
         float3 at = origin+direction*travel;
         float2 uv;float rayDepth;
         if (!oceanProject(at,uv,rayDepth)) break;
@@ -68,9 +72,11 @@ float4 oceanSceneReflection(float3 world, float3 normal, float3 direction, float
             float delta = mul(pass.view,float4(hit-at,0)).z;
             float3 hitNormal = decodeNormal(normalTexture.SampleLevel(uv,0).rgb);
             float3 local = mul(pass.worldToLocal,float4(hit,1)).xyz;
-            // Reject depth discontinuities, backfaces and submerged floors.
-            if (depth<=.000001 || delta<0 || delta>reflections.z || dot(direction,hitNormal)>=-.01 || local.y<0) return 0;
-            float confidence = edgeFade(uv,.06)*(1.0-smoothstep(.75,1.0,high/reflections.y));
+            // Reject depth discontinuities, backfaces and submerged floors. Long steps leave a coarser
+            // bracket, so the thickness tolerance grows with what the refinement could not resolve.
+            float tolerance = max(reflections.z, (high-low)*2.0);
+            if (depth<=.000001 || delta<0 || delta>tolerance || dot(direction,hitNormal)>=-.01 || local.y<0) return 0;
+            float confidence = edgeFade(uv,.06)*(1.0-smoothstep(.75,1.0,high/range));
             confidence *= reflections.x*(1.0-roughness*roughness);
             return float4(sceneTexture.SampleLevel(uv,0).rgb,confidence);
         }

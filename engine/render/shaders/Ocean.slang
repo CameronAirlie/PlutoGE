@@ -178,11 +178,18 @@ float4 fragmentMain(FullscreenVertexOutput input) : SV_Target
     // Forward scattering makes illuminated wave crests glow without emitting light at night.
     float crest = saturate(localHit.y / max(abs(waves.x), .001)) * (1.0-factor*.5);
     tint += shallowOpacity.rgb * sunlight * crest * pow(saturate(dot(worldRay, lightDirection)), 4.0) * .35;
-    float2 refractedUv = saturate(uv + mul((float3x3)pass.view, normal).xy * surface.x * saturate(thickness));
+    float3 up = normalize(mul(float3(0,1,0), (float3x3)pass.worldToLocal));
+    // Only the waves' tilt bends the view: a flat surface leaves the bottom where it is. Offsetting by the whole
+    // normal shifted the image by a constant 2% of the screen, which drew a copy of the shore inside the water.
+    float2 refractionBend = mul((float3x3)pass.view, normal).xy - mul((float3x3)pass.view, up).xy;
+    float2 refractedUv = saturate(uv + refractionBend * surface.x * saturate(thickness));
     float refractedDepth = depthTexture.Sample(refractedUv).r;
     float3 refractedPosition = reconstructWorldPosition(refractedUv, max(refractedDepth, .0000001), pass.inverseViewProjection, pass.flipY, pass.zeroToOneDepth);
-    // Do not pull foreground geometry across the water boundary.
-    if (refractedDepth > .0000001 && dot(refractedPosition - pass.cameraPosition.xyz, worldRay) < distance)
+    // Only what lies under this water can be seen through it: not foreground geometry, nor the bank or the
+    // sky beyond the shoreline.
+    if ((refractedDepth > .0000001 && (dot(refractedPosition - pass.cameraPosition.xyz, worldRay) < distance ||
+                                       mul(pass.worldToLocal, float4(refractedPosition, 1)).y > localHit.y)) ||
+        (refractedDepth <= .0000001 && depth > .0000001))
     {
         refractedUv = uv;
         refractedDepth = depth;
@@ -205,11 +212,10 @@ float4 fragmentMain(FullscreenVertexOutput input) : SV_Target
     float fresnel = .0204 + (max(1.0-roughness, .0204) - .0204) * pow(1.0 - saturate(dot(-worldRay,normal)), 5.0);
     // A reflection that would leave below the horizon hits the next wave, not the ground under the sky
     // model. Keep it just above the horizon, as the filtered surface it stands in for would.
-    float3 up = normalize(mul(float3(0,1,0), (float3x3)pass.worldToLocal));
     float3 reflectedDirection = reflect(worldRay, normal);
     reflectedDirection = normalize(reflectedDirection + up * max(.02 - dot(reflectedDirection, up), 0.0));
     float3 reflection = oceanEnvironment(reflectedDirection, roughness, ambient);
-    float4 sceneReflection = oceanSceneReflection(worldHit,normal,reflectedDirection,roughness);
+    float4 sceneReflection = oceanSceneReflection(worldHit,normal,reflectedDirection,roughness,distance*rayLength);
     reflection = lerp(reflection,sceneReflection.rgb,sceneReflection.a);
     float3 specular = sunlight * oceanSunSpecular(normal, -worldRay, lightDirection, roughness) * (1.0+.5*crestTintStyle.w);
     float3 color = refracted * (1.0-fresnel) + reflection * fresnel + specular;

@@ -87,8 +87,9 @@ namespace PlutoGE::render
             maxV = (std::max)(maxV, vertex.uv[1]);
         }
         const float repeat = (std::max)(maxU - minU, maxV - minV);
-        // Atlased meshes use part of the texture (repeat below 1); they still need its full detail for their part.
-        extent.repeat = std::isfinite(repeat) ? std::clamp(repeat, 1.0f, 256.0f) : 1.0f;
+        // Below 1 the mesh uses part of the texture (an atlas, a magnified detail) and needs more of its texels.
+        // Degenerate UVs (all one point) would want everything; they sample one texel, so treat them as 1.
+        extent.repeat = std::isfinite(repeat) && repeat > 0.0f ? std::clamp(repeat, 1.0f / 1024.0f, 1024.0f) : 1.0f;
         return extent.repeat;
     }
 

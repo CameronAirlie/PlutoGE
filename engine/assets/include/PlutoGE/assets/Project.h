@@ -234,8 +234,14 @@ namespace PlutoGE::assets
         // Run after the engine's cook steps, in order (ExportCookSteps.h).
         std::vector<std::shared_ptr<ExportCookStep>> additionalCookSteps;
         std::vector<std::string> alwaysInclude;
+        // Copy the runtime's debug symbols (PlutoGERuntime.pdb) to "<export folder>-Symbols" beside the export folder,
+        // outside what ships, so players' crash dumps (core/CrashReporter.h) can be read. Best effort: a runtime
+        // without symbols still exports.
+        bool keepSymbols = true;
         std::function<void(float)> progress; // Stage completion, 0..1; called on the export thread.
     };
+    // Where ExportStandaloneProject keeps symbols for a game exported to this executable path.
+    [[nodiscard]] std::filesystem::path ExportSymbolsDirectory(const std::filesystem::path &destinationExecutablePath);
     bool ExportStandaloneProject(const Project &project,
                                  const std::filesystem::path &destinationExecutablePath,
                                  const std::filesystem::path &runtimeExecutablePath,

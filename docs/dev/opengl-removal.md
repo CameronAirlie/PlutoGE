@@ -42,7 +42,9 @@ render-pass pipeline; this change removes the OpenGL RHI backend itself.
   `VctEmissionCoverageChecks.h`). `PlutoGEVctShaderTests` now checks only the CPU
   probe schedule.
   - **Follow-up:** port these checks to `VulkanDevice`. `ReadTextureRgbaFloat`
-    covers the readbacks.
+    covers the readbacks. Both headers were deleted in c6bf1e75; restore them
+    with `git show 68e56424:tests/VctProbeCacheChecks.h` (and
+    `VctEmissionCoverageChecks.h`) as the starting point.
 - The editor loading-screen pixel checks only ran on OpenGL.
 
 ## Follow-ups
@@ -50,7 +52,13 @@ render-pass pipeline; this change removes the OpenGL RHI backend itself.
 These are workarounds for OpenGL limits that can now be removed:
 
 - **`flipY`.** Every present and shadow path now passes `true`. Remove the
-  parameter, and the `shadowFlipY` and shader flip terms it feeds.
+  parameter, and the `shadowFlipY` and shader flip terms it feeds. Assessed
+  2026-12-07: about 190 uses in 76 files, most of them `flipY` and
+  `zeroToOneDepth` lanes in the parameter blocks of about 50 shaders. Removing
+  them changes those blocks' layouts and the C++ structs that fill them. The
+  constant uniforms cost nothing measurable, so this is cleanup only. Do it as one
+  pass on its own, with the full Vulkan render test set, and combine it with the
+  clip-depth item below because both touch the same blocks.
 - **32-sampler budget.** Lit fragment shaders keep to 32 samplers. Because of that:
   - The distant sun-occlusion layers are read per vertex (`SurfaceSunOcclusion.slang`).
   - The cloud shadow map shares the sky atlas.

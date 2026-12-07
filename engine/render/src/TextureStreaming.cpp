@@ -138,7 +138,7 @@ namespace PlutoGE::render
         return targets;
     }
 
-    float StreamingDemandTexels(float boundsRadius, float distanceToCenter, float pixelsPerRadian, float uvRepeat,
+    float StreamingDemandTexels(float boundsRadius, float distanceToCenter, float pixelsPerRadian, float uvExtent,
                                 float demandBias)
     {
         if (!(boundsRadius > 0.0f) || !(pixelsPerRadian > 0.0f))
@@ -148,6 +148,6 @@ namespace PlutoGE::render
             return 1.0e9f;
         const float angularDiameter = 2.0f * std::asin((std::min)(boundsRadius / distanceToCenter, 1.0f));
         const float pixels = angularDiameter * pixelsPerRadian;
-        return pixels * (std::max)(uvRepeat, 1.0e-3f) * (std::max)(demandBias, 0.0f);
+        return pixels / (std::max)(uvExtent, 1.0e-3f) * (std::max)(demandBias, 0.0f);
     }
 }

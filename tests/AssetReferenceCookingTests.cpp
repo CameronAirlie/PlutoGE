@@ -114,6 +114,9 @@ int main(int argc, char **argv)
         const auto rejectedOutput = scratch.root / "Rejected/Game.exe";
         Require(!ExportStandaloneProject(project, rejectedOutput, staleRuntime, &compatibilityError), "Export accepted a stale runtime");
         Require(!std::filesystem::exists(rejectedOutput.parent_path()), "Rejected export modified its destination");
+        // Symbols go beside the export folder, never inside what ships.
+        Require(ExportSymbolsDirectory(rejectedOutput) == std::filesystem::absolute(scratch.root / "Rejected-Symbols").lexically_normal(),
+                "Export symbols folder is not beside the export folder: " + ExportSymbolsDirectory(rejectedOutput).string());
         Write(staleRuntime, std::string(65530, 'x') + std::string(kRuntimeContentPackMarker));
         Require(IsRuntimeContentPackCompatible(staleRuntime), "Runtime marker crossing a read boundary was missed");
         {

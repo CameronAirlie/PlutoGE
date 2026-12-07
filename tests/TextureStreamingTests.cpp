@@ -109,8 +109,10 @@ int main()
     {
         const float texels = StreamingDemandTexels(1.0f, 10.0f, 1000.0f, 1.0f, 1.0f);
         Require(std::abs(texels - 200.3f) < 1.0f, "projected diameter");
-        Require(std::abs(StreamingDemandTexels(1.0f, 10.0f, 1000.0f, 4.0f, 1.0f) - 4.0f * texels) < 1.0f,
-                "UV repeats multiply demand");
+        Require(std::abs(StreamingDemandTexels(1.0f, 10.0f, 1000.0f, 4.0f, 1.0f) - texels / 4.0f) < 1.0f,
+                "a texture tiled four times needs a quarter of the texels");
+        Require(std::abs(StreamingDemandTexels(1.0f, 10.0f, 1000.0f, 0.125f, 1.0f) - texels * 8.0f) < 4.0f,
+                "a mesh using an eighth of an atlas needs eight times the texels");
         Require(StreamingDemandTexels(1.0f, 0.5f, 1000.0f, 1.0f, 1.0f) > 1.0e8f, "inside the bounds wants everything");
         Require(StreamingDemandTexels(0.0f, 10.0f, 1000.0f, 1.0f, 1.0f) == 0.0f, "no bounds, no demand");
     }

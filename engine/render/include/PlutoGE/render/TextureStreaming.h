@@ -73,9 +73,10 @@ namespace PlutoGE::render
                                                                    std::uint64_t budgetBytes,
                                                                    const TextureStreamingSettings &settings);
 
-    // Texels wanted on the longer side by a surface: its projected diameter in pixels, times how often its texture
-    // repeats across it (the mesh's UV extent and the material's UV scale), times the bias. Draws whose bounds hold
-    // the camera want the full texture.
+    // Texels wanted on the longer side by a surface: its projected diameter in pixels, divided by how much of its
+    // texture spans it (uvExtent: the mesh's UV extent times the material's UV scale), times the bias. A texture
+    // tiled four times shows each copy at a quarter of the surface's size and needs a quarter of the texels; a mesh
+    // using an eighth of an atlas needs eight times as many. Draws whose bounds hold the camera want the full texture.
     [[nodiscard]] float StreamingDemandTexels(float boundsRadius, float distanceToCenter, float pixelsPerRadian,
-                                             float uvRepeat, float demandBias);
+                                             float uvExtent, float demandBias);
 }

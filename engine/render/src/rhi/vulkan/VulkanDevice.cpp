@@ -1,4 +1,5 @@
 #include "PlutoGE/core/CpuTrace.h"
+#include "PlutoGE/core/CrashReporter.h"
 #include "PlutoGE/render/rhi/vulkan/VulkanDevice.h"
 #include "../HandleRegistry.h"
 #include "../NormalMipmaps.h"
@@ -4670,6 +4671,23 @@ namespace PlutoGE::render::rhi::vulkan
         vkGetPhysicalDeviceProperties(m_impl->physicalDevice, &properties);
         m_impl->deviceName = properties.deviceName;
         m_impl->timestampPeriodNs = properties.limits.timestampPeriod;
+        {
+            // Crash reports name the GPU and driver: many crashes are one vendor's or one driver release's.
+            const std::uint32_t driver = properties.driverVersion;
+            std::string driverText;
+            if (properties.vendorID == 0x10DE) // NVIDIA: 10.8.8.6 bits.
+                driverText = std::to_string(driver >> 22) + "." + std::to_string((driver >> 14) & 0xFFu);
+            else if (properties.vendorID == 0x8086) // Intel on Windows: 18.14 bits.
+                driverText = std::to_string(driver >> 14) + "." + std::to_string(driver & 0x3FFFu);
+            else
+                driverText = std::to_string(VK_API_VERSION_MAJOR(driver)) + "." + std::to_string(VK_API_VERSION_MINOR(driver)) +
+                             "." + std::to_string(VK_API_VERSION_PATCH(driver));
+            PlutoGE::core::SetCrashContext("GPU", m_impl->deviceName);
+            PlutoGE::core::SetCrashContext("GPU driver", driverText);
+            PlutoGE::core::SetCrashContext("Vulkan", std::to_string(VK_API_VERSION_MAJOR(properties.apiVersion)) + "." +
+                                                std::to_string(VK_API_VERSION_MINOR(properties.apiVersion)) + "." +
+                                                std::to_string(VK_API_VERSION_PATCH(properties.apiVersion)));
+        }
         const float priority = 1.0f;
         // A compute-only family runs async compute beside graphics.
         std::optional<std::uint32_t> asyncFamily;

@@ -428,6 +428,7 @@ int RunRuntime(int argc, char **argv)
     PlutoGE::g_runtimeDiagnostics.Log("Runtime start");
     PlutoGE::g_runtimeDiagnostics.Log("Executable: " + executablePath.string());
     PlutoGE::g_runtimeDiagnostics.Log("Manifest: " + manifestPath.string());
+    PlutoGE::core::SetCrashContext("Project", manifestPath.string());
     PlutoGE::g_runtimeDiagnostics.Log(std::string("Build: ") + PlutoGE::core::GetBuildId());
 #endif
 
@@ -535,7 +536,13 @@ int RunRuntime(int argc, char **argv)
         return 1;
     }
     // The .NET host and graphics drivers can replace the process's unhandled-exception filter; take it back.
-    PlutoGE::core::InstallCrashReporter({executablePath.stem().string(), executablePath.parent_path()});
+    // A plain launch (no arguments: how players start an exported game) shows a message box after a crash;
+    // tools, benchmarks and tests pass arguments and never wait for a click.
+    {
+        PlutoGE::core::CrashReporterConfig crashConfig{executablePath.stem().string(), executablePath.parent_path()};
+        crashConfig.showDialog = argc <= 1;
+        PlutoGE::core::InstallCrashReporter(crashConfig);
+    }
 
     loadProfile.Mark("Engine initialized");
     if (projectBenchmark && engine.GetRenderDevice())

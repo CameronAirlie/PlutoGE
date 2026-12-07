@@ -53,6 +53,7 @@
 #include "RenderOptimizationChecks.h"
 #include "ShaderGraphRenderingChecks.h"
 #include "SourceTextureRefreshRenderingChecks.h"
+#include "TextureStreamingRenderingChecks.h"
 #include "MeshReplacementRenderingChecks.h"
 #include "ShaderGraphVariantChecks.h"
 #include "ShadowFilteringChecks.h"
@@ -305,6 +306,12 @@ int main(int argc, char **argv)
             CheckSourceTextureRefreshRendering(device, shaders, [&](auto texture, unsigned, unsigned)
             { return device.ReadTextureRgba8(texture); });
             CheckTextureResolutionRendering(device, shaders, [&](auto texture, unsigned, unsigned)
+            { return device.ReadTextureRgba8(texture); });
+            return 0;
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "--texture-streaming")
+        {
+            CheckTextureStreamingRendering(device, shaders, [&](auto texture, unsigned, unsigned)
             { return device.ReadTextureRgba8(texture); });
             return 0;
         }

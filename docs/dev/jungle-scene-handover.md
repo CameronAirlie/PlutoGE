@@ -103,8 +103,9 @@ need no manual registration.
    build and reported 29 failures that are not trustworthy. After the final fixes, only these were re-run, and they
    pass on both backends: `--fog-only`, `--instance-lods`, cloud tests, `PlutoGELargeMeshOptimizationTests`.
    Run `ctest -C Release -R "Vulkan|OpenGL" --timeout 600` on a quiet build, then fix what fails.
-   - Known pre-existing failure: `PlutoGEVulkanDdgiTests` "cascades did not extend the volume" (far roof 0.2686 vs
-     0.2595).
+   - `PlutoGEVulkanDdgiTests` "cascades did not extend the volume" was a test problem, fixed 2026-12-07: the check
+     measured a diluted whole-image mean and only passed on voxel rays. It now masks the floor under a roof in the
+     second cascade (docs/dev/ci.md).
    - Likely suspects if others fail: any pipeline built from the instanced geometry descriptor that strips bindings
      (see the depth-variant filter in `GeometryRendering.cpp`), and any shader including `BasicLit.slang` that
      still indexes `instances[instanceId]` directly.

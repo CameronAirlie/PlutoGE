@@ -2281,6 +2281,12 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
     output.color = float4(ambient + pointLighting + directionalLighting + surfaceEmission,
                           sampledColor.a);
 #ifdef PLUTO_GLASS
+    // Glass and other transparent surfaces share one glassAtmosphere call below: Slang inlines every call site, and the
+    // fog is a third of this module. Transparent surfaces keep their colour and alpha; glass replaces both.
+    float3 surface = output.color.rgb;
+    float3 transmitted = 0.0;
+    float3 fogWeight = 1.0;
+    float alpha = output.color.a;
     if (glass)
     {
         const float transmission = saturate(glassParameters.y);
@@ -2323,17 +2329,17 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
         const float3 directSpecular = specular * directionalColor.rgb * sunIntensity *
                                       shadowVisibility;
         const float3 transmissionWeight = (1.0 - viewFresnel) * transmission * absorption * saturate(sampledColor.rgb);
-        const float3 surface = (1.0 - viewFresnel) * (1.0 - transmission) * surfaceDiffuse +
-                               viewFresnel * environment + directSpecular + surfaceEmission + pointSpecularLighting +
-                               (pointLighting - pointSpecularLighting) * (1.0 - transmission);
-        const float4 fog = glassAtmosphere(input.worldPosition, sceneUv);
-        output.color = float4(transmissionWeight * background + fog.a * surface +
-                               (1.0 - transmissionWeight) * fog.rgb, saturate(sampledColor.a));
+        surface = (1.0 - viewFresnel) * (1.0 - transmission) * surfaceDiffuse +
+                  viewFresnel * environment + directSpecular + surfaceEmission + pointSpecularLighting +
+                  (pointLighting - pointSpecularLighting) * (1.0 - transmission);
+        transmitted = transmissionWeight * background;
+        fogWeight = 1.0 - transmissionWeight;
+        alpha = saturate(sampledColor.a);
     }
-    else if (transparentPass)
+    if (glass || transparentPass)
     {
         const float4 fog = glassAtmosphere(input.worldPosition, input.position.xy * glassViewport.xy);
-        output.color.rgb = output.color.rgb * fog.a + fog.rgb;
+        output.color = float4(transmitted + fog.a * surface + fogWeight * fog.rgb, alpha);
     }
 #endif
     if (shaderGraph.header.y != 0) output.color = float4(sampledColor.rgb + surfaceEmission, sampledColor.a);

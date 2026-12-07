@@ -1362,7 +1362,12 @@ namespace PlutoGE::assetimport
 
         int SelectGltfPrimaryUvSet(const tinygltf::Material &material)
         {
-            return SelectPrimaryUvSet(GltfTextureUvUses(material));
+            // Emission on the secondary set samples the secondary stream, so it must not move the primary stream.
+            auto uses = GltfTextureUvUses(material);
+            auto &emissive = uses.back();
+            if (emissive.uvSet == kSecondaryUvSourceSet)
+                emissive.used = false;
+            return SelectPrimaryUvSet(uses);
         }
 
         // Reports textures whose authored UV set neither engine stream carries; they sample the primary stream.

@@ -926,7 +926,10 @@ namespace
 
         const auto order = terrain->Serialize();
         const auto heights = std::find_if(order.begin(), order.end(), [](const Property &property) { return property.name == "HeightSamples"; });
-        Require(heights != order.end() && std::next(heights)->name == "MaterialAsset", "HeightSamples moved in the property order, which would churn scene files");
+        // Scene files written since hole masks were added carry HeightSamples, HoleMask, MaterialAsset in that order.
+        Require(heights != order.end() && std::distance(heights, order.end()) > 2 && std::next(heights)->name == "HoleMask" &&
+                    std::next(heights, 2)->name == "MaterialAsset",
+                "HeightSamples moved in the property order, which would churn scene files");
 
         terrain->SetSize(terrain->GetWidth() + 1, terrain->GetDepth());
         Require(textOf() != first, "Resizing should re-encode heights");

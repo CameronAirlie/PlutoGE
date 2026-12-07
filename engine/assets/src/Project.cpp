@@ -386,6 +386,31 @@ namespace PlutoGE::assets
             return true;
         }
 
+        // The PDB keeps the runtime's name: the executable's debug directory records "PlutoGERuntime.pdb", which is
+        // what debuggers look for, even after the game renames the executable.
+        void CopyRuntimeSymbols(const std::filesystem::path &runtimeExecutablePath,
+                                const std::filesystem::path &destinationExecutablePath)
+        {
+            auto symbols = runtimeExecutablePath;
+            symbols.replace_extension(".pdb");
+            std::error_code errorCode;
+            if (!std::filesystem::is_regular_file(symbols, errorCode))
+                return;
+            const auto directory = ExportSymbolsDirectory(destinationExecutablePath);
+            std::filesystem::create_directories(directory, errorCode);
+            std::filesystem::copy_file(symbols, directory / symbols.filename(),
+                                       std::filesystem::copy_options::overwrite_existing, errorCode);
+            if (!errorCode)
+            {
+                std::ofstream readme(directory / "README.txt", std::ios::trunc);
+                readme << "Debug symbols for " << PathToUtf8String(destinationExecutablePath.filename())
+                       << ". Do not ship this folder.\n"
+                          "Open a player's crash.dmp in Visual Studio or WinDbg with this folder on the symbol path\n"
+                          "to see the full call stacks. Keep a copy for every build you release: the symbols only\n"
+                          "match the executable they were exported with.\n";
+            }
+        }
+
         bool CopyRuntimeSidecarFiles(const std::filesystem::path &runtimeExecutablePath,
                                      const std::filesystem::path &destinationDirectory,
                                      const ExportTarget &target,
@@ -1733,6 +1758,15 @@ namespace PlutoGE::assets
         return {};
     }
 
+    std::filesystem::path ExportSymbolsDirectory(const std::filesystem::path &destinationExecutablePath)
+    {
+        const auto exportDirectory = NormalizeAbsolutePath(destinationExecutablePath).parent_path();
+        // An export straight into a drive root has no folder name to extend.
+        if (exportDirectory.filename().empty() || exportDirectory.parent_path() == exportDirectory)
+            return exportDirectory / "Symbols";
+        return exportDirectory.parent_path() / (exportDirectory.filename().string() + "-Symbols");
+    }
+
     bool ExportStandaloneProject(const Project &project,
                                  const std::filesystem::path &destinationExecutablePath,
                                  const std::filesystem::path &runtimeExecutablePath,
@@ -1815,6 +1849,8 @@ namespace PlutoGE::assets
         {
             return false;
         }
+        if (options.keepSymbols)
+            CopyRuntimeSymbols(normalizedRuntimeExecutablePath, normalizedDestinationExecutablePath);
 
         if (options.progress) options.progress(.15f);
         const auto runtimeShaders = normalizedRuntimeExecutablePath.parent_path() / "Shaders";

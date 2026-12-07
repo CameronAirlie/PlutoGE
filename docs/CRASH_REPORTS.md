@@ -12,10 +12,30 @@ name as `<application>`.
 
 | File | Contents |
 | --- | --- |
-| `report.txt` | Build ID, crash phase, the exception (code, address, access type; for C++ exceptions the type and `what()`), the crashing thread's call stack with modules, functions and source lines, and the last 256 log lines |
+| `report.txt` | Build ID, crash phase, the exception (code, address, access type; for C++ exceptions the type and `what()`), the system section, the crashing thread's call stack with modules, functions and source lines, and the last 256 log lines |
 | `crash.dmp` | Windows minidump: every thread's stack and referenced memory, module list, handles |
 
 The process prints the folder's path to stderr.
+
+### System and context
+
+`report.txt` has a `System:` section, filled in when the crash happens:
+
+- **OS:** the real Windows version and build, or `uname` on Linux.
+- **CPU:** brand string and logical processor count.
+- **Memory:** physical memory and page file, free and total. On Windows it also gives the process's working set, peak and committed memory, which is how out-of-memory crashes show.
+- **Context entries:** whatever the application recorded with `core::SetCrashContext(key, value)`.
+  - The Vulkan device records `GPU`, `GPU driver` (decoded for NVIDIA and Intel) and `Vulkan`.
+  - The runtime records `Project`.
+
+  A game can add its own entries, such as the level or the mode. Setting a key again replaces its value, and an empty value removes it.
+
+### The player's dialog
+
+With `CrashReporterConfig::showDialog` set, a crash shows a message box after the report is written. It says the game stopped, gives the report folder and asks the player to include that folder with their report.
+- The runtime turns it on only for a plain launch (no command-line arguments), which is how players start an exported game.
+- The editor, tools, benchmarks and tests never wait for a click.
+- `PLUTO_CRASH_DIALOG=0` or `1` overrides the setting. The local CI workflow sets it to 0.
 
 ### What is caught
 
@@ -47,8 +67,16 @@ With a debugger attached, Windows hands the exception to the debugger instead.
 
 ## Shipping games
 
-Keep the PDBs of every build you ship: dumps from players resolve only against the matching PDBs. They do not need to
-ship with the game. Ask players for the whole `Crashes/...` folder.
+Export keeps the runtime's symbols for you (`ExportOptions::keepSymbols`, on by default). It copies `PlutoGERuntime.pdb`
+into a folder named after the export folder plus `-Symbols`, beside it rather than inside it, so it never ships with the
+game: exporting to `Build/Game/Game.exe` writes `Build/Game-Symbols/`.
+- The PDB keeps the runtime's name because the executable's debug directory records that name. Debuggers find it
+  under that name even though the game executable is renamed.
+- Add that folder to the symbol path to open players' dumps (see above).
+- Keep a copy for every build you release: a dump resolves only against the PDB of its own build.
+- A runtime built without symbols still exports, just without the folder.
+
+Ask players for the whole `Crashes/...` folder.
 
 ## How it works
 
@@ -63,4 +91,4 @@ ship with the game. Ask players for the whole `Crashes/...` folder.
 
 `PlutoGECrashReporterTests` writes a requested report. It also runs itself as child processes that crash with an
 access violation and with an uncaught `std::runtime_error`, then checks each report's build ID, phase, reason, captured
-output, minidump and symbolicated frames.
+output, system section, context entries (set, replaced and removed), minidump and symbolicated frames.

@@ -30,20 +30,25 @@ $env:VK_DRIVER_FILES = 'C:\none.json'; $env:VK_ICD_FILENAMES = 'C:\none.json'
 ctest --test-dir out/build/msvc17 -C Release -LE "gpu|known-failure" -j 4
 ```
 
-## Known failures (2026-12-07)
+## Known failures
 
-None of these involve the removed OpenGL backend. Each failed in a full run on this date.
+None. `PLUTO_KNOWN_FAILING_TESTS` is empty: the label stays so that a newly broken test can be parked with a row here
+while it is fixed, rather than turning every CI run red.
 
-| Test | Failure | Likely source |
+### Fixed on 2026-12-07
+
+| Test | Cause | Fix |
 | --- | --- | --- |
-| `PlutoGERhiPostProcessAdapterTests` | exit 12: a legacy height-fog packet's volumetric distance | fog moved to scene components on the `volumetric-fog-components` branch |
-| `PlutoGEShaderSizeBudgets` | `Glass.fragment.spv` 895,640 bytes against a 798,720 budget (12% over) | transparent fog scattering volume work |
-| `PlutoGEWindowClientApiTests`, `PlutoGEWindowResizeTests` | exit 26: raw mouse motion is off while the cursor is locked | the relative-mouse input change in 16d5956d; the test still expects raw motion |
-| `PlutoGEMaterialReloadTests` | "Importer/cache lost emissive texture or UV set" | glTF import (texCoord UV sets, material identity) |
-| `PlutoGEFoliageEditingTests` | "Not a serialized property: CollisionShape" | foliage collision serialization |
-| `PlutoGESceneEditHistoryTests` | "HeightSamples moved in the property order" | terrain property order |
-| `PlutoGEBakedLightingTests` | "sphere lightmap UVs leave 0..1 or collapse" | lightmap UV generation |
-| `PlutoGEVulkanDdgiTests` | "cascades did not extend the volume" | long-standing; listed since 2026-11-03 |
+| `PlutoGERhiPostProcessAdapterTests` | Test expected the old haze lanes; 969c67bf converts legacy haze on purpose | Test compares against `ConvertLegacyHaze` |
+| `PlutoGEShaderSizeBudgets` | `glassAtmosphere` inlined twice in `Glass.fragment` (895,640 bytes) | One call site in `BasicLit.slang` (727,532 bytes) |
+| `PlutoGEWindowClientApiTests`, `PlutoGEWindowResizeTests` | Locked cursors read motion through `RelativeMouseInput`, so GLFW raw motion is off by design | Test expects raw motion only without a relative mouse source |
+| `PlutoGEMaterialReloadTests` | An emissive map on UV set 1 chose the primary UV set | `SelectGltfPrimaryUvSet` ignores set-1 emission |
+| `PlutoGEFoliageEditingTests` | Collision shape properties are written only for Box types | Test uses a Box type |
+| `PlutoGESceneEditHistoryTests` | `HoleMask` sits between `HeightSamples` and `MaterialAsset` since 24372344 | Test expects the new order |
+| `PlutoGEBakedLightingTests` (sphere UVs) | `Mesh::Sphere` emitted zero-area pole triangles | Pole triangles skipped. Existing bakes of lightmapped built-in spheres need a rebake. |
+| `PlutoGEBakedLightingTests` (sky under a box) | Expected < 0.35, but the L1 sky visibility under a 2 m box 1 m up is 0.556, and the bake's denoiser blurs it to 0.77 | Denoised value must sit 0.15 below open floor; an undenoised rebake must match 0.556 |
+| `PlutoGEBakedLightingTests` (turned sun) | The test rotated the sun without `LightComponent::Update`, so the light's cached direction never changed | Test updates the light after rotating it |
+| `PlutoGEVulkanDdgiTests` | The cascade check measured a whole-image mean that the roof barely affected, so it passed only on voxel rays; the leak guard could never fire on hardware rays | Check masks the floor under a roof in the second cascade; the leak check uses voxel rays |
 
 ## Self-hosted GPU runner
 

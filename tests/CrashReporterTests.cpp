@@ -50,6 +50,10 @@ namespace
         PlutoGE::core::SetCrashPhase("crash reporter test");
         std::cout << "log line through std::cout\n";
         PlutoGE::core::AddCrashLogLine("log line added directly");
+        PlutoGE::core::SetCrashContext("Test context", "first value");
+        PlutoGE::core::SetCrashContext("Test context", "second value");
+        PlutoGE::core::SetCrashContext("Removed context", "gone");
+        PlutoGE::core::SetCrashContext("Removed context", "");
     }
 
     // Not inlined, so the stack shows a named frame the report must symbolicate.
@@ -87,6 +91,9 @@ namespace
         Require(report.find(expectedReason) != std::string::npos, std::string(label) + ": reason");
         Require(report.find("log line through std::cout") != std::string::npos, std::string(label) + ": captured stdout");
         Require(report.find("log line added directly") != std::string::npos, std::string(label) + ": log line");
+        Require(report.find("System:") != std::string::npos && report.find("  CPU: ") != std::string::npos,
+                std::string(label) + ": system section");
+        Require(report.find("  Test context: second value") != std::string::npos, std::string(label) + ": context");
 #ifdef _WIN32
         Require(std::filesystem::exists(reports.front() / "crash.dmp") &&
                     std::filesystem::file_size(reports.front() / "crash.dmp") > 0,
@@ -128,6 +135,10 @@ int main(int argc, char **argv)
         Require(report.find("Reason: requested test report") != std::string::npos, "requested reason");
         Require(report.find("log line through std::cout") != std::string::npos, "requested captured stdout");
         Require(report.find("Call stack:") != std::string::npos, "requested stack");
+        Require(report.find("  Memory: ") != std::string::npos, "requested memory");
+        Require(report.find("  Test context: second value") != std::string::npos, "requested context replaced");
+        Require(report.find("first value") == std::string::npos && report.find("Removed context") == std::string::npos,
+                "requested context removed");
 #ifdef _WIN32
         // Release test builds carry PDBs, so the caller is named.
         Require(report.find("main") != std::string::npos, "requested stack names main");

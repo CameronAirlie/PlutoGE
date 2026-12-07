@@ -364,16 +364,30 @@ namespace
         Require(open > 0.95f, "Open floor is shadowed in the mask: " + std::to_string(open));
         Require(Luminance(atlas, shadow.TopFace(*baked, 0.1f, 0.1f)) > 0.0f, "Sky light was not baked");
 
-        // The sky visibility layer, seen along the floor's normal: open floor sees the whole sky above it, the floor
-        // under the box almost none.
-        const auto skyUp = [&](glm::vec2 uv)
+        // The sky visibility layer, seen along the floor's normal (a + dot(rgb, up)). Open floor sees the whole sky
+        // above it. Under the box (a 2 m square 1 m above the floor) the L1 form is 1/3 (the share of the sphere left
+        // visible: half of it minus the box's 2pi/3 sr) plus 0.223 (twice the visible mean direction's up component:
+        // (1 - 0.554) / 2, 0.554 being the box's form factor), about 0.556.
+        const auto skyUp = [](const render::LightmapAtlas &layers, glm::vec2 uv)
         {
             using render::LightmapEncoding;
-            return Channel(atlas, uv, 3, LightmapEncoding::SkyVisibility) + Channel(atlas, uv, 1, LightmapEncoding::SkyVisibility);
+            return Channel(layers, uv, 3, LightmapEncoding::SkyVisibility) + Channel(layers, uv, 1, LightmapEncoding::SkyVisibility);
         };
-        const float skyOpen = skyUp(shadow.TopFace(*baked, 0.1f, 0.1f)), skyUnderBox = skyUp(shadow.TopFace(*baked, 0.5f, 0.5f));
+        const float skyOpen = skyUp(atlas, shadow.TopFace(*baked, 0.1f, 0.1f));
+        const float skyUnderBox = skyUp(atlas, shadow.TopFace(*baked, 0.5f, 0.5f));
         Require(skyOpen > 0.85f, "Open floor should see the sky: " + std::to_string(skyOpen));
-        Require(skyUnderBox < 0.35f, "The box should hide the sky from the floor under it: " + std::to_string(skyUnderBox));
+        // The denoiser spreads the 2 m occluder's texels into the open floor around it, so only ask for a clear dip.
+        Require(skyUnderBox < skyOpen - 0.15f, "The box should hide part of the sky from the floor under it: " + std::to_string(skyUnderBox));
+        // Unfiltered, the texel under the box's centre holds the visibility the box leaves.
+        auto settings = shadow.scene.GetBakedLighting()->GetBakeSettings();
+        settings.denoise = false;
+        settings.skyVisibilitySamples = 256;
+        shadow.scene.GetBakedLighting()->SetBakeSettings(settings);
+        Require(scene::SceneBaker().Bake(shadow.scene, LightmapOnly()).succeeded, "Unfiltered sky visibility bake failed");
+        const auto *raw = shadow.scene.GetBakedLighting();
+        const float rawUnderBox = skyUp(*raw->GetBake().atlas, shadow.TopFace(*raw, 0.5f, 0.5f));
+        Require(std::abs(rawUnderBox - 0.556f) < 0.06f, "Sky visibility under the box is not the box's L1 occlusion (0.556): " +
+                                                            std::to_string(rawUnderBox));
         std::cout << "PASS mixed sun shadow mask and sky visibility\n";
     }
 
@@ -597,11 +611,14 @@ namespace
         const auto status = scene::DescribeMixedShadows(shadow.scene);
         Require(status.shadowmask && !status.warning, "The editor should report shadowmask as working: " + status.message);
 
-        // A turned sun no longer matches the bake: every caster is realtime again, and the editor says why.
+        // A turned sun no longer matches the bake: every caster is realtime again, and the editor says why. The light
+        // follows its transform when the scene updates (LightComponent::Update), as it does every frame.
         shadow.sun->GetOwner()->SetRotation({-60.0f, 0.0f, 0.0f});
+        shadow.sun->Update(0.0f);
         Require(!render::BuildSceneLighting(camera, &shadow.scene).bakedLighting.shadowmask, "A turned sun must not use the old bake");
         Require(scene::DescribeMixedShadows(shadow.scene).warning, "The editor should ask for a rebake after the sun turns");
         shadow.sun->GetOwner()->SetRotation({-90.0f, 0.0f, 0.0f});
+        shadow.sun->Update(0.0f);
 
         baked->SetMixedShadows(scene::MixedShadowMode::Realtime);
         Require(!render::BuildSceneLighting(camera, &shadow.scene).bakedLighting.shadowmask, "All Realtime must turn shadowmask off");

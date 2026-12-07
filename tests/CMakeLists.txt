@@ -1368,6 +1368,7 @@ endif()
 
 if(TARGET PlutoGEVulkanRhiTests)
     add_test(NAME PlutoGESourceTextureRefreshVulkanTests COMMAND PlutoGEVulkanRhiTests --source-texture-refresh)
+    add_test(NAME PlutoGEVulkanTextureStreamingTests COMMAND PlutoGEVulkanRhiTests --texture-streaming)
     add_test(NAME PlutoGEMeshReplacementVulkanTests COMMAND PlutoGEVulkanRhiTests --mesh-replacement)
 endif()
 
@@ -1539,16 +1540,13 @@ set(PLUTO_GPU_TESTS
     PlutoGEVulkanUiAntialiasing PlutoGEVulkanUiRenderTexture PlutoGEAuthoringIntegrationTests
     PlutoGEEditorVulkanTextureTests PlutoGEVulkanOceanTests PlutoGEVulkanOutlineTests PlutoGEVulkanShaderGraphTests
     PlutoGERmlDocumentPreviewVulkanTests PlutoGEVulkanUiInterfaceScale PlutoGEVulkanIblCaptureTests
-    PlutoGEVulkanCameraUiVisibility PlutoGESourceTextureRefreshVulkanTests PlutoGEMeshReplacementVulkanTests
+    PlutoGEVulkanCameraUiVisibility PlutoGESourceTextureRefreshVulkanTests PlutoGEVulkanTextureStreamingTests PlutoGEMeshReplacementVulkanTests
     PlutoGEVulkanSsaoTests PlutoGEVulkanSsgiTests PlutoGEVulkanRayTracedSceneTests PlutoGEVulkanTracedShadowTests
 )
 # "known-failure": failing on main's development branch before CI existed (docs/dev/ci.md says why). The hosted runner
 # skips them so CI reports new failures; remove a test from this list when it is fixed.
-set(PLUTO_KNOWN_FAILING_TESTS
-    PlutoGERhiPostProcessAdapterTests PlutoGEWindowClientApiTests PlutoGEWindowResizeTests
-    PlutoGEMaterialReloadTests PlutoGEFoliageEditingTests PlutoGESceneEditHistoryTests PlutoGEBakedLightingTests
-    PlutoGEVulkanDdgiTests PlutoGEShaderSizeBudgets
-)
+# Empty since 2026-12-07: every test passed.
+set(PLUTO_KNOWN_FAILING_TESTS)
 foreach(pluto_test IN LISTS PLUTO_GPU_TESTS)
     if (TEST ${pluto_test})
         set_property(TEST ${pluto_test} APPEND PROPERTY LABELS gpu)

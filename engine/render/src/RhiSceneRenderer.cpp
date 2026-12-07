@@ -245,9 +245,13 @@ namespace PlutoGE::render
         if (!m_textureCache || (m_textureCache->streaming && m_textureCache->streaming->Settings() == settings))
             return;
         const bool toggled = !m_textureCache->streaming || m_textureCache->streaming->Enabled() != settings.enabled;
-        m_textureCache->streaming = std::make_shared<RhiTextureStreaming>(settings);
         if (!toggled)
+        {
+            // Same textures, new budget or bias: they keep their registrations and loads in flight.
+            m_textureCache->streaming->SetSettings(settings);
             return;
+        }
+        m_textureCache->streaming = std::make_shared<RhiTextureStreaming>(settings);
         // Turning streaming on or off re-uploads material textures: on, so they register as streamed; off, so they
         // return to the levels the resolution policy gives. Retired, not destroyed (TextureCache::retired).
         auto &cache = *m_textureCache;
@@ -1872,7 +1876,7 @@ namespace PlutoGE::render
                 const float repeat = streaming.MeshUvRepeat(*command.mesh) * std::max(uvScale.x, uvScale.y);
                 // Without bounds nothing says how small the draw is: it wants everything.
                 const float texels = !(command.worldBounds.radius > 0.0f) ? 1.0e9f
-                    : orthographic ? 2.0f * command.worldBounds.radius * pixelsPerUnit * repeat * bias
+                    : orthographic ? 2.0f * command.worldBounds.radius * pixelsPerUnit / std::max(repeat, 1.0e-3f) * bias
                     : StreamingDemandTexels(command.worldBounds.radius, glm::distance(eye, command.worldBounds.center),
                                             pixelsPerUnit, repeat, bias);
                 for (const auto &[texture, kind] : found->second.streamedTextures)

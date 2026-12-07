@@ -23,6 +23,8 @@ concurrency:
 env:
   SLANG_VERSION: "2026.5.2"
   BUILD_DIR: out/build/ci
+  # A crashing runtime must never wait for a click on an unattended runner.
+  PLUTO_CRASH_DIALOG: "0"
 
 jobs:
   windows:

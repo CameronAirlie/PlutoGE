@@ -396,12 +396,19 @@ namespace PlutoGE::render
                 {
                     const unsigned int a = latitude * stride + longitude;
                     const unsigned int b = a + stride;
-                    indices.push_back(a);
-                    indices.push_back(a + 1);
-                    indices.push_back(b);
-                    indices.push_back(a + 1);
-                    indices.push_back(b + 1);
-                    indices.push_back(b);
+                    // The pole rows' vertices coincide: skip the zero-area triangle of each pole quad.
+                    if (latitude != 0)
+                    {
+                        indices.push_back(a);
+                        indices.push_back(a + 1);
+                        indices.push_back(b);
+                    }
+                    if (latitude + 1 != latitudeSegments)
+                    {
+                        indices.push_back(a + 1);
+                        indices.push_back(b + 1);
+                        indices.push_back(b);
+                    }
                 }
             }
 

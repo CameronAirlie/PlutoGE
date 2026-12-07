@@ -32,6 +32,8 @@ namespace PlutoGE::render
 
         [[nodiscard]] const TextureStreamingSettings &Settings() const noexcept { return m_settings; }
         [[nodiscard]] bool Enabled() const noexcept { return m_settings.enabled; }
+        // Settings are read at each selection, so changes other than enabling keep the registered textures.
+        void SetSettings(const TextureStreamingSettings &settings) noexcept { m_settings = settings; }
 
         // An upload of `source` made from its stored chain (`location`, `levels` levels) without its largest
         // `droppedLevels`. `minimumDropped` is the quality setting's cap (TextureResolutionPolicy).

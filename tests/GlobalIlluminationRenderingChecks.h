@@ -408,16 +408,29 @@ inline void CheckDdgiRendering(PlutoGE::render::BasicRenderer &renderer, PlutoGE
         Require(std::abs(gathered / full - 1.0) < 0.03, "DDGI's half-resolution gather differs from the per-pixel apply");
     }
 
-    // Coarser cascades extend the volume: a roof beyond the finest cascade (11 units across here) still shades the
-    // floor beneath it, which a single cascade leaves to flat ambient light.
+    // Coarser cascades extend the volume: a roof beyond the finest cascade (which ends about 9 units in front of the
+    // camera here) still shades the floor beneath it, which a single cascade leaves to flat ambient light. Only the
+    // floor beneath the roof is measured: it is a few percent of the image, so a whole-image mean mostly measured how
+    // the open floor differs from flat ambient light. The roof lies within the second cascade, whose biases (0.2 and
+    // 0.3 spacings) keep lookups below its 1-unit height; the third cascade's would lift them above it.
     {
         auto bigFloorMesh = MakeQuad(renderer, {0, 0, -10}, {20, 0, 0}, {0, 0, -20});
-        auto farRoofMesh = MakeQuad(renderer, {0, 1.0f, -22}, {10, 0, 0}, {0, 0, 8});
-        BasicDraw bigFloor{.mesh = &bigFloorMesh}, farRoof{.mesh = &farRoofMesh};
-        bigFloor.baseColor = farRoof.baseColor = {0.5f, 0.5f, 0.5f, 1.0f};
+        auto farRoofMesh = MakeQuad(renderer, {0, 1.0f, -12}, {10, 0, 0}, {0, 0, 5});
+        auto footprintMesh = MakeQuad(renderer, {0, 0, -12}, {10, 0, 0}, {0, 0, -5});
+        BasicDraw bigFloor{.mesh = &bigFloorMesh}, farRoof{.mesh = &farRoofMesh}, footprint{.mesh = &footprintMesh};
+        bigFloor.baseColor = farRoof.baseColor = footprint.baseColor = {0.5f, 0.5f, 0.5f, 1.0f};
         const std::array farScene{bigFloor, farRoof};
         scene.Look({0, 1.5f, 4.5f}, {0, 0.5f, -20});
-        const auto farBase = scene.Render(farScene, {}, 2);
+        // The pixels where the floor beneath the roof shows (the roof faces down, so it is culled from above): those
+        // the footprint brightens over the empty view. The ambient sky alone passes LitMeans' threshold.
+        const std::array footprintScene{footprint};
+        auto beneathBase = scene.Render(footprintScene, {}, 2);
+        const auto empty = scene.Render(std::span<const BasicDraw>{}, {}, 2);
+        const auto luminance = [](const std::vector<float> &image, std::size_t i)
+        { return 0.2126 * image[i] + 0.7152 * image[i + 1] + 0.0722 * image[i + 2]; };
+        for (std::size_t i = 0; i < beneathBase.size(); i += 4)
+            if (luminance(beneathBase, i) - luminance(empty, i) < 0.05)
+                beneathBase[i] = beneathBase[i + 1] = beneathBase[i + 2] = 0.0f;
         const auto farMean = [&](int cascades)
         {
             auto cascaded = settings;
@@ -425,11 +438,13 @@ inline void CheckDdgiRendering(PlutoGE::render::BasicRenderer &renderer, PlutoGE
             // Coverage, not interpolation, is under test: look the probes up for every pixel.
             cascaded.applyResolutionDivisor = 1;
             const auto packet = EncodeDdgiPacket(cascaded, &cascaded);
-            return LitMeans(farBase, scene.Render(farScene, std::span(&packet, 1), ConvergenceFrames))[1];
+            return LitMeans(beneathBase, scene.Render(farScene, std::span(&packet, 1), ConvergenceFrames))[1];
         };
         const double single = farMean(1), cascaded = farMean(3);
-        if (cascaded >= 0.95 * single) std::cerr << "DDGI far roof, 1 cascade: " << single << ", 3: " << cascaded << '\n';
-        Require(cascaded < 0.95 * single, "DDGI cascades did not extend the volume beyond the finest cascade");
+        if (cascaded >= 0.8 * single)
+            std::cerr << "DDGI floor beneath the far roof, 1 cascade: " << single << ", 3: " << cascaded << '\n';
+        Require(cascaded < 0.8 * single, "DDGI cascades did not extend the volume beyond the finest cascade");
+        std::cout << "DDGI floor beneath the far roof: 1 cascade " << single << ", 3 cascades " << cascaded << '\n';
     }
 
     // Reflection occlusion: a glossy metal floor reflects the physical sky wherever SSR has no hit. Under a roof the
@@ -611,6 +626,9 @@ inline void CheckDdgiLeakage(PlutoGE::render::BasicRenderer &renderer, PlutoGE::
     scene.lighting.directionalIntensity = 0;
     scene.lighting.ambientIntensity = 1.0f;
     auto settings = ApplyDdgiQuality(DdgiSettings{}, DdgiQuality::Medium);
+    // The voxel source, on every GPU: these leaks come from walls thinner than a voxel. Hardware rays see the walls
+    // exactly and let no light in even without leak reduction (0.004), so with them the check could not see leaks.
+    settings.raySource = DdgiRaySource::Voxels;
     settings.grid.probesPerFrame = DdgiGridSettings::MaxProbesPerFrame;
     settings.voxels.updateSpeed = 4.0f;
     settings.voxels.commandBudget = 256;

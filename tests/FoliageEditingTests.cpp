@@ -242,7 +242,8 @@ namespace
 
         // These names must be real serialized properties: prefab overrides are read back through them.
         Fixture fixture;
-        fixture.foliage->AddType("Oak");
+        // Box collision writes its shape and size only for boxes, so the type needs one for every name to appear.
+        fixture.foliage->AddType("Oak").asset.collisionShape = FoliageCollisionShape::Box;
         const auto properties = fixture.foliage->Serialize();
         const auto all = ChangedFoliageTypeProperties(FoliageTypeAsset{}, base);
         for (const auto name : all)

@@ -1,3 +1,4 @@
+#include "PlutoGE/platform/RelativeMouseInput.h"
 #include "PlutoGE/platform/Window.h"
 
 #include <GLFW/glfw3.h>
@@ -22,6 +23,8 @@ int main(int argc, char **argv)
         return 5;
 
     auto *native = static_cast<GLFWwindow *>(window.GetWindow());
+    // Probe (and release) the platform's relative mouse source before the window creates its own on first lock.
+    const bool hasRelativeMouseSource = RelativeMouseInput::Create() != nullptr;
     // Exercise coordinate changes deterministically through the installed
     // callback, without requiring physical mouse input or a focused window.
     const auto cursorCallback = glfwSetCursorPosCallback(native, nullptr);
@@ -33,7 +36,11 @@ int main(int argc, char **argv)
     glfwGetCursorPos(native, &baselineX, &baselineY);
     if (mouse.x != baselineX || mouse.y != baselineY || mouse.deltaX != 0.0 || mouse.deltaY != 0.0) return 24;
     if (glfwGetInputMode(native, GLFW_CURSOR) != GLFW_CURSOR_DISABLED) return 25;
-    if (glfwRawMouseMotionSupported() && !glfwGetInputMode(native, GLFW_RAW_MOUSE_MOTION)) return 26;
+    // Locked motion is unaccelerated: a relative mouse source reads the raw reports off the event queue, and GLFW's
+    // raw motion (which would take the process's raw mouse registration from it) is used only without one.
+    if (glfwRawMouseMotionSupported() &&
+        glfwGetInputMode(native, GLFW_RAW_MOUSE_MOTION) != (hasRelativeMouseSource ? GLFW_FALSE : GLFW_TRUE))
+        return 26;
     cursorCallback(native, baselineX + 3.0, baselineY - 2.0);
     window.SetCursorLocked(true); // Repeated gameplay requests must preserve motion.
     if (mouse.deltaX != 3.0 || mouse.deltaY != -2.0) return 27;

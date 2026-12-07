@@ -20,8 +20,9 @@ The policy is in `TextureStreaming.h` (pure functions, `PlutoGETextureStreamingT
 `RhiTextureStreaming`, one per device like the texture caches.
 
 1. **Demand.** Each `RhiSceneRenderer::Prepare` measures what every visible draw wants. The wanted texels on the
-   longer side are the angular diameter of the draw's bounds in output pixels, times how often the texture repeats
-   across the mesh (its UV extent, at least 1), times the material's UV scale, times `demandBias`. A camera inside the
+   longer side are the angular diameter of the draw's bounds in output pixels, divided by how much of the texture
+   spans the mesh (its UV extent times the material's UV scale), times `demandBias`. A texture tiled four times needs
+   a quarter of the texels; a mesh using an eighth of an atlas needs eight times as many. A camera inside the
    bounds, or a draw without bounds, wants everything. Every material texture of the draw takes the largest demand of
    the last half second.
 2. **Selection.** Every `updateSeconds` (0.25 s), `SelectStreamingLevels` picks each texture's dropped levels:
@@ -63,5 +64,20 @@ device can still allocate plus what they already hold, less `headroomBytes` (256
   commands use their whole cell's bounds, so they lean towards more detail.
 - **Swaps recreate the image.** Each swap is a full new upload. Sparse residency or a min-LOD clamp would avoid that.
   Revisit only if swaps show up in profiles.
-- **No GPU test yet.** The policy has unit tests. A Vulkan check that a far quad drops levels and a near one regains
-  them is the next test to write.
+
+## Changing settings
+
+`RhiSceneRenderer::SetTextureStreaming` switching streaming on or off re-uploads material textures. Any other change
+(budget, bias, minimum size, timings) applies at the next selection and keeps every registered texture and the loads
+in flight.
+
+## Tests
+
+- `PlutoGETextureStreamingTests` (CPU) covers the policy: chain sizes, demand levels, hysteresis, the budget order and
+  the projected-size demand (tiling lowers it, atlases raise it).
+- `PlutoGEVulkanTextureStreamingTests` (`PlutoGEVulkanRhiTests --texture-streaming`) runs it end to end on the
+  device:
+  1. A magnified, block-compressed 512x512 texel checker shows its texels.
+  2. With a tiny demand bias (a far draw) streaming drops it to a few levels: the pixels turn to the levels' purple
+     average and resident bytes fall more than 16 times.
+  3. Back near, the levels reload from the compressed store and every byte returns.

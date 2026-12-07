@@ -418,6 +418,8 @@ int main()
             return 161;
     }
     const auto fogPacket = legacyFog({PostProcessParameter{.name = "Shadow Detail Distance", .value = "24"}});
+    // Lane 3.zw: the haze layer's height and distance, from the legacy effect's default band (4 degrees, 2000 m).
+    const auto legacyHaze = ConvertLegacyHaze(4.0f, 2000.0f);
     SceneCompositeEffect composite;
     const auto ssaoPacket = AdaptPostProcessEffect(ssao);
     const auto ssgiPacket = AdaptPostProcessEffect(ssgi);
@@ -451,8 +453,8 @@ int main()
         fogPacket.type != BasicPostProcessEffectType::VolumetricFog ||
         !Near(fogPacket.parameters[3].x, 2.0f) ||
         !Near(fogPacket.parameters[3].y, 1.0f) ||
-        !Near(fogPacket.parameters[3].z, 4.0f) ||
-        !Near(fogPacket.parameters[3].w, 2000.0f) ||
+        !Near(fogPacket.parameters[3].z, legacyHaze.height) ||
+        !Near(fogPacket.parameters[3].w, legacyHaze.distance) ||
         !Near(fogPacket.parameters[1].z, 24.0f) ||
         !Near(fogPacket.parameters[2].w, 1.0f) ||
         compositePacket->type != BasicPostProcessEffectType::SceneComposite)

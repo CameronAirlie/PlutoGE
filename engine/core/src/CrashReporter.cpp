@@ -27,8 +27,11 @@
 #endif
 #include <windows.h>
 #include <dbghelp.h>
+#include <intrin.h>
+#include <psapi.h>
 #else
 #include <execinfo.h>
+#include <sys/utsname.h>
 #include <unistd.h>
 #endif
 
@@ -129,6 +132,9 @@ namespace PlutoGE::core
             // Written without a lock: a torn phase string is harmless.
             char phase[128] = "startup";
             std::atomic<bool> crashed = false;
+            bool showDialog = false;
+            std::mutex contextMutex;
+            std::vector<std::pair<std::string, std::string>> context;
         };
 
         ReporterState &State()
@@ -202,6 +208,85 @@ namespace PlutoGE::core
                 << "Time: " << Timestamp("%Y-%m-%d %H:%M:%S") << '\n'
                 << "Phase: " << std::string_view(state.phase, strnlen(state.phase, sizeof(state.phase))) << '\n'
                 << "Reason: " << reason << "\n\n";
+        }
+
+        std::string Megabytes(std::uint64_t bytes) { return std::to_string(bytes / (1024ull * 1024ull)) + " MB"; }
+
+#ifdef _WIN32
+        std::string OperatingSystem()
+        {
+            // GetVersionEx reports the version the executable is manifested for; RtlGetVersion reports the real one.
+            using RtlGetVersionFunction = LONG(WINAPI *)(OSVERSIONINFOW *);
+            OSVERSIONINFOW version{sizeof(version)};
+            const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+            const auto rtlGetVersion = ntdll ? reinterpret_cast<RtlGetVersionFunction>(
+                                                   reinterpret_cast<void *>(GetProcAddress(ntdll, "RtlGetVersion")))
+                                             : nullptr;
+            if (!rtlGetVersion || rtlGetVersion(&version) != 0)
+                return "Windows (unknown version)";
+            return "Windows " + std::to_string(version.dwMajorVersion) + "." + std::to_string(version.dwMinorVersion) +
+                   " build " + std::to_string(version.dwBuildNumber);
+        }
+
+        std::string ProcessorName()
+        {
+#if defined(_M_X64) || defined(_M_IX86)
+            int registers[4] = {};
+            __cpuid(registers, 0x80000000);
+            if (static_cast<unsigned>(registers[0]) >= 0x80000004u)
+            {
+                char brand[49] = {};
+                for (int leaf = 0; leaf < 3; ++leaf)
+                {
+                    __cpuid(registers, 0x80000002 + leaf);
+                    std::memcpy(brand + leaf * 16, registers, sizeof(registers));
+                }
+                std::string name(brand);
+                const auto first = name.find_first_not_of(' ');
+                return first == std::string::npos ? std::string("unknown") : name.substr(first);
+            }
+#endif
+            return "unknown";
+        }
+#endif
+
+        // Machine and process state: what a report needs to tell "out of memory on an old laptop" from a real bug.
+        void WriteSystem(std::ostream &out)
+        {
+            out << "System:\n";
+#ifdef _WIN32
+            out << "  OS: " << OperatingSystem() << '\n';
+            SYSTEM_INFO system{};
+            GetNativeSystemInfo(&system);
+            out << "  CPU: " << ProcessorName() << " (" << system.dwNumberOfProcessors << " logical processors)\n";
+            MEMORYSTATUSEX memory{sizeof(memory)};
+            if (GlobalMemoryStatusEx(&memory))
+                out << "  Memory: " << Megabytes(memory.ullAvailPhys) << " free of " << Megabytes(memory.ullTotalPhys)
+                    << ", page file " << Megabytes(memory.ullAvailPageFile) << " free of "
+                    << Megabytes(memory.ullTotalPageFile) << '\n';
+            PROCESS_MEMORY_COUNTERS_EX process{};
+            if (K32GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS *>(&process),
+                                        sizeof(process)))
+                out << "  Process: " << Megabytes(process.WorkingSetSize) << " working set ("
+                    << Megabytes(process.PeakWorkingSetSize) << " peak), " << Megabytes(process.PrivateUsage)
+                    << " committed\n";
+#else
+            utsname name{};
+            if (uname(&name) == 0)
+                out << "  OS: " << name.sysname << ' ' << name.release << ' ' << name.machine << '\n';
+            out << "  CPU: " << sysconf(_SC_NPROCESSORS_ONLN) << " logical processors\n";
+            const long pages = sysconf(_SC_PHYS_PAGES), available = sysconf(_SC_AVPHYS_PAGES), size = sysconf(_SC_PAGESIZE);
+            if (pages > 0 && size > 0)
+                out << "  Memory: " << Megabytes(static_cast<std::uint64_t>(available) * size) << " free of "
+                    << Megabytes(static_cast<std::uint64_t>(pages) * size) << '\n';
+#endif
+            // The crashing thread may hold the lock; skip the context rather than wait.
+            auto &state = State();
+            std::unique_lock lock(state.contextMutex, std::try_to_lock);
+            if (lock.owns_lock())
+                for (const auto &[key, value] : state.context)
+                    out << "  " << key << ": " << value << '\n';
+            out << '\n';
         }
 
         void Announce(const std::filesystem::path &directory)
@@ -427,6 +512,7 @@ namespace PlutoGE::core
                 reason = reason.empty() ? description : reason + " (" + description + ")";
             }
             WriteHeader(report, reason);
+            WriteSystem(report);
             report << "Thread: " << request.threadId << '\n';
             report << "Minidump: " << (dumped ? "crash.dmp" : "not written") << "\n\n";
             if (request.exception && request.exception->ContextRecord)
@@ -483,11 +569,29 @@ namespace PlutoGE::core
             return Report(&pointers, reason);
         }
 
+        // Tells a player the game stopped, rather than letting the window vanish.
+        void ShowCrashDialog(const std::filesystem::path &directory)
+        {
+            if (!State().showDialog)
+                return;
+            std::wstring text = L"Sorry, " + std::filesystem::path(State().application).wstring() +
+                                L" stopped working.\n\n";
+            text += directory.empty() ? std::wstring(L"A crash report could not be written.")
+                                      : L"A crash report was saved to:\n" + directory.wstring() +
+                                            L"\n\nPlease include this folder when you report the problem.";
+            // Fullscreen windows can cover the box: it asks to be topmost and in the foreground.
+            MessageBoxW(nullptr, text.c_str(), L"Crash", MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND);
+        }
+
         [[noreturn]] void ReportFatalAndExit(const char *reason, unsigned exitCode)
         {
             auto &state = State();
             if (!state.crashed.exchange(true))
-                Announce(ReportHere(reason));
+            {
+                const auto directory = ReportHere(reason);
+                Announce(directory);
+                ShowCrashDialog(directory);
+            }
             TerminateProcess(GetCurrentProcess(), exitCode);
             std::abort();
         }
@@ -496,7 +600,11 @@ namespace PlutoGE::core
         {
             auto &state = State();
             if (!state.crashed.exchange(true))
-                Announce(Report(exception, nullptr));
+            {
+                const auto directory = Report(exception, nullptr);
+                Announce(directory);
+                ShowCrashDialog(directory);
+            }
             return EXCEPTION_EXECUTE_HANDLER;
         }
 
@@ -549,6 +657,7 @@ namespace PlutoGE::core
                 return {};
             std::ofstream report(directory / "report.txt", std::ios::out | std::ios::trunc);
             WriteHeader(report, reason ? reason : "");
+            WriteSystem(report);
             report << "Call stack:\n";
             report.flush();
             void *frames[128];
@@ -632,6 +741,9 @@ namespace PlutoGE::core
             if (!config.application.empty())
                 state.application = config.application;
             state.roots = ReportRoots(config.directory);
+            state.showDialog = config.showDialog;
+            if (const char *dialog = std::getenv("PLUTO_CRASH_DIALOG"); dialog && (*dialog == '0' || *dialog == '1'))
+                state.showDialog = *dialog == '1';
             if (config.captureStandardStreams && !state.coutTee)
             {
                 state.coutTee = new TeeBuffer(std::cout.rdbuf());
@@ -655,6 +767,30 @@ namespace PlutoGE::core
         const std::size_t length = std::min(phase.size(), sizeof(state.phase) - 1);
         std::memcpy(state.phase, phase.data(), length);
         state.phase[length] = '\0';
+    }
+
+    void SetCrashContext(std::string_view key, std::string_view value) noexcept
+    {
+        try
+        {
+            auto &state = State();
+            std::lock_guard lock(state.contextMutex);
+            auto &context = state.context;
+            const auto found = std::find_if(context.begin(), context.end(),
+                                            [&](const auto &entry) { return entry.first == key; });
+            if (value.empty())
+            {
+                if (found != context.end())
+                    context.erase(found);
+            }
+            else if (found != context.end())
+                found->second.assign(value.data(), std::min<std::size_t>(value.size(), 512));
+            else if (context.size() < 32)
+                context.emplace_back(std::string(key), std::string(value.substr(0, 512)));
+        }
+        catch (...)
+        {
+        }
     }
 
     void AddCrashLogLine(std::string_view line) noexcept

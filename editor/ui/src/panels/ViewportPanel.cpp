@@ -1661,21 +1661,6 @@ namespace PlutoGE::ui
         m_hasEditorCameraData = false;
     }
 
-    void ViewportPanel::SetGraphicsApi(render::rhi::GraphicsApi graphicsApi)
-    {
-        // Hidden viewports deliberately defer renderer initialization. Treat an
-        // unchanged API as a no-op even in that state; otherwise the hidden
-        // Game Viewport shuts down shared render state every editor frame.
-        if (m_config.graphicsApi == graphicsApi)
-            return;
-
-        ShutdownRhiPreview();
-        m_config.graphicsApi = graphicsApi;
-        // Renderer creation is intentionally deferred until this viewport is
-        // actually rendered. Docked/hidden viewports otherwise compile a full
-        // duplicate Vulkan pipeline set during editor startup.
-    }
-
     void ViewportPanel::InitializeRhiPreview()
     {
         if (!m_rhiRenderService)
@@ -1723,10 +1708,8 @@ namespace PlutoGE::ui
         m_outputExtent = {kDefaultViewportWidth, kDefaultViewportHeight};
         m_scaledExtent = ScaleExtent(m_outputExtent, m_renderScale);
 
-        // The project can be loaded after the editor shell is initialized. The
-        // first SetGraphicsApi call initializes the service once the manifest's
-        // authoritative backend is known, avoiding an unnecessary OpenGL device
-        // followed immediately by Vulkan reinitialization.
+        // Renderer creation is deferred until this viewport is actually rendered: docked/hidden viewports
+        // otherwise compile a full duplicate Vulkan pipeline set during editor startup.
     }
 
     bool ViewportPanel::IsSnapActiveNow() const
@@ -1852,7 +1835,7 @@ namespace PlutoGE::ui
         if (m_rhiRenderService && m_rhiRenderService->IsInitialized())
         {
             // Keep operational diagnostics in View; reserve the canvas for authoring.
-            const char *backend = m_activeRhiVulkan ? "Vulkan" : "OpenGL";
+            const char *backend = m_activeRhiVulkan ? "Vulkan" : "inactive";
             const std::string status = std::string(backend) + "  /  " + std::to_string(m_rhiDrawCount) + " draws";
             const ImVec2 textSize = ImGui::CalcTextSize(status.c_str());
             const ImVec2 statusMin(viewportMin.x + 8.0f, viewportMax.y - textSize.y - 14.0f);
@@ -2198,8 +2181,7 @@ namespace PlutoGE::ui
             overlayPopupOpen = true;
             if (m_config.editorViewport)
             {
-                ImGui::TextDisabled("Active: %s RHI%s", m_activeRhiVulkan ? "Vulkan" : "OpenGL",
-                                    m_activeRhiVulkan ? " (editor compositor import)" : "");
+                ImGui::TextDisabled("Active: %s", m_activeRhiVulkan ? "Vulkan RHI (editor compositor import)" : "no renderer");
                 ImGui::TextDisabled("Visible commands: %zu, draws: %zu", m_rhiSceneCommandCount, m_rhiDrawCount);
                 ImGui::TextDisabled("%s", m_vulkanStatus.c_str());
                 if (m_rhiRenderService)

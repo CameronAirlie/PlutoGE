@@ -159,7 +159,7 @@ namespace PlutoGE::render
             m_copy = rhi::GraphicsPipeline(device, device.CreateGraphicsPipeline(copy));
             m_sampler = rhi::Sampler(device, device.CreateSampler({}));
             // Vulkan's final display output is flipped relative to its geometry depth target.
-            const std::array<float, 4> options{device.GetApi() == rhi::GraphicsApi::Vulkan ? 1.0f : 0.0f, 0, 0, 0};
+            const std::array<float, 4> options{1.0f, 0, 0, 0};
             m_copyParameters = rhi::Buffer(device, device.CreateBuffer({sizeof(options), rhi::BufferUsage::Uniform, "Portrait orientation"},
                 {reinterpret_cast<const std::byte *>(options.data()), sizeof(options)}));
         }

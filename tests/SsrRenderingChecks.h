@@ -220,7 +220,7 @@ void CheckSsrRendering(PlutoGE::render::BasicRenderer &renderer, ReadPixels read
             renderer.Render(projection * lighting.view, capturedLighting, capturedDraws);
             const auto baseline = readPixels(renderer.GetColorTexture());
             // Use the display-space diagnostic, so the mask has the same Y
-            // orientation as final scene colour on both Vulkan and OpenGL.
+            // orientation as final scene colour on Vulkan.
             renderer.Render(projection * lighting.view, capturedLighting, capturedDraws, {}, {}, PostProcessDebugView::Normal);
             const auto normals = readPixels(renderer.GetColorTexture());
             renderReflections(projection * lighting.view, capturedLighting, capturedDraws, std::span(&replacement,1));

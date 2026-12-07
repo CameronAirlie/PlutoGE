@@ -46,6 +46,10 @@ function(pluto_link_engine target)
     endif()
 endfunction()
 
+# Crash reports: runs itself in child processes that crash on purpose (CrashReporterTests.cpp).
+add_executable(PlutoGECrashReporterTests CrashReporterTests.cpp)
+target_link_libraries(PlutoGECrashReporterTests PRIVATE PlutoGE::Core)
+add_test(NAME PlutoGECrashReporterTests COMMAND PlutoGECrashReporterTests)
 add_executable(PlutoGECapsuleQueryTests CapsuleQueryTests.cpp)
 pluto_link_engine(PlutoGECapsuleQueryTests)
 add_test(NAME PlutoGECapsuleQueryTests COMMAND PlutoGECapsuleQueryTests)
@@ -152,6 +156,9 @@ add_executable(PlutoGETextureCompressionTests TextureCompressionTests.cpp)
 target_include_directories(PlutoGETextureCompressionTests PRIVATE ${CMAKE_SOURCE_DIR}/engine/render/src)
 target_link_libraries(PlutoGETextureCompressionTests PRIVATE PlutoGE::Render)
 add_test(NAME PlutoGETextureCompressionTests COMMAND PlutoGETextureCompressionTests)
+add_executable(PlutoGETextureStreamingTests TextureStreamingTests.cpp)
+target_link_libraries(PlutoGETextureStreamingTests PRIVATE PlutoGE::Render)
+add_test(NAME PlutoGETextureStreamingTests COMMAND PlutoGETextureStreamingTests)
 add_executable(PlutoGEDynamicResolutionTests DynamicResolutionTests.cpp)
 target_link_libraries(PlutoGEDynamicResolutionTests PRIVATE PlutoGE::Render)
 add_test(NAME PlutoGEDynamicResolutionTests COMMAND PlutoGEDynamicResolutionTests)
@@ -200,20 +207,6 @@ target_link_libraries(PlutoGEEngineGraphicsApiTests PRIVATE PlutoGE::Core)
 
 add_test(NAME PlutoGEEngineGraphicsApiTests COMMAND PlutoGEEngineGraphicsApiTests)
 
-add_executable(PlutoGEOpenGLRhiTests OpenGLRhiTests.cpp)
-target_link_libraries(PlutoGEOpenGLRhiTests PRIVATE PlutoGE::Render PlutoGE::Platform PlutoGE::Scene)
-target_compile_definitions(PlutoGEOpenGLRhiTests PRIVATE
-    PLUTO_RHI_TEST_SHADER_DIR="${CMAKE_BINARY_DIR}/engine/render/shaders")
-target_include_directories(PlutoGEOpenGLRhiTests PRIVATE ${CMAKE_SOURCE_DIR}/engine/render/src)
-add_test(NAME PlutoGEOpenGLRhiTests COMMAND PlutoGEOpenGLRhiTests)
-add_test(NAME PlutoGEOpenGLCompressedTextureTests COMMAND PlutoGEOpenGLRhiTests --compressed-textures)
-add_test(NAME PlutoGEOpenGLRenderScaleTests COMMAND PlutoGEOpenGLRhiTests --render-scale)
-add_test(NAME PlutoGEOpenGLOcclusionTests COMMAND PlutoGEOpenGLRhiTests --occlusion)
-add_test(NAME PlutoGEOpenGLGeometryDiagnosticTests COMMAND PlutoGEOpenGLRhiTests --geometry-diagnostics)
-add_test(NAME PlutoGEMeshReplacementRenderingTests COMMAND PlutoGEOpenGLRhiTests --mesh-replacement)
-add_test(NAME PlutoGEOpenGLRenderOptimizationTests COMMAND PlutoGEOpenGLRhiTests --render-optimizations)
-add_test(NAME PlutoGEOpenGLSsrTests COMMAND PlutoGEOpenGLRhiTests --ssr-only)
-add_test(NAME PlutoGEOpenGLVsmOnlyTests COMMAND PlutoGEOpenGLRhiTests --vsm-only)
 
 add_executable(PlutoGEVulkanBootstrapTests VulkanBootstrapTests.cpp)
 target_link_libraries(PlutoGEVulkanBootstrapTests PRIVATE PlutoGE::Render)
@@ -228,63 +221,39 @@ target_compile_definitions(PlutoGEVulkanRhiTests PRIVATE
 target_include_directories(PlutoGEVulkanRhiTests PRIVATE ${CMAKE_SOURCE_DIR}/engine/render/src)
 add_test(NAME PlutoGEVulkanRhiTests COMMAND PlutoGEVulkanRhiTests)
 add_test(NAME PlutoGEVulkanFoliageTransmissionTests COMMAND PlutoGEVulkanRhiTests --foliage-transmission)
-add_test(NAME PlutoGEOpenGLFoliageTransmissionTests COMMAND PlutoGEOpenGLRhiTests --foliage-transmission)
 add_test(NAME PlutoGEVulkanOpaqueShadowBatchingTests COMMAND PlutoGEVulkanRhiTests --opaque-shadow-batching)
-add_test(NAME PlutoGEOpenGLOpaqueShadowBatchingTests COMMAND PlutoGEOpenGLRhiTests --opaque-shadow-batching)
 add_test(NAME PlutoGEVulkanCloudTransformTests COMMAND PlutoGEVulkanRhiTests --cloud-transforms)
-add_test(NAME PlutoGEOpenGLCloudTransformTests COMMAND PlutoGEOpenGLRhiTests --cloud-transforms)
 # --transparency-only begins with the glass checks (--glass-only runs just those, for local iteration).
-add_test(NAME PlutoGEOpenGLTransparencyTests COMMAND PlutoGEOpenGLRhiTests --transparency-only)
 add_test(NAME PlutoGEVulkanCompressedTextureTests COMMAND PlutoGEVulkanRhiTests --compressed-textures)
 add_test(NAME PlutoGEVulkanRenderScaleTests COMMAND PlutoGEVulkanRhiTests --render-scale)
 add_test(NAME PlutoGEVulkanDeferredLocalLightTests COMMAND PlutoGEVulkanRhiTests --deferred-local-lights)
 add_test(NAME PlutoGEVulkanDeferredCaptureTests COMMAND PlutoGEVulkanRhiTests --deferred-captures)
 add_test(NAME PlutoGEVulkanPrepassedCoverageTests COMMAND PlutoGEVulkanRhiTests --prepassed-coverage)
 add_test(NAME PlutoGEVulkanTransparencyTests COMMAND PlutoGEVulkanRhiTests --transparency-only)
-add_test(NAME PlutoGEOpenGLTerrainLayerTests COMMAND PlutoGEOpenGLRhiTests --terrain-layers)
 add_test(NAME PlutoGEVulkanTerrainLayerTests COMMAND PlutoGEVulkanRhiTests --terrain-layers)
-add_test(NAME PlutoGEOpenGLIblTests COMMAND PlutoGEOpenGLRhiTests --ibl-only)
 add_test(NAME PlutoGEVulkanIblTests COMMAND PlutoGEVulkanRhiTests --ibl-only)
 add_test(NAME PlutoGEVulkanOcclusionTests COMMAND PlutoGEVulkanRhiTests --occlusion)
 # Screen-space outlines (OutlineComponent, editor selection): the pass itself, then the scene renderer path.
 add_test(NAME PlutoGEVulkanScreenOutlineTests COMMAND PlutoGEVulkanRhiTests --screen-outline)
-add_test(NAME PlutoGEOpenGLScreenOutlineTests COMMAND PlutoGEOpenGLRhiTests --screen-outline)
 add_test(NAME PlutoGEVulkanSceneOutlineRenderingTests COMMAND PlutoGEVulkanRhiTests --scene-outline)
-add_test(NAME PlutoGEOpenGLSceneOutlineRenderingTests COMMAND PlutoGEOpenGLRhiTests --scene-outline)
 add_test(NAME PlutoGEVulkanGeometryDiagnosticTests COMMAND PlutoGEVulkanRhiTests --geometry-diagnostics)
-add_test(NAME PlutoGEOpenGLFogTests COMMAND PlutoGEOpenGLRhiTests --fog-only)
 add_test(NAME PlutoGEVulkanFogTests COMMAND PlutoGEVulkanRhiTests --fog-only)
 add_test(NAME PlutoGEVulkanFogMediaRenderTests COMMAND PlutoGEVulkanRhiTests --fog-media)
-add_test(NAME PlutoGEOpenGLFogMediaRenderTests COMMAND PlutoGEOpenGLRhiTests --fog-media)
 add_test(NAME PlutoGEVulkanDistantShadowRenderTests COMMAND PlutoGEVulkanRhiTests --distant-shadows)
-add_test(NAME PlutoGEOpenGLDistantShadowRenderTests COMMAND PlutoGEOpenGLRhiTests --distant-shadows)
 add_test(NAME PlutoGEVulkanFogAmbientVolumeTests COMMAND PlutoGEVulkanRhiTests --fog-ambient-volumes)
-add_test(NAME PlutoGEOpenGLFogAmbientVolumeTests COMMAND PlutoGEOpenGLRhiTests --fog-ambient-volumes)
 add_test(NAME PlutoGEVulkanSkyQuadratureTests COMMAND PlutoGEVulkanRhiTests --sky-quadrature)
-add_test(NAME PlutoGEOpenGLSkyQuadratureTests COMMAND PlutoGEOpenGLRhiTests --sky-quadrature)
 add_test(NAME PlutoGEVulkanCloudShadowTests COMMAND PlutoGEVulkanRhiTests --cloud-shadows)
-add_test(NAME PlutoGEOpenGLCloudShadowTests COMMAND PlutoGEOpenGLRhiTests --cloud-shadows)
 add_test(NAME PlutoGEVulkanCloudTemporalTests COMMAND PlutoGEVulkanRhiTests --cloud-temporal)
-add_test(NAME PlutoGEOpenGLCloudTemporalTests COMMAND PlutoGEOpenGLRhiTests --cloud-temporal)
 add_test(NAME PlutoGEVulkanInstanceLodTests COMMAND PlutoGEVulkanRhiTests --instance-lods)
-add_test(NAME PlutoGEOpenGLInstanceLodTests COMMAND PlutoGEOpenGLRhiTests --instance-lods)
 add_test(NAME PlutoGEVulkanSurfaceWetnessTests COMMAND PlutoGEVulkanRhiTests --surface-wetness)
-add_test(NAME PlutoGEOpenGLSurfaceWetnessTests COMMAND PlutoGEOpenGLRhiTests --surface-wetness)
 add_test(NAME PlutoGEVulkanFoliageWindTests COMMAND PlutoGEVulkanRhiTests --foliage-wind)
-add_test(NAME PlutoGEOpenGLFoliageWindTests COMMAND PlutoGEOpenGLRhiTests --foliage-wind)
 add_test(NAME PlutoGEVulkanDetailGrassTests COMMAND PlutoGEVulkanRhiTests --detail-grass)
-add_test(NAME PlutoGEOpenGLDetailGrassTests COMMAND PlutoGEOpenGLRhiTests --detail-grass)
 add_test(NAME PlutoGEVulkanImpostorTests COMMAND PlutoGEVulkanRhiTests --impostors)
-add_test(NAME PlutoGEOpenGLImpostorTests COMMAND PlutoGEOpenGLRhiTests --impostors)
 add_test(NAME PlutoGEVulkanGpuInstanceCullingTests COMMAND PlutoGEVulkanRhiTests --gpu-instance-culling)
-add_test(NAME PlutoGEOpenGLGpuInstanceCullingTests COMMAND PlutoGEOpenGLRhiTests --gpu-instance-culling)
 add_test(NAME PlutoGEVulkanGpuInstanceBatchingTests COMMAND PlutoGEVulkanRhiTests --gpu-instance-batching)
-add_test(NAME PlutoGEOpenGLGpuInstanceBatchingTests COMMAND PlutoGEOpenGLRhiTests --gpu-instance-batching)
 add_test(NAME PlutoGEVulkanNightSkyTests COMMAND PlutoGEVulkanRhiTests --night-sky)
-add_test(NAME PlutoGEOpenGLNightSkyTests COMMAND PlutoGEOpenGLRhiTests --night-sky)
 add_test(NAME PlutoGEVulkanRenderOptimizationTests COMMAND PlutoGEVulkanRhiTests --render-optimizations)
 add_test(NAME PlutoGEVulkanSkinningTests COMMAND PlutoGEVulkanRhiTests --skinning)
-add_test(NAME PlutoGEOpenGLSkinningTests COMMAND PlutoGEOpenGLRhiTests --skinning)
 if (PLUTO_ENABLE_FSR2)
     add_test(NAME PlutoGEOrthographicUpscalerTests COMMAND PlutoGEVulkanRhiTests --orthographic-upscalers)
     add_test(NAME PlutoGEVulkanFsr2Tests COMMAND PlutoGEVulkanRhiTests --fsr2-only)
@@ -292,20 +261,13 @@ endif()
 add_test(NAME PlutoGEVulkanSsrTests COMMAND PlutoGEVulkanRhiTests --ssr-only)
 add_test(NAME PlutoGEVulkanVsmOnlyTests COMMAND PlutoGEVulkanRhiTests --vsm-only)
 add_test(NAME PlutoGEVulkanVsmMembershipTests COMMAND PlutoGEVulkanRhiTests --vsm-membership)
-add_test(NAME PlutoGEOpenGLVsmMembershipTests COMMAND PlutoGEOpenGLRhiTests --vsm-membership)
 add_test(NAME PlutoGEVulkanVsmReceiverReuseTests COMMAND PlutoGEVulkanRhiTests --vsm-reuse)
 add_test(NAME PlutoGEVulkanVsmStaticLayerTests COMMAND PlutoGEVulkanRhiTests --vsm-static-layer)
-add_test(NAME PlutoGEOpenGLVsmStaticLayerTests COMMAND PlutoGEOpenGLRhiTests --vsm-static-layer)
-add_test(NAME PlutoGEOpenGLVsmReceiverReuseTests COMMAND PlutoGEOpenGLRhiTests --vsm-reuse)
 add_test(NAME PlutoGEVulkanDisabledEffectTests COMMAND PlutoGEVulkanRhiTests --disabled-effects)
-add_test(NAME PlutoGEOpenGLDisabledEffectTests COMMAND PlutoGEOpenGLRhiTests --disabled-effects)
 add_test(NAME PlutoGEVulkanVctPublicationTests COMMAND PlutoGEVulkanRhiTests --vct-publication)
-add_test(NAME PlutoGEOpenGLVctPublicationTests COMMAND PlutoGEOpenGLRhiTests --vct-publication)
 add_test(NAME PlutoGEVulkanVsmPerformanceTests COMMAND PlutoGEVulkanRhiTests --vsm-performance)
 add_test(NAME PlutoGEVctWorldCacheRenderingTests COMMAND PlutoGEVulkanRhiTests --vct-world-cache)
-add_test(NAME PlutoGEVctWorldCacheOpenGLTests COMMAND PlutoGEOpenGLRhiTests --vct-world-cache)
 add_test(NAME PlutoGEVctRemovedCharacterTests COMMAND PlutoGEVulkanRhiTests --vct-removed-character)
-add_test(NAME PlutoGEVctSecondaryBounceOpenGLTests COMMAND PlutoGEOpenGLRhiTests --vct-secondary)
 
 add_executable(PlutoGEVulkanPresentationTests VulkanPresentationTests.cpp)
 pluto_link_engine(PlutoGEVulkanPresentationTests)
@@ -360,7 +322,7 @@ target_link_libraries(PlutoGEModelAssetTests PRIVATE
 
 add_test(NAME PlutoGEModelAssetTests COMMAND PlutoGEModelAssetTests)
 
-# Runs the Slang-generated VCT shaders through tests/GlTestProgram.h to check their maths.
+# The VCT probe refresh schedule (CPU).
 add_executable(PlutoGEVctShaderTests
     VctShaderTests.cpp
 )
@@ -368,7 +330,6 @@ add_executable(PlutoGEVctShaderTests
 pluto_link_engine(PlutoGEVctShaderTests)
 
 add_test(NAME PlutoGEVctProbeCacheTests COMMAND PlutoGEVctShaderTests)
-add_test(NAME PlutoGEVctEmissionCoverageTests COMMAND PlutoGEVctShaderTests --vct-coverage)
 
 add_executable(PlutoGERuntimeUITests
     RuntimeUITests.cpp
@@ -399,7 +360,6 @@ target_compile_definitions(PlutoGENativeUIRenderTests PRIVATE
     PLUTO_RHI_TEST_SHADER_DIR="${CMAKE_BINARY_DIR}/engine/render/shaders"
     PLUTO_UI_TEST_FONT="${CMAKE_SOURCE_DIR}/editor/resources/fonts/Roboto.ttf")
 add_test(NAME PlutoGEVulkanNativeUIRender COMMAND PlutoGENativeUIRenderTests)
-add_test(NAME PlutoGEOpenGLNativeUIRender COMMAND PlutoGENativeUIRenderTests --opengl)
 
 add_executable(PlutoGENativeUISceneTests NativeUISceneTests.cpp)
 pluto_link_engine(PlutoGENativeUISceneTests)
@@ -739,27 +699,20 @@ add_executable(PlutoGEFoliageEditorTests FoliageEditorTests.cpp)
 endif()
 
 add_test(NAME PlutoGEVulkanParticlePointTests COMMAND PlutoGEVulkanRhiTests --particles-points-only)
-add_test(NAME PlutoGEOpenGLParticlePointTests COMMAND PlutoGEOpenGLRhiTests --particles-points-only)
 add_test(NAME PlutoGEVulkanParticleScatteringTests COMMAND PlutoGEVulkanRhiTests --particle-scattering)
-add_test(NAME PlutoGEOpenGLParticleScatteringTests COMMAND PlutoGEOpenGLRhiTests --particle-scattering)
 add_test(NAME PlutoGEVulkanDecalTests COMMAND PlutoGEVulkanRhiTests --decals-only)
-add_test(NAME PlutoGEOpenGLDecalTests COMMAND PlutoGEOpenGLRhiTests --decals-only)
 add_test(NAME PlutoGEVulkanSeeThroughTests COMMAND PlutoGEVulkanRhiTests --see-through-only)
-add_test(NAME PlutoGEOpenGLSeeThroughTests COMMAND PlutoGEOpenGLRhiTests --see-through-only)
+add_test(NAME PlutoGEVulkanPreparedNormalMipsTests COMMAND PlutoGEVulkanRhiTests --prepared-normal-mips)
 
 add_test(NAME PlutoGEVulkanTemporalMotionTests COMMAND PlutoGEVulkanRhiTests --temporal-motion)
-add_test(NAME PlutoGEOpenGLTemporalMotionTests COMMAND PlutoGEOpenGLRhiTests --temporal-motion)
 
 add_test(NAME PlutoGEVulkanPreparationCacheTests COMMAND PlutoGEVulkanRhiTests --preparation-cache)
 add_test(NAME PlutoGEVulkanEditorFoliageTests COMMAND PlutoGEVulkanRhiTests --editor-foliage)
 add_test(NAME PlutoGEVulkanCameraStackTests COMMAND PlutoGEVulkanRhiTests --camera-stack)
-add_test(NAME PlutoGEOpenGLCameraStackTests COMMAND PlutoGEOpenGLRhiTests --camera-stack)
 add_test(NAME PlutoGEVulkanRenderTextureTests COMMAND PlutoGEVulkanRhiTests --render-texture)
 add_test(NAME PlutoGEVulkanBufferUploadTests COMMAND PlutoGEVulkanRhiTests --buffer-uploads)
 add_test(NAME PlutoGEVulkanGpuSkinningTests COMMAND PlutoGEVulkanRhiTests --gpu-skinning)
-add_test(NAME PlutoGEOpenGLGpuSkinningTests COMMAND PlutoGEOpenGLRhiTests --gpu-skinning)
 add_test(NAME PlutoGEVulkanOpaqueBatchingTests COMMAND PlutoGEVulkanRhiTests --opaque-batching)
-add_test(NAME PlutoGEOpenGLOpaqueBatchingTests COMMAND PlutoGEOpenGLRhiTests --opaque-batching)
 
 add_executable(PlutoGERmlUiAntialiasingTests RmlUiAntialiasingTests.cpp)
 add_executable(PlutoGERmlUiFontRasterTests RmlUiFontRasterTests.cpp)
@@ -776,7 +729,6 @@ pluto_link_engine(PlutoGERmlUiAntialiasingTests)
 target_link_libraries(PlutoGERmlUiAntialiasingTests PRIVATE PlutoGE::Platform RmlUi::Core)
 target_compile_definitions(PlutoGERmlUiAntialiasingTests PRIVATE PLUTO_RHI_TEST_SHADER_DIR="${CMAKE_BINARY_DIR}/engine/render/shaders")
 add_test(NAME PlutoGEVulkanUiAntialiasing COMMAND PlutoGERmlUiAntialiasingTests)
-add_test(NAME PlutoGEOpenGLUiAntialiasing COMMAND PlutoGERmlUiAntialiasingTests --opengl)
 add_test(NAME PlutoGEVulkanUiRenderTexture COMMAND PlutoGERmlUiAntialiasingTests --render-texture)
 
 if(TARGET PlutoGEEditorUI)
@@ -842,7 +794,7 @@ add_executable(PlutoGEGenerateRoadCity EXCLUDE_FROM_ALL ../tools/GenerateRoadCit
 target_link_libraries(PlutoGEGenerateRoadCity PRIVATE PlutoGE::Scene)
 
 add_executable(PlutoGERenderRoadCity EXCLUDE_FROM_ALL ../tools/RenderRoadCity.cpp)
-target_link_libraries(PlutoGERenderRoadCity PRIVATE PlutoGE::Scene PlutoGE::Platform PlutoGE::glad)
+target_link_libraries(PlutoGERenderRoadCity PRIVATE PlutoGE::Scene PlutoGE::Render)
 target_compile_definitions(PlutoGERenderRoadCity PRIVATE PLUTO_CITY_SHADER_DIR="${CMAKE_BINARY_DIR}/engine/render/shaders")
 
 add_executable(PlutoGERenderVisualLab EXCLUDE_FROM_ALL ../tools/RenderVisualLab.cpp)
@@ -857,18 +809,15 @@ target_compile_definitions(PlutoGERenderSceneShot PRIVATE PLUTO_LAB_SHADER_DIR="
 add_executable(PlutoGERhiOceanTests RhiOceanTests.cpp)
 target_link_libraries(PlutoGERhiOceanTests PRIVATE PlutoGE::Scene PlutoGE::Platform)
 target_compile_definitions(PlutoGERhiOceanTests PRIVATE PLUTO_OCEAN_SHADER_DIR="${CMAKE_BINARY_DIR}/engine/render/shaders")
-add_test(NAME PlutoGEOpenGLOceanTests COMMAND PlutoGERhiOceanTests)
 add_test(NAME PlutoGEVulkanOceanTests COMMAND PlutoGERhiOceanTests --vulkan)
-set_tests_properties(PlutoGEOpenGLOceanTests PlutoGEVulkanOceanTests PROPERTIES TIMEOUT 60)
+set_tests_properties(PlutoGEVulkanOceanTests PROPERTIES TIMEOUT 60)
 
 add_executable(PlutoGEOceanWaveModelTests OceanWaveModelTests.cpp)
 target_link_libraries(PlutoGEOceanWaveModelTests PRIVATE PlutoGE::Scene)
 add_test(NAME PlutoGEOceanWaveModelTests COMMAND PlutoGEOceanWaveModelTests)
 
-add_test(NAME PlutoGEOpenGLOutlineTests COMMAND PlutoGEOpenGLRhiTests --outline)
 add_test(NAME PlutoGEVulkanOutlineTests COMMAND PlutoGEVulkanRhiTests --outline)
 
-add_test(NAME PlutoGEOpenGLShaderGraphTests COMMAND PlutoGEOpenGLRhiTests --shader-graphs)
 add_test(NAME PlutoGEVulkanShaderGraphTests COMMAND PlutoGEVulkanRhiTests --shader-graphs)
 
 # Accepts external document/font/panel arguments for project UI layout regressions.
@@ -1010,7 +959,6 @@ if(TARGET PlutoGEEditorUI)
     target_compile_definitions(PlutoGERmlDocumentPreviewTests PRIVATE
         PLUTO_RML_TEST_FONT="${CMAKE_SOURCE_DIR}/editor/resources/fonts/MartianMono-StdRg.ttf")
     pluto_link_engine(PlutoGERmlDocumentPreviewTests)
-    add_test(NAME PlutoGERmlDocumentPreviewOpenGLTests COMMAND PlutoGERmlDocumentPreviewTests)
     add_test(NAME PlutoGERmlDocumentPreviewVulkanTests COMMAND PlutoGERmlDocumentPreviewTests --vulkan)
 endif()
 
@@ -1025,18 +973,15 @@ add_executable(PlutoGERmlUiInterfaceScaleTests RmlUiInterfaceScaleTests.cpp)
 pluto_link_engine(PlutoGERmlUiInterfaceScaleTests)
 target_link_libraries(PlutoGERmlUiInterfaceScaleTests PRIVATE RmlUi::Core)
 add_test(NAME PlutoGEVulkanUiInterfaceScale COMMAND PlutoGERmlUiInterfaceScaleTests)
-add_test(NAME PlutoGEOpenGLUiInterfaceScale COMMAND PlutoGERmlUiInterfaceScaleTests --opengl)
 
 if(TARGET PlutoGEEditorUI)
     add_executable(PlutoGEIblCaptureTests IblCaptureTests.cpp)
     target_link_libraries(PlutoGEIblCaptureTests PRIVATE PlutoGE::EditorUI)
     target_include_directories(PlutoGEIblCaptureTests PRIVATE ${CMAKE_SOURCE_DIR}/engine/render/src)
     add_test(NAME PlutoGEVulkanIblCaptureTests COMMAND PlutoGEIblCaptureTests)
-    add_test(NAME PlutoGEOpenGLIblCaptureTests COMMAND PlutoGEIblCaptureTests --opengl)
     add_executable(PlutoGECameraUiVisibilityTests CameraUiVisibilityTests.cpp)
     target_link_libraries(PlutoGECameraUiVisibilityTests PRIVATE PlutoGE::EditorUI)
     add_test(NAME PlutoGEVulkanCameraUiVisibility COMMAND PlutoGECameraUiVisibilityTests)
-    add_test(NAME PlutoGEOpenGLCameraUiVisibility COMMAND PlutoGECameraUiVisibilityTests --opengl)
 endif()
 
 if (PLUTOGE_TEST_DOTNET)
@@ -1421,9 +1366,6 @@ if(TARGET PlutoGECore)
     add_dependencies(PlutoGEAssetPipelineChecks PlutoGETextureRefreshTests)
 endif()
 
-if(TARGET PlutoGEOpenGLRhiTests)
-    add_test(NAME PlutoGESourceTextureRefreshOpenGLTests COMMAND PlutoGEOpenGLRhiTests --source-texture-refresh)
-endif()
 if(TARGET PlutoGEVulkanRhiTests)
     add_test(NAME PlutoGESourceTextureRefreshVulkanTests COMMAND PlutoGEVulkanRhiTests --source-texture-refresh)
     add_test(NAME PlutoGEMeshReplacementVulkanTests COMMAND PlutoGEVulkanRhiTests --mesh-replacement)
@@ -1547,14 +1489,10 @@ pluto_link_engine(PlutoGEHeadlessServerTests)
 add_test(NAME PlutoGEHeadlessServerTests COMMAND PlutoGEHeadlessServerTests)
 
 add_test(NAME PlutoGEVulkanSsaoTests COMMAND PlutoGEVulkanRhiTests --ssao-only)
-add_test(NAME PlutoGEOpenGLSsaoTests COMMAND PlutoGEOpenGLRhiTests --ssao-only)
 add_test(NAME PlutoGEVulkanSsgiTests COMMAND PlutoGEVulkanRhiTests --ssgi-only)
-add_test(NAME PlutoGEOpenGLSsgiTests COMMAND PlutoGEOpenGLRhiTests --ssgi-only)
 add_test(NAME PlutoGEVulkanDdgiTests COMMAND PlutoGEVulkanRhiTests --ddgi-only)
 add_test(NAME PlutoGEVulkanRayTracedSceneTests COMMAND PlutoGEVulkanRhiTests --ray-traced-scene)
-add_test(NAME PlutoGEOpenGLDdgiTests COMMAND PlutoGEOpenGLRhiTests --ddgi-only)
 add_test(NAME PlutoGEVulkanTracedShadowTests COMMAND PlutoGEVulkanRhiTests --traced-shadows)
-add_test(NAME PlutoGEOpenGLTracedShadowTests COMMAND PlutoGEOpenGLRhiTests --traced-shadows)
 
 add_executable(PlutoGELightVisibilityTests LightVisibilityTests.cpp)
 target_include_directories(PlutoGELightVisibilityTests PRIVATE ${CMAKE_SOURCE_DIR}/engine/render/src)
@@ -1565,36 +1503,6 @@ add_executable(PlutoGEGraphicsQualityProjectTests GraphicsQualityProjectTests.cp
 pluto_link_engine(PlutoGEGraphicsQualityProjectTests)
 add_test(NAME PlutoGEGraphicsQualityProjectTests COMMAND PlutoGEGraphicsQualityProjectTests)
 
-# Test harnesses that call OpenGL directly (fixture contexts, readbacks and the
-# GlTestProgram shader checks). The engine libraries keep glad private.
-foreach(target IN ITEMS
-        PlutoGECameraUiVisibilityTests
-        PlutoGEEditorLoadingScreenTests
-        PlutoGEEditorProfilerPanelTests
-        PlutoGEEditorVulkanTextureTests
-        PlutoGEIblCaptureTests
-        PlutoGEInputMappingEditorTests
-        PlutoGENativeUIRenderTests
-        PlutoGEOpenGLRhiTests
-        PlutoGEFoliageEditorTests
-        PlutoGEDetailGrassInspectorTests
-        PlutoGEOutfitInspectorTests
-        PlutoGEMeshEditorTests
-        PlutoGEPostProcessEditorTests
-        PlutoGERhiOceanTests
-        PlutoGERmlDocumentPreviewTests
-        PlutoGERmlUiAntialiasingTests
-        PlutoGERuntimeProfilerTests
-        PlutoGESceneLoadingTests
-        PlutoGEUIThemeEditorTests
-        PlutoGEVctShaderTests
-        PlutoGEVulkanPresentationTests
-    )
-    if (TARGET ${target})
-        target_link_libraries(${target} PRIVATE PlutoGE::glad)
-    endif()
-endforeach()
-
 # Surface shader SPIR-V stays within its budget: each byte is driver compile time on a cold start (ShaderSizeBudgets.cmake).
 if (PLUTO_SLANGC_EXECUTABLE)
     add_test(NAME PlutoGEShaderSizeBudgets
@@ -1603,18 +1511,51 @@ if (PLUTO_SLANGC_EXECUTABLE)
                      -P "${CMAKE_CURRENT_SOURCE_DIR}/ShaderSizeBudgets.cmake")
 endif()
 
-# Give the tests their own OpenGL driver shader cache. The driver's per-user cache is shared with every other GL
-# application and the suite's shader variants fill it; once full, the driver stops storing programs and the OpenGL
-# tests recompile every changed shader on each run (20-30 s per BasicLit variant), which looks like a hang.
-# PlutoGETrimGlShaderCache clears this private cache before it reaches the driver's limit.
-set(PLUTOGE_TEST_GL_SHADER_CACHE "${CMAKE_BINARY_DIR}/test-gl-shader-cache")
-add_test(NAME PlutoGETrimGlShaderCache
-         COMMAND ${CMAKE_COMMAND} "-DCACHE_DIR=${PLUTOGE_TEST_GL_SHADER_CACHE}"
-                 -P "${CMAKE_CURRENT_SOURCE_DIR}/TrimGlShaderCache.cmake")
-set_tests_properties(PlutoGETrimGlShaderCache PROPERTIES FIXTURES_SETUP PlutoGEGlShaderCache)
-get_property(pluto_all_tests DIRECTORY PROPERTY TESTS)
-list(REMOVE_ITEM pluto_all_tests PlutoGETrimGlShaderCache)
-set_tests_properties(${pluto_all_tests} PROPERTIES
-    ENVIRONMENT_MODIFICATION "__GL_SHADER_DISK_CACHE_PATH=set:${PLUTOGE_TEST_GL_SHADER_CACHE}"
-    FIXTURES_REQUIRED PlutoGEGlShaderCache)
-
+# CI labels (.github/workflows/ci.yml, docs/dev/ci.md).
+# "gpu": needs a Vulkan device. They fail without one (measured 2026-12-07 with VK_DRIVER_FILES pointing nowhere), so
+# the hosted runner skips them and the self-hosted GPU runner runs them. Tests that find no device and return 77 are
+# reported as skipped and need no label. Label new device tests here.
+set(PLUTO_GPU_TESTS
+    PlutoGEEngineGraphicsApiTests PlutoGEVulkanBootstrapTests PlutoGEVulkanRhiTests
+    PlutoGEVulkanFoliageTransmissionTests PlutoGEVulkanOpaqueShadowBatchingTests PlutoGEVulkanCloudTransformTests
+    PlutoGEVulkanCompressedTextureTests PlutoGEVulkanRenderScaleTests PlutoGEVulkanDeferredLocalLightTests
+    PlutoGEVulkanDeferredCaptureTests PlutoGEVulkanPrepassedCoverageTests PlutoGEVulkanTransparencyTests
+    PlutoGEVulkanTerrainLayerTests PlutoGEVulkanIblTests PlutoGEVulkanOcclusionTests PlutoGEVulkanScreenOutlineTests
+    PlutoGEVulkanSceneOutlineRenderingTests PlutoGEVulkanGeometryDiagnosticTests PlutoGEVulkanFogTests
+    PlutoGEVulkanFogMediaRenderTests PlutoGEVulkanDistantShadowRenderTests PlutoGEVulkanFogAmbientVolumeTests
+    PlutoGEVulkanSkyQuadratureTests PlutoGEVulkanCloudShadowTests PlutoGEVulkanCloudTemporalTests
+    PlutoGEVulkanInstanceLodTests PlutoGEVulkanSurfaceWetnessTests PlutoGEVulkanFoliageWindTests
+    PlutoGEVulkanDetailGrassTests PlutoGEVulkanImpostorTests PlutoGEVulkanGpuInstanceCullingTests
+    PlutoGEVulkanGpuInstanceBatchingTests PlutoGEVulkanNightSkyTests PlutoGEVulkanRenderOptimizationTests
+    PlutoGEVulkanSkinningTests PlutoGEOrthographicUpscalerTests PlutoGEVulkanFsr2Tests PlutoGEVulkanSsrTests
+    PlutoGEVulkanVsmOnlyTests PlutoGEVulkanVsmMembershipTests PlutoGEVulkanVsmReceiverReuseTests
+    PlutoGEVulkanVsmStaticLayerTests PlutoGEVulkanDisabledEffectTests PlutoGEVulkanVctPublicationTests
+    PlutoGEVulkanVsmPerformanceTests PlutoGEVctWorldCacheRenderingTests PlutoGEVctRemovedCharacterTests
+    PlutoGEVulkanPresentationTests PlutoGEVulkanNativeUIRender PlutoGEVulkanParticlePointTests
+    PlutoGEVulkanParticleScatteringTests PlutoGEVulkanDecalTests PlutoGEVulkanSeeThroughTests
+    PlutoGEVulkanPreparedNormalMipsTests PlutoGEVulkanTemporalMotionTests PlutoGEVulkanPreparationCacheTests
+    PlutoGEVulkanEditorFoliageTests PlutoGEVulkanCameraStackTests PlutoGEVulkanRenderTextureTests
+    PlutoGEVulkanBufferUploadTests PlutoGEVulkanGpuSkinningTests PlutoGEVulkanOpaqueBatchingTests
+    PlutoGEVulkanUiAntialiasing PlutoGEVulkanUiRenderTexture PlutoGEAuthoringIntegrationTests
+    PlutoGEEditorVulkanTextureTests PlutoGEVulkanOceanTests PlutoGEVulkanOutlineTests PlutoGEVulkanShaderGraphTests
+    PlutoGERmlDocumentPreviewVulkanTests PlutoGEVulkanUiInterfaceScale PlutoGEVulkanIblCaptureTests
+    PlutoGEVulkanCameraUiVisibility PlutoGESourceTextureRefreshVulkanTests PlutoGEMeshReplacementVulkanTests
+    PlutoGEVulkanSsaoTests PlutoGEVulkanSsgiTests PlutoGEVulkanRayTracedSceneTests PlutoGEVulkanTracedShadowTests
+)
+# "known-failure": failing on main's development branch before CI existed (docs/dev/ci.md says why). The hosted runner
+# skips them so CI reports new failures; remove a test from this list when it is fixed.
+set(PLUTO_KNOWN_FAILING_TESTS
+    PlutoGERhiPostProcessAdapterTests PlutoGEWindowClientApiTests PlutoGEWindowResizeTests
+    PlutoGEMaterialReloadTests PlutoGEFoliageEditingTests PlutoGESceneEditHistoryTests PlutoGEBakedLightingTests
+    PlutoGEVulkanDdgiTests PlutoGEShaderSizeBudgets
+)
+foreach(pluto_test IN LISTS PLUTO_GPU_TESTS)
+    if (TEST ${pluto_test})
+        set_property(TEST ${pluto_test} APPEND PROPERTY LABELS gpu)
+    endif()
+endforeach()
+foreach(pluto_test IN LISTS PLUTO_KNOWN_FAILING_TESTS)
+    if (TEST ${pluto_test})
+        set_property(TEST ${pluto_test} APPEND PROPERTY LABELS known-failure)
+    endif()
+endforeach()

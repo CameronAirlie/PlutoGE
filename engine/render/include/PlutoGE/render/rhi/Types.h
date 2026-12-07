@@ -9,10 +9,10 @@
 
 namespace PlutoGE::render::rhi
 {
+    // Vulkan is the only backend. The value stays 1 (OpenGL was 0) so stored values keep their meaning.
     enum class GraphicsApi : std::uint8_t
     {
-        OpenGL,
-        Vulkan
+        Vulkan = 1
     };
     enum class Format : std::uint8_t
     {
@@ -349,7 +349,6 @@ namespace PlutoGE::render::rhi
     {
         struct ShaderCode
         {
-            std::string glsl;
             std::vector<std::uint32_t> spirv;
         };
         ShaderCode vertexShader;
@@ -382,8 +381,7 @@ namespace PlutoGE::render::rhi
         // Also binds the device's bindless texture table at BindlessTextureSet. Requires
         // IRenderDevice::BindlessTextureCapacity() != 0.
         bool bindlessTextures = false;
-        // Values for the shaders' specialisation constants (SPIR-V SpecId), applied to every stage. Vulkan only:
-        // OpenGL compiles each constant's default, so a shader must be correct with its defaults.
+        // Values for the shaders' specialisation constants (SPIR-V SpecId), applied to every stage.
         struct SpecializationConstant
         {
             std::uint32_t id = 0;

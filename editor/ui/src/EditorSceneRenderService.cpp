@@ -25,7 +25,7 @@ namespace PlutoGE::ui
 {
     namespace
     {
-        // Prefers retained CPU pixels; legacy textures may only exist in OpenGL.
+        // Reads the texture's retained CPU pixels.
         std::vector<std::byte> ReadTexturePixels(const render::Texture &source)
         {
             return source.CopyRgba8Bytes();
@@ -49,16 +49,12 @@ namespace PlutoGE::ui
             if (sharedDevice && sharedDevice->GetApi() == graphicsApi)
             {
                 creation.activeApi = graphicsApi;
-                creation.deviceName = graphicsApi == render::rhi::GraphicsApi::Vulkan
-                                          ? static_cast<render::rhi::vulkan::VulkanDevice &>(*sharedDevice).GetDeviceName()
-                                          : "Shared OpenGL device";
+                creation.deviceName = static_cast<render::rhi::vulkan::VulkanDevice &>(*sharedDevice).GetDeviceName();
             }
-            const auto vulkanInfo = graphicsApi == render::rhi::GraphicsApi::Vulkan
-                                        ? render::rhi::vulkan::VulkanDeviceInfo{
-                                              .available = sharedDevice != nullptr || static_cast<bool>(creation),
-                                              .deviceName = creation.deviceName,
-                                              .error = creation.error}
-                                        : render::rhi::vulkan::ProbeVulkanDevice();
+            const render::rhi::vulkan::VulkanDeviceInfo vulkanInfo{
+                .available = sharedDevice != nullptr || static_cast<bool>(creation),
+                .deviceName = creation.deviceName,
+                .error = creation.error};
             m_vulkanAvailable = vulkanInfo.available;
             m_vulkanStatus = vulkanInfo.available ? "Vulkan available: " + vulkanInfo.deviceName
                                                   : "Vulkan unavailable: " + vulkanInfo.error;
@@ -77,8 +73,7 @@ namespace PlutoGE::ui
             renderer->SetTemporalUpscalerOptions(m_upscalerOptions);
             renderer->SetRenderingSettings(m_renderingSettings);
             m_sceneRenderer = std::move(renderer);
-            std::cout << "Editor scene RHI: " << m_vulkanStatus << "; active backend: "
-                      << (m_isVulkan ? "Vulkan" : "OpenGL") << '\n';
+            std::cout << "Editor scene RHI: " << m_vulkanStatus << '\n';
             return true;
         }
         catch (const std::exception &error)
@@ -154,7 +149,7 @@ namespace PlutoGE::ui
                                 for (int c = 0; c < 4; ++c)
                                     facePixels[(static_cast<std::size_t>(y) * resolution + x) * 4 + c] += weight *
                                         rendered[(static_cast<std::size_t>(y * supersample + sy) * renderResolution + x * supersample + sx) * 4 + c];
-                // Vulkan framebuffer rows start at the top; retained cubemap faces use GL row order.
+                // Vulkan framebuffer rows start at the top; retained cubemap faces are stored bottom row first.
                 if (m_isVulkan)
                     for (int y = 0; y < resolution / 2; ++y)
                         for (int x = 0; x < resolution * 4; ++x)

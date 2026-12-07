@@ -30,7 +30,7 @@ namespace
     class FakeDevice final : public PlutoGE::render::rhi::IRenderDevice
     {
     public:
-        PlutoGE::render::rhi::GraphicsApi GetApi() const noexcept override { return PlutoGE::render::rhi::GraphicsApi::OpenGL; }
+        PlutoGE::render::rhi::GraphicsApi GetApi() const noexcept override { return PlutoGE::render::rhi::GraphicsApi::Vulkan; }
         std::unique_ptr<PlutoGE::render::rhi::ISwapchain> CreateSwapchain(const PlutoGE::render::rhi::SwapchainDescriptor &) override { return {}; }
         PlutoGE::render::rhi::BufferHandle CreateBuffer(const PlutoGE::render::rhi::BufferDescriptor &, std::span<const std::byte>) override { return {0, 1}; }
         PlutoGE::render::rhi::TextureHandle CreateTexture(const PlutoGE::render::rhi::TextureDescriptor &, std::span<const std::byte>) override { return {0, 1}; }

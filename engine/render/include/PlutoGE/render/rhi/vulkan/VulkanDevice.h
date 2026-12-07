@@ -6,6 +6,7 @@
 
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <vector>
 
@@ -94,6 +95,7 @@ namespace PlutoGE::render::rhi::vulkan
         [[nodiscard]] std::uint32_t RegisterBindlessTexture(TextureHandle texture, SamplerHandle sampler) override;
         void ReleaseBindlessTexture(std::uint32_t index) override;
         [[nodiscard]] RayTracingSupport GetRayTracingSupport() const override;
+        [[nodiscard]] std::optional<DeviceMemoryBudget> GetMemoryBudget() const override;
         [[nodiscard]] AccelerationStructureHandle CreateBottomLevelAccelerationStructure(
             const BottomLevelAccelerationStructureDescriptor &descriptor) override;
         [[nodiscard]] AccelerationStructureHandle CreateTopLevelAccelerationStructure(
@@ -108,6 +110,12 @@ namespace PlutoGE::render::rhi::vulkan
         [[nodiscard]] std::optional<std::vector<std::byte>> ReadTextureRgba8Buffered(TextureHandle texture);
         [[nodiscard]] const std::string &GetDeviceName() const noexcept;
         [[nodiscard]] std::optional<VulkanEditorContext> GetEditorContext(const ISwapchain &swapchain) const noexcept;
+        // The instance, device and queue for presenting another window (no swapchain fields). Empty when the device
+        // was created without a window, because the instance then lacks surface extensions.
+        [[nodiscard]] std::optional<VulkanEditorContext> GetPresentationContext() const noexcept;
+        // Code outside the device that submits or presents on the shared queue, or waits for the device to idle,
+        // must hold this lock. Uploads and the async-compute queue take it from other threads.
+        [[nodiscard]] std::unique_lock<std::recursive_mutex> LockQueue() const;
         [[nodiscard]] VkImageView GetTextureImageView(TextureHandle texture) const noexcept;
         void PrepareTextureForEditorSampling(void *nativeCommandContext, TextureHandle texture);
         // Returns false when the swapchain does not belong to this device.

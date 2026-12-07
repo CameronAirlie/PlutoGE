@@ -1,4 +1,4 @@
-// Draws the Outfit and Wearable inspectors (docs/SKELETAL_IK.md, "Clothing and outfits") in a hidden OpenGL window over
+// Draws the Outfit and Wearable inspectors (docs/SKELETAL_IK.md, "Clothing and outfits") in a hidden window over
 // a real outfit: a fitting item, one made for a taller body, a missing prefab and a row not chosen yet; and a wearable
 // with a covered joint its skeleton lacks, checked against a taller body. Every state must draw without asserting and
 // drawing alone must edit nothing. With an output prefix argument, writes a .ppm of each view for visual review.
@@ -72,7 +72,7 @@ namespace
         Window window;
         if (!window.Create())
         {
-            std::cout << "OutfitInspectorTests: no OpenGL context, skipping views\n";
+            std::cout << "OutfitInspectorTests: no window, skipping views\n";
             return;
         }
         auto &manager = core::Engine::GetInstance().GetAssetManager();

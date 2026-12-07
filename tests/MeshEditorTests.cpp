@@ -7,10 +7,9 @@
 #include "PlutoGE/ui/meshedit/MeshEditorViews.h"
 #include "PlutoGE/ui/panels/MeshEditorPanel.h"
 
-#include <glad/glad.h>
 #include <GLFW/glfw3.h>
 #include <backends/imgui_impl_glfw.h>
-#include <backends/imgui_impl_opengl3.h>
+#include "ImGuiSoftwareRenderer.h"
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
@@ -26,7 +25,7 @@
 
 // Drives the mesh editor: humanoid map analysis and auto mapping (Rigify, a pelvis named like a spine, a pelvis
 // split into separate roots), the rig editing helpers, the rig diagram, the editing session (undo, saving,
-// reimport) and every page in a hidden OpenGL window. With an output prefix argument, writes a .ppm of each page
+// reimport) and every page in a hidden window. With an output prefix argument, writes a .ppm of each page
 // for visual QA.
 namespace
 {
@@ -467,21 +466,16 @@ namespace
             if (!glfwInit())
                 return false;
             glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-            glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-            glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-            glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+            glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
             handle = glfwCreateWindow(kWidth, kHeight, "Mesh editor test", nullptr, nullptr);
             if (!handle)
-                return false;
-            glfwMakeContextCurrent(handle);
-            if (!gladLoadGLLoader(reinterpret_cast<GLADloadproc>(glfwGetProcAddress)))
                 return false;
             ImGui::CreateContext();
             ImGui::GetIO().IniFilename = nullptr;
             fonts.Load(ImGui::GetIO());
             ui::ApplyActiveEditorTheme();
-            ImGui_ImplGlfw_InitForOpenGL(handle, false);
-            ImGui_ImplOpenGL3_Init("#version 330");
+            ImGui_ImplGlfw_InitForOther(handle, false);
+            ImGui_ImplSoftware_Init();
             return true;
         }
 
@@ -489,7 +483,7 @@ namespace
         {
             if (!handle)
                 return;
-            ImGui_ImplOpenGL3_Shutdown();
+            ImGui_ImplSoftware_Shutdown();
             ImGui_ImplGlfw_Shutdown();
             ImGui::DestroyContext();
             glfwDestroyWindow(handle);
@@ -498,7 +492,7 @@ namespace
 
         void Frame(const std::function<void()> &draw)
         {
-            ImGui_ImplOpenGL3_NewFrame();
+            ImGui_ImplSoftware_NewFrame();
             ImGui_ImplGlfw_NewFrame();
             ImGui::GetIO().DisplaySize = ImVec2(kWidth, kHeight);
             ImGui::NewFrame();
@@ -506,21 +500,12 @@ namespace
             ImGui::SetNextWindowSize(ImVec2(kWidth, kHeight));
             draw();
             ImGui::Render();
-            glViewport(0, 0, kWidth, kHeight);
-            glClearColor(0.1f, 0.1f, 0.1f, 1.0f);
-            glClear(GL_COLOR_BUFFER_BIT);
-            ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+            ImGui_ImplSoftware_RenderDrawData(ImGui::GetDrawData());
         }
 
         void Capture(const std::string &path) const
         {
-            std::vector<unsigned char> pixels(kWidth * kHeight * 3);
-            glPixelStorei(GL_PACK_ALIGNMENT, 1);
-            glReadPixels(0, 0, kWidth, kHeight, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
-            std::ofstream file(path, std::ios::binary);
-            file << "P6\n" << kWidth << " " << kHeight << "\n255\n";
-            for (int y = kHeight - 1; y >= 0; --y)
-                file.write(reinterpret_cast<const char *>(pixels.data() + y * kWidth * 3), kWidth * 3);
+            ImGui_ImplSoftware_WritePpm(path, kWidth, kHeight);
         }
     };
 
@@ -529,7 +514,7 @@ namespace
         Window window;
         if (!window.Create())
         {
-            std::cout << "MeshEditorTests: no OpenGL context, skipping views\n";
+            std::cout << "MeshEditorTests: no window, skipping views\n";
             return;
         }
         const auto capture = [&](const char *name)

@@ -677,8 +677,6 @@ namespace PlutoGE::ui
         bool m_openParticleSystemEditorRequested = false;
         bool m_openInputMappingEditorRequested = false;
         bool m_openPostProcessEditorRequested = false;
-        std::optional<std::filesystem::path> m_pendingProjectLoad;
-        std::optional<render::rhi::GraphicsApi> m_pendingGraphicsApi;
         struct AssetReconciliationCompletion
         {
             std::filesystem::path projectPath;

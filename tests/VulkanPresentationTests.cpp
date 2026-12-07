@@ -1,5 +1,4 @@
 #include "PlutoGE/platform/Window.h"
-#include <glad/glad.h>
 #include <GLFW/glfw3.h>
 #include "PlutoGE/render/BasicRenderer.h"
 #include "PlutoGE/render/rhi/vulkan/VulkanDevice.h"
@@ -156,8 +155,7 @@ int main(int argc, char **argv)
                         .width = 64,
                         .height = 64,
                         .resizable = false,
-                        .visible = false,
-                        .clientApi = platform::WindowClientApi::None}))
+                        .visible = false}))
         return 1;
 
     try

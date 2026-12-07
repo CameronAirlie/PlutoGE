@@ -86,7 +86,6 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <backends/imgui_impl_glfw.h>
-#include <backends/imgui_impl_opengl3.h>
 
 #include <iostream>
 #include <chrono>
@@ -698,11 +697,6 @@ namespace PlutoGE::ui
                 return;
             }
 
-            auto &window = core::Engine::GetInstance().GetWindow();
-            if (window.IsOpen())
-            {
-                window.EnsureOpenGLContextCurrent(true);
-            }
             camera.ClearPostProcessEffects();
             for (const auto &serializedEffect : serializedEffects)
             {
@@ -2578,7 +2572,6 @@ namespace PlutoGE::ui
         m_pendingIblCaptureEntities.clear();
         m_generateAmbientReflections = false;
         m_saveAfterAmbientCaptures = false;
-        m_engine.GetWindow().EnsureOpenGLContextCurrent(true);
 
         // Keep the previous scene alive until Engine::SetScene has stopped its
         // runtime and switched the non-owning scene pointer.
@@ -2944,18 +2937,6 @@ namespace PlutoGE::ui
         if (!StopEditorRuntime())
             return false;
 
-        if (loadedProject->GetManifest().graphicsApi != m_engine.GetConfig().graphicsApi)
-        {
-            // Switching a GLFW window between OpenGL and no-client-API requires
-            // recreating its native handle. Defer that work until the current
-            // ImGui frame has completed; tearing down a compositor from inside
-            // a menu/file-dialog callback invalidates the active UI stack.
-            m_pendingProjectLoad = std::filesystem::absolute(manifestPath);
-            m_pendingGraphicsApi = loadedProject->GetManifest().graphicsApi;
-            m_statusMessage = "Switching graphics API...";
-            return true;
-        }
-
         // Keep the outgoing project's camera and open scene before it is replaced.
         PersistEditorState();
         m_project = std::move(loadedProject);
@@ -3082,10 +3063,6 @@ namespace PlutoGE::ui
             return false;
         }
 
-        // New projects use the live graphics host. The manifest's legacy
-        // OpenGL default would otherwise switch both viewports away from a
-        // Vulkan host without recreating its window and render device.
-        createdProject->GetManifest().graphicsApi = m_engine.GetConfig().graphicsApi;
         PersistEditorState();
         m_project = std::move(createdProject);
         m_activeMaterialAssetReference.clear();
@@ -3886,12 +3863,6 @@ namespace PlutoGE::ui
                 std::string error;
                 const auto project = assets::Project::Load(openPath, &error);
                 if (!project) { launcherError = error.empty() ? "Failed to open project." : error; continue; }
-                if (project->GetManifest().graphicsApi != m_engine.GetConfig().graphicsApi)
-                {
-                    const bool visible = m_persistEditorSettings;
-                    Shutdown();
-                    if (!Initialize(openPath, visible)) return false;
-                }
                 if (!LoadProjectFromPath(openPath)) launcherError = m_statusMessage;
             }
             else if (!createPath.empty())
@@ -4061,7 +4032,6 @@ namespace PlutoGE::ui
         int projectWindowHeight = 720;
         bool projectVSyncEnabled = true;
         int projectMaxFrameRate = 0;
-        render::rhi::GraphicsApi projectGraphicsApi = render::rhi::GraphicsApi::OpenGL;
         assets::RuntimeUpscalerMode projectRuntimeUpscaler = assets::RuntimeUpscalerMode::None;
         float projectRuntimeRenderScale = 1.0f;
         float projectRuntimeUpscaleSharpness = 0.25f;
@@ -4107,7 +4077,6 @@ namespace PlutoGE::ui
             projectWindowHeight = manifest.windowHeight;
             projectVSyncEnabled = manifest.vSyncEnabled;
             projectMaxFrameRate = static_cast<int>(std::lround(manifest.maxFrameRate));
-            projectGraphicsApi = manifest.graphicsApi;
             projectRuntimeUpscaler = manifest.runtimeUpscaler;
             projectRuntimeRenderScale = manifest.runtimeRenderScale;
             projectRuntimeUpscaleSharpness = manifest.runtimeUpscaleSharpness;
@@ -4119,7 +4088,6 @@ namespace PlutoGE::ui
 
         bool editorVSyncEnabled = m_project ? m_project->GetManifest().vSyncEnabled : false;
         static_cast<void>(m_engine.SetVSyncEnabled(editorVSyncEnabled));
-        bool vulkanEditorHost = m_engine.GetConfig().graphicsApi == render::rhi::GraphicsApi::Vulkan;
 
         while (true)
         {
@@ -4141,10 +4109,6 @@ namespace PlutoGE::ui
                 if (ConfirmContinueWithUnsavedChanges()) break;
                 glfwSetWindowShouldClose(static_cast<GLFWwindow *>(window.GetWindow()), GLFW_FALSE);
             }
-            const auto viewportGraphicsApi = m_project ? m_project->GetManifest().graphicsApi
-                                                       : m_engine.GetConfig().graphicsApi;
-            viewportPanel->SetGraphicsApi(viewportGraphicsApi);
-            viewportPanel2->SetGraphicsApi(viewportGraphicsApi);
             const auto viewportUpscaler = m_project
                                                ? m_project->GetManifest().GetTemporalUpscalerOptions()
                                                : render::rhi::TemporalUpscalerOptions{};
@@ -5472,20 +5436,7 @@ namespace PlutoGE::ui
                     }
                     case ProjectSettingsPage::Rendering:
                     {
-                        widgets::PageTitle("Rendering", "Graphics backend, upscaling and performance. Saved settings apply to the Editor Viewport, Game Viewport and runtime.");
-                        widgets::SectionHeading("Graphics API");
-                        widgets::BeginCard("##ApiCard");
-                        if (widgets::BeginSettingsTable("##ApiTable"))
-                        {
-                            widgets::SettingsRow("Backend", "The project backend is authoritative; changing it restarts rendering after saving.");
-                            constexpr std::array<const char *, 2> graphicsApiLabels = {"OpenGL", "Vulkan"};
-                            int apiIndex = static_cast<int>(projectGraphicsApi);
-                            if (widgets::SegmentedControl("##GraphicsApi", &apiIndex, graphicsApiLabels))
-                                projectGraphicsApi = static_cast<render::rhi::GraphicsApi>(apiIndex);
-                            widgets::EndSettingsTable();
-                        }
-                        widgets::EndCard();
-
+                        widgets::PageTitle("Rendering", "Upscaling and performance. Saved settings apply to the Editor Viewport, Game Viewport and runtime.");
                         widgets::SectionHeading("Upscaling");
                         widgets::BeginCard("##UpscalingCard");
                         if (widgets::BeginSettingsTable("##UpscalingTable"))
@@ -5497,8 +5448,6 @@ namespace PlutoGE::ui
                             int modeIndex = static_cast<int>(projectRuntimeUpscaler);
                             if (widgets::SegmentedControl("##Upscaler", &modeIndex, upscalerLabels))
                                 projectRuntimeUpscaler = static_cast<assets::RuntimeUpscalerMode>(modeIndex);
-                            if (temporal && projectGraphicsApi != render::rhi::GraphicsApi::Vulkan)
-                                warningText("Temporal upscaling requires the Vulkan graphics API.");
                             if (projectRuntimeUpscaler == assets::RuntimeUpscalerMode::Spatial)
                                 warningText("Spatial upscaling applies to the Game Viewport only; the standalone runtime renders at native resolution.");
 
@@ -5821,13 +5770,11 @@ namespace PlutoGE::ui
                         m_panelManager.SetEditorFont(fonts::FromName(manifest.editorFont));
                         projectEditorFontSize = manifest.editorFontSize;
                         projectEditorFont = fonts::FromName(manifest.editorFont);
-                        projectGraphicsApi = manifest.graphicsApi;
                         ImGui::CloseCurrentPopup();
                     }
                     ImGui::SameLine();
                     if (widgets::PrimaryButton("Save", ImVec2(saveWidth, 0.0f)))
                     {
-                        const bool graphicsApiChanged = projectGraphicsApi != m_engine.GetConfig().graphicsApi;
                         manifest.name = projectNameBuffer.data();
                         manifest.startupScene = projectStartupScene;
                         manifest.buildUsedAssetsOnly = projectBuildUsedAssetsOnly;
@@ -5842,7 +5789,6 @@ namespace PlutoGE::ui
                         manifest.windowHeight = (std::max)(projectWindowHeight, 64);
                         manifest.vSyncEnabled = projectVSyncEnabled;
                         manifest.maxFrameRate = static_cast<float>(core::FramePacingSettings::SanitizeFrameRate(projectMaxFrameRate));
-                        manifest.graphicsApi = projectGraphicsApi;
                         manifest.runtimeUpscaler = projectRuntimeUpscaler;
                         manifest.runtimeRenderScale = std::clamp(projectRuntimeRenderScale, 0.5f, 1.0f);
                         manifest.runtimeUpscaleSharpness = std::clamp(projectRuntimeUpscaleSharpness, 0.0f, 1.0f);
@@ -5870,11 +5816,6 @@ namespace PlutoGE::ui
                             static_cast<void>(m_engine.SetVSyncEnabled(editorVSyncEnabled));
                             m_panelManager.SetEditorFontSize(manifest.editorFontSize);
                             m_panelManager.SetEditorFont(fonts::FromName(manifest.editorFont));
-                            if (graphicsApiChanged)
-                            {
-                                m_pendingGraphicsApi = manifest.graphicsApi;
-                                m_statusMessage = "Switching graphics API...";
-                            }
                             ImGui::CloseCurrentPopup();
                         }
                     }
@@ -6004,7 +5945,7 @@ namespace PlutoGE::ui
             presentScope.End();
             const auto presentEnd = std::chrono::high_resolution_clock::now();
             frameTimingStats.presentMs = std::chrono::duration<float, std::milli>(presentEnd - presentStart).count();
-            if (vulkanEditorHost && m_engine.GetRenderDevice())
+            if (m_engine.GetRenderDevice())
                 frameTimingStats.presentationTimingStats =
                     m_engine.GetRenderDevice()->GetTimingStats("Presentation");
 
@@ -6087,95 +6028,6 @@ namespace PlutoGE::ui
                 currentTime = std::chrono::high_resolution_clock::now();
             }
 
-            if (m_pendingGraphicsApi)
-            {
-                const auto requestedApi = *m_pendingGraphicsApi;
-                m_pendingGraphicsApi.reset();
-
-                // Release every resource tied to the old device/context before
-                // Engine::Shutdown destroys the native window.
-                loadingScreenEditorPanel->Shutdown();
-                m_rmlDocumentEditor->Shutdown();
-                viewportPanel->Shutdown();
-                viewportPanel2->Shutdown();
-                m_editorSceneRenderService->Shutdown();
-                m_gameSceneRenderService->Shutdown();
-                m_panelManager.ShutdownImGui();
-
-                const auto previousConfig = m_engine.GetConfig();
-                auto config = previousConfig;
-                const auto extents = window.GetExtents();
-                config.graphicsApi = requestedApi;
-                config.windowConfig.width = (std::max)(extents.width, 1);
-                config.windowConfig.height = (std::max)(extents.height, 1);
-                config.vSync = editorVSyncEnabled;
-                m_engine.Shutdown();
-
-                const auto initializeGraphicsHost = [&](const core::EngineConfig &hostConfig)
-                {
-                    if (!m_engine.Initialize(hostConfig))
-                        return false;
-                    if (m_panelManager.InitializeImGui(&window, m_engine.GetRenderDevice(), m_engine.GetSwapchain()))
-                        return true;
-                    m_engine.Shutdown();
-                    return false;
-                };
-
-                if (!initializeGraphicsHost(config))
-                {
-                    // A failed backend should not take the editor/debug session
-                    // down. Restore the previous graphics host and leave the
-                    // requested project unopened so the user can inspect the
-                    // error in the editor and log.
-                    if (!initializeGraphicsHost(previousConfig))
-                    {
-                        std::cerr << "Failed to initialize both the requested and previous editor graphics backends.\n";
-                        window.RequestClose();
-                        break;
-                    }
-                    m_pendingProjectLoad.reset();
-                    windowHandle = static_cast<GLFWwindow *>(window.GetWindow());
-                    vulkanEditorHost = previousConfig.graphicsApi == render::rhi::GraphicsApi::Vulkan;
-                    viewportPanel->SetSharedRenderDevice(m_engine.GetRenderDevice());
-                    viewportPanel2->SetSharedRenderDevice(m_engine.GetRenderDevice());
-                    viewportPanel->SetGraphicsApi(previousConfig.graphicsApi);
-                    viewportPanel2->SetGraphicsApi(previousConfig.graphicsApi);
-                    viewportPanel->Initialize();
-                    viewportPanel2->Initialize();
-                    m_statusMessage = "Graphics API switch failed; restored the previous renderer. See PlutoGEEditor.log.";
-                    continue;
-                }
-
-                windowHandle = static_cast<GLFWwindow *>(window.GetWindow());
-                vulkanEditorHost = requestedApi == render::rhi::GraphicsApi::Vulkan;
-                viewportPanel->SetSharedRenderDevice(m_engine.GetRenderDevice());
-                viewportPanel2->SetSharedRenderDevice(m_engine.GetRenderDevice());
-                viewportPanel->SetGraphicsApi(requestedApi);
-                viewportPanel2->SetGraphicsApi(requestedApi);
-                viewportPanel->Initialize();
-                viewportPanel2->Initialize();
-                static_cast<void>(m_engine.SetVSyncEnabled(editorVSyncEnabled));
-                UpdateWindowTitle();
-                m_statusMessage = requestedApi == render::rhi::GraphicsApi::Vulkan
-                                      ? "Renderer switched to Vulkan."
-                                      : "Renderer switched to OpenGL.";
-
-                if (m_pendingProjectLoad)
-                {
-                    const auto pendingPath = std::move(*m_pendingProjectLoad);
-                    m_pendingProjectLoad.reset();
-                    static_cast<void>(LoadProjectFromPath(pendingPath));
-                    editorVSyncEnabled = m_project ? m_project->GetManifest().vSyncEnabled : false;
-                }
-                else
-                {
-                    std::string scriptError;
-                    ReloadProjectScriptAssembly(&scriptError);
-                    if (!scriptError.empty())
-                        m_statusMessage += " " + scriptError;
-                }
-            }
-
             lastTime = loadingSequence == m_engine.GetSceneLoading().Sequence()
                 ? currentTime : std::chrono::high_resolution_clock::now();
         }
@@ -6203,7 +6055,6 @@ namespace PlutoGE::ui
         m_entitySelection.Clear();
         m_selectedEntity = nullptr;
         m_engine.SetScene(nullptr);
-        m_engine.GetWindow().EnsureOpenGLContextCurrent(true);
         m_scene.reset();
         ++m_sceneRevision;
         m_entityLocks.Clear();

@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -17,6 +18,14 @@
 
 namespace PlutoGE::render::rhi
 {
+    // Device-local memory across the device's device-local heaps: what the driver lets this process use now (it changes
+    // with other processes' use) and what the process uses.
+    struct DeviceMemoryBudget
+    {
+        std::uint64_t budgetBytes = 0;
+        std::uint64_t usageBytes = 0;
+    };
+
     struct RenderDeviceTimingStats
     {
         struct GpuScope
@@ -232,8 +241,7 @@ namespace PlutoGE::render::rhi
         // Whether CreateTexture accepts `format` for a filtered, sampled 2D texture. Devices that do not override
         // this accept only uncompressed formats.
         [[nodiscard]] virtual bool SupportsSampledFormat(Format format) const noexcept { return !IsBlockCompressed(format); }
-        // True when clip-space Z is interpreted as [0, 1]. Vulkan always uses
-        // this convention; OpenGL only does so when clip control is available.
+        // True when clip-space Z is interpreted as [0, 1] (always, on Vulkan).
         [[nodiscard]] virtual bool UsesZeroToOneClipDepth() const noexcept { return false; }
         [[nodiscard]] virtual TemporalUpscalerSupport GetTemporalUpscalerSupport(TemporalUpscaler) const
         {
@@ -286,6 +294,8 @@ namespace PlutoGE::render::rhi
         // slots. A registration takes one table slot and returns its index (InvalidBindlessIndex when the table is
         // full or the texture is not an initialized, sampled-only texture). Release every slot before destroying its
         // texture; the device reuses a released slot only after work submitted while it was registered completes.
+        // The device's memory budget, or nullopt when the device cannot report it.
+        [[nodiscard]] virtual std::optional<DeviceMemoryBudget> GetMemoryBudget() const { return std::nullopt; }
         [[nodiscard]] virtual std::uint32_t BindlessTextureCapacity() const noexcept { return 0; }
         [[nodiscard]] virtual std::uint32_t RegisterBindlessTexture(TextureHandle, SamplerHandle) { return InvalidBindlessIndex; }
         virtual void ReleaseBindlessTexture(std::uint32_t) {}

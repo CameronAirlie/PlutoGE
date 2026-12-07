@@ -41,7 +41,7 @@ namespace PlutoGE::render
         m_masks = Buffer(device, device.CreateBuffer(
             {PLUTO_LIGHT_CLUSTER_COUNT * PLUTO_LIGHT_CLUSTER_WORDS * sizeof(std::uint32_t), BufferUsage::Storage,
              "Light cluster masks"}));
-        if (culling.glsl.empty() && culling.spirv.empty())
+        if (culling.spirv.empty())
             return;
         m_pipeline = GraphicsPipeline(device, device.CreateComputePipeline(
             {culling,

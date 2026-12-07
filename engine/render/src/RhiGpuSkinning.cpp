@@ -89,7 +89,7 @@ namespace PlutoGE::render
 
     bool RhiGpuSkinning::Initialize(rhi::IRenderDevice &device, const rhi::ComputePipelineDescriptor::ShaderCode &shader)
     {
-        const bool available = device.GetApi() == rhi::GraphicsApi::Vulkan ? !shader.spirv.empty() : !shader.glsl.empty();
+        const bool available = !shader.spirv.empty();
         if (!available) return false;
         rhi::ComputePipelineDescriptor descriptor;
         descriptor.computeShader = shader;

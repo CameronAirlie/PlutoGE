@@ -283,7 +283,7 @@ namespace PlutoGE::render
 
         // Target pixels (bottom-left origin) to clip space. Vulkan's negative
         // viewport flips y, as for the RmlUi renderer.
-        const float ySign = m_device->GetApi() == rhi::GraphicsApi::Vulkan ? -1.0f : 1.0f;
+        const float ySign = -1.0f;
         glm::mat4 transform(1.0f);
         transform[0][0] = 2.0f / static_cast<float>(width);
         transform[1][1] = ySign * 2.0f / static_cast<float>(height);

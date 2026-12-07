@@ -30,7 +30,7 @@ namespace PlutoGE::render
     bool CloudTemporalFilter::Initialize(rhi::IRenderDevice &device, const Shaders &shaders)
     {
         Shutdown();
-        const auto present = [](const ShaderCode &code) { return !code.glsl.empty() || !code.spirv.empty(); };
+        const auto present = [](const ShaderCode &code) { return !code.spirv.empty(); };
         if (!present(shaders.vertex) || !present(shaders.fragment))
             return false;
         rhi::GraphicsPipelineDescriptor descriptor;

@@ -22,8 +22,6 @@ target_link_libraries(PlutoGEPlatform PUBLIC
     PlutoGE::Content
     PlutoGE::glfw
 )
-# Window loads the OpenGL dispatch table for OpenGL client windows.
-target_link_libraries(PlutoGEPlatform PRIVATE PlutoGE::glad)
 
 if (WIN32)
     target_link_libraries(PlutoGEPlatform PRIVATE comctl32 dwmapi)

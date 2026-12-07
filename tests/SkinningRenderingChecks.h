@@ -78,7 +78,7 @@ void CheckSkinningRendering(Device &device, const PlutoGE::render::BasicRenderer
     require(glm::distance(centroid(moved,0),redBefore)>15,"Bone animation did not move rendered vertices");
     require(glm::distance(centroid(moved,1),greenBefore)<.01f,"Shared model mixed two actors' poses");
     require(renderer.GetTimingStats().skinningUpdateCount==1,"Unchanged actor was deformed again");
-    const bool gpu = !shaders.skinning.glsl.empty() || !shaders.skinning.spirv.empty();
+    const bool gpu = !shaders.skinning.spirv.empty();
     // One joint uploads one palette of three affine float4 rows; history is
     // read from the previous output instead of a second palette.
     if (gpu)

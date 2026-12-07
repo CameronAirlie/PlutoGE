@@ -184,8 +184,7 @@ namespace PlutoGE::core
         const auto width = static_cast<unsigned>(extents.width), height = static_cast<unsigned>(extents.height);
         if (swapchain->GetWidth() != width || swapchain->GetHeight() != height)
             if (!m_engine.GetRhiRenderService().Resize(width, height)) return;
-        if (!Render(status, width, height) || !swapchain->Present(GetTexture(),
-            m_engine.GetConfig().graphicsApi == render::rhi::GraphicsApi::Vulkan))
+        if (!Render(status, width, height) || !swapchain->Present(GetTexture(), /*flipY=*/true))
             throw std::runtime_error("Could not present loading screen");
     }
 }

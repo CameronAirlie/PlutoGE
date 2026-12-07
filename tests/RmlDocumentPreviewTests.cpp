@@ -4,9 +4,7 @@
 #include "PlutoGE/render/RmlUiRuntime.h"
 #include "PlutoGE/render/RmlLoadingDocument.h"
 #include "PlutoGE/render/rhi/vulkan/VulkanDevice.h"
-#include "PlutoGE/render/rhi/opengl/OpenGLDevice.h"
 #include <RmlUi/Core.h>
-#include <glad/glad.h>
 #include <chrono>
 #include <algorithm>
 #include <fstream>
@@ -29,7 +27,6 @@ namespace
 int main(int argc, char **argv) try
 {
     using namespace PlutoGE;
-    const bool vulkan = argc > 1 && std::string_view(argv[1]) == "--vulkan";
     Fixture fixture;
     const auto path = fixture.root / "UI" / "screen.rml";
     const auto stylesheet = fixture.root / "UI" / "theme.rcss";
@@ -49,7 +46,7 @@ int main(int argc, char **argv) try
     auto &engine = core::Engine::GetInstance();
     core::EngineConfig config;
     config.isEditorHost = true;
-    config.graphicsApi = vulkan ? render::rhi::GraphicsApi::Vulkan : render::rhi::GraphicsApi::OpenGL;
+    config.graphicsApi = render::rhi::GraphicsApi::Vulkan;
     config.windowConfig.visible = false;
     config.windowConfig.width = 128; config.windowConfig.height = 128;
     Check(engine.Initialize(config), "Engine initialization failed");
@@ -68,11 +65,7 @@ int main(int argc, char **argv) try
     Check(rendered, "Unsaved preview failed");
     const auto read = [&]()
     {
-        if (vulkan) return static_cast<render::rhi::vulkan::VulkanDevice *>(device)->ReadTextureRgba8(preview.GetTexture());
-        std::vector<std::byte> pixels(64 * 64 * 4);
-        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(static_cast<render::rhi::opengl::OpenGLDevice *>(device)->GetTextureNativeHandle(preview.GetTexture())));
-        glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-        return pixels;
+        return static_cast<render::rhi::vulkan::VulkanDevice *>(device)->ReadTextureRgba8(preview.GetTexture());
     };
     const auto pixels = read();
     const auto channel = [&](int x, int y, int c) { return std::to_integer<int>(pixels[((63-y)*64+x)*4+c]); };

@@ -423,8 +423,8 @@ void CheckShaderGraphRendering(PlutoGE::render::BasicRenderer &renderer,Device &
     foreground.shaderGraphProgram=BuildShaderGraphProgram(scene);
     require(bool(foreground.shaderGraphProgram),"Scene depth did not compile");
     // SceneDepth exposes raw device depth. With this identity projection,
-    // OpenGL maps clip Z from [-1, 1], while Vulkan uses [0, 1].
-    const int expectedDepth = device.GetApi() == rhi::GraphicsApi::OpenGL ? 96 : 64;
+    // Vulkan maps clip Z to [0, 1].
+    const int expectedDepth = 64;
     expect(sample(std::array{background,foreground}),glm::ivec3(expectedDepth));
     ShaderGraph overlay;overlay.unlit=true;
     overlay.nodes={{.id=1,.kind=ShaderGraphNodeKind::Vec3,.value={1,0,0,1}},

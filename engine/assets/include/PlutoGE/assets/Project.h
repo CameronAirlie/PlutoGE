@@ -120,7 +120,7 @@ namespace PlutoGE::assets
         bool vSyncEnabled = true;
         // MAX_FRAME_RATE <fps>: the runtime's frame limit; 0 is unlimited (see core::FramePacingSettings).
         float maxFrameRate = 0.0f;
-        render::rhi::GraphicsApi graphicsApi = render::rhi::GraphicsApi::OpenGL;
+        render::rhi::GraphicsApi graphicsApi = render::rhi::GraphicsApi::Vulkan;
         RuntimeUpscalerMode runtimeUpscaler = RuntimeUpscalerMode::None;
         float runtimeRenderScale = 1.0f;
         // RUNTIME_DYNAMIC_RESOLUTION <0|1> <target FPS> <minimum scale>: automatic render resolution.

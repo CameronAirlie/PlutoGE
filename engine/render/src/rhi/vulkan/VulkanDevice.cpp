@@ -1188,6 +1188,8 @@ namespace PlutoGE::render::rhi::vulkan
         }();
         VkInstance instance = VK_NULL_HANDLE;
         VkSurfaceKHR surface = VK_NULL_HANDLE;
+        // Whether the instance has GLFW's surface extensions, so other windows can present with this device.
+        bool presentation = false;
         // Async compute (ICommandContext::BeginAsyncCompute): a queue of a compute-only family beside the graphics
         // queue, with a timeline semaphore per queue ordering their submissions. Null without such a family, or
         // with PLUTO_VULKAN_ASYNC_COMPUTE=0. Submissions share queueMutex.
@@ -4602,6 +4604,7 @@ namespace PlutoGE::render::rhi::vulkan
             if (!instanceExtensions || instanceExtensionCount == 0)
                 throw std::runtime_error("GLFW did not provide Vulkan surface extensions");
             enabledInstanceExtensions.assign(instanceExtensions, instanceExtensions + instanceExtensionCount);
+            m_impl->presentation = true;
         }
 #if PLUTO_HAS_STREAMLINE
         for (const auto *extension : m_impl->streamline->InstanceExtensions())
@@ -4711,6 +4714,17 @@ namespace PlutoGE::render::rhi::vulkan
             enabledDeviceExtensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
         // PLUTO_VULKAN_SHADER_STATS=1 logs each graphics pipeline's register and scratch use where the driver reports
         // it (VK_AMD_shader_info). Registers set how many waves a SIMD runs, so they explain latency-bound shaders.
+        bool memoryBudgetSupported = false;
+        {
+            // VK_EXT_memory_budget lets VMA report the driver's live budget (GetMemoryBudget, texture streaming).
+            std::uint32_t count = 0;
+            vkEnumerateDeviceExtensionProperties(m_impl->physicalDevice, nullptr, &count, nullptr);
+            std::vector<VkExtensionProperties> extensions(count);
+            vkEnumerateDeviceExtensionProperties(m_impl->physicalDevice, nullptr, &count, extensions.data());
+            memoryBudgetSupported = std::ranges::any_of(extensions, [](const VkExtensionProperties &extension)
+                { return std::strcmp(extension.extensionName, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME) == 0; });
+            if (memoryBudgetSupported) enabledDeviceExtensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+        }
         if (const char *setting = std::getenv("PLUTO_VULKAN_SHADER_STATS"); setting && std::string_view(setting) == "1")
         {
             std::uint32_t count = 0;
@@ -4906,7 +4920,8 @@ namespace PlutoGE::render::rhi::vulkan
         functions.vkGetInstanceProcAddr = vkGetInstanceProcAddr;
         functions.vkGetDeviceProcAddr = vkGetDeviceProcAddr;
         VmaAllocatorCreateInfo allocator{};
-        allocator.flags = VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
+        // Only with the extension enabled; without it VMA estimates the budget from heap sizes.
+        allocator.flags = memoryBudgetSupported ? VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT : 0;
         if (m_impl->rayTracing)
         {
             allocator.flags |= VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
@@ -5957,6 +5972,26 @@ namespace PlutoGE::render::rhi::vulkan
                 m_impl->CollectDeferredResources(0);
         }
     }
+    std::optional<DeviceMemoryBudget> VulkanDevice::GetMemoryBudget() const
+    {
+        if (!m_impl->allocator)
+            return std::nullopt;
+        const VkPhysicalDeviceMemoryProperties *properties = nullptr;
+        vmaGetMemoryProperties(m_impl->allocator, &properties);
+        std::vector<VmaBudget> budgets(properties->memoryHeapCount);
+        // With VK_EXT_memory_budget (requested at allocator creation) these follow the driver; otherwise VMA estimates
+        // them from heap sizes and its own allocations.
+        vmaGetHeapBudgets(m_impl->allocator, budgets.data());
+        DeviceMemoryBudget total;
+        for (std::uint32_t heap = 0; heap < properties->memoryHeapCount; ++heap)
+            if (properties->memoryHeaps[heap].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
+            {
+                total.budgetBytes += budgets[heap].budget;
+                total.usageBytes += budgets[heap].usage;
+            }
+        return total;
+    }
+
     RayTracingSupport VulkanDevice::GetRayTracingSupport() const
     {
         return {m_impl->rayTracing, m_impl->rayTracingReason};
@@ -6312,6 +6347,19 @@ namespace PlutoGE::render::rhi::vulkan
         return VulkanEditorContext{
             m_impl->instance, m_impl->physicalDevice, m_impl->device, m_impl->queueFamily, m_impl->queue,
             vulkanSwapchain->GetNativeFormat(), vulkanSwapchain->GetImageCount()};
+    }
+
+    std::optional<VulkanEditorContext> VulkanDevice::GetPresentationContext() const noexcept
+    {
+        if (!m_impl->presentation)
+            return std::nullopt;
+        return VulkanEditorContext{
+            m_impl->instance, m_impl->physicalDevice, m_impl->device, m_impl->queueFamily, m_impl->queue};
+    }
+
+    std::unique_lock<std::recursive_mutex> VulkanDevice::LockQueue() const
+    {
+        return std::unique_lock(m_impl->queueMutex);
     }
 
     bool VulkanDevice::SetJoinedPresenter(ISwapchain &swapchain, VulkanJoinedPresenter presenter)

@@ -11,7 +11,7 @@ For a minimal setup walkthrough and copyable example, see the
 ## Current integration
 
 - RmlUi 6.1 and FreeType 2.13.3 are pinned and built from source.
-- Runtime documents render through the shared Vulkan/OpenGL RHI renderer
+- Runtime documents render through the shared RHI renderer
   (`RmlUiRhiRenderer`). `RmlUiRuntime::Initialize` fails without an RHI device.
 - `.rml`, `.rcss`, image, and font references are resolved relative to the
   loaded document.
@@ -94,7 +94,7 @@ Sources remain authoritative and saving does not serialize the rendered DOM.
 Linked files stay open when links are removed, preserving unsaved work. Saves
 check disk conflicts and replace individual files atomically; saving multiple
 files is not a single filesystem transaction. The offscreen preview uses the same
-RHI renderer as the game viewport on both OpenGL and Vulkan.
+RHI renderer as the game viewport.
 
 ### Phase 4 — native UI compatibility
 
@@ -128,7 +128,7 @@ the RHI; both are supported.
 
 ## RHI UI antialiasing
 
-The shared Vulkan/OpenGL RHI RmlUi renderer defaults to 2x supersampling per
+The shared RHI RmlUi renderer defaults to 2x supersampling per
 axis. It renders native borders, backgrounds, images and text into a transparent
 RGBA8 target, then bilinearly downsamples and composites with premultiplied alpha.
 RCSS dimensions, hit testing and the scene rendering resolution stay unchanged.
@@ -142,8 +142,8 @@ resolution path to bound allocations. `RmlUiRhiRenderer::SetAntialiasingEnabled`
 can disable supersampling for profiling or low-memory integrations. It does not
 add RHI multisample/resolve APIs.
 
-`PlutoGERmlUiAntialiasingTests` exercises a native RCSS rounded border on Vulkan
-and, with `--opengl`, OpenGL. Pixel readbacks check increased fractional edge
+`PlutoGERmlUiAntialiasingTests` exercises a native RCSS rounded border on Vulkan.
+Pixel readbacks check increased fractional edge
 coverage, transparent compositing, clipping, resize, shared submissions and
 clearing hidden UI.
 
@@ -201,4 +201,4 @@ Validation: the project-backed `PlutoGERmlUiAntialiasingTests --capture <documen
 
 Managed bridge registration is a separate `RegisterUISettingsApi` export, preserving existing RmlUi callback signatures. Rebuild native host and ScriptCore together. CoD applies the stored preference on scene creation and uses dp screen styles without manual widget transforms.
 
-`PlutoGERmlUiInterfaceScaleTests` checks real layout at multiple ratios/resolutions, corner insets, full-screen coverage, projected geometry, reflow, hit testing, range values, world density and lifecycle reset. Vulkan and OpenGL configurations run the same checks.
+`PlutoGERmlUiInterfaceScaleTests` checks real layout at multiple ratios/resolutions, corner insets, full-screen coverage, projected geometry, reflow, hit testing, range values, world density and lifecycle reset.

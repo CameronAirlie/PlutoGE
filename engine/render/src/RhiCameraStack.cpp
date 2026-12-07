@@ -95,7 +95,7 @@ namespace PlutoGE::render
         rhi::GraphicsPipelineDescriptor descriptor;
         descriptor.vertexShader = shaders.Load("CameraStackComposite", "vertex");
         descriptor.fragmentShader = shaders.Load("CameraStackComposite", "fragment");
-        const auto available = [](const auto &shader) { return !shader.glsl.empty() || !shader.spirv.empty(); };
+        const auto available = [](const auto &shader) { return !shader.spirv.empty(); };
         if (!available(descriptor.vertexShader) || !available(descriptor.fragmentShader))
             return false;
         // Matches the scene renderer's display output, which is the stack target.
@@ -227,7 +227,7 @@ namespace PlutoGE::render
                 m_temporalParameters.emplace_back(device, device.CreateBuffer(
                     {sizeof(Parameters), rhi::BufferUsage::Uniform, "Camera stack temporal parameters"}));
             const Parameters parameters{inverse, previous,
-                {device.GetApi() == rhi::GraphicsApi::Vulkan ? 1.0f : 0.0f,
+                {1.0f,
                  device.UsesZeroToOneClipDepth() ? 1.0f : 0.0f, static_cast<float>(index), 0.0f},
                 glm::vec4(clipJitter, 0.0f, 0.0f)};
             device.UpdateBuffer(m_temporalParameters[index].Get(), 0,
@@ -336,7 +336,7 @@ namespace PlutoGE::render
         auto &commands = device.GetImmediateContext();
         commands.BeginGpuScope("Camera stack composite");
         const std::array<float, 4> parameters{
-            device.GetApi() == rhi::GraphicsApi::Vulkan ? 1.0f : 0.0f, 0.0f,
+            1.0f, 0.0f,
             1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height)};
         device.UpdateBuffer(m_parameters.Get(), 0,
                             {reinterpret_cast<const std::byte *>(parameters.data()), sizeof(parameters)});

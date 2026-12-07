@@ -1,10 +1,8 @@
-#include <glad/glad.h>
 #include "PlutoGE/platform/Window.h"
 #include "PlutoGE/render/ShaderArtifacts.h"
 #include "PlutoGE/render/Texture.h"
 #include "PlutoGE/render/UIRhiRenderer.h"
 #include "PlutoGE/render/rhi/DeferredCommandList.h"
-#include "PlutoGE/render/rhi/opengl/OpenGLDevice.h"
 #include "PlutoGE/render/rhi/vulkan/VulkanDevice.h"
 #include "PlutoGE/ui/render/Painter.h"
 #include "PlutoGE/ui/text/FontLibrary.h"
@@ -166,26 +164,8 @@ namespace
 int main(int argc, char **argv)
 try
 {
-    if (argc > 1 && std::string_view(argv[1]) == "--opengl")
-    {
-        platform::Window window;
-        Require(window.Create({.title = "Native UI test", .width = kWidth, .height = kHeight, .resizable = false, .visible = false}),
-                "Window creation failed");
-        Require(window.EnsureOpenGLContextCurrent(true), "GL context unavailable");
-        opengl::OpenGLDevice device;
-        Check(device, [&](TextureHandle texture, int width, int height)
-              {
-                  std::vector<std::byte> pixels(static_cast<std::size_t>(width) * height * 4);
-                  glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(device.GetTextureNativeHandle(texture)));
-                  glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-                  return pixels;
-              });
-    }
-    else
-    {
-        vulkan::VulkanDevice device;
-        Check(device, [&](TextureHandle texture, int, int) { return device.ReadTextureRgba8(texture); });
-    }
+    vulkan::VulkanDevice device;
+    Check(device, [&](TextureHandle texture, int, int) { return device.ReadTextureRgba8(texture); });
     return 0;
 }
 catch (const std::exception &error)

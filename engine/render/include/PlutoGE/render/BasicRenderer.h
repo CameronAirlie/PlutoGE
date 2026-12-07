@@ -295,7 +295,7 @@ namespace PlutoGE::render
         std::array<rhi::GraphicsPipelineDescriptor::ShaderCode, 2> compactFragments;        // colour, colour+motion
         [[nodiscard]] bool Available() const
         {
-            return (!fragment.glsl.empty() || !fragment.spirv.empty()) && (!vertices[0].glsl.empty() || !vertices[0].spirv.empty());
+            return !fragment.spirv.empty() && !vertices[0].spirv.empty();
         }
     };
 
@@ -307,7 +307,7 @@ namespace PlutoGE::render
         rhi::GraphicsPipelineDescriptor::ShaderCode vertex, colorVertex;
         [[nodiscard]] bool Available() const
         {
-            return (!vertex.glsl.empty() || !vertex.spirv.empty()) && (!colorVertex.glsl.empty() || !colorVertex.spirv.empty());
+            return !vertex.spirv.empty() && !colorVertex.spirv.empty();
         }
     };
 
@@ -322,7 +322,7 @@ namespace PlutoGE::render
         std::array<rhi::GraphicsPipelineDescriptor::ShaderCode, 2> compactFragments; // colour, colour+motion
         [[nodiscard]] bool Available() const
         {
-            const auto present = [](const auto &code) { return !code.glsl.empty() || !code.spirv.empty(); };
+            const auto present = [](const auto &code) { return !code.spirv.empty(); };
             return present(generate) && present(vertex) && present(colorVertex) && present(fragment) &&
                    present(coverageFragment) && present(indirectFragment) && present(compactFragments[0]) &&
                    present(compactFragments[1]);
@@ -336,7 +336,7 @@ namespace PlutoGE::render
         rhi::ComputePipelineDescriptor::ShaderCode count, scan, scatter;
         [[nodiscard]] bool Available() const
         {
-            const auto present = [](const auto &code) { return !code.glsl.empty() || !code.spirv.empty(); };
+            const auto present = [](const auto &code) { return !code.spirv.empty(); };
             return present(count) && present(scan) && present(scatter);
         }
     };
@@ -1404,23 +1404,21 @@ namespace PlutoGE::render
         // The light visibility mask (BasicLit.slang lightVisibilityMask, set 0 binding 7): contact shadows and traced
         // world occlusion.
         static constexpr std::uint32_t LightVisibilitySlot = 7;
-        // The first optional surface texture (BasicSurfaceTexture); each further one takes the next slot. On OpenGL
-        // these are the texture units after the glass reflection's 32 (NormalizeOpenGLShader.cmake).
+        // The first optional surface texture (BasicSurfaceTexture); each further one takes the next slot (33..39).
         static constexpr std::uint32_t SurfaceTextureSlot = 33;
         // The rectangle-light LTC table (LtcAreaLights.slang ltcTable, set 0 binding 8).
         static constexpr std::uint32_t LtcTableSlot = 8;
-        // The lightmap atlas (LightmapSampling.slang lightmapAtlas, set 0 binding 42). OpenGL binds textures to the unit
-        // named by the logical slot and keeps set-0 bindings as units, so the binding must equal the slot (units 33..39
-        // hold material textures there).
+        // The lightmap atlas (LightmapSampling.slang lightmapAtlas, set 0 binding 42). Binding and slot are equal, a
+        // convention kept from the OpenGL backend (removed), and clear of the material textures' slots 33..39.
         static constexpr std::uint32_t LightmapAtlasSlot = 42;
         static constexpr std::uint32_t LightmapAtlasBinding = 42;
-        // Instanced draws' records (BasicLit.slang instanceRecords, set 3 binding 1; OpenGL storage binding 1).
+        // Instanced draws' records (BasicLit.slang instanceRecords, set 3 binding 1).
         static constexpr std::uint32_t InstanceRecordSlot = 1;
-        // Instanced draws' per-instance LOD bins (BasicLit.slang instanceIndices, set 3 binding 2; OpenGL binding 2).
+        // Instanced draws' per-instance LOD bins (BasicLit.slang instanceIndices, set 3 binding 2).
         static constexpr std::uint32_t InstanceIndexSlot = 2;
-        // Instanced draws' storage parameters (BasicLit.slang InstanceStorageParameters, set 3 binding 3; OpenGL 18).
+        // Instanced draws' storage parameters (BasicLit.slang InstanceStorageParameters, set 3 binding 3).
         static constexpr std::uint32_t InstanceStorageSlot = 18;
-        // Detail grass draws' generated clumps (BasicLitGrass.slang grassInstances, set 3 binding 4; OpenGL storage 3).
+        // Detail grass draws' generated clumps (BasicLitGrass.slang grassInstances, set 3 binding 4).
         static constexpr std::uint32_t DetailGrassInstanceSlot = 3;
         // The sky lighting atlas in volumetric fog, for the cloud shadow map (VolumetricFog.slang cloudShadowAtlas).
         static constexpr std::uint32_t CloudShadowAtlasSlot = 16;
@@ -1429,9 +1427,8 @@ namespace PlutoGE::render
         static constexpr std::uint32_t TerrainSunOcclusionSlot = 17;
         // The canopy layer in volumetric fog, for its forest haze (VolumetricFog.slang fogCanopyOcclusion).
         static constexpr std::uint32_t FogCanopyOcclusionSlot = 19;
-        // The sun occlusion layers on surfaces (SurfaceSunOcclusion.slang; set 0 bindings 46 and 47, equal to the slots
-        // as set-0 bindings are OpenGL texture units). Only vertex stages read them: the lit fragment stages are at
-        // OpenGL's limit of 32 samplers per stage.
+        // The sun occlusion layers on surfaces (SurfaceSunOcclusion.slang; set 0 bindings 46 and 47, equal to the
+        // slots). Only vertex stages read them, a layout from the OpenGL backend's 32-sampler limit (removed).
         static constexpr std::uint32_t SurfaceTerrainOcclusionSlot = 46;
         static constexpr std::uint32_t SurfaceCanopyOcclusionSlot = 47;
         // The fog's froxel volume (FogFroxels.slang): this frame's, read by the march, and last frame's, read by the
@@ -1440,8 +1437,8 @@ namespace PlutoGE::render
         // Its local medium (fog volumes and light glow), this frame's and last frame's.
         static constexpr std::uint32_t FogFroxelMediumSlot = 5, FogFroxelMediumHistorySlot = 6;
         // The fog's integrated scattering volume in the transparency pass (BasicLit.slang fogScatteringVolume, set 0
-        // binding 43). Set-0 bindings are OpenGL texture units, so binding and slot are equal and clear of units
-        // 33..39 (material textures) and 42 (the lightmap atlas).
+        // binding 43). Binding and slot are equal and clear of slots 33..39 (material textures) and 42 (the
+        // lightmap atlas).
         static constexpr std::uint32_t FogScatteringSlot = 43;
         static constexpr std::uint32_t SurfaceTextureBinding = 26;
 
@@ -1502,7 +1499,7 @@ namespace PlutoGE::render
         void SetGeometryOptimizations(bool compactOutputs, bool depthPrepass, bool materialCulling) noexcept
         { m_compactGeometry = compactOutputs; m_depthPrepass = depthPrepass; m_materialCulling = materialCulling; }
         // Specialises Vulkan geometry pipelines to the lighting paths the frame and material use (src/SurfaceFeatures.h).
-        // On by default; the images agree, so switching it off is for comparisons. OpenGL always draws the general shader.
+        // On by default; the images agree, so switching it off is for comparisons.
         void SetSurfaceSpecialization(bool enabled) noexcept { m_surfaceSpecialization = enabled; }
         // Instanced shadow-cascade casters with a LOD chain draw each instance chunk at the camera passes' LOD (on by
         // default; off casts whole draws at their own LOD, as virtual shadow maps still do).
@@ -1901,7 +1898,7 @@ namespace PlutoGE::render
         std::unordered_map<GeometryPipelineKey, rhi::GraphicsPipeline, GeometryPipelineKeyHash> m_transparentPipelines;
         [[nodiscard]] bool TransparencyAvailable() const noexcept
         {
-            return !m_transparentDescriptor.fragmentShader.glsl.empty() || !m_transparentDescriptor.fragmentShader.spirv.empty();
+            return !m_transparentDescriptor.fragmentShader.spirv.empty();
         }
         // The pipeline for a blended draw: its sidedness, MaterialConfig::seeThrough (no depth test) and features.
         // Records on the thread that records translucency; that pass alone uses the map.

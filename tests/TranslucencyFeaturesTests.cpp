@@ -1,6 +1,6 @@
 // Transparent pipeline specialisation (engine/render/src/TranslucencyFeatures.h): which translucency paths a draw keeps,
 // and the constants a pipeline receives for them. The rendering itself is covered by the transparency suites
-// (GlassRenderingChecks.h draws refractive and plain blended panes on Vulkan and OpenGL).
+// (GlassRenderingChecks.h draws refractive and plain blended panes on Vulkan).
 #include "SurfaceFeatures.h"
 #include "TranslucencyFeatures.h"
 

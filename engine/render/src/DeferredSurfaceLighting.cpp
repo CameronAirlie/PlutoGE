@@ -117,7 +117,7 @@ namespace PlutoGE::render
                                              const Shaders &shaders)
     {
         Shutdown();
-        if (device.GetApi() != rhi::GraphicsApi::Vulkan || shaders.vertex.spirv.empty() || shaders.color.spirv.empty() ||
+        if (shaders.vertex.spirv.empty() || shaders.color.spirv.empty() ||
             shaders.colorAndReflections.spirv.empty())
             return false;
         m_descriptor = {};

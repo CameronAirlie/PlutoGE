@@ -44,7 +44,7 @@ namespace PlutoGE::render
             return descriptor;
         }
 
-        bool Present(const rhi::GraphicsPipelineDescriptor::ShaderCode &code) { return !code.glsl.empty() || !code.spirv.empty(); }
+        bool Present(const rhi::GraphicsPipelineDescriptor::ShaderCode &code) { return !code.spirv.empty(); }
     }
 
     bool DeferredProbeIrradiance::Initialize(rhi::IRenderDevice &device, const Shaders &shaders)

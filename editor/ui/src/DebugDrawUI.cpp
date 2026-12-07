@@ -19,7 +19,7 @@ namespace PlutoGE::ui
             ImGui::SliderFloat("Reflection sphere radius", &probes.reflectionRadius,0.1f,3.0f);
             ImGui::SliderFloat("Reflection preview roughness", &probes.reflectionRoughness,0.0f,1.0f);
             ImGui::SliderInt("Diffuse display limit", &probes.maxDiffuseSpheres,16,2048);
-            ImGui::TextWrapped("Scene viewport only (Vulkan/OpenGL RHI). Diffuse spheres show stored SH lighting; chrome spheres show each capture's HDR cubemap. Red marks rejected solid cells. Nearest probes are shown first. Spheres are depth tested and excluded from baking, captures and saved scenes.");
+            ImGui::TextWrapped("Scene viewport only. Diffuse spheres show stored SH lighting; chrome spheres show each capture's HDR cubemap. Red marks rejected solid cells. Nearest probes are shown first. Spheres are depth tested and excluded from baking, captures and saved scenes.");
         }
         ImGui::Separator();
         auto &draw = render::DebugDraw::Get();

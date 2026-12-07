@@ -150,7 +150,8 @@ int main()
     auto reloadedLegacyProject = Project::Load(legacyProjectPath, &error);
     assert(reloadedLegacyProject);
     assert(reloadedLegacyProject->GetManifest().loadingScreen.empty());
-    assert(reloadedLegacyProject->GetManifest().graphicsApi == PlutoGE::render::rhi::GraphicsApi::OpenGL);
+    // Vulkan is the only backend: manifests without (or with a legacy OpenGL) GRAPHICS_API load as Vulkan.
+    assert(reloadedLegacyProject->GetManifest().graphicsApi == PlutoGE::render::rhi::GraphicsApi::Vulkan);
     const std::string sourceReference = "project://SourceModels/Robot/Robot.fbx";
     assert(GetModelArtifactDirectory(project, sourceReference) == packageRoot);
     assert(GetModelManifestPath(project, sourceReference) == packageRoot / "Robot.plutomodel");

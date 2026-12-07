@@ -5,7 +5,7 @@ Project scripts can set `Application.Fullscreen` for standalone game windows. Th
 This is the working guide for creating runtime UI in PlutoGE, including the CoD project. Read it before generating or modifying RML, RCSS, or managed UI controllers. For the complete pinned property and extension inventory, see [RML/RCSS reference](RMLUI_REFERENCE.md). For host internals, see [integration](RMLUI_INTEGRATION.md). The engine pins **RmlUi 6.1**; current upstream documentation can describe newer features. The pinned source and the engine renderer are authoritative.
 
 Camera components expose **RenderRuntimeUI** in the Inspector. It controls runtime
-screen and world UI for that camera's viewport on Vulkan and OpenGL hosts.
+screen and world UI for that camera's viewport.
 Existing game cameras default to enabled. The **Editor Camera** Inspector has a
 **Render Runtime UI** checkbox, disabled by default and saved with the project.
 Enable it to preview game UI through the editing camera. This does not affect
@@ -255,7 +255,7 @@ The UI Document Editor supports unsaved-source offscreen previews, resolution/zo
 
 ## Rendering, performance, and validation
 
-The shared RHI renderer runs on Vulkan/OpenGL with 2x supersampling per axis, transparent premultiplied composition and clipping. Very large outputs fall back to native resolution to bound allocations. The font raster patch increases atlas density for canvas transforms without changing logical advances/wrapping; dp scaling changes logical font size through layout instead. Avoid changing unchanged styles every frame or rebuilding large markup subtrees for a single numeric value. Cache managed wrappers and update changed state. Do not allocate/unload portraits per frame.
+The shared RHI renderer runs with 2x supersampling per axis, transparent premultiplied composition and clipping. Very large outputs fall back to native resolution to bound allocations. The font raster patch increases atlas density for canvas transforms without changing logical advances/wrapping; dp scaling changes logical font size through layout instead. Avoid changing unchanged styles every frame or rebuilding large markup subtrees for a single numeric value. Cache managed wrappers and update changed state. Do not allocate/unload portraits per frame.
 
 Before delivering a UI change:
 
@@ -267,7 +267,7 @@ The optional real CoD regression/capture command is `PlutoGERmlUiInterfaceScaleT
 4. Check corner anchors, full-screen damage/death coverage and projected crosshair geometry.
 5. Check pointer drag, slider value, keyboard focus, scrolling, hidden tabs and cursor/input capture.
 6. Check world labels, hot reload, scene transitions and restarting play mode.
-7. Run `PlutoGERmlUiInterfaceScaleTests` on Vulkan and `--opengl`; run font-raster and preview regressions when changing context/render behavior.
+7. Run `PlutoGERmlUiInterfaceScaleTests`; run font-raster and preview regressions when changing context/render behavior.
 
 ## Agent entry point and maintenance
 

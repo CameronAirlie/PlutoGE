@@ -86,6 +86,8 @@ add_library(PlutoGERender
     src/CompressedTextureStore.cpp
     src/TextureCompressionQueue.cpp
     src/RhiTextureCompression.cpp
+    src/RhiTextureStreaming.cpp
+    src/TextureStreaming.cpp
     src/DynamicResolution.cpp
     src/ShaderArtifacts.cpp
     src/Texture.cpp
@@ -99,7 +101,6 @@ add_library(PlutoGERender
     src/ShaderGraphTessellation.cpp
     src/rhi/DeferredCommandList.cpp
     src/rhi/RenderDeviceFactory.cpp
-    src/rhi/opengl/OpenGLDevice.cpp
     src/rhi/vulkan/VulkanBootstrap.cpp
     src/rhi/vulkan/VulkanDevice.cpp
     src/rhi/vulkan/VulkanPipelines.cpp
@@ -200,21 +201,15 @@ if (PLUTO_SLANGC_EXECUTABLE)
                 "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/AmbientProbeConfig.h")
         endif()
         set(outputs
-            "${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.vertex.glsl"
-            "${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.fragment.glsl"
             "${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.vertex.spv"
             "${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.fragment.spv")
         add_custom_command(
         OUTPUT ${outputs}
         COMMAND ${CMAKE_COMMAND} -E make_directory "${PLUTO_RHI_SHADER_OUTPUT_DIR}"
-        COMMAND ${PLUTO_SLANGC_EXECUTABLE} "${SOURCE}" -entry ${VERTEX_ENTRY} -target glsl -profile glsl_450 -matrix-layout-column-major -o "${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.vertex.glsl.raw"
-        COMMAND ${CMAKE_COMMAND} -DINPUT=${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.vertex.glsl.raw -DOUTPUT=${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.vertex.glsl -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/NormalizeOpenGLShader.cmake"
-        COMMAND ${PLUTO_SLANGC_EXECUTABLE} "${SOURCE}" -entry ${FRAGMENT_ENTRY} -target glsl -profile glsl_450 -matrix-layout-column-major -o "${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.fragment.glsl.raw"
-        COMMAND ${CMAKE_COMMAND} -DINPUT=${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.fragment.glsl.raw -DOUTPUT=${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.fragment.glsl -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/NormalizeOpenGLShader.cmake"
         COMMAND ${PLUTO_SLANGC_EXECUTABLE} "${SOURCE}" -entry ${VERTEX_ENTRY} -target spirv -profile spirv_1_3 -matrix-layout-column-major -o "${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.vertex.spv"
         COMMAND ${PLUTO_SLANGC_EXECUTABLE} "${SOURCE}" -entry ${FRAGMENT_ENTRY} -target spirv -profile spirv_1_3 -matrix-layout-column-major -o "${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.fragment.spv"
-        DEPENDS ${vct_dependencies} "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogIntegration.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogFroxelLayout.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogScattering.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogEnvironment.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/CloudOcclusion.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/CloudNoise.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/CloudOcclusionLayout.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogLightingParameters.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogAmbientVolumes.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogMedia.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogLightShadows.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/FogMediaConfig.h" "${SOURCE}" ${ARGN} "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ShaderGraphEvaluation.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ShaderGraphCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FoliageWind.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/FoliageWindLayout.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VCTSecondaryBounce.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VirtualShadowCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VirtualShadowSampling.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DirectionalVolumeShadow.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SunOcclusion.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/VirtualShadowConfig.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VCTProbeSampling.slang" ${material_dependencies} "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SurfaceCoverage.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PhysicalSkyEnvironment.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PhysicalSkyModel.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PhysicalSkyCelestial.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/PhysicalSkyLayout.h" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/PostProcessLayout.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/EnvironmentSampling.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/SkyEnvironmentConfig.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/Fullscreen.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PostProcessParameters.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ScreenSpaceCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/NormalizeOpenGLShader.cmake"
-        COMMENT "Compiling ${MODULE} Slang shader for OpenGL and Vulkan"
+        DEPENDS ${vct_dependencies} "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogIntegration.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogFroxelLayout.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogScattering.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogEnvironment.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/CloudOcclusion.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/CloudNoise.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/CloudOcclusionLayout.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogLightingParameters.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogAmbientVolumes.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogMedia.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogLightShadows.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/FogMediaConfig.h" "${SOURCE}" ${ARGN} "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ShaderGraphEvaluation.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ShaderGraphCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FoliageWind.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/FoliageWindLayout.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VCTSecondaryBounce.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VirtualShadowCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VirtualShadowSampling.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DirectionalVolumeShadow.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SunOcclusion.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/VirtualShadowConfig.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VCTProbeSampling.slang" ${material_dependencies} "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SurfaceCoverage.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PhysicalSkyEnvironment.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PhysicalSkyModel.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PhysicalSkyCelestial.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/PhysicalSkyLayout.h" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/PostProcessLayout.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/EnvironmentSampling.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/SkyEnvironmentConfig.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/Fullscreen.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PostProcessParameters.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ScreenSpaceCommon.slang"
+        COMMENT "Compiling ${MODULE} Slang shader for Vulkan"
         VERBATIM)
         set_property(GLOBAL APPEND PROPERTY PLUTO_RHI_SHADER_OUTPUTS ${outputs})
     endfunction()
@@ -242,32 +237,19 @@ if (PLUTO_SLANGC_EXECUTABLE)
         if (MODULE MATCHES "^SSR|^ScreenSpace")
             list(APPEND vct_dependencies "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ScreenSpaceGuideCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ScreenSpaceGuide.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SSRCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SSRStochastic.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/EnvironmentBRDF.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ScreenSpaceCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PostProcessParameters.slang")
         endif()
-        set(normalize_arguments
-            -DINPUT=${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.compute.glsl.raw
-            -DOUTPUT=${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.compute.glsl)
-        if (ARGV3)
-            list(APPEND normalize_arguments -DIMAGE_FORMAT=${ARGV3})
-        endif()
-        if (MODULE MATCHES "^VSM")
-            list(APPEND normalize_arguments -DVSM_IMAGE_BINDINGS=ON)
-        endif()
         set(outputs
-            "${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.compute.glsl"
             "${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.compute.spv")
         add_custom_command(
         OUTPUT ${outputs}
         COMMAND ${CMAKE_COMMAND} -E make_directory "${PLUTO_RHI_SHADER_OUTPUT_DIR}"
-        COMMAND ${PLUTO_SLANGC_EXECUTABLE} "${SOURCE}" -entry ${ENTRY} -target glsl -profile glsl_450 -matrix-layout-column-major -o "${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.compute.glsl.raw"
-        COMMAND ${CMAKE_COMMAND} ${normalize_arguments} -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/NormalizeOpenGLShader.cmake"
         COMMAND ${PLUTO_SLANGC_EXECUTABLE} "${SOURCE}" -entry ${ENTRY} -target spirv -profile spirv_1_3 -matrix-layout-column-major -o "${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.compute.spv"
-        DEPENDS ${vct_dependencies} "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogIntegration.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogFroxelLayout.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogScattering.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogEnvironment.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/CloudOcclusion.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/CloudNoise.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/CloudOcclusionLayout.h" "${SOURCE}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PhysicalSkyModel.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PhysicalSkyCelestial.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/PhysicalSkyLayout.h" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/PostProcessLayout.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ShaderGraphEvaluation.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ShaderGraphCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FoliageWind.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/FoliageWindLayout.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VCTSecondaryBounce.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VirtualShadowCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VirtualShadowSampling.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DirectionalVolumeShadow.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SunOcclusion.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/VirtualShadowConfig.h" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/NormalizeOpenGLShader.cmake"
-        COMMENT "Compiling ${MODULE} Slang compute shader for OpenGL and Vulkan"
+        DEPENDS ${vct_dependencies} "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogIntegration.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogFroxelLayout.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogScattering.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogEnvironment.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/CloudOcclusion.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/CloudNoise.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/CloudOcclusionLayout.h" "${SOURCE}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PhysicalSkyModel.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PhysicalSkyCelestial.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/PhysicalSkyLayout.h" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/PostProcessLayout.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ShaderGraphEvaluation.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ShaderGraphCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FoliageWind.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/FoliageWindLayout.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VCTSecondaryBounce.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VirtualShadowCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VirtualShadowSampling.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DirectionalVolumeShadow.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SunOcclusion.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/VirtualShadowConfig.h"
+        COMMENT "Compiling ${MODULE} Slang compute shader for Vulkan"
         VERBATIM)
         set_property(GLOBAL APPEND PROPERTY PLUTO_RHI_SHADER_OUTPUTS ${outputs})
     endfunction()
 
-    # Hardware ray tracing compute shaders (RayQuery): SPIR-V 1.4 for Vulkan only. OpenGL has no ray queries, so no
-    # GLSL is emitted and loaders find none there.
+    # Hardware ray tracing compute shaders (RayQuery): SPIR-V 1.4.
     function(pluto_add_slang_ray_query_shader MODULE SOURCE ENTRY)
         set(dependencies "${SOURCE}" ${ARGN})
         set(outputs "${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.compute.spv")
@@ -287,26 +269,17 @@ if (PLUTO_SLANGC_EXECUTABLE)
             set(vct_dependencies ${PLUTO_VCT_SHARED_SHADERS})
         endif()
         set(outputs
-            "${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.vertex.glsl"
-            "${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.geometry.glsl"
-            "${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.fragment.glsl"
             "${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.vertex.spv"
             "${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.geometry.spv"
             "${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.fragment.spv")
         add_custom_command(
         OUTPUT ${outputs}
         COMMAND ${CMAKE_COMMAND} -E make_directory "${PLUTO_RHI_SHADER_OUTPUT_DIR}"
-        COMMAND ${PLUTO_SLANGC_EXECUTABLE} "${SOURCE}" -entry ${VERTEX_ENTRY} -target glsl -profile glsl_450 -matrix-layout-column-major -o "${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.vertex.glsl.raw"
-        COMMAND ${CMAKE_COMMAND} -DINPUT=${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.vertex.glsl.raw -DOUTPUT=${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.vertex.glsl -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/NormalizeOpenGLShader.cmake"
-        COMMAND ${PLUTO_SLANGC_EXECUTABLE} "${SOURCE}" -entry ${GEOMETRY_ENTRY} -target glsl -profile glsl_450 -matrix-layout-column-major -o "${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.geometry.glsl.raw"
-        COMMAND ${CMAKE_COMMAND} -DINPUT=${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.geometry.glsl.raw -DOUTPUT=${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.geometry.glsl -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/NormalizeOpenGLShader.cmake"
-        COMMAND ${PLUTO_SLANGC_EXECUTABLE} "${SOURCE}" -entry ${FRAGMENT_ENTRY} -target glsl -profile glsl_450 -matrix-layout-column-major -o "${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.fragment.glsl.raw"
-        COMMAND ${CMAKE_COMMAND} -DINPUT=${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.fragment.glsl.raw -DOUTPUT=${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.fragment.glsl -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/NormalizeOpenGLShader.cmake"
         COMMAND ${PLUTO_SLANGC_EXECUTABLE} "${SOURCE}" -entry ${VERTEX_ENTRY} -target spirv -profile spirv_1_3 -matrix-layout-column-major -o "${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.vertex.spv"
         COMMAND ${PLUTO_SLANGC_EXECUTABLE} "${SOURCE}" -entry ${GEOMETRY_ENTRY} -target spirv -profile spirv_1_3 -matrix-layout-column-major -o "${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.geometry.spv"
         COMMAND ${PLUTO_SLANGC_EXECUTABLE} "${SOURCE}" -entry ${FRAGMENT_ENTRY} -target spirv -profile spirv_1_3 -matrix-layout-column-major -o "${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.fragment.spv"
-        DEPENDS ${vct_dependencies} "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogIntegration.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogFroxelLayout.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogScattering.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogEnvironment.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/CloudOcclusion.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/CloudNoise.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/CloudOcclusionLayout.h" "${SOURCE}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PhysicalSkyModel.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PhysicalSkyCelestial.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/PhysicalSkyLayout.h" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/PostProcessLayout.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ShaderGraphEvaluation.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ShaderGraphCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FoliageWind.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/FoliageWindLayout.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VCTSecondaryBounce.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VCTCoverage.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VirtualShadowCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VirtualShadowSampling.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DirectionalVolumeShadow.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SunOcclusion.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/VirtualShadowConfig.h" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/NormalizeOpenGLShader.cmake"
-        COMMENT "Compiling ${MODULE} Slang geometry pipeline for OpenGL and Vulkan"
+        DEPENDS ${vct_dependencies} "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogIntegration.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogFroxelLayout.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogScattering.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogEnvironment.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/CloudOcclusion.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/CloudNoise.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/CloudOcclusionLayout.h" "${SOURCE}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PhysicalSkyModel.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PhysicalSkyCelestial.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/PhysicalSkyLayout.h" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/PostProcessLayout.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ShaderGraphEvaluation.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ShaderGraphCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FoliageWind.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/FoliageWindLayout.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VCTSecondaryBounce.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VCTCoverage.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VirtualShadowCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VirtualShadowSampling.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DirectionalVolumeShadow.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SunOcclusion.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/VirtualShadowConfig.h"
+        COMMENT "Compiling ${MODULE} Slang geometry pipeline for Vulkan"
         VERBATIM)
         set_property(GLOBAL APPEND PROPERTY PLUTO_RHI_SHADER_OUTPUTS ${outputs})
     endfunction()
@@ -678,8 +651,6 @@ target_link_libraries(PlutoGERender PUBLIC
     PlutoGE::rmlui
     PlutoGE::vulkan
 )
-# Only the OpenGL RHI device calls OpenGL.
-target_link_libraries(PlutoGERender PRIVATE PlutoGE::glad)
 
 
 # Optional Slang runtime for shader-graph specialisation. It is loaded

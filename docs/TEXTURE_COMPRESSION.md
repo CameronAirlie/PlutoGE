@@ -22,8 +22,7 @@ atlases, terrain weight maps (painted in place) and terrain layer arrays, partic
 A texture used both by a compressed slot and by one of these keeps RGBA8 for both.
 
 Devices report support per format (`rhi::IRenderDevice::SupportsSampledFormat`): Vulkan needs
-`textureCompressionBC`; OpenGL needs `EXT_texture_compression_s3tc` for BC1/BC3 (and `EXT_texture_sRGB` for their
-sRGB forms; BC4, BC5 and BC7 are core). Anything unsupported stays RGBA8.
+`textureCompressionBC`. Anything unsupported stays RGBA8.
 
 ## When it happens
 
@@ -166,8 +165,7 @@ it. `rhi/FormatInfo.h` has the block and level size helpers both backends share.
 
 - Only textures named by material files are cooked; textures sampled through other paths encode on first use.
 - Terrain layer arrays and impostor atlases stay RGBA8 (both need texture-array or alpha-depth handling).
-- No mip streaming: every mip of every resident texture stays in GPU memory
-  ([assessment](dev/texture-streaming-assessment.md)).
+- Mip streaming is a first version, off by default ([Texture streaming](TEXTURE_STREAMING.md)).
 - Alpha-tested foliage mips do not preserve alpha coverage (true before compression too).
 
 ## Checks

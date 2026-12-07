@@ -115,13 +115,12 @@ namespace
                     vulkan.ShipsCookedReference("project://UI/Layout.xml"),
                 "Shipping drops debug symbols and managed documentation, not other XML");
 
-        manifest.graphicsApi = render::rhi::GraphicsApi::OpenGL;
         manifest.packaging.includeDlss = true;
         manifest.buildShipping = false;
-        const auto openGl = ExportTarget::FromManifest(manifest);
-        Require(openGl.ShipsShaderFile("BasicLit.fragment.glsl") && openGl.ShipsRuntimeLibrary("NVNGX_DLSS.DLL"),
-                "OpenGL builds ship GLSL; DLSS ships when enabled, by any case");
-        Require(openGl.ShipsCookedReference("project://Managed/Game.pdb"), "Development keeps debug symbols");
+        const auto development = ExportTarget::FromManifest(manifest);
+        Require(!development.ShipsShaderFile("BasicLit.fragment.glsl") && development.ShipsRuntimeLibrary("NVNGX_DLSS.DLL"),
+                "Leftover GLSL never ships; DLSS ships when enabled, by any case");
+        Require(development.ShipsCookedReference("project://Managed/Game.pdb"), "Development keeps debug symbols");
     }
 
     void Settings()

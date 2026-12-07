@@ -76,6 +76,17 @@ namespace PlutoGE::render
         // was compressed that way under this device's policy: no pixels are read. nullopt otherwise; the caller then
         // reads pixels as usual (and an encode it requests records the result for next time).
         [[nodiscard]] std::optional<IndexedTexture> LoadIndexed(const Texture &source, TextureCacheKind kind) const;
+        // Where LoadIndexed reads `source`'s chain from, found without loading it. Resolve it on the thread that owns
+        // the texture; LoadStored then reads it on any thread (texture streaming reloads chains this way).
+        struct StoredLocation
+        {
+            content::ContentDigest entry;
+            rhi::Format format = rhi::Format::Undefined;
+            std::uint32_t width = 0, height = 0;
+            TextureMeans means;
+        };
+        [[nodiscard]] std::optional<StoredLocation> FindIndexed(const Texture &source, TextureCacheKind kind) const;
+        [[nodiscard]] std::optional<EncodedTexture> LoadStored(const StoredLocation &location) const;
         // Encodes finished since the last call, in completion order.
         [[nodiscard]] std::vector<Completed> TakeCompleted();
         [[nodiscard]] std::size_t Pending() const;

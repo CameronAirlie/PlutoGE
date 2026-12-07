@@ -15,12 +15,6 @@ struct GLFWcursor;
 
 namespace PlutoGE::platform
 {
-    enum class WindowClientApi
-    {
-        OpenGL,
-        None,
-    };
-
     struct WindowConfig
     {
         std::string title = "PlutoGE Window";
@@ -35,7 +29,6 @@ namespace PlutoGE::platform
         // The application draws the title bar through GetCustomFrame(). Ignored
         // where CustomWindowFrame is unsupported, leaving the system caption.
         bool customTitleBar = false;
-        WindowClientApi clientApi = WindowClientApi::OpenGL;
         std::function<void(int, int)> resizeCallback = nullptr;
     };
 
@@ -68,7 +61,6 @@ namespace PlutoGE::platform
         // Refresh rate (Hz) of the monitor showing most of the window, or 0 when unknown.
         [[nodiscard]] double GetDisplayRefreshRate() const;
         [[nodiscard]] void *GetWindow() const;
-        [[nodiscard]] WindowClientApi GetClientApi() const { return m_config.clientApi; }
         // Null unless WindowConfig::customTitleBar was requested and attached.
         [[nodiscard]] CustomWindowFrame *GetCustomFrame() const { return m_customFrame.get(); }
         [[nodiscard]] InputState &GetInputState() { return m_inputState; }
@@ -96,8 +88,6 @@ namespace PlutoGE::platform
         void SetEditorCursorLocked(bool locked);
         void SetCursorLockOverride(bool forceVisible);
         void SetScriptInputEnabled(bool enabled);
-
-        bool EnsureOpenGLContextCurrent(bool reloadFunctions = false);
 
         std::function<void(int, int)> GetResizeCallback() const
         {

@@ -20,7 +20,7 @@ namespace
     class FakeDevice final : public IRenderDevice
     {
     public:
-        GraphicsApi GetApi() const noexcept override { return GraphicsApi::OpenGL; }
+        GraphicsApi GetApi() const noexcept override { return GraphicsApi::Vulkan; }
         std::unique_ptr<ISwapchain> CreateSwapchain(const SwapchainDescriptor &) override { return {}; }
         BufferHandle CreateBuffer(const BufferDescriptor &, std::span<const std::byte>) override { return {}; }
         TextureHandle CreateTexture(const TextureDescriptor &descriptor, std::span<const std::byte>) override

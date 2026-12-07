@@ -13,11 +13,11 @@ encryption. The reasoning and measurements behind the design are in
 | `Game.exe` | The runtime, with the content key written into it when the project encrypts its content |
 | `Game.plutopack` | The game's content |
 | `Game-<group>.plutopack` | One per content group (see [Content groups](#content-groups)) |
-| `Shaders/` | SPIR-V for Vulkan projects, GLSL for OpenGL ones (and shader sources only when shader graphs are not precompiled) |
+| `Shaders/` | SPIR-V (and shader sources only when shader graphs are not precompiled) |
 | `DotnetRuntime/` | The one .NET shared framework the game's scripts run on, and the host resolver |
 | DLLs | The runtime's libraries; NVIDIA DLSS and Streamline only with *Include NVIDIA DLSS*; Slang only when shader graphs compile at run time |
 
-`ExportTarget` (`assets/ExportPolicy.h`) decides which runtime files ship, from the project's graphics API, packaging
+`ExportTarget` (`assets/ExportPolicy.h`) decides which runtime files ship, from the project's packaging
 settings and build profile. The .NET framework is the version the host would choose for
 `PlutoGE.ScriptCore.runtimeconfig.json` under its roll-forward policy (`SelectDotnetFramework`); only that framework and
 the newest `hostfxr` are copied.

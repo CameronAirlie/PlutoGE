@@ -26,10 +26,6 @@ namespace PlutoGE::render
         const std::string stem = std::string(module) + "." + std::string(stage);
         rhi::GraphicsPipelineDescriptor::ShaderCode result;
 
-        std::ifstream text(m_root / (stem + ".glsl"), std::ios::binary);
-        if (text)
-            result.glsl.assign(std::istreambuf_iterator<char>(text), {});
-
         std::ifstream binary(m_root / (stem + ".spv"), std::ios::binary | std::ios::ate);
         if (!binary)
             return result;

@@ -48,6 +48,7 @@
 
 #include <algorithm>
 #include "RhiTextureCompression.h"
+#include "RhiTextureStreaming.h"
 #include "PlutoGE/render/rhi/FormatInfo.h"
 
 #include <atomic>
@@ -217,6 +218,8 @@ namespace PlutoGE::render
             caches[&device] = m_textureCache = std::make_shared<TextureCache>();
         if (!m_textureCache->compression)
             m_textureCache->compression = std::make_shared<RhiTextureCompression>(device, m_textureCompressionSettings);
+        if (!m_textureCache->streaming)
+            m_textureCache->streaming = std::make_shared<RhiTextureStreaming>(m_textureStreamingSettings);
         *m_preparedResidency = 0;
         m_textureCache->preparedResidency.push_back(m_preparedResidency);
         m_renderer = std::move(renderer);
@@ -234,6 +237,28 @@ namespace PlutoGE::render
         if (toggled)
             InvalidateAssetCache();
         m_textureCache->compression = std::make_shared<RhiTextureCompression>(*m_device, m_textureCompressionSettings);
+    }
+
+    void RhiSceneRenderer::SetTextureStreaming(const TextureStreamingSettings &settings)
+    {
+        m_textureStreamingSettings = settings;
+        if (!m_textureCache || (m_textureCache->streaming && m_textureCache->streaming->Settings() == settings))
+            return;
+        const bool toggled = !m_textureCache->streaming || m_textureCache->streaming->Enabled() != settings.enabled;
+        m_textureCache->streaming = std::make_shared<RhiTextureStreaming>(settings);
+        if (!toggled)
+            return;
+        // Turning streaming on or off re-uploads material textures: on, so they register as streamed; off, so they
+        // return to the levels the resolution policy gives. Retired, not destroyed (TextureCache::retired).
+        auto &cache = *m_textureCache;
+        for (auto *uploads : {&cache.srgb, &cache.linear, &cache.normal})
+            std::erase_if(*uploads, [&](auto &item) {
+                if (item.second.keepUncompressed || !rhi::IsBlockCompressed(item.second.format))
+                    return false;
+                cache.retired.push_back({std::move(item.second.texture), cache.residencyRevision + 1});
+                return true;
+            });
+        ++cache.residencyRevision;
     }
 
     void RhiSceneRenderer::SetDynamicResolution(const DynamicResolutionSettings &settings)
@@ -687,8 +712,12 @@ namespace PlutoGE::render
         };
         // Compressed chains are only material uploads, so they take the device's resolution: the stored chain (encoded
         // now, cached on disk or cooked) keeps every level, and the upload leaves the largest out.
-        const auto createCompressedTexture = [&](const EncodedTexture &encoded, const char *debugName) -> std::optional<CachedTexture> {
-            const auto drop = m_textureCache->resolution.LevelsToDrop(encoded.width, encoded.height, encoded.mipLevels);
+        // `levelsToDrop` overrides the resolution policy (texture streaming chooses its own levels).
+        const auto createCompressedTexture = [&](const EncodedTexture &encoded, const char *debugName,
+                                                 std::optional<std::uint32_t> levelsToDrop = std::nullopt) -> std::optional<CachedTexture> {
+            const auto drop = levelsToDrop
+                ? std::min(*levelsToDrop, encoded.mipLevels > 0 ? encoded.mipLevels - 1 : 0u)
+                : m_textureCache->resolution.LevelsToDrop(encoded.width, encoded.height, encoded.mipLevels);
             MipChain dropped;
             if (drop > 0)
                 dropped = DropMipLevels({encoded.format, encoded.width, encoded.height, encoded.mipLevels, encoded.data}, drop);
@@ -708,6 +737,14 @@ namespace PlutoGE::render
                 // The device refused the chain; the texture keeps its RGBA8 upload.
             }
             return std::nullopt;
+        };
+        // A compressed upload made from a stored chain streams its levels from then on (RhiTextureStreaming).
+        const auto registerStreamed = [&](const Texture &source, TextureCacheKind kind,
+                                          const RhiTextureCompression::StoredLocation &location,
+                                          const EncodedTexture &encoded, const CachedTexture &upload) {
+            if (m_textureCache->streaming && m_textureCache->streaming->Enabled())
+                m_textureCache->streaming->Register(source, kind, location, encoded.mipLevels, upload.droppedLevels,
+                    m_textureCache->resolution.LevelsToDrop(encoded.width, encoded.height, encoded.mipLevels));
         };
         // An upload no longer needs its source's CPU pixels once compression is settled: queued with its own copy, done,
         // or not wanted. The texture's owner may then release them (TexturePixelRetention::ReleaseAfterUpload).
@@ -752,13 +789,51 @@ namespace PlutoGE::render
                 {
                     if (existing != cache.end())
                         retire(existing->second);
-                    settle(*done.source, cache.insert_or_assign(done.source, std::move(*compressed)).first->second);
+                    const auto &stored = cache.insert_or_assign(done.source, std::move(*compressed)).first->second;
+                    settle(*done.source, stored);
+                    if (const auto location = m_textureCache->compression->FindIndexed(*done.source, done.kind))
+                        registerStreamed(*done.source, done.kind, *location, done.texture, stored);
                     ++m_textureCache->residencyRevision;
                     ++m_timingStats.compressedTextureUploads;
                 }
             }
             m_timingStats.pendingTextureCompressions = m_textureCache->compression->Pending();
         }
+        // Texture streaming: swap in uploads whose reload at new levels finished, and start the next selection's.
+        if (m_textureCache->streaming && m_textureCache->streaming->Enabled() && m_textureCache->compression)
+        {
+            const auto current = [&](TextureCacheKind kind, const Texture *source) -> std::optional<std::uint32_t> {
+                auto &uploads = textureCacheFor(kind);
+                const auto found = uploads.find(source);
+                if (found == uploads.end() || found->second.keepUncompressed || !rhi::IsBlockCompressed(found->second.format))
+                    return std::nullopt;
+                return found->second.droppedLevels;
+            };
+            for (auto &change : m_textureCache->streaming->Update(std::chrono::steady_clock::now(),
+                                                                  m_textureCache->compression, *m_device, current))
+            {
+                auto &uploads = textureCacheFor(change.kind);
+                const auto existing = uploads.find(change.source);
+                if (existing == uploads.end())
+                    continue;
+                if (auto streamed = createCompressedTexture(change.texture, "Streamed material texture", change.droppedLevels))
+                {
+                    retire(existing->second);
+                    existing->second = std::move(*streamed);
+                    ++m_timingStats.streamedTextureChanges;
+                }
+            }
+            // One revision for every swap: materials sampling them re-prepare once.
+            if (m_timingStats.streamedTextureChanges > 0)
+                ++m_textureCache->residencyRevision;
+            const auto stats = m_textureCache->streaming->GetStats();
+            m_timingStats.streamedTextures = stats.textures;
+            m_timingStats.streamedTextureBytes = stats.residentBytes;
+            m_timingStats.textureStreamingBudgetBytes = stats.budgetBytes;
+            m_timingStats.pendingTextureStreams = stats.pending;
+        }
+        // The material prepareMaterial is preparing: uploadTexture lists its streamed textures there.
+        std::vector<std::pair<const Texture *, std::uint8_t>> *materialStreamUses = nullptr;
         // `use` says whether this sampling site can take a block-compressed copy. Sites that need the exact texels
         // (shader graphs with arbitrary data, impostor atlases, painted weight maps) keep the texture RGBA8.
         const auto uploadTexture = [&](const Texture *source, rhi::Format format, TextureCacheKind kind,
@@ -768,6 +843,8 @@ namespace PlutoGE::render
             const bool normalMap = kind == TextureCacheKind::Normal;
             if (!source || source->GetWidth() <= 0 || source->GetHeight() <= 0)
                 return {};
+            if (materialStreamUses && use == TextureUse::Compressible)
+                materialStreamUses->emplace_back(source, static_cast<std::uint8_t>(kind));
             m_textureCache->versions.try_emplace(source, TextureVersion{source->GetLifetimeToken(), source->GetIdentity(), source->GetContentRevision()});
             // Render textures are drawn on the GPU; republishing bumps their
             // revision, which re-prepares the materials that sample them.
@@ -804,16 +881,18 @@ namespace PlutoGE::render
             // A file texture compressed before (this session, an earlier one, or the game's cook): upload the stored chain
             // without reading pixels. Its texture may not even have decoded them (TextureManager and TextureSourceIndex).
             if (use == TextureUse::Compressible && m_textureCache->compression)
-                if (auto indexed = m_textureCache->compression->LoadIndexed(*source, kind))
-                    if (auto compressed = createCompressedTexture(indexed->texture, debugName))
-                    {
-                        m_textureCache->means[source] = {indexed->means.raw, indexed->means.srgb};
-                        ++m_timingStats.textureUploadCount;
-                        ++m_timingStats.compressedTextureUploads;
-                        const auto &stored = cache.insert_or_assign(source, std::move(*compressed)).first->second;
-                        settle(*source, stored);
-                        return stored.Get();
-                    }
+                if (const auto location = m_textureCache->compression->FindIndexed(*source, kind))
+                    if (const auto encoded = m_textureCache->compression->LoadStored(*location))
+                        if (auto compressed = createCompressedTexture(*encoded, debugName))
+                        {
+                            m_textureCache->means[source] = {location->means.raw, location->means.srgb};
+                            ++m_timingStats.textureUploadCount;
+                            ++m_timingStats.compressedTextureUploads;
+                            const auto &stored = cache.insert_or_assign(source, std::move(*compressed)).first->second;
+                            settle(*source, stored);
+                            registerStreamed(*source, kind, *location, *encoded, stored);
+                            return stored.Get();
+                        }
             if (normalMap && m_normalMipJob.valid())
                 return {};
             core::CpuScope readScope("Texture pixel read", core::CpuCategory::Rendering);
@@ -849,6 +928,8 @@ namespace PlutoGE::render
                     ++m_timingStats.compressedTextureUploads;
                     const auto &stored = cache.insert_or_assign(source, std::move(*compressed)).first->second;
                     settle(*source, stored);
+                    if (const auto location = m_textureCache->compression->FindIndexed(*source, kind))
+                        registerStreamed(*source, kind, *location, *encoded, stored);
                     return stored.Get();
                 }
             }
@@ -969,6 +1050,13 @@ namespace PlutoGE::render
                 entry.frame = m_preparationFrame;
                 return entry;
             }
+            entry.streamedTextures.clear();
+            materialStreamUses = &entry.streamedTextures;
+            struct StreamUseScope
+            {
+                std::vector<std::pair<const Texture *, std::uint8_t>> *&uses;
+                ~StreamUseScope() { uses = nullptr; }
+            } streamUseScope{materialStreamUses};
             BasicDraw draw;
             const auto &material = source->ReadConfig();
             draw.baseColor = material.color;
@@ -1763,6 +1851,34 @@ namespace PlutoGE::render
         const auto visibleStart = std::chrono::steady_clock::now();
         core::CpuScope visibleScope("Visible packet preparation", core::CpuCategory::Rendering);
         const bool visibleChanged = appendDraws(commands, preparation.visible, false);
+        // Texture streaming demand: how many texels each visible draw wants of its material's textures.
+        if (m_textureCache->streaming && m_textureCache->streaming->Enabled())
+        {
+            auto &streaming = *m_textureCache->streaming;
+            const auto now = std::chrono::steady_clock::now();
+            const glm::vec3 eye = glm::vec3(glm::inverse(cameraData.view)[3]);
+            const bool orthographic = cameraData.projection[3][3] == 1.0f;
+            // Output pixels per radian at the view's centre (perspective), or per world unit (orthographic).
+            const float pixelsPerUnit = 0.5f * static_cast<float>(height) * std::abs(cameraData.projection[1][1]);
+            const float bias = streaming.Settings().demandBias;
+            for (const auto &command : commands)
+            {
+                if (!command.material || !command.mesh)
+                    continue;
+                const auto found = preparation.materials.find(command.material);
+                if (found == preparation.materials.end() || found->second.streamedTextures.empty())
+                    continue;
+                const glm::vec2 uvScale = glm::abs(found->second.draw.uvScale);
+                const float repeat = streaming.MeshUvRepeat(*command.mesh) * std::max(uvScale.x, uvScale.y);
+                // Without bounds nothing says how small the draw is: it wants everything.
+                const float texels = !(command.worldBounds.radius > 0.0f) ? 1.0e9f
+                    : orthographic ? 2.0f * command.worldBounds.radius * pixelsPerUnit * repeat * bias
+                    : StreamingDemandTexels(command.worldBounds.radius, glm::distance(eye, command.worldBounds.center),
+                                            pixelsPerUnit, repeat, bias);
+                for (const auto &[texture, kind] : found->second.streamedTextures)
+                    streaming.NoteDemand(texture, static_cast<TextureCacheKind>(kind), texels, now);
+            }
+        }
         visibleScope.End();
         const auto batchingStart = std::chrono::steady_clock::now();
         m_timingStats.visiblePreparationMs = millisecondsBetween(visibleStart, batchingStart);
@@ -1830,9 +1946,8 @@ namespace PlutoGE::render
 
         m_drawCount = draws.size();
         glm::mat4 projection = cameraData.projection;
-        // CameraData uses GLM's negative-one-to-one clip depth. Vulkan and
-        // OpenGL contexts with clip control use zero-to-one; older OpenGL
-        // contexts must retain the original projection convention.
+        // CameraData uses GLM's negative-one-to-one clip depth; Vulkan uses
+        // zero-to-one.
         if (m_device->UsesZeroToOneClipDepth())
         {
             glm::mat4 depthRangeConversion(1.0f);
@@ -2020,7 +2135,7 @@ namespace PlutoGE::render
                 base += volume.irradiance.size();
             }
         }
-        // Retained HDR faces work independently of the original OpenGL texture.
+        // Retained HDR faces work independently of the original texture.
         std::erase_if(m_iblCaptures, [](const auto &entry) { return entry.second.version.lifetime.expired(); });
         if (scene && effectiveLighting.localIblEnabled)
         {
@@ -2199,8 +2314,7 @@ namespace PlutoGE::render
                     effectiveLighting.shadowCascadeMetrics[cascade] = {
                         projection.worldTexelSize, projection.depthRange, 0.0f, 0.0f};
                 }
-                if (m_device->GetApi() == rhi::GraphicsApi::Vulkan)
-                    effectiveLighting.shadowFlipY = true;
+                effectiveLighting.shadowFlipY = true;
                 if (!m_device->UsesZeroToOneClipDepth())
                 {
                     effectiveLighting.shadowDepthScale = 0.5f;

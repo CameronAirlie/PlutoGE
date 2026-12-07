@@ -2,12 +2,10 @@
 #include "PlutoGE/assets/AssetManager.h"
 #include "PlutoGE/render/RmlUiRuntime.h"
 #include "PlutoGE/render/rhi/vulkan/VulkanDevice.h"
-#include "PlutoGE/render/rhi/opengl/OpenGLDevice.h"
 #include "PlutoGE/scene/Scene.h"
 #include "PlutoGE/scene/Entity.h"
 #include "PlutoGE/scene/components/UIComponent.h"
 #include "PlutoGE/ui/EditorSceneRenderService.h"
-#include <glad/glad.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -16,8 +14,7 @@
 int main(int argc, char **argv) try
 {
     using namespace PlutoGE;
-    const auto api = argc > 1 && std::string_view(argv[1]) == "--opengl"
-        ? render::rhi::GraphicsApi::OpenGL : render::rhi::GraphicsApi::Vulkan;
+    const auto api = render::rhi::GraphicsApi::Vulkan;
     auto &engine = core::Engine::GetInstance();
     core::EngineConfig config;
     config.graphicsApi = api;
@@ -44,16 +41,7 @@ int main(int argc, char **argv) try
         camera.renderRuntimeUI = visible;
         if (!service.Render(64, 64, camera, {}, {}, {}, &scene, render::PostProcessDebugView::None))
             throw std::runtime_error(service.GetLastRenderError());
-        std::vector<std::byte> pixels;
-        if (auto *vk = dynamic_cast<render::rhi::vulkan::VulkanDevice *>(device))
-            pixels = vk->ReadTextureRgba8(service.GetViewportTexture());
-        else
-        {
-            auto *gl = dynamic_cast<render::rhi::opengl::OpenGLDevice *>(device);
-            pixels.resize(64 * 64 * 4);
-            glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(gl->GetTextureNativeHandle(service.GetViewportTexture())));
-            glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-        }
+        const auto pixels = static_cast<render::rhi::vulkan::VulkanDevice *>(device)->ReadTextureRgba8(service.GetViewportTexture());
         const auto index = (32 * 64 + 32) * 4;
         const bool red = std::to_integer<unsigned>(pixels[index]) > 200 &&
                          std::to_integer<unsigned>(pixels[index + 1]) < 30 &&

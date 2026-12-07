@@ -1,11 +1,9 @@
 # Rendering support
 
 This page describes the current source, rather than earlier migration plans.
-Choose **File > Project Settings > Graphics API** and save the project. The
-editor handles backend changes by restarting its graphics host; the standalone
-runtime reads the backend from the project manifest. The engine's initial host
-configuration defaults to Vulkan, while a manifest without a backend retains
-the OpenGL compatibility default. New projects inherit the active editor API.
+Vulkan is the only graphics backend. The OpenGL backend was removed on
+2026-12-07 (see [OpenGL removal](dev/opengl-removal.md)); project manifests
+that still name OpenGL load as Vulkan.
 
 ## Backends and shaders
 
@@ -27,14 +25,12 @@ costs and rejected alternatives are in
 reference SSR technique's **Adaptive Rays** setting is described in
 [SSR adaptive rays and filtering](dev/ssr-adaptive-rays-and-filter.md).
 
-The render hardware interface (RHI) has Vulkan and OpenGL implementations.
-Both backends render scenes through `RhiSceneRenderer`/`BasicRenderer`, in the
-editor and the standalone runtime. It is the only renderer: the legacy
-OpenGL render-pass pipeline has been removed (see the
-[legacy OpenGL removal plan](dev/legacy-opengl-removal-plan.md)).
+The render hardware interface (RHI) has one implementation, Vulkan. Scenes
+render through `RhiSceneRenderer`/`BasicRenderer`, in the editor and the
+standalone runtime.
 
-CMake finds `slangc` and builds `PlutoGERhiShaders`, generating GLSL and SPIR-V
-from shared Slang sources. Without the compiler, configure warns and skips
+CMake finds `slangc` and builds `PlutoGERhiShaders`, generating SPIR-V from
+Slang sources. Without the compiler, configure warns and skips
 artifact generation; that is not a complete fresh RHI build. Vulkan headers,
 Volk and Vulkan Memory Allocator come through the dependency build. A compatible
 graphics driver is still required at runtime.
@@ -52,7 +48,7 @@ graphics driver is still required at runtime.
 | Water | [Procedural wave model and water effects](OCEAN_WATER_EFFECTS.md), including foam, ripples and caustics; not a fluid simulation |
 | Stylized materials | [Toon shaders](ToonShaders.md) and [outlines](OutlineShaders.md) |
 | Upscaling | Optional Vulkan [FSR 2](FSR2.md) and [DLSS Super Resolution](DLSS.md), subject to build flags, SDKs and hardware. The Spatial setting scales the Game Viewport's render resolution with a bilinear stretch; the standalone runtime renders at native resolution |
-| UI | Native runtime UI and RmlUi, with OpenGL/Vulkan rendering integrations |
+| UI | Native runtime UI and RmlUi, rendered through the RHI |
 
 ## Environmental lighting and reflection composition
 
@@ -100,7 +96,7 @@ SSR strength is bounded to [0,1] and retains the existing roughness fade. Diffus
 AO excludes environmental specular, so AO cannot invalidate the replaceable
 fallback. Directional specular occlusion is not supplied by diffuse AO.
 
-These changes apply to Vulkan and OpenGL RHI rendering. SSR still cannot discover
+These changes apply to RHI rendering. SSR still cannot discover
 occluded or off-screen geometry: local reflection captures remain necessary for
 those cases. Glass keeps its separate refraction/reflection compositor and uses
 the same filtered sky fallback.
@@ -134,7 +130,7 @@ scenes requiring that compatibility path. See [VSM defaults](VSM_DEFAULT.md) and
 Use the [Profiler](PROFILER.md), [geometry diagnostics](GEOMETRY_PROFILING.md)
 and effect-specific references to inspect the active path and unavailable-feature
 reasons. Editor hosts retain rendering diagnostics; standalone hosts disable
-OpenGL renderer profiling and Vulkan timestamp/scope profiling automatically.
+Vulkan timestamp/scope profiling automatically.
 GPU parent scopes include their child scopes and should not be summed together.
 
 Test the intended backend, optimized configuration and exported build. Existing

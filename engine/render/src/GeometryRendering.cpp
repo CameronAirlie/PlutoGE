@@ -14,11 +14,10 @@ namespace PlutoGE::render
 {
     namespace
     {
-        // The specialised BasicLit fragment for a graph draw, or null to keep
-        // the interpreter. Variants are SPIR-V, so they apply to Vulkan only.
-        bool GraphVariantsApply(const ShaderGraphVariantCache *variants, rhi::GraphicsApi api, const BasicDraw &draw)
+        // The specialised BasicLit fragment for a graph draw, or null to keep the interpreter.
+        bool GraphVariantsApply(const ShaderGraphVariantCache *variants, const BasicDraw &draw)
         {
-            return variants && api == rhi::GraphicsApi::Vulkan && draw.shaderGraphProgram;
+            return variants && draw.shaderGraphProgram;
         }
 
         // A graph the interpreter evaluates (an empty program is free to interpret and never specialised).
@@ -27,10 +26,10 @@ namespace PlutoGE::render
             return draw.shaderGraphProgram && draw.shaderGraphProgram->data.header.x > 0;
         }
 
-        ShaderGraphVariantCache::Code GraphFragmentVariant(ShaderGraphVariantCache *variants, rhi::GraphicsApi api,
+        ShaderGraphVariantCache::Code GraphFragmentVariant(ShaderGraphVariantCache *variants,
             const BasicDraw &draw, GeometryOutputLayout layout, bool coverage)
         {
-            if (!GraphVariantsApply(variants, api, draw)) return {};
+            if (!GraphVariantsApply(variants, draw)) return {};
             const auto shading = layout == GeometryOutputLayout::Color ? ShaderGraphVariantStage::Color
                 : layout == GeometryOutputLayout::ColorMotion ? ShaderGraphVariantStage::ColorMotion
                 : layout == GeometryOutputLayout::SurfaceIndirect ? ShaderGraphVariantStage::IndirectSurface
@@ -46,10 +45,9 @@ namespace PlutoGE::render
 
         // The specialised Glass.slang translucency fragment for a graph draw, or null to keep the interpreter.
         // Blended draws write no depth and have no coverage pass, so the variant can switch in on its own.
-        ShaderGraphVariantCache::Code TransparentGraphFragmentVariant(ShaderGraphVariantCache *variants, rhi::GraphicsApi api,
-                                                                      const BasicDraw &draw)
+        ShaderGraphVariantCache::Code TransparentGraphFragmentVariant(ShaderGraphVariantCache *variants, const BasicDraw &draw)
         {
-            if (!GraphVariantsApply(variants, api, draw)) return {};
+            if (!GraphVariantsApply(variants, draw)) return {};
             return variants->Find(*draw.shaderGraphProgram, ShaderGraphVariantStage::Transparent);
         }
 
@@ -84,7 +82,7 @@ namespace PlutoGE::render
 
     bool BasicBindlessShaderPackage::Available() const noexcept
     {
-        const auto present = [](const auto &code) { return !code.glsl.empty() || !code.spirv.empty(); };
+        const auto present = [](const auto &code) { return !code.spirv.empty(); };
         return present(vertex) && present(colorVertex) && present(visibility) &&
                std::ranges::all_of(fragments, present);
     }
@@ -111,7 +109,7 @@ namespace PlutoGE::render
 
     BasicRenderer::DepthResources BasicRenderer::GeometryDepthResources(const BasicDraw &draw, bool instanced) const
     {
-        const auto available = [](const auto &code) { return !code.glsl.empty() || !code.spirv.empty(); };
+        const auto available = [](const auto &code) { return !code.spirv.empty(); };
         // Opaque fragment graphs cannot change depth or coverage, so without
         // vertex deformation they rasterize exactly like a standard surface.
         // Graph alpha and vertex offsets need the graph-aware coverage shader.
@@ -163,14 +161,14 @@ namespace PlutoGE::render
         // Detail grass clumps: their own vertex stages (from the generated clumps) and the BasicLitGrass fragments.
         const bool grass = draw.detailGrass && m_detailGrassShaders.Available();
         const bool standard = terrain || grass || (!draw.shaderGraphProgram &&
-            (!m_standardFragment.glsl.empty() || !m_standardFragment.spirv.empty()));
+            !m_standardFragment.spirv.empty());
         const auto cull = GeometryCullMode(draw);
         const auto depthResources = depthOnly ? GeometryDepthResources(draw, instanced) : DepthResources::Full;
         // Material-free depth shaders evaluate no graph; every other graph
         // pipeline replaces an interpreter fragment entry point.
         const auto graphFragment = standard || (depthOnly && depthResources != DepthResources::Full)
             ? ShaderGraphVariantCache::Code{}
-            : GraphFragmentVariant(m_graphVariants.get(), m_device->GetApi(), draw, layout, depthOnly);
+            : GraphFragmentVariant(m_graphVariants.get(), draw, layout, depthOnly);
         // Shading pipelines specialise to the lighting paths in use; depth-only ones keep the general shader.
         const std::uint32_t features = depthOnly ? AllSurfaceFeatures
                                                  : DrawSurfaceFeatures(m_surfaceFeatures, draw, SurfaceDrawContext{.lightmapSkyVisibility = m_surfaceLightmapSkyVisibility});
@@ -202,11 +200,11 @@ namespace PlutoGE::render
         auto descriptor = m_geometryDescriptors[instanced ? 1 : 0];
         descriptor.cullMode = cull;
         const auto &standardVertex = m_standardVertices[instanced ? 1 : 0];
-        if (standard && (!standardVertex.glsl.empty() || !standardVertex.spirv.empty()))
+        if (standard && !standardVertex.spirv.empty())
             descriptor.vertexShader = standardVertex;
         const auto &colorVertex = (standard ? m_standardColorVertices : m_colorVertices)[instanced ? 1 : 0];
         if ((depthOnly || layout == GeometryOutputLayout::Color) &&
-            (!colorVertex.glsl.empty() || !colorVertex.spirv.empty())) descriptor.vertexShader = colorVertex;
+            !colorVertex.spirv.empty()) descriptor.vertexShader = colorVertex;
         if (depthOnly)
         {
             descriptor.colorFormats.clear();
@@ -277,7 +275,7 @@ namespace PlutoGE::render
             descriptor.resourceBindings.push_back({DetailGrassInstanceSlot, 3, 4, rhi::ResourceBindingType::StorageBuffer,
                                                    rhi::ShaderStageMask::Vertex});
         }
-        if (graphFragment) descriptor.fragmentShader = {.glsl = {}, .spirv = *graphFragment};
+        if (graphFragment) descriptor.fragmentShader = {.spirv = *graphFragment};
         ApplySurfaceFeatures(descriptor, features);
         ApplySurfaceShadowMask(descriptor, shadowMask);
         ApplySurfaceDeferredLocalLights(descriptor, deferredLocalLights);
@@ -312,7 +310,7 @@ namespace PlutoGE::render
         const std::uint32_t features = DrawSurfaceFeatures(m_surfaceFeatures, draw,
             SurfaceDrawContext{.lightmapSkyVisibility = m_surfaceLightmapSkyVisibility});
         const std::uint32_t translucency = DrawTranslucencyFeatures(draw);
-        const auto graphFragment = TransparentGraphFragmentVariant(m_graphVariants.get(), m_device->GetApi(), draw);
+        const auto graphFragment = TransparentGraphFragmentVariant(m_graphVariants.get(), draw);
         if (EvaluatesGraph(draw))
             ++(graphFragment ? m_frameStats.graphSpecializedDraws : m_frameStats.graphInterpretedDraws);
         // Pipeline state in the low bits, the translucency features above them; the surface features have their own field.
@@ -324,7 +322,7 @@ namespace PlutoGE::render
         if (draw.twoSided) descriptor.cullMode = rhi::CullMode::None;
         // See-through translucency (MaterialConfig::seeThrough): the same shading, tested against no depth.
         if (draw.seeThrough) descriptor.depthTest = false;
-        if (graphFragment) descriptor.fragmentShader = {.glsl = {}, .spirv = *graphFragment};
+        if (graphFragment) descriptor.fragmentShader = {.spirv = *graphFragment};
         descriptor.debugName = draw.seeThrough
             ? (draw.twoSided ? "RHI see-through translucency (two sided)" : "RHI see-through translucency")
             : (draw.twoSided ? "RHI glass and translucency (two sided)" : "RHI glass and translucency");

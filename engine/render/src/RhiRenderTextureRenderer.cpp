@@ -68,7 +68,7 @@ namespace PlutoGE::render
         rhi::GraphicsPipelineDescriptor descriptor;
         descriptor.vertexShader = shaders.Load("RenderTextureResolve", "vertex");
         descriptor.fragmentShader = shaders.Load("RenderTextureResolve", "fragment");
-        const auto available = [](const auto &shader) { return !shader.glsl.empty() || !shader.spirv.empty(); };
+        const auto available = [](const auto &shader) { return !shader.spirv.empty(); };
         if (!available(descriptor.vertexShader) || !available(descriptor.fragmentShader))
             return false;
         descriptor.colorFormat = rhi::Format::R8G8B8A8Srgb;
@@ -151,7 +151,7 @@ namespace PlutoGE::render
                 0.0f, 0.0f,
                 1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height),
                 view.view.transparentBackground ? 1.0f : 0.0f,
-                device.GetApi() == rhi::GraphicsApi::Vulkan ? 1.0f : 0.0f,
+                1.0f,
                 target->renderer->GetCoverageTexture() ? 1.0f : 0.0f, 0.0f};
             device.UpdateBuffer(m_parameters.Get(), 0,
                                 {reinterpret_cast<const std::byte *>(parameters.data()), sizeof(parameters)});

@@ -13,7 +13,6 @@
 
 #ifdef _WIN32
 #define GLFW_EXPOSE_NATIVE_WIN32
-#include <glad/glad.h>
 #endif
 
 #include <GLFW/glfw3.h>
@@ -27,7 +26,7 @@ int main()
     using namespace PlutoGE;
     using namespace render::rhi;
     platform::Window window;
-    if(!window.Create({.title="Vulkan editor texture stress",.width=128,.height=128,.visible=false,.clientApi=platform::WindowClientApi::None})) return 1;
+    if(!window.Create({.title="Vulkan editor texture stress",.width=128,.height=128,.visible=false})) return 1;
     try {
         SwapchainDescriptor description{.nativeWindow=window.GetWindow(),.width=128,.height=128,.vSync=false};
         vulkan::VulkanDevice device(description);

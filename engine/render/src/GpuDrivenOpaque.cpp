@@ -217,7 +217,7 @@ namespace PlutoGE::render
         using namespace rhi;
         m_maxBatch = device.GetImmediateContext().MaxIndexedIndirectBatchSize();
         if (device.BindlessTextureCapacity() == 0 || m_maxBatch == 0 ||
-            !device.GetImmediateContext().SupportsFirstInstance() || (visibility.spirv.empty() && visibility.glsl.empty()))
+            !device.GetImmediateContext().SupportsFirstInstance() || visibility.spirv.empty())
             return;
         m_visibilityPipeline = GraphicsPipeline(device, device.CreateComputePipeline(
             {visibility,

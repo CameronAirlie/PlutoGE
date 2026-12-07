@@ -1,3 +1,4 @@
+#include "PlutoGE/core/CrashReporter.h"
 #include "PlutoGE/core/LoadProfile.h"
 #include "PlutoGE/core/LoadingScreenSession.h"
 #include "RuntimeProfiler.h"
@@ -64,7 +65,6 @@ namespace PlutoGE
         {
             std::ofstream logFile;
             std::mutex logMutex;
-            std::string currentPhase = "startup";
 
             void Initialize(const std::filesystem::path &executablePath)
             {
@@ -73,6 +73,7 @@ namespace PlutoGE
 
             void Log(const std::string &message)
             {
+                core::AddCrashLogLine(message);
                 std::lock_guard lock(logMutex);
                 if (!logFile.is_open())
                 {
@@ -85,21 +86,6 @@ namespace PlutoGE
         };
 
         RuntimeDiagnostics g_runtimeDiagnostics;
-
-        LONG WINAPI RuntimeUnhandledExceptionFilter(EXCEPTION_POINTERS *exceptionPointers)
-        {
-            if (exceptionPointers)
-            {
-                g_runtimeDiagnostics.Log("Unhandled exception during phase: " + g_runtimeDiagnostics.currentPhase);
-                g_runtimeDiagnostics.Log("Exception code: 0x" + std::to_string(static_cast<unsigned long long>(exceptionPointers->ExceptionRecord->ExceptionCode)));
-            }
-            else
-            {
-                g_runtimeDiagnostics.Log("Unhandled exception with no exception record during phase: " + g_runtimeDiagnostics.currentPhase);
-            }
-
-            return EXCEPTION_EXECUTE_HANDLER;
-        }
 #endif
 
         void CollectEntitiesRecursive(scene::Entity *entity, std::vector<scene::Entity *> &entities)
@@ -213,6 +199,11 @@ namespace PlutoGE
 
 int RunRuntime(int argc, char **argv)
 {
+    // Crashes write a report folder (minidump, call stack, log tail, build ID) beside the executable, or under the
+    // user's local app data when that folder is read-only (core/CrashReporter.h).
+    // Exported games are renamed copies of the runtime, so reports take the executable's name.
+    const auto crashExecutable = PlutoGE::ResolveExecutablePath(argv);
+    PlutoGE::core::InstallCrashReporter({crashExecutable.stem().string(), crashExecutable.parent_path()});
     // --scene, --arg, --record-audio and --bake-terrain-overview work with every way of running a project: taken out
     // here, so the modes below see only their own arguments.
     PlutoGE::RuntimeLaunchOptions launch;
@@ -437,7 +428,7 @@ int RunRuntime(int argc, char **argv)
     PlutoGE::g_runtimeDiagnostics.Log("Runtime start");
     PlutoGE::g_runtimeDiagnostics.Log("Executable: " + executablePath.string());
     PlutoGE::g_runtimeDiagnostics.Log("Manifest: " + manifestPath.string());
-    SetUnhandledExceptionFilter(PlutoGE::RuntimeUnhandledExceptionFilter);
+    PlutoGE::g_runtimeDiagnostics.Log(std::string("Build: ") + PlutoGE::core::GetBuildId());
 #endif
 
     // PLUTO_LOAD_PROFILE=<file> reports where startup time goes (LoadProfile.h).
@@ -448,9 +439,7 @@ int RunRuntime(int argc, char **argv)
     std::optional<PlutoGE::core::CpuScope> startupStage(std::in_place, "Project manifest");
 
     std::string errorMessage;
-#ifdef _WIN32
-    PlutoGE::g_runtimeDiagnostics.currentPhase = "load project manifest";
-#endif
+    PlutoGE::core::SetCrashPhase("load project manifest");
     auto project = PlutoGE::assets::Project::Load(manifestPath, &errorMessage);
     if (!project)
     {
@@ -497,7 +486,7 @@ int RunRuntime(int argc, char **argv)
 
 #ifdef _WIN32
     PlutoGE::g_runtimeDiagnostics.Log("Project root: " + project->GetRootDirectory().string());
-    PlutoGE::g_runtimeDiagnostics.currentPhase = "engine initialize";
+    PlutoGE::core::SetCrashPhase("engine initialize");
 #endif
 
     startupStage.reset();
@@ -545,6 +534,8 @@ int RunRuntime(int argc, char **argv)
         std::cerr << "Failed to initialize runtime engine." << std::endl;
         return 1;
     }
+    // The .NET host and graphics drivers can replace the process's unhandled-exception filter; take it back.
+    PlutoGE::core::InstallCrashReporter({executablePath.stem().string(), executablePath.parent_path()});
 
     loadProfile.Mark("Engine initialized");
     if (projectBenchmark && engine.GetRenderDevice())
@@ -603,9 +594,7 @@ int RunRuntime(int argc, char **argv)
         }
     }
 
-#ifdef _WIN32
-    PlutoGE::g_runtimeDiagnostics.currentPhase = "resolve startup scene";
-#endif
+    PlutoGE::core::SetCrashPhase("resolve startup scene");
     const std::string startupScenePath = engine.GetAssetManager().ResolveAssetPath(launch.scene.empty() ? project->GetManifest().startupScene : launch.scene);
     if (startupScenePath.empty())
     {
@@ -619,7 +608,7 @@ int RunRuntime(int argc, char **argv)
 
 #ifdef _WIN32
     PlutoGE::g_runtimeDiagnostics.Log("Startup scene: " + startupScenePath);
-    PlutoGE::g_runtimeDiagnostics.currentPhase = "load startup scene";
+    PlutoGE::core::SetCrashPhase("load startup scene");
 #endif
     loadProfile.Mark("Scripts loaded");
 
@@ -736,7 +725,7 @@ int RunRuntime(int argc, char **argv)
     if (profilerEnabled)
     {
         runtimeProfiler = std::make_unique<PlutoGE::RuntimeProfiler>(renderScene);
-        if (!runtimeProfiler->Initialize())
+        if (!engine.GetRenderDevice() || !runtimeProfiler->Initialize(*engine.GetRenderDevice()))
         {
             std::cerr << "Failed to initialize runtime profiler window." << std::endl;
             runtimeProfiler.reset();
@@ -792,9 +781,7 @@ int RunRuntime(int argc, char **argv)
         const float deltaTime = projectBenchmark ? PlutoGE::ProjectBenchmarkOptions::FixedDelta
                                                  : static_cast<float>(pacing.deltaSeconds);
 
-#ifdef _WIN32
-        PlutoGE::g_runtimeDiagnostics.currentPhase = "scene update";
-#endif
+        PlutoGE::core::SetCrashPhase("scene update");
         if (runtimeProfiler) renderScene.BeginStatsFrame();
         if (scene)
         {
@@ -861,9 +848,7 @@ int RunRuntime(int argc, char **argv)
         if (auto *cameraComponent = cameraStack.base;
             cameraComponent && windowExtents.width > 0 && windowExtents.height > 0)
         {
-#ifdef _WIN32
-            PlutoGE::g_runtimeDiagnostics.currentPhase = "render frame";
-#endif
+            PlutoGE::core::SetCrashPhase("render frame");
             if (projectBenchmark && projectBenchmark->cameraPanDegrees > 0.0f)
                 if (auto *cameraEntity = cameraComponent->GetOwner())
                 {
@@ -1135,7 +1120,7 @@ int RunRuntime(int argc, char **argv)
     }
 
 #ifdef _WIN32
-    PlutoGE::g_runtimeDiagnostics.currentPhase = "shutdown";
+    PlutoGE::core::SetCrashPhase("shutdown");
     PlutoGE::g_runtimeDiagnostics.Log("Window requested close");
 #endif
     bool benchmarkSucceeded = true;

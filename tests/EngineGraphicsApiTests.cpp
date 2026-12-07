@@ -1,4 +1,5 @@
 #include "PlutoGE/render/ShaderArtifacts.h"
+#include <GLFW/glfw3.h>
 #include "PlutoGE/render/SceneEnvironment.h"
 #include "PlutoGE/render/postprocess/GammaCorrectionEffect.h"
 #include "PlutoGE/render/rhi/vulkan/VulkanDevice.h"
@@ -74,21 +75,11 @@ int main(int argc, char **argv)
         .resizable = false,
         .visible = false,
     };
-    // Reproduce the editor's in-process API switch: GLAD dispatch remains
-    // populated after the OpenGL host closes, but Vulkan has no GL context.
-    {
-        platform::Window previousHost;
-        auto previousConfig = config.windowConfig;
-        previousConfig.clientApi = platform::WindowClientApi::OpenGL;
-        if (!previousHost.Create(previousConfig) || !previousHost.EnsureOpenGLContextCurrent(true))
-            return 45;
-        previousHost.Close();
-    }
     if (!engine.Initialize(config))
         return 1;
     try { CheckLodSelection(); }
     catch (const std::exception &error) { std::cerr << error.what() << std::endl; return 48; }
-    if (engine.GetWindow().GetClientApi() != platform::WindowClientApi::None)
+    if (glfwGetWindowAttrib(static_cast<GLFWwindow *>(engine.GetWindow().GetWindow()), GLFW_CLIENT_API) != GLFW_NO_API)
         return 2;
     if (!engine.GetRenderDevice() || engine.GetRenderDevice()->GetApi() != render::rhi::GraphicsApi::Vulkan)
         return 3;

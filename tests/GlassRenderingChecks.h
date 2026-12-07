@@ -9,7 +9,7 @@
 #include <stdexcept>
 #include <glm/gtc/matrix_transform.hpp>
 
-// The same image checks run against real OpenGL and Vulkan devices.
+// The same image checks run against a real Vulkan device.
 template <class ReadPixels>
 void CheckGlassRendering(PlutoGE::render::BasicRenderer &renderer, ReadPixels readPixels)
 {

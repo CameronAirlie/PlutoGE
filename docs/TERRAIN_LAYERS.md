@@ -68,9 +68,8 @@ to layer 0.
 Notes for extending it:
 
 - **Bindings.** The terrain variant adds five textures (set 1, bindings 20-24) and a parameter block (binding 25).
-  OpenGL flattens them to texture units 3-7 and uniform binding 4 (`NormalizeOpenGLShader.cmake`); the RHI slots are
-  `BasicRenderer::TerrainTextureSlot` and `TerrainParameterSlot`. Only terrain pipelines declare them.
-- **Texture arrays.** `rhi::TextureDescriptor::arrayLayers` creates sampled 2D RGBA8 arrays on Vulkan and OpenGL,
+  The RHI slots are `BasicRenderer::TerrainTextureSlot` and `TerrainParameterSlot`. Only terrain pipelines declare them.
+- **Texture arrays.** `rhi::TextureDescriptor::arrayLayers` creates sampled 2D RGBA8 arrays,
   with mips generated per layer.
 - **More layers** means raising `kMaxTerrainLayers` (`TerrainLayerLimits.h`), adding weight-map bindings, and the
   matching constants and loops in `TerrainLayers.slang`.
@@ -106,4 +105,3 @@ Notes for extending it:
   dropping weights under 25% (12% -> 78% single-layer texels) recovered ~4 ms of it. The detail distance only helps
   views with lots of distant ground: a third-person camera's ground is mostly within 30 m.
 
-Not yet: the legacy (non-RHI) OpenGL renderer draws the macro albedo only.

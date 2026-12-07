@@ -10,6 +10,7 @@
 #include "PlutoGE/render/Camera.h"
 #include "PlutoGE/render/ShaderGraph.h"
 #include "PlutoGE/render/TextureCompression.h"
+#include "PlutoGE/render/TextureStreaming.h"
 #include "PlutoGE/render/DynamicResolution.h"
 
 #include <algorithm>
@@ -38,6 +39,7 @@ namespace PlutoGE::render
     struct RhiSkinningJob;
     class RhiDrawPreparationCache;
     class RhiTextureCompression;
+    class RhiTextureStreaming;
     class DirectionalShadowCascadeRetention;
     class SunOcclusionBuilder;
     struct ParticleInstanceKey;
@@ -64,6 +66,11 @@ namespace PlutoGE::render
         // Material textures replaced by block-compressed uploads this frame, and encodes still running.
         std::size_t compressedTextureUploads = 0;
         std::size_t pendingTextureCompressions = 0;
+        // Texture streaming (TextureStreaming.h): streamed uploads, their resident bytes against the budget, uploads
+        // swapped to new levels this frame and reloads still running.
+        std::size_t streamedTextures = 0;
+        std::uint64_t streamedTextureBytes = 0, textureStreamingBudgetBytes = 0;
+        std::size_t streamedTextureChanges = 0, pendingTextureStreams = 0;
         // The dynamic resolution scale this frame rendered at (1 when disabled), and its render size.
         float dynamicResolutionScale = 1.0f;
         std::uint32_t renderWidth = 0, renderHeight = 0;
@@ -177,9 +184,9 @@ namespace PlutoGE::render
     class IPostProcessEffect;
     struct RenderCommand;
 
-    // Backend-neutral scene translation and GPU asset cache shared by editor
-    // and runtime hosts. Pixel acquisition is injected so this layer never
-    // depends on OpenGL readback or a particular asset decoder.
+    // Scene translation and GPU asset cache shared by editor and runtime
+    // hosts. Pixel acquisition is injected so this layer never depends on a
+    // particular asset decoder.
     class RhiSceneRenderer
     {
     public:
@@ -214,6 +221,9 @@ namespace PlutoGE::render
         // Defaults to TextureCompressionSettings::FromEnvironment(). With immediate texture uploads, textures are
         // encoded before their first use instead of in the background.
         void SetTextureCompression(const TextureCompressionSettings &settings);
+        // Mip streaming of block-compressed material textures (TextureStreaming.h), shared by every renderer on the
+        // device. Off unless enabled here or by PLUTO_TEXTURE_STREAMING=1.
+        void SetTextureStreaming(const TextureStreamingSettings &settings);
         [[nodiscard]] const TextureCompressionSettings &GetTextureCompression() const noexcept
         {
             return m_textureCompressionSettings;
@@ -495,6 +505,7 @@ namespace PlutoGE::render
           TextureResolutionPolicy resolution;
           // Shared by every renderer on the device, like the caches it fills.
           std::shared_ptr<RhiTextureCompression> compression;
+          std::shared_ptr<RhiTextureStreaming> streaming;
           // Uploads replaced while renderers on the device may still hold them. Renderers sharing the cache prepare
           // and record on their own schedules (render textures, camera layers), and keep prepared draws between
           // Prepares, so a replaced texture lives until every renderer has prepared its materials since the
@@ -520,6 +531,7 @@ namespace PlutoGE::render
       // The scene's sun occlusion layers, kept between frames (SunOcclusionBuilder.h).
       std::shared_ptr<SunOcclusionBuilder> m_sunOcclusion;
       TextureCompressionSettings m_textureCompressionSettings = TextureCompressionSettings::FromEnvironment();
+      TextureStreamingSettings m_textureStreamingSettings = TextureStreamingSettings::FromEnvironment();
       // This renderer's TextureCache::preparedResidency entry.
       std::shared_ptr<std::uint64_t> m_preparedResidency = std::make_shared<std::uint64_t>(0);
       struct CachedIblCapture

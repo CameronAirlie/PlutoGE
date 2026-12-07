@@ -25,8 +25,7 @@ int main(int argc, char** argv) try
     using namespace PlutoGE;
     auto& engine = core::Engine::GetInstance();
     core::EngineConfig config;
-    config.graphicsApi = argc > 1 && std::string_view(argv[1]) == "--opengl"
-        ? render::rhi::GraphicsApi::OpenGL : render::rhi::GraphicsApi::Vulkan;
+    config.graphicsApi = render::rhi::GraphicsApi::Vulkan;
     config.windowConfig.visible = false;
     config.windowConfig.width = 960; config.windowConfig.height = 640;
     Check(engine.Initialize(config), "Engine initialization failed");

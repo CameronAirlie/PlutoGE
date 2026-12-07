@@ -1,47 +1,38 @@
-#include "PlutoGE/platform/Window.h"
-
-#include <glad/glad.h>
-#include "VctProbeCacheChecks.h"
-#include "VctEmissionCoverageChecks.h"
+#include "PlutoGE/render/VctProbeCache.h"
 
 #include <iostream>
-#include <string_view>
 
-int main(int argc, char** argv)
+// The VCT probe refresh schedule: how many probes a frame updates, when the blend starts, and what Refresh/Reset do.
+// It is CPU-only. The GPU maths checks of the VCT shaders (probe update, stationary cone-trace lighting, emission
+// energy conservation) drove the shaders through raw OpenGL and were retired with the OpenGL backend; see
+// docs/dev/opengl-removal.md for porting them to the Vulkan RHI.
+namespace
 {
-    PlutoGE::platform::Window window;
-    if (!window.Create({
-            .title = "PlutoGE VCT shader test",
-            .width = 64,
-            .height = 64,
-            .resizable = false,
-            .visible = false,
-        }))
+    bool CheckVctProbeSchedule()
     {
-        std::cerr << "Failed to create the hidden OpenGL test window.\n";
+        using namespace PlutoGE::render;
+        VctProbeSchedule schedule;
+        schedule.Refresh();
+        for (unsigned frame = 0; frame < 63; ++frame) schedule.Advance(schedule.Budget(64));
+        if (schedule.blend != 0.0f || schedule.initialized != 4032) return false;
+        schedule.Advance(schedule.Budget(64));
+        if (schedule.blend <= 0.0f || schedule.cursor != 0) return false;
+        while (schedule.remaining) schedule.Advance(schedule.Budget(255));
+        if (schedule.Budget(64) != 0 || schedule.blend != 1.0f) return false;
+        schedule.Refresh();
+        if (schedule.blend != 1.0f || schedule.initialized != 4096) return false;
+        schedule.Reset();
+        return schedule.clear && schedule.blend == 0.0f && schedule.initialized == 0;
+    }
+}
+
+int main()
+{
+    if (!CheckVctProbeSchedule())
+    {
+        std::cerr << "VCT probe schedule check failed.\n";
         return 1;
     }
-
-    if (!window.EnsureOpenGLContextCurrent(true))
-    {
-        std::cerr << "Failed to prepare the OpenGL dispatch table.\n";
-        window.Close();
-        return 1;
-    }
-
-    if (argc > 1 && std::string_view(argv[1]) == "--vct-coverage")
-        return CheckVctEmissionCoverage() ? 0 : 1;
-
-    while (glGetError() != GL_NO_ERROR)
-    {
-    }
-
-    if (!CheckVctProbeCache() || !CheckVctStationaryLighting() || glGetError() != GL_NO_ERROR)
-    {
-        std::cerr << "VCT cache GPU validation failed.\n";
-        window.Close();
-        return 1;
-    }
-    window.Close();
+    std::cout << "VCT probe schedule checks passed\n";
     return 0;
 }

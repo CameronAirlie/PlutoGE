@@ -1,3 +1,4 @@
+#include "PlutoGE/core/CrashReporter.h"
 #include "PlutoGE/ui/EditorShell.h"
 
 #include <cstdlib>
@@ -21,6 +22,9 @@ int RunEditor(int argc, char **argv)
     auto *previousErrorBuffer = std::cerr.rdbuf(startupLog.rdbuf());
     auto *previousLogBuffer = std::clog.rdbuf(startupLog.rdbuf());
 #endif
+    // After the log redirect, so the crash log tail sees what the log file does (core/CrashReporter.h).
+    const auto editorDirectory = std::filesystem::absolute(argv[0]).parent_path();
+    PlutoGE::core::InstallCrashReporter({"PlutoGEEditor", editorDirectory});
     auto &editor = PlutoGE::ui::EditorShell::GetInstance();
 
     const std::filesystem::path startupProject = argc > 1 ? argv[1] : std::filesystem::path{};
@@ -28,6 +32,9 @@ int RunEditor(int argc, char **argv)
     {
         return 1;
     }
+    // The .NET host and graphics drivers can replace the process's unhandled-exception filter; take it back.
+    PlutoGE::core::InstallCrashReporter({"PlutoGEEditor", editorDirectory});
+    PlutoGE::core::SetCrashPhase("editor");
 
     if (argc > 1 && !editor.LoadProjectFromPath(argv[1]))
     {

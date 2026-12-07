@@ -1,6 +1,6 @@
 # PlutoGE
 
-PlutoGE is a work-in-progress 3D game engine, editor, and standalone runtime written in C++20. It combines Vulkan and OpenGL rendering, an entity/component scene system, asset pipeline, physics, audio, runtime UI, and hosted .NET 8 C# scripting in one CMake-based repository.
+PlutoGE is a work-in-progress 3D game engine, editor, and standalone runtime written in C++20. It combines Vulkan rendering, an entity/component scene system, asset pipeline, physics, audio, runtime UI, and hosted .NET 8 C# scripting in one CMake-based repository.
 
 The editor and runtime support Windows and Linux (including Arch Linux). It is under active development, so file formats and public engine APIs may change.
 
@@ -52,7 +52,7 @@ The editor and runtime support Windows and Linux (including Arch Linux). It is u
 
 ### Rendering
 
-- Vulkan and OpenGL render hardware interface (RHI) and Slang shaders compiled to SPIR-V/GLSL
+- Vulkan render hardware interface (RHI) and Slang shaders compiled to SPIR-V
 - Geometry, shadow, lighting, transparent, particle, ocean, physical-sky, volumetric-cloud, grid, runtime-UI, and post-process passes
 - Directional, point, and spot lighting with shadow support
 - Directional virtual shadow maps by default in the RHI, with explicit legacy cascaded shadows as an alternative
@@ -65,8 +65,7 @@ The editor and runtime support Windows and Linux (including Arch Linux). It is u
 - Game Viewport render scaling, NVIDIA DLSS Super Resolution (Windows, used when the GPU supports it) and optional Vulkan FSR 2
 - CPU/GPU render-pass timings and draw/submission statistics in the editor profiler
 
-Standalone games disable OpenGL renderer profiling and Vulkan GPU timestamp/scope
-profiling automatically. Editor hosts retain these diagnostics for the profiler.
+Standalone games disable Vulkan GPU timestamp/scope profiling automatically. Editor hosts retain these diagnostics for the profiler.
 
 Some advanced rendering paths are experimental and may depend on scene setup, compatible hardware, or generated bake data.
 See [Rendering support](docs/RENDERING.md) for backend selection and limitations.
@@ -99,7 +98,7 @@ VSM no longer maintains or automatically falls back to cascades.
 | Language | C++20 engine/editor; C#/.NET 8 gameplay API |
 | Build | CMake 3.20+; presets require a compatible schema/generator version |
 | Window/input | GLFW |
-| Graphics | Vulkan (Volk/Vulkan Memory Allocator), OpenGL, Slang, GLAD, GLM |
+| Graphics | Vulkan (Volk/Vulkan Memory Allocator), Slang, GLM |
 | Editor UI | Dear ImGui docking branch and ImGuizmo |
 | Game UI | Native canvas components and RmlUi/FreeType |
 | Physics | Bullet |
@@ -123,14 +122,14 @@ sudo pacman -S --needed base-devel cmake git tbb zenity \
   wayland-protocols libxkbcommon mesa
 ```
 
-You need a GPU driver supporting the selected Vulkan or OpenGL backend and the .NET 8 SDK for C# authoring and gameplay scripting. Install `slangc` on `PATH` to compile RHI shaders. PlutoGE loads `libhostfxr.so` from `DOTNET_ROOT`, `/usr/share/dotnet`, `/usr/lib/dotnet`, or an exported game's bundled `DotnetRuntime` directory. `zenity` provides the editor's Linux file dialogs.
+You need a GPU driver supporting Vulkan 1.3 and the .NET 8 SDK for C# authoring and gameplay scripting. Install `slangc` on `PATH` to compile RHI shaders. PlutoGE loads `libhostfxr.so` from `DOTNET_ROOT`, `/usr/share/dotnet`, `/usr/lib/dotnet`, or an exported game's bundled `DotnetRuntime` directory. `zenity` provides the editor's Linux file dialogs.
 
 ### Windows
 
 The Windows workflow requires:
 
 - A 64-bit Windows installation
-- A GPU and driver supporting the selected Vulkan or OpenGL backend
+- A GPU and driver supporting Vulkan 1.3
 - [Git](https://git-scm.com/)
 - [CMake](https://cmake.org/) 3.20 or newer for the root build; use a version supporting the preset schema and selected Visual Studio generator
 - Visual Studio with the **Desktop development with C++** workload matching the chosen preset's `generator`
@@ -474,8 +473,8 @@ For more detail and the lower-level runtime command, see [Exporting a game](EXPO
 Tests are enabled by CMake's standard `BUILD_TESTING` option. Coverage includes
 assets/import/cooking, editor history and recovery, physics and camera rigs,
 prefab variants, timelines, scene streaming, spline roads, managed input and
-replication, and OpenGL/Vulkan rendering. Graphics suites require a working GPU
-context; managed suites require `dotnet`. See `tests/CMakeLists.txt` for the
+replication, and Vulkan rendering. Graphics suites require a working Vulkan
+device; managed suites require `dotnet`. See `tests/CMakeLists.txt` for the
 registered suites and build-dependent tests.
 
 Build and run them from the MSVC tree:
@@ -533,7 +532,7 @@ The root `PlutoGE::engine` target is an interface target that collects the engin
 | Module | Responsibility |
 |---|---|
 | `Core` | Engine lifetime and coordination |
-| `Platform` | GLFW windows, client API selection, input, and OpenGL context management |
+| `Platform` | GLFW windows, input, and window state |
 | `Render` | Render graph/passes, cameras, materials, meshes, shaders, textures, and profiling |
 | `Assets` | Projects, asset registry, asset references, loading, cooking, and packing |
 | `Import` | Source-model import and mesh optimization |
@@ -579,9 +578,8 @@ cmake --preset msvc18
 
 ### The editor fails to initialize rendering
 
-Check the project's Graphics API and update the matching GPU driver. OpenGL
-requires a working core context; Vulkan requires a working loader/device and
-compiled SPIR-V artifacts. Configure with `slangc` available and build the shader
+Update the GPU driver. Vulkan requires a working loader/device and compiled
+SPIR-V artifacts. Configure with `slangc` available and build the shader
 target if CMake reported missing RHI shaders. See [Rendering support](docs/RENDERING.md).
 
 ### Scripts do not appear in the component picker

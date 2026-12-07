@@ -204,7 +204,7 @@ namespace PlutoGE::render
             commands.SetViewport({0, 0, static_cast<float>(m_width), static_cast<float>(m_height), 0, 1});
             commands.SetScissor({0, 0, composite.width, composite.height});
             Parameters parameters{Rml::Matrix4f::ProjectOrtho(0, 1, 1, 0, -1, 1), {0,0},
-                                  m_device->GetApi() == rhi::GraphicsApi::Vulkan ? -1.0f : 1.0f, 0};
+                                  -1.0f, 0};
             auto &buffer = AcquireParameterBuffer(parameters);
             commands.BindPipeline(m_pipeline.Get());
             commands.BindVertexBuffer(m_compositeVertices.Get());
@@ -289,7 +289,7 @@ namespace PlutoGE::render
         Parameters parameters{
             m_transform,
             {translation.x, translation.y},
-            m_device->GetApi() == rhi::GraphicsApi::Vulkan ? -1.0f : 1.0f,
+            -1.0f,
             0.0f};
         parameters.maskMode = m_maskMode != 0 ? m_maskMode : (m_clipEnabled && m_clipValid ? 4.0f : 0.0f);
         // Render textures, like portraits, store display output bottom-up

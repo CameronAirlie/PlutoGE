@@ -62,8 +62,7 @@ namespace PlutoGE::render
     // term for helper lanes. Why one pass: on a shared-memory GPU a full-screen pass costs mostly what it reads and
     // blends, which the terms share.
     //
-    // The pass reads the resources the geometry pipelines bind and records with their bindings. Vulkan only: OpenGL has
-    // no specialisation constants, so its pipelines always evaluate every term in place.
+    // The pass reads the resources the geometry pipelines bind and records with their bindings.
     class DeferredSurfaceLighting
     {
     public:

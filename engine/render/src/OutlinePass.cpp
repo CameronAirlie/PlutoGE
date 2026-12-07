@@ -17,7 +17,7 @@ namespace PlutoGE::render
 
         bool Present(const rhi::GraphicsPipelineDescriptor::ShaderCode &code)
         {
-            return !code.glsl.empty() || !code.spirv.empty();
+            return !code.spirv.empty();
         }
     }
 

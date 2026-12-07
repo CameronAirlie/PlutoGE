@@ -18,7 +18,7 @@
 #include <string>
 #include <vector>
 
-// Draws the detail grass inspector (docs/DETAIL_GRASS.md) in a hidden OpenGL window: it must draw every section
+// Draws the detail grass inspector (docs/DETAIL_GRASS.md) in a hidden window: it must draw every section
 // without asserting, report nothing while untouched, and route list edits through its host as labelled steps. With an
 // output prefix argument, writes a .ppm of each view for visual QA.
 namespace
@@ -85,7 +85,7 @@ namespace
         Window window;
         if (!window.Create())
         {
-            std::cout << "DetailGrassInspectorTests: no OpenGL context, skipping views\n";
+            std::cout << "DetailGrassInspectorTests: no window, skipping views\n";
             return;
         }
         Fixture fixture;

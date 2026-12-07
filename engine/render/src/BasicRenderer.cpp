@@ -876,13 +876,13 @@ namespace PlutoGE::render
     bool BasicRenderer::Initialize(rhi::IRenderDevice &device, const BasicRendererShaderPackage &shaders)
     {
         Shutdown();
-        if (shaders.vertex.glsl.empty() && shaders.vertex.spirv.empty())
+        if (shaders.vertex.spirv.empty())
             return false;
-        if (shaders.fragment.glsl.empty() && shaders.fragment.spirv.empty())
+        if (shaders.fragment.spirv.empty())
             return false;
-        if (shaders.instancedVertex.glsl.empty() && shaders.instancedVertex.spirv.empty())
+        if (shaders.instancedVertex.spirv.empty())
             return false;
-        if (shaders.shadowInstancedVertex.glsl.empty() && shaders.shadowInstancedVertex.spirv.empty())
+        if (shaders.shadowInstancedVertex.spirv.empty())
             return false;
 
         try
@@ -925,8 +925,7 @@ namespace PlutoGE::render
                  rhi::ShaderStageMask::Fragment},
                 {LtcTableSlot, 0, 8, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment},
                 {LightmapAtlasSlot, 0, LightmapAtlasBinding, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment},
-                // Distant shadows (SurfaceSunOcclusion.slang): read per vertex only, as the lit fragment stages are at
-                // OpenGL's 32 sampler limit.
+                // Distant shadows (SurfaceSunOcclusion.slang): read per vertex only.
                 {SurfaceTerrainOcclusionSlot, 0, SurfaceTerrainOcclusionSlot, rhi::ResourceBindingType::SampledTexture,
                  rhi::ShaderStageMask::Vertex},
                 {SurfaceCanopyOcclusionSlot, 0, SurfaceCanopyOcclusionSlot, rhi::ResourceBindingType::SampledTexture,
@@ -963,7 +962,7 @@ namespace PlutoGE::render
                 general.compileTiming = rhi::GraphicsPipelineDescriptor::CompileTiming::OnFirstUse;
                 m_pipeline = rhi::GraphicsPipeline(device, device.CreateGraphicsPipeline(general));
             }
-            if (!shaders.skyQuadrature.fragment.glsl.empty() || !shaders.skyQuadrature.fragment.spirv.empty())
+            if (!shaders.skyQuadrature.fragment.spirv.empty())
             {
                 // Surfaces filter the specular levels with hardware bilinear
                 // reads, which every backend supports for this format.
@@ -980,7 +979,7 @@ namespace PlutoGE::render
                     {sizeof(m_skyEnvironmentParameters), rhi::BufferUsage::Uniform, "Physical sky quadrature parameters"}));
                 m_skyQuadratureTexture = rhi::Texture(device, device.CreateTexture(
                     {PLUTO_SKY_ATLAS_WIDTH, PLUTO_SKY_ATLAS_HEIGHT, skyAtlasFormat, rhi::TextureUsage::ColorAttachment, "Physical sky lighting atlas", true}));
-                if (!shaders.cloudShadow.fragment.glsl.empty() || !shaders.cloudShadow.fragment.spirv.empty())
+                if (!shaders.cloudShadow.fragment.spirv.empty())
                 {
                     rhi::GraphicsPipelineDescriptor clouds;
                     clouds.vertexShader = shaders.cloudShadow.vertex;
@@ -1028,7 +1027,7 @@ namespace PlutoGE::render
                 m_impostorCardIndices = rhi::Buffer(device, device.CreateBuffer(
                     {sizeof(cardIndices), rhi::BufferUsage::Index, "Impostor card indices"}, Bytes(cardIndices)));
             }
-            if (!shaders.transparentFragment.glsl.empty() || !shaders.transparentFragment.spirv.empty())
+            if (!shaders.transparentFragment.spirv.empty())
             {
                 auto transparentDescriptor = descriptor;
                 transparentDescriptor.fragmentShader = shaders.transparentFragment;
@@ -1056,7 +1055,7 @@ namespace PlutoGE::render
                 // The translucency pipelines themselves are created per variant on first use (TransparentPipeline).
                 m_transparentDescriptor = transparentDescriptor;
                 transparentDescriptor.cullMode = rhi::CullMode::None;
-                if (!shaders.particleBoundaryFragment.glsl.empty() || !shaders.particleBoundaryFragment.spirv.empty())
+                if (!shaders.particleBoundaryFragment.spirv.empty())
                 {
                     auto boundary = transparentDescriptor;
                     boundary.fragmentShader = shaders.particleBoundaryFragment;
@@ -1093,7 +1092,7 @@ namespace PlutoGE::render
                 copy.debugName = "Glass immutable depth snapshot";
                 m_glassDepthCopyPipeline = rhi::GraphicsPipeline(device, device.CreateGraphicsPipeline(copy));
             }
-            if (!shaders.decals.fragment.spirv.empty() || !shaders.decals.fragment.glsl.empty())
+            if (!shaders.decals.fragment.spirv.empty())
             {
                 rhi::GraphicsPipelineDescriptor decal;
                 decal.vertexShader = shaders.decals.vertex;
@@ -1118,7 +1117,7 @@ namespace PlutoGE::render
                 decal.debugName = "Decal surface snapshot";
                 m_decalSnapshotPipeline = rhi::GraphicsPipeline(device, device.CreateGraphicsPipeline(decal));
             }
-            if (!shaders.particles.vertexShader.spirv.empty() || !shaders.particles.vertexShader.glsl.empty())
+            if (!shaders.particles.vertexShader.spirv.empty())
             {
                 auto particle = shaders.particles;
                 particle.colorFormat = rhi::Format::R16G16B16A16Float;
@@ -1158,7 +1157,7 @@ namespace PlutoGE::render
                      {4, rhi::Format::R32G32B32Float, offsetof(BasicParticleVertex, center)}}};
                 particle.debugName = "RHI particles";
                 m_particlePipeline = rhi::GraphicsPipeline(device, device.CreateGraphicsPipeline(particle));
-                if (!shaders.particleInstancedVertex.spirv.empty() || !shaders.particleInstancedVertex.glsl.empty())
+                if (!shaders.particleInstancedVertex.spirv.empty())
                 {
                     particle.vertexShader = shaders.particleInstancedVertex;
                     particle.vertexLayout = {};
@@ -1209,8 +1208,8 @@ namespace PlutoGE::render
             shadowInstancedDescriptor.debugName = "Directional instanced shadow pipeline";
             m_shadowInstancedPipeline = rhi::GraphicsPipeline(
                 device, device.CreateGraphicsPipeline(shadowInstancedDescriptor));
-            if ((!shaders.opaqueShadow.vertex.glsl.empty() || !shaders.opaqueShadow.vertex.spirv.empty()) &&
-                (!shaders.opaqueShadow.fragment.glsl.empty() || !shaders.opaqueShadow.fragment.spirv.empty()))
+            if (!shaders.opaqueShadow.vertex.spirv.empty() &&
+                !shaders.opaqueShadow.fragment.spirv.empty())
             {
                 auto opaque = shadowDescriptor;
                 opaque.vertexShader = shaders.opaqueShadow.vertex;
@@ -1223,7 +1222,7 @@ namespace PlutoGE::render
                 m_opaqueShadowPipeline = rhi::GraphicsPipeline(device, device.CreateGraphicsPipeline(opaque));
                 m_opaqueShadowBatches = std::make_unique<OpaqueShadowBatches>();
             }
-            if (!shaders.maskedShadowFragment.glsl.empty() || !shaders.maskedShadowFragment.spirv.empty())
+            if (!shaders.maskedShadowFragment.spirv.empty())
             {
                 shadowDescriptor.fragmentShader = shadowInstancedDescriptor.fragmentShader = shaders.maskedShadowFragment;
                 for (auto *masked : {&shadowDescriptor, &shadowInstancedDescriptor})
@@ -1233,8 +1232,8 @@ namespace PlutoGE::render
                 m_maskedShadowPipeline = rhi::GraphicsPipeline(device, device.CreateGraphicsPipeline(shadowDescriptor));
                 m_maskedShadowInstancedPipeline = rhi::GraphicsPipeline(device, device.CreateGraphicsPipeline(shadowInstancedDescriptor));
             }
-            if ((!shaders.shadowDepthSeed.vertex.glsl.empty() || !shaders.shadowDepthSeed.vertex.spirv.empty()) &&
-                (!shaders.shadowDepthSeed.fragment.glsl.empty() || !shaders.shadowDepthSeed.fragment.spirv.empty()))
+            if (!shaders.shadowDepthSeed.vertex.spirv.empty() &&
+                !shaders.shadowDepthSeed.fragment.spirv.empty())
             {
                 auto seed = shadowDescriptor;
                 seed.vertexShader = shaders.shadowDepthSeed.vertex;
@@ -1246,8 +1245,8 @@ namespace PlutoGE::render
                 m_shadowDepthSeedPipeline = rhi::GraphicsPipeline(device, device.CreateGraphicsPipeline(seed));
                 m_shadowLayers = std::make_unique<CascadedShadowLayers>();
             }
-            if ((!shaders.displayOutput.vertex.glsl.empty() || !shaders.displayOutput.vertex.spirv.empty()) &&
-                (!shaders.displayOutput.fragment.glsl.empty() || !shaders.displayOutput.fragment.spirv.empty()))
+            if (!shaders.displayOutput.vertex.spirv.empty() &&
+                !shaders.displayOutput.fragment.spirv.empty())
             {
                 rhi::GraphicsPipelineDescriptor displayDescriptor;
                 displayDescriptor.vertexShader = shaders.displayOutput.vertex;
@@ -1395,8 +1394,8 @@ namespace PlutoGE::render
                 const auto type = static_cast<BasicPostProcessEffectType>(index);
                 if (type == BasicPostProcessEffectType::SSAO || type == BasicPostProcessEffectType::SSR ||
                     type == BasicPostProcessEffectType::SSGI || type == BasicPostProcessEffectType::DDGI) continue;
-                if ((shaders.postProcess[index].vertex.glsl.empty() && shaders.postProcess[index].vertex.spirv.empty()) ||
-                    (shaders.postProcess[index].fragment.glsl.empty() && shaders.postProcess[index].fragment.spirv.empty()))
+                if ((shaders.postProcess[index].vertex.spirv.empty()) ||
+                    (shaders.postProcess[index].fragment.spirv.empty()))
                     continue;
                 m_postProcessPipelines[index] = createPostProcessPipeline(
                     shaders.postProcess[index].vertex, shaders.postProcess[index].fragment, debugNames[index],
@@ -1408,8 +1407,8 @@ namespace PlutoGE::render
             }
             const auto hasShader = [](const BasicPostProcessShaderPackage &shader)
             {
-                return (!shader.vertex.spirv.empty() || !shader.vertex.glsl.empty()) &&
-                       (!shader.fragment.spirv.empty() || !shader.fragment.glsl.empty());
+                return !shader.vertex.spirv.empty() &&
+                       !shader.fragment.spirv.empty();
             };
             for (std::size_t index = 0; index < m_volumetricTracePipelines.size(); ++index)
             {
@@ -1498,8 +1497,8 @@ namespace PlutoGE::render
             for (std::size_t index = 0; index < m_autoExposurePipelines.size(); ++index)
             {
                 const auto &stage = shaders.autoExposure[index];
-                if ((stage.vertex.glsl.empty() && stage.vertex.spirv.empty()) ||
-                    (stage.fragment.glsl.empty() && stage.fragment.spirv.empty()))
+                if ((stage.vertex.spirv.empty()) ||
+                    (stage.fragment.spirv.empty()))
                     continue;
                 rhi::GraphicsPipelineDescriptor exposureDescriptor;
                 exposureDescriptor.vertexShader = stage.vertex;
@@ -1524,8 +1523,8 @@ namespace PlutoGE::render
             for (std::size_t index = 0; index < m_bloomPipelines.size(); ++index)
             {
                 const auto &stage = shaders.bloom[index];
-                if ((stage.vertex.glsl.empty() && stage.vertex.spirv.empty()) ||
-                    (stage.fragment.glsl.empty() && stage.fragment.spirv.empty()))
+                if ((stage.vertex.spirv.empty()) ||
+                    (stage.fragment.spirv.empty()))
                     continue;
                 rhi::GraphicsPipelineDescriptor bloomDescriptor;
                 bloomDescriptor.vertexShader = stage.vertex;
@@ -1549,7 +1548,7 @@ namespace PlutoGE::render
                 bloomDescriptor.debugName = bloomNames[index];
                 m_bloomPipelines[index] = rhi::GraphicsPipeline(device, device.CreateGraphicsPipeline(bloomDescriptor));
             }
-            if (!shaders.vctCompute[0].glsl.empty() || !shaders.vctCompute[0].spirv.empty())
+            if (!shaders.vctCompute[0].spirv.empty())
             {
                 rhi::ComputePipelineDescriptor compute;
                 compute.computeShader = shaders.vctCompute[0];
@@ -1566,7 +1565,7 @@ namespace PlutoGE::render
                 compute.debugName = "VCT accumulation resolve";
                 m_vctResolvePipeline = rhi::GraphicsPipeline(device, device.CreateComputePipeline(compute));
             }
-            if (!shaders.vctCompute[4].glsl.empty() || !shaders.vctCompute[4].spirv.empty())
+            if (!shaders.vctCompute[4].spirv.empty())
             {
                 rhi::ComputePipelineDescriptor compute;
                 compute.computeShader = shaders.vctCompute[4];
@@ -1580,7 +1579,7 @@ namespace PlutoGE::render
                 compute.debugName = "VCT cached surface relighting";
                 m_vctRelightPipeline = rhi::GraphicsPipeline(device, device.CreateComputePipeline(compute));
             }
-            if (!shaders.vctCompute[3].glsl.empty() || !shaders.vctCompute[3].spirv.empty())
+            if (!shaders.vctCompute[3].spirv.empty())
             {
                 rhi::ComputePipelineDescriptor compute;
                 compute.computeShader = shaders.vctCompute[3];
@@ -1594,7 +1593,7 @@ namespace PlutoGE::render
                 compute.debugName = "VCT voxel secondary bounce";
                 m_vctBouncePipeline = rhi::GraphicsPipeline(device, device.CreateComputePipeline(compute));
             }
-            if (!shaders.vctCompute[1].glsl.empty() || !shaders.vctCompute[1].spirv.empty())
+            if (!shaders.vctCompute[1].spirv.empty())
             {
                 rhi::ComputePipelineDescriptor compute;
                 compute.computeShader = shaders.vctCompute[1];
@@ -1605,7 +1604,7 @@ namespace PlutoGE::render
                 compute.debugName = "VCT directional mip generation";
                 m_vctDirectionalMipPipeline = rhi::GraphicsPipeline(device, device.CreateComputePipeline(compute));
             }
-            if (!shaders.vctCompute[2].glsl.empty() || !shaders.vctCompute[2].spirv.empty())
+            if (!shaders.vctCompute[2].spirv.empty())
             {
                 rhi::ComputePipelineDescriptor compute;
                 compute.computeShader = shaders.vctCompute[2];
@@ -1618,12 +1617,9 @@ namespace PlutoGE::render
                 compute.debugName = "VCT persistent probe update";
                 m_vctProbePipeline = rhi::GraphicsPipeline(device, device.CreateComputePipeline(compute));
             }
-            if ((!shaders.vctVoxelization.vertexShader.glsl.empty() ||
-                 !shaders.vctVoxelization.vertexShader.spirv.empty()) &&
-                (!shaders.vctVoxelization.geometryShader.glsl.empty() ||
-                 !shaders.vctVoxelization.geometryShader.spirv.empty()) &&
-                (!shaders.vctVoxelization.fragmentShader.glsl.empty() ||
-                 !shaders.vctVoxelization.fragmentShader.spirv.empty()))
+            if (!shaders.vctVoxelization.vertexShader.spirv.empty() &&
+                !shaders.vctVoxelization.geometryShader.spirv.empty() &&
+                !shaders.vctVoxelization.fragmentShader.spirv.empty())
             {
                 auto voxelization = shaders.vctVoxelization;
                 voxelization.colorFormat = rhi::Format::Undefined;
@@ -1665,8 +1661,8 @@ namespace PlutoGE::render
             for (std::size_t index = 0; index < m_vctPostProcessPipelines.size(); ++index)
             {
                 const auto &stage = shaders.vctPostProcess[index];
-                if ((stage.vertex.glsl.empty() && stage.vertex.spirv.empty()) ||
-                    (stage.fragment.glsl.empty() && stage.fragment.spirv.empty()))
+                if ((stage.vertex.spirv.empty()) ||
+                    (stage.fragment.spirv.empty()))
                     continue;
                 rhi::GraphicsPipelineDescriptor descriptor;
                 descriptor.vertexShader = stage.vertex;
@@ -2101,8 +2097,7 @@ namespace PlutoGE::render
     void BasicRenderer::SetGeometryArenaEnabled(bool enabled)
     {
         m_geometryArenaEnabled = enabled;
-        // OpenGL rejects indirect draws from an index buffer bound at an offset, which arena meshes need.
-        if (enabled && m_device && m_device->GetApi() == rhi::GraphicsApi::Vulkan)
+        if (enabled && m_device)
         {
             if (!m_geometryArena) m_geometryArena = std::make_unique<GeometryArena>(*m_device, std::uint32_t{sizeof(BasicVertex)});
         }
@@ -2569,7 +2564,7 @@ namespace PlutoGE::render
              std::any_of(lighting.spotLights.begin(), lighting.spotLights.end(), [](const auto &spot) { return spot.light.castsShadows && spot.light.range > 0.02f; }));
         // Coverage depth: opaque and alpha-tested surfaces' exact depth, rendered once before they are shaded.
         const bool depthPrepassActive = m_depthPrepass && std::ranges::all_of(m_coverageFragments,
-            [](const auto &shader) { return !shader.glsl.empty() || !shader.spirv.empty(); });
+            [](const auto &shader) { return !shader.spirv.empty(); });
         const auto prepassEligible = [](const BasicDraw &draw)
         {
             return !draw.outlinePass && draw.surfaceType == 0 && draw.alphaMode < 2 &&
@@ -2825,9 +2820,9 @@ namespace PlutoGE::render
             geometryInputs = geometryInputs | BasicPostProcessInput::Motion;
         auto geometryLayout = geometryDebug ? GeometryOutputLayout::Diagnostics :
             HasInput(geometryInputs, BasicPostProcessInput::Indirect) ?
-                (HasInput(geometryInputs, BasicPostProcessInput::Albedo) || m_indirectFragments[0].glsl.empty() && m_indirectFragments[0].spirv.empty()
+                (HasInput(geometryInputs, BasicPostProcessInput::Albedo) || m_indirectFragments[0].spirv.empty()
                     ? GeometryOutputLayout::SurfaceAllIndirect : GeometryOutputLayout::SurfaceIndirect) : GeometryOutputLayout::Surface;
-        const auto available = [](const auto &shader) { return !shader.glsl.empty() || !shader.spirv.empty(); };
+        const auto available = [](const auto &shader) { return !shader.spirv.empty(); };
         const bool compactAvailable = std::ranges::all_of(m_compactFragments, [&](const auto &variants)
             { return std::ranges::all_of(variants, available); });
         if (!geometryDebug && m_compactGeometry && compactAvailable &&
@@ -2843,7 +2838,7 @@ namespace PlutoGE::render
         {
             const DeferredLocalLightPolicy::Frame deferredFrame{
                 .deviceSupported = m_deferredSurfaceLighting && m_deferredSurfaceLighting->Available(),
-                .specialised = m_surfaceSpecialization && m_device->GetApi() == rhi::GraphicsApi::Vulkan,
+                .specialised = m_surfaceSpecialization,
                 .diagnosticOutput = geometryDebug || geometryLayout == GeometryOutputLayout::Diagnostics,
                 .localLights = lighting.pointLights.size() + lighting.spotLights.size() + lighting.rectLights.size(),
                 .surfaceTargets = geometryLayout >= GeometryOutputLayout::Surface && geometryLayout != GeometryOutputLayout::SurfaceIndirect,
@@ -2864,7 +2859,7 @@ namespace PlutoGE::render
                 depthPrepassActive && !geometryDebug && geometryLayout != GeometryOutputLayout::Diagnostics;
             const DeferredCapturePolicy::Frame captureFrame{
                 .deviceSupported = m_deferredSurfaceLighting && m_deferredSurfaceLighting->Available(),
-                .specialised = m_surfaceSpecialization && m_device->GetApi() == rhi::GraphicsApi::Vulkan,
+                .specialised = m_surfaceSpecialization,
                 .diagnosticOutput = geometryDebug || geometryLayout == GeometryOutputLayout::Diagnostics,
                 .captures = std::ranges::any_of(lighting.iblCaptures, [](const BasicIblCapture &capture) { return static_cast<bool>(capture.atlas); }),
                 .lightmapSkyVisibility = lighting.bakedLighting.HasSkyVisibility(),
@@ -2914,7 +2909,7 @@ namespace PlutoGE::render
         };
         const auto [pointCount, spotCount, rectCount] = PackLocalLightCounts(lighting);
         frameParameters.pointParameters = {static_cast<float>(pointCount + spotCount + rectCount),
-                                           m_device->GetApi() == rhi::GraphicsApi::Vulkan ? 1.0f : 0.0f,
+                                           1.0f,
                                            static_cast<float>(m_pointShadowFaceSize),
                                            static_cast<float>(geometryMode)};
         for (std::size_t i = 0; i < lighting.iblCaptures.size(); ++i)
@@ -3000,8 +2995,8 @@ namespace PlutoGE::render
             frameParameters.pointPositionRange[index] = {light.position, light.range};
             frameParameters.pointColorIntensity[index] = {light.color, light.intensity};
             frameParameters.pointShape[index] = PointShape(light);
-            // Point matrices use ZO clip depth; legacy OpenGL rasterization
-            // maps that depth to [.5, 1] when clip-control is unavailable.
+            // Point matrices use ZO clip depth; a device without zero-to-one
+            // clip depth would map it to [.5, 1].
             frameParameters.pointSettings[index] = {-1.0f, m_device->UsesZeroToOneClipDepth() ? 1.0f : 0.5f,
                 m_device->UsesZeroToOneClipDepth() ? 0.0f : 0.5f, 0.0f};
             if (!light.castsShadows || light.range <= 0.02f || pointShadowCount == 4)
@@ -3071,9 +3066,7 @@ namespace PlutoGE::render
         frameParameters.lightVisibilityParameters.x = lightVisibilityActive ? 1.0f : 0.0f;
         frameParameters.lightVisibilitySlots = lightVisibilityActive ? m_lightVisibility->SlotTable() : LightVisibilitySlotTable{};
         m_device->UpdateBuffer(m_cameraBuffer.Get(), 0, Bytes(frameParameters));
-        // OpenGL compiles the shaders' defaults (no specialisation constants), so its pipelines stay general.
-        m_surfaceFeatures = m_surfaceSpecialization && m_device->GetApi() == rhi::GraphicsApi::Vulkan
-            ? FrameSurfaceFeatures(frameParameters) : AllSurfaceFeatures;
+        m_surfaceFeatures = m_surfaceSpecialization ? FrameSurfaceFeatures(frameParameters) : AllSurfaceFeatures;
         m_frameStats.surfaceFeatures = m_surfaceFeatures;
         m_surfaceLightmapSkyVisibility = frameParameters.lightmapLayers.y > -0.5f;
         m_terrainAntiTiling = lighting.terrainAntiTiling;
@@ -3083,9 +3076,8 @@ namespace PlutoGE::render
         m_shadowMaskActive = m_shadowMask && m_shadowMaskEnabled && depthPrepassActive && frameParameters.shadowsEnabled != 0 &&
             geometryLayout != GeometryOutputLayout::Diagnostics && !geometryDebug;
         m_frameStats.directionalShadowMask = m_shadowMaskActive;
-        // Specialisation constants only exist on Vulkan; elsewhere every pipeline keeps the general shader's fallback.
         m_shadowMaskOnlyActive = m_shadowMaskActive && m_shadowMaskOnlyEnabled && m_surfaceSpecialization &&
-            m_device->GetApi() == rhi::GraphicsApi::Vulkan && DirectionalShadowMaskExact(lighting);
+            DirectionalShadowMaskExact(lighting);
         m_frameStats.directionalShadowMaskOnly = m_shadowMaskOnlyActive;
         if (m_shadowMaskActive)
         {
@@ -3099,7 +3091,7 @@ namespace PlutoGE::render
             m_realtimeShadowRectangles.reset();
             if (lighting.bakedLighting.shadowmask)
                 m_realtimeShadowRectangles = RealtimeShadowRegion(shadowDraws, draws, lighting, viewProjection, m_width,
-                    m_height, m_device->GetApi() == rhi::GraphicsApi::Vulkan).rectangles;
+                    m_height, /*flipY=*/true).rectangles;
             m_frameStats.realtimeShadowPixels = m_realtimeShadowRectangles
                 ? ScreenRegion{*m_realtimeShadowRectangles}.PixelCount() : std::uint64_t(m_width) * m_height;
         }
@@ -3330,9 +3322,8 @@ namespace PlutoGE::render
             {
                 const auto &mesh = *submission.draw->mesh;
                 // VSM first indices are absolute (they include BaseIndex), so meshes sharing a geometry arena page
-                // share one binding and batch together. OpenGL pipelines own VAOs, so a pipeline switch requires
-                // rebinding even when the buffers have not changed.
-                if (m_device->GetApi() != rhi::GraphicsApi::Vulkan || boundShadowGeometry != mesh.m_vertexBuffer)
+                // share one binding and batch together.
+                if (boundShadowGeometry != mesh.m_vertexBuffer)
                 {
                     commands.BindVertexBuffer(mesh.m_vertexBuffer);
                     commands.BindIndexBuffer(mesh.m_indexBuffer);
@@ -3822,7 +3813,7 @@ namespace PlutoGE::render
                             commands.BindUniformBuffer(0, m_pointShadowCameras[face].Get());
                             if (instanced) BindShadowStorageOff(commands);
                             boundPointPipeline = pipeline;
-                            boundPointMesh = nullptr; // OpenGL VAOs are pipeline-owned.
+                            boundPointMesh = nullptr; // A new pipeline rebinds vertex input.
                             boundPointTextures.fill({}); boundPointSamplers.fill({});
                         }
                         if (boundPointMesh != draw.mesh)
@@ -4295,7 +4286,7 @@ namespace PlutoGE::render
                         glm::vec4(glm::clamp(draw.attenuationColor, glm::vec3(0.0001f), glm::vec3(1.0f)),
                                   std::max(draw.attenuationDistance, 0.0001f)),
                         glm::vec4(1.0f / m_width, 1.0f / m_height,
-                                  m_device->GetApi() == rhi::GraphicsApi::Vulkan ? 1.0f : 0.0f, 0.0f)};
+                                  1.0f, 0.0f)};
                     materialParameters.emissionParameters = {draw.emissionTexture ? 1u : 0u, draw.emissionTexCoord == 1 ? 1u : 0u, draw.emissionChannelMask ? 1u : 0u, 0u};
                     materialParameters.emissionChannels = draw.emissionChannels;
                     materialParameters.surface = MakeBasicSurfaceParameters(draw);
@@ -4406,7 +4397,7 @@ namespace PlutoGE::render
                 commands.BindIndexBuffer(m_impostorCardIndices.Get());
                 boundDrawMesh = nullptr;
             }
-            else if (m_device->GetApi() != rhi::GraphicsApi::Vulkan || boundDrawMesh != draw.mesh)
+            else if (boundDrawMesh != draw.mesh)
             {
                 BindMeshBuffers(commands, *draw.mesh);
                 boundDrawMesh = draw.mesh;
@@ -4523,25 +4514,18 @@ namespace PlutoGE::render
                                 : range.firstIndex < draw.mesh->m_indexCount
                                     ? std::min(range.indexCount, draw.mesh->m_indexCount - range.firstIndex) : 0u;
                             if (bin.count == 0 || lodCount == 0) continue;
-                            // Vulkan's instance index includes the first instance, so a bin's offset rides on the draw
-                            // and its constants stay cached; OpenGL draws have no first instance and carry it here.
-                            const bool firstInstance = m_device->GetApi() == rhi::GraphicsApi::Vulkan;
+                            // The instance index includes the first instance, so a bin's offset rides on the draw
+                            // and its constants stay cached.
                             const BasicInstanceDrawParameters parameters{
-                                glm::uvec4(firstInstance ? 0u : bin.first, 1u, 1u, instanceLayout), instanceDebug};
-                            if (firstInstance)
-                            {
-                                std::size_t binKey = 0x51ed27f9u;
-                                for (int component = 0; component < 4; ++component)
-                                    HashBatchValue(binKey, instanceDebug[component]);
-                                HashBatchValue(binKey, instanceLayout);
-                                commands.BindUniformBuffer(InstanceStorageSlot,
-                                                           m_geometryParameters->Acquire(*m_device, Bytes(parameters), binKey));
-                            }
-                            else
-                                commands.BindUniformBuffer(InstanceStorageSlot,
-                                                           m_geometryParameters->AcquireTransient(*m_device, Bytes(parameters)));
+                                glm::uvec4(0u, 1u, 1u, instanceLayout), instanceDebug};
+                            std::size_t binKey = 0x51ed27f9u;
+                            for (int component = 0; component < 4; ++component)
+                                HashBatchValue(binKey, instanceDebug[component]);
+                            HashBatchValue(binKey, instanceLayout);
+                            commands.BindUniformBuffer(InstanceStorageSlot,
+                                                       m_geometryParameters->Acquire(*m_device, Bytes(parameters), binKey));
                             boundObjectBlock = {};
-                            commands.DrawIndexedInstanced(lodCount, bin.count, range.firstIndex, 0, firstInstance ? bin.first : 0u);
+                            commands.DrawIndexedInstanced(lodCount, bin.count, range.firstIndex, 0, bin.first);
                             ++m_frameStats.geometryDraws;
                             m_frameStats.geometryInstances += bin.count;
                             m_frameStats.geometryTriangles[draw.outlinePass ? 3 : transparent ? 2 : draw.alphaMode == 1 ? 1 : 0] +=
@@ -4969,7 +4953,7 @@ namespace PlutoGE::render
             if (m_deferredCapturesActive)
             {
                 captureRegion = DeferredCapturePixelRegion(draws, lighting.iblCaptures, viewProjection, m_width, m_height,
-                                                           m_device->GetApi() == rhi::GraphicsApi::Vulkan);
+                                                           /*flipY=*/true);
                 m_frameStats.deferredCapturePixels = captureRegion.PixelCount();
             }
             const ScreenRegion region = m_deferredLocalLightsActive ? ScreenRegion::Whole(m_width, m_height) : captureRegion;
@@ -5000,7 +4984,7 @@ namespace PlutoGE::render
         const ScreenRegion deferredProbeRegion = !deferProbeIrradiance ? ScreenRegion{}
             : m_frameStats.detailGrassFields > 0 ? ScreenRegion::Whole(m_width, m_height)
             : DeferredProbePixelRegion(draws, viewProjection, m_width, m_height,
-                                       m_device->GetApi() == rhi::GraphicsApi::Vulkan,
+                                       /*flipY=*/true,
                                        lighting.bakedLighting.active && lighting.bakedLighting.atlas &&
                                            (!deferProbeReflections || lighting.bakedLighting.HasSkyVisibility()));
         m_frameStats.deferredProbePixels = deferredProbeRegion.PixelCount();
@@ -5013,7 +4997,7 @@ namespace PlutoGE::render
                 .environmentSpecular = deferProbeReflections ? m_environmentSpecularTarget.Get() : rhi::TextureHandle{},
                 .width = m_width, .height = m_height, .regions = deferredProbeRegion.rectangles,
                 .inverseViewProjection = m_inverseViewProjection,
-                .flipY = m_device->GetApi() == rhi::GraphicsApi::Vulkan, .zeroToOneDepth = m_device->UsesZeroToOneClipDepth()});
+                .flipY = true, .zeroToOneDepth = m_device->UsesZeroToOneClipDepth()});
         // Temporal reconstruction reads motion for every pixel, including background.
         if (m_backgroundMotion && m_motionTarget && (upscalerFrame || taaEffect != postProcessEffects.end()))
             m_backgroundMotion->Record({
@@ -5021,7 +5005,7 @@ namespace PlutoGE::render
                 .width = m_width, .height = m_height, .view = lighting.view,
                 .projection = currentMotionViewProjection * glm::inverse(lighting.view),
                 .previousViewProjection = m_framePreviousViewProjection,
-                .flipY = m_device->GetApi() == rhi::GraphicsApi::Vulkan});
+                .flipY = true});
         const auto geometryRecordingEnd = std::chrono::steady_clock::now();
         m_timingStats.geometryRecordingMs = recording.JobMilliseconds()[geometryJob] + elapsedMs(recordingEnd, geometryRecordingEnd) +
             (coverageDepthJob ? recording.JobMilliseconds()[*coverageDepthJob] : 0.0f);
@@ -5052,7 +5036,7 @@ namespace PlutoGE::render
                 auto parameters = decals[index].parameters;
                 parameters.inverseViewProjection = decalInverseViewProjection;
                 parameters.viewport = {1.0f / m_width, 1.0f / m_height,
-                    float((m_device->GetApi() == rhi::GraphicsApi::Vulkan ? 1 : 0) |
+                    float((1) |
                           (m_device->UsesZeroToOneClipDepth() ? 2 : 0)), decals[index].texture ? 1.0f : 0.0f};
                 m_device->UpdateBuffer(m_decalParameters[index].Get(), 0, Bytes(parameters));
             }
@@ -5077,7 +5061,7 @@ namespace PlutoGE::render
             for (std::size_t index = 0; index < decals.size(); ++index)
             {
                 const auto bounds = DecalRasterBounds(decalViewProjection * glm::inverse(decals[index].parameters.inverseModel),
-                    m_width, m_height, m_device->GetApi() == rhi::GraphicsApi::Vulkan);
+                    m_width, m_height, /*flipY=*/true);
                 if (!bounds.width || !bounds.height) continue;
                 commands.SetScissor(bounds);
                 commands.BindUniformBuffer(0, m_decalParameters[index].Get());
@@ -5191,7 +5175,7 @@ namespace PlutoGE::render
                     m_device->UpdateBuffer(buffer.Get(), 0, {data, size});
                     auto parameters = draw.parameters;
                     parameters.values[23] = {1.0f / m_width, 1.0f / m_height,
-                                             m_device->GetApi() == rhi::GraphicsApi::Vulkan ? 1.0f : 0.0f, hasParticleTransparency ? 1.0f : 0.0f};
+                                             1.0f, hasParticleTransparency ? 1.0f : 0.0f};
                     // Particles composite after the fog pass, so each applies
                     // the camera-to-particle fog that the background already has.
                     std::copy(glassFog.begin(), glassFog.end(), parameters.values.begin() + 24);
@@ -5324,13 +5308,13 @@ namespace PlutoGE::render
                 {
                     GlassBoundsReason reason;
                     glassFootprints[index] = GlassSnapshotBounds(transparentDraws[index], viewProjection,
-                        glm::vec2(temporalClipOffset), m_width, m_height, m_device->GetApi() == rhi::GraphicsApi::Vulkan, true, &reason);
+                        glm::vec2(temporalClipOffset), m_width, m_height, /*flipY=*/true, true, &reason);
                     ++m_frameStats.glassBoundsReasons[static_cast<std::size_t>(reason)];
                     if (glassFootprints[index].width == m_width && glassFootprints[index].height == m_height)
                         ++m_frameStats.glassFullFootprints;
                 }
                 glassRasterFootprints[index] = GlassSnapshotBounds(transparentDraws[index], viewProjection,
-                    glm::vec2(temporalClipOffset), m_width, m_height, m_device->GetApi() == rhi::GraphicsApi::Vulkan, false);
+                    glm::vec2(temporalClipOffset), m_width, m_height, /*flipY=*/true, false);
             }
             m_frameStats.glassBoundsCpuMs += elapsedMs(boundsStart, std::chrono::steady_clock::now());
             frameResourcesBound = false;
@@ -5593,7 +5577,7 @@ namespace PlutoGE::render
         if (m_cloudTemporal)
             m_cloudTemporal->BeginFrame({m_postProcessView, m_postProcessProjection, m_previousMotionViewProjection,
                                          glm::vec3(m_postProcessCameraPosition),
-                                         m_device->GetApi() == rhi::GraphicsApi::Vulkan, m_inverseViewProjection,
+                                         /*flipY=*/true, m_inverseViewProjection,
                                          m_device->UsesZeroToOneClipDepth(), m_postProcessWidth, m_postProcessHeight},
                                         m_hasPreviousFrame);
         for (std::size_t effectCursor = 0; effectCursor < postProcessEffects.size(); ++effectCursor)
@@ -5808,7 +5792,7 @@ namespace PlutoGE::render
             BasicPostProcessParameters parameters{
                 effect.exposure,
                 (std::max)(effect.gamma, 0.001f),
-                m_device->GetApi() == rhi::GraphicsApi::Vulkan ? 1u : 0u,
+                1u,
                 effect.quality,
                 glm::vec2(1.0f / static_cast<float>(m_postProcessWidth),
                           1.0f / static_cast<float>(m_postProcessHeight)),
@@ -6024,7 +6008,7 @@ namespace PlutoGE::render
                 m_inverseViewProjection,
                 m_postProcessCameraPosition,
                 static_cast<std::uint32_t>(debugView),
-                m_device->GetApi() == rhi::GraphicsApi::Vulkan ? 1u : 0u,
+                1u,
                 m_device->UsesZeroToOneClipDepth() ? 1u : 0u,
             };
             m_device->UpdateBuffer(m_debugViewBuffer.Get(), 0, Bytes(debugParameters));
@@ -6133,7 +6117,7 @@ namespace PlutoGE::render
     {
         FusedColorParameters parameters;
         parameters.header = {static_cast<float>(effects.size()),
-            m_device->GetApi() == rhi::GraphicsApi::Vulkan ? 1.0f : 0.0f,
+            1.0f,
             static_cast<float>((m_frameIndex % 4096u) * (1.0 / 60.0)), 0.0f};
         for (std::size_t index = 0; index < effects.size(); ++index)
         {
@@ -6166,7 +6150,7 @@ namespace PlutoGE::render
         rhi::ICommandContext &commands, std::size_t &targetIndex, rhi::TextureHandle oceanVolumeDepth)
     {
         BasicPostProcessParameters parameters;
-        parameters.flipY = m_device->GetApi() == rhi::GraphicsApi::Vulkan ? 1u : 0u;
+        parameters.flipY = 1u;
         parameters.zeroToOneDepth = m_device->UsesZeroToOneClipDepth() ? 1u : 0u;
         parameters.inverseViewProjection = m_inverseViewProjection;
         parameters.view = m_postProcessView;
@@ -6204,7 +6188,7 @@ namespace PlutoGE::render
         parameters[5].w = m_exposureHistoryValid ? 1.0f : 0.0f;
         const BasicPostProcessParameters block{
             effect.exposure, std::max(effect.gamma, 0.001f),
-            m_device->GetApi() == rhi::GraphicsApi::Vulkan ? 1u : 0u, effect.quality,
+            1u, effect.quality,
             glm::vec2(1.0f / static_cast<float>(m_postProcessWidth),
                       1.0f / static_cast<float>(m_postProcessHeight)),
                 static_cast<float>((m_frameIndex % 4096u) * (1.0 / 60.0)),
@@ -6368,10 +6352,10 @@ namespace PlutoGE::render
         cascade.pendingLighting.rectLights = std::move(relevant.rectLights);
         const auto params = VctLightingParameters(cascade.pendingLighting, cascade.pendingInjectLocalLights,
             cascade.pendingOrigin, cascade.pendingSize, resolution, cascade.pendingShadowMatrix,
-            m_device->GetApi() == rhi::GraphicsApi::Vulkan, m_device->UsesZeroToOneClipDepth());
+            /*flipY=*/true, m_device->UsesZeroToOneClipDepth());
         const auto previous = VctLightingParameters(cascade.publishedLighting, cascade.publishedInjectLocalLights,
             cascade.pendingOrigin, cascade.pendingSize, resolution, cascade.pendingShadowMatrix,
-            m_device->GetApi() == rhi::GraphicsApi::Vulkan, m_device->UsesZeroToOneClipDepth());
+            /*flipY=*/true, m_device->UsesZeroToOneClipDepth());
         const auto region = VctChangedLightRegion(
             {previous.localLights.data(), previous.localLightCount.x},
             {params.localLights.data(), params.localLightCount.x}, cascade.pendingOrigin,
@@ -6864,7 +6848,7 @@ namespace PlutoGE::render
                 {
                     const auto voxel = VctLightingParameters(cascade.pendingLighting, cascade.pendingInjectLocalLights,
                         cascade.pendingOrigin, cascade.pendingSize, resolution, cascade.pendingShadowMatrix,
-                        m_device->GetApi() == rhi::GraphicsApi::Vulkan, m_device->UsesZeroToOneClipDepth());
+                        /*flipY=*/true, m_device->UsesZeroToOneClipDepth());
                     auto &voxelBuffer = AcquireVctBuffer(m_vctBufferCursor++);
                     m_device->UpdateBuffer(voxelBuffer.Get(), 0, Bytes(voxel));
                     rhi::RenderingInfo raster;
@@ -7083,7 +7067,7 @@ namespace PlutoGE::render
                                effect.parameters[0].w, effect.parameters[1].x};
         trace.traceCounts = {availableCascades, cascadeCount, effect.quality,
                              static_cast<std::uint32_t>(std::floor(std::log2(resolution)))};
-        trace.flipY = m_device->GetApi() == rhi::GraphicsApi::Vulkan ? 1u : 0u;
+        trace.flipY = 1u;
         trace.zeroToOneDepth = m_device->UsesZeroToOneClipDepth() ? 1u : 0u;
         trace.debugView = static_cast<std::uint32_t>(std::clamp(effect.parameters[3].x, 0.0f, 2.0f));
         // History must contain only GI. Accumulating the scene color here
@@ -7217,7 +7201,7 @@ namespace PlutoGE::render
         view.cameraPosition = m_postProcessCameraPosition;
         view.frameIndex = m_frameIndex;
         view.time = static_cast<float>((m_frameIndex % 4096u) * (1.0 / 60.0));
-        view.flipY = m_device->GetApi() == rhi::GraphicsApi::Vulkan;
+        view.flipY = true;
         view.zeroToOneDepth = m_device->UsesZeroToOneClipDepth();
         return view;
     }
@@ -7451,7 +7435,7 @@ namespace PlutoGE::render
                               {
                 const BasicPostProcessParameters parameters{
                     effect.exposure, (std::max)(effect.gamma, 0.001f),
-                    m_device->GetApi() == rhi::GraphicsApi::Vulkan ? 1u : 0u, effect.quality,
+                    1u, effect.quality,
                     glm::vec2(1.0f / static_cast<float>(context.width), 1.0f / static_cast<float>(context.height)),
                     static_cast<float>((m_frameIndex % 4096u) * (1.0 / 60.0)),
                     m_device->UsesZeroToOneClipDepth() ? 1u : 0u, effect.parameters,

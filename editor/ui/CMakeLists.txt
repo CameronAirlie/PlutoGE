@@ -194,8 +194,6 @@ target_link_libraries(PlutoGEEditorUI PUBLIC
     PlutoGE::imguizmo
     PlutoGE::glfw
 )
-# The ImGui OpenGL compositor presents the editor on OpenGL hosts.
-target_link_libraries(PlutoGEEditorUI PRIVATE PlutoGE::glad)
 
 # Link RmlUi directly where its headers are included: its usage requirements
 # (RMLUI_STATIC_LIB) do not reliably reach through the engine's cyclic

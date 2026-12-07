@@ -1,9 +1,7 @@
 #include "PlutoGE/platform/Window.h"
 #ifdef _WIN32
-// Before glad, so glad keeps the Windows APIENTRY definition.
 #include <windows.h>
 #endif
-#include <glad/glad.h>
 #include <GLFW/glfw3.h>
 #include <iostream>
 #include <algorithm>
@@ -161,20 +159,8 @@ namespace PlutoGE::platform
         }
 
         glfwDefaultWindowHints();
-        if (m_config.clientApi == WindowClientApi::OpenGL)
-        {
-            glfwWindowHint(GLFW_CLIENT_API, GLFW_OPENGL_API);
-            glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
-            glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-            glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-#ifdef __APPLE__
-            glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
-#endif
-        }
-        else
-        {
-            glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
-        }
+        // Vulkan presents through its own swapchain: the window has no client API context.
+        glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
 
         m_window = glfwCreateWindow(m_clientWidth, m_clientHeight, m_config.title.c_str(), nullptr, nullptr);
         if (!m_window)
@@ -196,8 +182,6 @@ namespace PlutoGE::platform
                 m_customFrame.reset();
         }
 
-        if (m_config.clientApi == WindowClientApi::OpenGL)
-            glfwMakeContextCurrent(m_window);
         glfwSetWindowUserPointer(m_window, this);
         glfwGetFramebufferSize(m_window, &m_clientWidth, &m_clientHeight);
         glfwGetCursorPos(m_window, &m_inputState.mouseState.x, &m_inputState.mouseState.y);
@@ -810,30 +794,6 @@ namespace PlutoGE::platform
         // turns them into motion.
         const bool focused = m_window && glfwGetWindowAttrib(static_cast<GLFWwindow *>(m_window), GLFW_FOCUSED);
         m_relativeMouse->SetCapturing(m_isCursorLocked && !m_isCursorConfined && focused);
-    }
-
-    bool Window::EnsureOpenGLContextCurrent(bool reloadFunctions)
-    {
-        if (!m_window || m_config.clientApi != WindowClientApi::OpenGL)
-        {
-            return false;
-        }
-
-        glfwMakeContextCurrent(m_window);
-        if (glfwGetCurrentContext() != m_window)
-        {
-            return false;
-        }
-
-        if (reloadFunctions || !GLAD_GL_VERSION_4_3)
-        {
-            if (!gladLoadGLLoader(reinterpret_cast<GLADloadproc>(glfwGetProcAddress)))
-            {
-                return false;
-            }
-        }
-
-        return GLAD_GL_VERSION_4_3 != 0;
     }
 
     std::string Window::GetClipboardText() const

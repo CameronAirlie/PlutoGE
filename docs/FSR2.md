@@ -23,7 +23,7 @@ included when redistributing the SDK-derived binary.
 
 ## Project configuration
 
-In **File > Project Settings**, select **Vulkan** as the Graphics API, choose
+In **File > Project Settings**, choose
 **FSR 2** under **Viewport / Runtime Upscaler**, select a quality mode, and
 save. The setting applies to the Editor Viewport, Game Viewport, and standalone
 runtime. Each viewport shows an `FSR 2 active` badge over the rendered image;

@@ -39,8 +39,6 @@ namespace PlutoGE::assets
     render::rhi::TemporalUpscalerOptions ProjectManifest::GetTemporalUpscalerOptions() const noexcept
     {
         render::rhi::TemporalUpscalerOptions options;
-        if (graphicsApi != render::rhi::GraphicsApi::Vulkan)
-            return options;
         options.technology = runtimeUpscaler == RuntimeUpscalerMode::Fsr2
                                  ? render::rhi::TemporalUpscaler::Fsr2
                              : runtimeUpscaler == RuntimeUpscalerMode::Dlss
@@ -946,11 +944,10 @@ namespace PlutoGE::assets
                 continue;
             }
 
+            // Vulkan is the only backend: manifests that still say OpenGL load as Vulkan and are written back so.
             if (tokens[0] == "GRAPHICS_API" && tokens.size() >= 2)
             {
-                manifest.graphicsApi = tokens[1] == "Vulkan"
-                                           ? render::rhi::GraphicsApi::Vulkan
-                                           : render::rhi::GraphicsApi::OpenGL;
+                manifest.graphicsApi = render::rhi::GraphicsApi::Vulkan;
                 continue;
             }
 
@@ -1412,8 +1409,7 @@ namespace PlutoGE::assets
         output << "WINDOW_SIZE\t" << m_manifest.windowWidth << '\t' << m_manifest.windowHeight << '\n';
         output << "VSYNC\t" << (m_manifest.vSyncEnabled ? 1 : 0) << '\n';
         output << "MAX_FRAME_RATE\t" << m_manifest.maxFrameRate << '\n';
-        output << "GRAPHICS_API\t"
-               << (m_manifest.graphicsApi == render::rhi::GraphicsApi::Vulkan ? "Vulkan" : "OpenGL") << '\n';
+        output << "GRAPHICS_API\tVulkan\n";
         output << "RUNTIME_UPSCALER\t"
                << (m_manifest.runtimeUpscaler == RuntimeUpscalerMode::Spatial ? "Spatial"
                    : m_manifest.runtimeUpscaler == RuntimeUpscalerMode::Dlss ? "DLSS"

@@ -3,7 +3,7 @@
 #include <glm/glm.hpp>
 namespace PlutoGE::render
 {
-    // std140-compatible ocean packet shared by the OpenGL and Vulkan backends.
+    // std140-compatible ocean packet.
     struct OceanParameters
     {
         glm::mat4 localToWorld{1};

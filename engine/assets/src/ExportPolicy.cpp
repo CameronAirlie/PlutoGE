@@ -155,10 +155,9 @@ namespace PlutoGE::assets
     ExportTarget ExportTarget::FromManifest(const ProjectManifest &manifest)
     {
         ExportTarget target;
-        target.openGl = manifest.graphicsApi == render::rhi::GraphicsApi::OpenGL;
         target.dlss = manifest.packaging.includeDlss;
         target.shipping = manifest.buildShipping;
-        target.precompiledShaderGraphs = !target.openGl && manifest.packaging.precompileShaderGraphs;
+        target.precompiledShaderGraphs = manifest.packaging.precompileShaderGraphs;
         // Development rebuilds often; Shipping is written once per release and downloaded by every player.
         target.compressionLevel = manifest.packaging.compressionLevel > 0 ? manifest.packaging.compressionLevel
                                                                          : (manifest.buildShipping ? 19 : 3);
@@ -208,10 +207,9 @@ namespace PlutoGE::assets
     bool ExportTarget::ShipsShaderFile(const std::filesystem::path &relativePath) const
     {
         const auto name = Lower(relativePath.filename().string());
-        // Build intermediates: Slang's GLSL before NormalizeOpenGLShader, and the source-copy stamp.
-        if (name.ends_with(".glsl.raw") || name == ".stamp") return false;
-        // OpenGL reads GLSL; Vulkan reads SPIR-V. Shader sources (source/) feed runtime shader-graph variants.
-        if (name.ends_with(".glsl")) return openGl;
+        // Build intermediates (the source-copy stamp) never ship. GLSL is left over from build trees made while the
+        // engine still had an OpenGL backend; the runtime reads SPIR-V only.
+        if (name.ends_with(".glsl.raw") || name.ends_with(".glsl") || name == ".stamp") return false;
         // Shader sources feed runtime shader-graph compilation only.
         const auto generic = Lower(relativePath.generic_string());
         if (generic.starts_with("source/")) return !precompiledShaderGraphs;

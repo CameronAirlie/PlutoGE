@@ -33,7 +33,7 @@ namespace PlutoGE::render
     {
         Shutdown();
         const auto present = [](const ShaderCode &code) { return !code.spirv.empty(); };
-        if (device.GetApi() != rhi::GraphicsApi::Vulkan || !present(vertex) || !present(fragment))
+        if (!present(vertex) || !present(fragment))
             return false;
         m_descriptor = {};
         m_descriptor.vertexShader = vertex;
@@ -85,7 +85,7 @@ namespace PlutoGE::render
         // The Vulkan RHI flips its viewport (as post-processing's flipY records), so row 0 is NDC y = 1.
         const MaskParameters parameters{glm::inverse(clip),
             glm::vec4(float(width), float(height), 1.0f / float(width), 1.0f / float(height)),
-            glm::vec4(m_device->GetApi() == rhi::GraphicsApi::Vulkan ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f)};
+            glm::vec4(1.0f, 0.0f, 0.0f, 0.0f)};
         std::byte bytes[sizeof(parameters)];
         std::memcpy(bytes, &parameters, sizeof(parameters));
         m_device->UpdateBuffer(m_parameters.Get(), 0, bytes);

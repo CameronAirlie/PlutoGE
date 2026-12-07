@@ -18,8 +18,8 @@ int main() try
         if (!condition) throw std::runtime_error(message);
     };
     platform::Window window;
-    require(window.Create({.title="Material reload test", .width=64, .height=64, .visible=false}) &&
-        window.EnsureOpenGLContextCurrent(true), "Could not create material shader context");
+    require(window.Create({.title="Material reload test", .width=64, .height=64, .visible=false}),
+        "Could not create the material test window");
     const auto root = std::filesystem::temp_directory_path() /
         ("plutoge-material-reload-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     const auto path = root / "Assets" / "interior.plutomaterial";

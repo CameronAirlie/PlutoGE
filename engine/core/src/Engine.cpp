@@ -233,21 +233,10 @@ namespace PlutoGE::core
             m_isInitialized = true;
             return true;
         }
-        m_config.windowConfig.clientApi = m_config.graphicsApi == render::rhi::GraphicsApi::Vulkan
-                                              ? platform::WindowClientApi::None
-                                              : platform::WindowClientApi::OpenGL;
-
         std::optional<CpuScope> stage(std::in_place, "Window creation");
         if (!m_window.Create(m_config.windowConfig))
         {
             std::cerr << "Failed to create window." << std::endl;
-            return false;
-        }
-        if (m_config.graphicsApi == render::rhi::GraphicsApi::OpenGL &&
-            !m_window.EnsureOpenGLContextCurrent(true))
-        {
-            std::cerr << "Failed to initialize the OpenGL function dispatch." << std::endl;
-            m_window.Close();
             return false;
         }
 
@@ -262,9 +251,7 @@ namespace PlutoGE::core
         auto deviceCreation = render::rhi::CreateRenderDevice(m_config.graphicsApi, presentation);
         if (!deviceCreation)
         {
-            std::cerr << "Failed to create "
-                      << (m_config.graphicsApi == render::rhi::GraphicsApi::Vulkan ? "Vulkan" : "OpenGL")
-                      << " render device: " << deviceCreation.error << std::endl;
+            std::cerr << "Failed to create Vulkan render device: " << deviceCreation.error << std::endl;
             m_window.Close();
             return false;
         }

@@ -30,8 +30,8 @@ else()
     )
 endif()
 
-# The runtime profiler draws its ImGui window through OpenGL.
-target_link_libraries(PlutoGERuntime PRIVATE PlutoGE::glm PlutoGE::imgui PlutoGE::glfw PlutoGE::glad)
+# The runtime profiler draws its ImGui window through the game's Vulkan device.
+target_link_libraries(PlutoGERuntime PRIVATE PlutoGE::glm PlutoGE::imgui PlutoGE::glfw)
 
 add_dependencies(PlutoGERuntime PlutoGE::Platform PlutoGE::Render PlutoGE::Assets PlutoGE::Core PlutoGE::Scene)
 pluto_attach_streamline_runtime(PlutoGERuntime)

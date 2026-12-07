@@ -158,7 +158,7 @@ namespace PlutoGE::render
     }
     bool VirtualShadowShaders::Complete() const
     {
-        const auto present = [](const auto &code) { return !code.glsl.empty() || !code.spirv.empty(); };
+        const auto present = [](const auto &code) { return !code.spirv.empty(); };
         return std::all_of(compute.begin(), compute.end(), present) && std::all_of(raster.begin(), raster.end(), present);
     }
     namespace
@@ -295,7 +295,7 @@ namespace PlutoGE::render
         for (std::uint32_t slot = 8; slot <= 9; ++slot)
             bindings.push_back({slot - 8, 0, slot, ResourceBindingType::StorageImage, ShaderStageMask::Compute});
         bindings.push_back({0, 0, 10, ResourceBindingType::StorageBuffer, ShaderStageMask::Compute});
-        // OpenGL storage slot 1 (NormalizeOpenGLShader's VSM bindings); Vulkan binding 11.
+        // Slot 1, binding 11.
         bindings.push_back({1, 0, 11, ResourceBindingType::StorageBuffer, ShaderStageMask::Compute});
         constexpr std::array<const char *, 7> names{"VSM reset", "VSM depth requests", "VSM residency", "VSM signatures", "VSM update budget", "VSM caster binning", "VSM publish"};
         for (std::size_t index = 0; index < m_compute.size(); ++index)
@@ -873,7 +873,7 @@ namespace PlutoGE::render
         m_previousClipmaps = parameters;
         parameters.viewProjection = viewProjection;
         parameters.inverseViewProjection = glm::inverse(viewProjection);
-        parameters.viewport = {width, height, device.GetApi() == rhi::GraphicsApi::Vulkan ? 1 : 0, device.UsesZeroToOneClipDepth() ? 1 : 0};
+        parameters.viewport = {width, height, 1, device.UsesZeroToOneClipDepth() ? 1 : 0};
         ++m_frame;
         if (m_frame == 0) ++m_frame;
         if (lighting.virtualShadowAdaptiveBudget)

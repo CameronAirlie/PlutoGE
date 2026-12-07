@@ -14,7 +14,7 @@
 #define PLUTO_SKY_DIFFUSE_ROW (6 * PLUTO_SKY_TILE_SIZE(0))
 // The cloud shadow map (CloudShadow.slang) follows the sky rows: a square of
 // sun transmittance through the cloud volumes, rewritten every frame. Sharing
-// the atlas keeps surface shaders within OpenGL's fragment sampler limit.
+// the atlas keeps the surface shaders' sampler count down.
 #define PLUTO_SKY_CLOUD_SHADOW_Y (PLUTO_SKY_DIFFUSE_ROW + 1)
 #define PLUTO_SKY_CLOUD_SHADOW_SIZE 256
 #define PLUTO_SKY_ATLAS_WIDTH (PLUTO_SKY_ENVIRONMENT_WIDTH > PLUTO_SKY_CLOUD_SHADOW_SIZE ? PLUTO_SKY_ENVIRONMENT_WIDTH : PLUTO_SKY_CLOUD_SHADOW_SIZE)

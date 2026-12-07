@@ -86,6 +86,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <stdexcept>
 #include <string_view>
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -115,6 +116,23 @@ int main(int argc, char **argv)
     try
     {
         rhi::vulkan::VulkanDevice device;
+        if (argc > 1 && std::string_view(argv[1]) == "--prepared-normal-mips")
+        {
+            // A complete packed normal mip chain (2x2 then 1x1) uploads as given; a chain one byte short is
+            // rejected instead of being read past its end.
+            std::vector<std::byte> packed(16, std::byte{0});
+            packed.resize(20, std::byte{128});
+            const rhi::TextureDescriptor descriptor{2, 2, rhi::Format::R8G8B8A8Unorm, rhi::TextureUsage::Sampled,
+                "Prepared mip upload", false, 1, false, 0, true, true};
+            {
+                rhi::Texture texture(device, device.CreateTexture(descriptor, packed));
+                if (!texture.Get()) return 4;
+            }
+            packed.pop_back();
+            try { rhi::Texture invalid(device, device.CreateTexture(descriptor, packed)); }
+            catch (const std::invalid_argument &) { return 0; }
+            return 5;
+        }
         BasicRendererShaderPackage shaders;
         shaders.vertex.spirv = ReadSpirv("BasicLit.vertex.spv");
         shaders.skyQuadrature = { { .spirv = ReadSpirv("SkyQuadrature.vertex.spv") }, { .spirv = ReadSpirv("SkyQuadrature.fragment.spv") } };

@@ -16,8 +16,6 @@ namespace PlutoGE::assets
     // A camera's post-process effects, normally taken from a preset asset. While a preset is assigned, Refresh keeps
     // the effects in step with it, so saving (or previewing) the preset updates every camera that uses it. Without
     // one, the effects are an inline stack the owner manages directly (code-built cameras, older scenes).
-    //
-    // Destroying effects can release OpenGL objects; owners make the context current before calls that can.
     class PostProcessStack
     {
     public:

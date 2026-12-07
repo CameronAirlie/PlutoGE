@@ -1,7 +1,8 @@
 # Texture streaming: assessment (2026-11-24)
 
 **Status:** the three cheaper steps below are implemented ([Texture compression](../TEXTURE_COMPRESSION.md): cooking,
-texture loading and CPU pixels). Mip streaming itself is not.
+texture loading and CPU pixels). A first version of mip streaming (recreate-and-swap with a budget, off by default) was
+added on 2026-12-07: [Texture streaming](../TEXTURE_STREAMING.md).
 
 Should PlutoGE stream textures (load mip levels by need, within a memory budget)? Short answer: **viable, but not
 the next thing to build.** The cheaper steps that streaming depends on fix the problems actually observed. Mip

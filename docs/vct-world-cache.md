@@ -40,7 +40,7 @@ RHI geometry rebuilds snapshot draws and instance transforms. Directional lighti
 
 ## Cached surface relighting (RHI)
 
-The Vulkan and OpenGL RHI paths separate geometry/material signatures from lighting signatures. Geometry rasterization stores coverage, emission, and the existing packed representative diffuse surface/normal. `VCTRelight` evaluates lighting against those cached surfaces into one RGBA16F volume per cascade (2 MiB at 64 cubed, 16 MiB at 128 cubed). Lighting changes do not replay mesh voxelization. The shared lighting functions keep cone attenuation and directional shadow evaluation consistent with the legacy raster path.
+The RHI path separates geometry/material signatures from lighting signatures. Geometry rasterization stores coverage, emission, and the existing packed representative diffuse surface/normal. `VCTRelight` evaluates lighting against those cached surfaces into one RGBA16F volume per cascade (2 MiB at 64 cubed, 16 MiB at 128 cubed). Lighting changes do not replay mesh voxelization. The shared lighting functions keep cone attenuation and directional shadow evaluation consistent with the legacy raster path.
 
 Point/spot changes relight the union of their old and new range bounds, clipped to each cascade. This removes old contributions when lights move, disappear, turn off, change color, or change slots. Spot bounds conservatively use the range sphere. Cascades outside those bounds are not invalidated; geometry, emissive-material, and global directional changes still require broader work. Directional shadows retain their matching snapshot, while completed geometry jobs consume the latest local lights.
 
@@ -56,7 +56,7 @@ This remains voxel GI: relighting evaluates at voxel centers using a quantized r
 
 ## Validation
 
-OpenGL GPU checks exercise the actual probe compute shader, its clear/update budget, persistence, occupied-probe invalidation, empty-field distance moments and scheduling. Trace checks require local radiance to survive cold, partially populated and fully populated caches; an opaque local blocker must reject cached light, while an unobstructed distant path must still use it. A legacy lookup check covers continuity across directional probe boundaries.
+The OpenGL GPU checks (retired with the backend on 2026-12-07; see [OpenGL removal](dev/opengl-removal.md)) exercised the actual probe compute shader, its clear/update budget, persistence, occupied-probe invalidation, empty-field distance moments and scheduling. Trace checks require local radiance to survive cold, partially populated and fully populated caches; an opaque local blocker must reject cached light, while an unobstructed distant path must still use it. A legacy lookup check covers continuity across directional probe boundaries.
 
 A Vulkan image regression rasterizes and voxelizes a red emissive ceiling over a diffuse floor using the reported 128/3/48/432 configuration, 64 updates, six cones and an 81-unit trace limit. It compares local bounce lighting with the cache disabled, warming up and populated. Replacing the corrected tracing shader with the old full-receiver cache implementation fails this comparison. These controlled checks do not establish visual parity for every scene or eliminate coarse far-field approximation errors.
 

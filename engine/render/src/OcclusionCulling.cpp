@@ -36,7 +36,7 @@ namespace PlutoGE::render
         }
         std::uint32_t ClipFlags(const rhi::IRenderDevice &device)
         {
-            return (device.UsesZeroToOneClipDepth() ? 1u : 0u) | (device.GetApi() == rhi::GraphicsApi::Vulkan ? 2u : 0u);
+            return (device.UsesZeroToOneClipDepth() ? 1u : 0u) | 2u;
         }
     }
 
@@ -69,7 +69,7 @@ namespace PlutoGE::render
     void OcclusionCulling::Initialize(rhi::IRenderDevice &device, const OcclusionShaders &shaders)
     {
         using namespace rhi;
-        const auto present = [](const auto &code) { return !code.spirv.empty() || !code.glsl.empty(); };
+        const auto present = [](const auto &code) { return !code.spirv.empty(); };
         if (!device.GetImmediateContext().SupportsGpuOcclusionCulling() || !present(shaders.vertex) ||
             !present(shaders.fragment) || !present(shaders.reduce) || !present(shaders.test)) return;
         GraphicsPipelineDescriptor depth;

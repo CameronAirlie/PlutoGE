@@ -22,7 +22,6 @@ namespace PlutoGE::assets
     // components add a field here and a rule below.
     struct ExportTarget
     {
-        bool openGl = false;   // the runtime reads OpenGL shader sources (.glsl)
         bool dlss = false;     // NVIDIA DLSS and its Streamline DLLs
         bool shipping = false; // Shipping profile: no debug symbols
         // Shader-graph variants are compiled at export (Vulkan): no Slang compiler or shader sources ship.

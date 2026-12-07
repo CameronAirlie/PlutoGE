@@ -169,7 +169,7 @@ namespace PlutoGE::render
                 commands.RecoverInterruptedFrame();
                 throw;
             }
-            if (!m_swapchain->Present(m_sceneRenderer->GetColorTexture(), m_graphicsApi == rhi::GraphicsApi::Vulkan))
+            if (!m_swapchain->Present(m_sceneRenderer->GetColorTexture(), /*flipY=*/true))
                 throw std::runtime_error("The swapchain could not present the frame");
         });
     }
@@ -211,8 +211,7 @@ namespace PlutoGE::render
         // outside an active scene command buffer. Subsequent frames can safely
         // append UI rendering to the scene submission.
         const bool combineRuntimeUiSubmission = anyUi && (!runtimeUi || RmlUiRuntime::Get().IsInitialized()) &&
-                                                (!nativeUi || m_nativeUi.IsInitialized()) &&
-                                                m_device->GetApi() == rhi::GraphicsApi::Vulkan;
+                                                (!nativeUi || m_nativeUi.IsInitialized());
         if (runtimeUi) RmlUiRuntime::Get().PrepareScenePortraits(*scene, *m_device);
         const auto atmosphere = BuildSceneAtmosphere(scene, lighting, cameraData.tagFilter);
         BuildSceneOutline(scene, static_cast<float>(m_swapchain->GetHeight()), m_sceneOutline);
@@ -275,8 +274,7 @@ namespace PlutoGE::render
             m_completedUpscalerStatus = m_sceneRenderer->GetTemporalUpscalerStatus();
         }
         // Scene output uses the same bottom-up texture convention as editor viewports.
-        return m_swapchain->Present(m_sceneRenderer->GetColorTexture(),
-                                    m_graphicsApi == rhi::GraphicsApi::Vulkan);
+        return m_swapchain->Present(m_sceneRenderer->GetColorTexture(), /*flipY=*/true);
     }
 
     bool RhiRenderService::Resize(std::uint32_t width, std::uint32_t height)

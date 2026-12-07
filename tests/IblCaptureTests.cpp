@@ -1,9 +1,7 @@
-#include <glad/glad.h>
 #include "PlutoGE/core/Engine.h"
 #include "PlutoGE/assets/AssetManager.h"
 #include "PlutoGE/render/Material.h"
 #include "PlutoGE/render/Texture.h"
-#include "PlutoGE/render/rhi/opengl/OpenGLDevice.h"
 #include "PlutoGE/render/rhi/vulkan/VulkanDevice.h"
 #include "PlutoGE/render/Mesh.h"
 #include "PlutoGE/render/RenderCommand.h"
@@ -76,8 +74,7 @@ int main(int argc, char **argv) try
     const auto corridorCaptures=scene::SceneBaker::GenerateReflectionProbeLayout(corridor,1);
     if (corridorCaptures.size()!=1 || glm::length(corridorCaptures[0].size-corridor.size)>.0001f)
         throw std::runtime_error("Reflection bounds collapse a long room into a small cube");
-    const auto api = argc > 1 && std::string_view(argv[1]) == "--opengl"
-        ? rhi::GraphicsApi::OpenGL : rhi::GraphicsApi::Vulkan;
+    const auto api = rhi::GraphicsApi::Vulkan;
     auto &engine = core::Engine::GetInstance();
     core::EngineConfig config; config.graphicsApi = api;
     config.windowConfig.visible = false; config.windowConfig.width = config.windowConfig.height = 64;
@@ -534,18 +531,8 @@ int main(int argc, char **argv) try
     const auto sphereFrame = [&] {
         if (!service.Render(64,64,previewCamera,previewCommands,{},{},&previewScene,PostProcessDebugView::None))
             throw std::runtime_error(service.GetLastRenderError());
-        std::vector<std::byte> image;
-        if (api == rhi::GraphicsApi::Vulkan) {
-            image = static_cast<rhi::vulkan::VulkanDevice *>(engine.GetRenderDevice())->ReadTextureRgba8(service.GetViewportTexture());
-        } else {
-            image.resize(64*64*4);
-            const auto texture = static_cast<rhi::opengl::OpenGLDevice *>(engine.GetRenderDevice())->GetTextureNativeHandle(service.GetViewportTexture());
-            GLint previous = 0;
-            glGetIntegerv(GL_TEXTURE_BINDING_2D,&previous);
-            glBindTexture(GL_TEXTURE_2D,static_cast<GLuint>(texture));
-            glGetTexImage(GL_TEXTURE_2D,0,GL_RGBA,GL_UNSIGNED_BYTE,image.data());
-            glBindTexture(GL_TEXTURE_2D,previous);
-        }
+        const std::vector<std::byte> image =
+            static_cast<rhi::vulkan::VulkanDevice *>(engine.GetRenderDevice())->ReadTextureRgba8(service.GetViewportTexture());
         const auto at = (32*64+32)*4;
         return glm::vec3(std::to_integer<unsigned>(image.at(at)),std::to_integer<unsigned>(image.at(at+1)),std::to_integer<unsigned>(image.at(at+2)))/255.0f;
     };

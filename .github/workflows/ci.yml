@@ -1,0 +1,106 @@
+# Builds PlutoGE and runs its tests.
+#
+# - windows: a GitHub-hosted runner without a GPU. Builds everything (editor, runtime, tests, shaders) and runs the
+#   tests not labelled "gpu" (tests/CMakeLists.txt, PLUTO_GPU_TESTS).
+# - windows-gpu: the full suite on a self-hosted Windows runner with a Vulkan GPU, labelled
+#   [self-hosted, windows, gpu]. It runs only when the repository variable PLUTO_GPU_RUNNER is "true"
+#   (Settings > Secrets and variables > Actions > Variables), so forks and repositories without such a runner skip it.
+#
+# Both skip tests labelled "known-failure" (PLUTO_KNOWN_FAILING_TESTS, docs/dev/ci.md), so a red run means a new
+# failure. Run them by hand with `ctest -L known-failure`.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SLANG_VERSION: "2026.5.2"
+  BUILD_DIR: out/build/ci
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Install Slang
+        shell: pwsh
+        run: |
+          $archive = "slang-$env:SLANG_VERSION-windows-x86_64.zip"
+          Invoke-WebRequest "https://github.com/shader-slang/slang/releases/download/v$env:SLANG_VERSION/$archive" -OutFile $archive
+          Expand-Archive $archive -DestinationPath "$env:RUNNER_TEMP/slang"
+          "$env:RUNNER_TEMP/slang/bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+
+      # FetchContent downloads (ImGui, RmlUi, FreeType, Bullet, FSR2...) change only with third_party/CMakeLists.txt.
+      - name: Cache dependencies
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.BUILD_DIR }}/_deps
+          key: deps-windows-${{ hashFiles('third_party/CMakeLists.txt', 'engine/render/CMakeLists.txt') }}
+
+      # Streamline (DLSS) is a large download that only NVIDIA GPUs use; the hosted runner has no GPU.
+      - name: Configure
+        shell: pwsh
+        run: >
+          cmake -S . -B $env:BUILD_DIR -G "Visual Studio 17 2022" -A x64 -T host=x64
+          -DBUILD_TESTING=ON -DPLUTO_ENABLE_FSR2=ON -DPLUTO_ENABLE_STREAMLINE=OFF
+
+      - name: Build
+        shell: pwsh
+        run: cmake --build $env:BUILD_DIR --config Release -- /m /v:m /nologo
+
+      - name: Test (no GPU)
+        shell: pwsh
+        run: ctest --test-dir $env:BUILD_DIR -C Release -LE "gpu|known-failure" --output-on-failure --timeout 600
+
+      - name: Upload crash reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crash-reports-windows
+          path: |
+            ${{ env.BUILD_DIR }}/**/Crashes/**
+            ${{ env.BUILD_DIR }}/Testing/Temporary/LastTest.log
+          if-no-files-found: ignore
+
+  windows-gpu:
+    if: vars.PLUTO_GPU_RUNNER == 'true'
+    runs-on: [self-hosted, windows, gpu]
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      # The runner machine provides Visual Studio 2022, the .NET 8 SDK, slangc on PATH and a Vulkan driver.
+      - name: Configure
+        shell: pwsh
+        run: cmake --preset msvc17 -B $env:BUILD_DIR
+
+      - name: Build
+        shell: pwsh
+        run: cmake --build $env:BUILD_DIR --config Release -- /m /v:m /nologo
+
+      - name: Test
+        shell: pwsh
+        run: ctest --test-dir $env:BUILD_DIR -C Release -LE known-failure --output-on-failure --timeout 900
+
+      - name: Upload crash reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crash-reports-windows-gpu
+          path: |
+            ${{ env.BUILD_DIR }}/**/Crashes/**
+            ${{ env.BUILD_DIR }}/Testing/Temporary/LastTest.log
+          if-no-files-found: ignore

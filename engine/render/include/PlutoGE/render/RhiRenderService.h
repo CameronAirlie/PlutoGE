@@ -124,7 +124,7 @@ namespace PlutoGE::render
         std::unique_ptr<RhiSceneRenderer> m_sceneRenderer;
         RhiCameraStackCompositor m_cameraStack;
         RhiRenderTextureRenderer m_renderTextures;
-        rhi::GraphicsApi m_graphicsApi = rhi::GraphicsApi::OpenGL;
+        rhi::GraphicsApi m_graphicsApi = rhi::GraphicsApi::Vulkan;
         std::uint64_t m_frameSequence = 0;
         rhi::TemporalUpscalerOptions m_upscalerOptions;
         bool m_hostFrameReady = false;

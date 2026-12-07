@@ -1,8 +1,6 @@
-#include <glad/glad.h>
 #include "PlutoGE/render/RhiSceneRenderer.h"
 #include "PlutoGE/render/RhiOcean.h"
 #include "PlutoGE/render/ShaderArtifacts.h"
-#include "PlutoGE/render/rhi/opengl/OpenGLDevice.h"
 #include "PlutoGE/render/rhi/vulkan/VulkanDevice.h"
 #include "PlutoGE/platform/Window.h"
 #include "PlutoGE/scene/Scene.h"
@@ -19,17 +17,9 @@ void Check(bool ok,const char *message){if(!ok)throw std::runtime_error(message)
 int main(int argc,char **argv) try
 {
     using namespace PlutoGE;
-    const bool vulkan=argc>1&&std::string_view(argv[1])=="--vulkan";
+    // Usage: [--vulkan] [capture directory]. The flag is accepted for older command lines; Vulkan is the only backend.
     const int resolution=argc>2 ? 512 : 128;
-    platform::Window window;
-    std::unique_ptr<render::rhi::IRenderDevice> device;
-    if(vulkan)device=std::make_unique<render::rhi::vulkan::VulkanDevice>();
-    else
-    {
-        Check(window.Create({.title="Ocean GPU regression",.width=resolution,.height=resolution,.visible=false}),"Window failed");
-        Check(window.EnsureOpenGLContextCurrent(true),"OpenGL context failed");
-        device=std::make_unique<render::rhi::opengl::OpenGLDevice>();
-    }
+    std::unique_ptr<render::rhi::IRenderDevice> device=std::make_unique<render::rhi::vulkan::VulkanDevice>();
     render::ShaderArtifactLibrary library(PLUTO_OCEAN_SHADER_DIR);
     render::BasicRendererShaderPackage shaders;
     shaders.vertex=library.Load("BasicLit","vertex");shaders.fragment=library.Load("BasicLit","fragment");
@@ -58,10 +48,7 @@ int main(int argc,char **argv) try
     auto render=[&](std::span<const render::RenderCommand> commands=std::span<const render::RenderCommand>{})
     {
         Check(renderer.Render(resolution,resolution,camera,lighting,commands,shadowCasters, {}, atmosphere, {}, render::PostProcessDebugView::None,true,&scene),"Ocean render failed");
-        if(vulkan)return static_cast<render::rhi::vulkan::VulkanDevice &>(*device).ReadTextureRgba8(renderer.GetColorTexture());
-        std::vector<std::byte> pixels(resolution*resolution*4);
-        glBindTexture(GL_TEXTURE_2D,static_cast<GLuint>(static_cast<render::rhi::opengl::OpenGLDevice &>(*device).GetTextureNativeHandle(renderer.GetColorTexture())));
-        glGetTexImage(GL_TEXTURE_2D,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());return pixels;
+        return static_cast<render::rhi::vulkan::VulkanDevice &>(*device).ReadTextureRgba8(renderer.GetColorTexture());
     };
     // Optional review artifacts, kept out of ordinary regression runs.
     const auto capture=[&](const char *name,const auto &pixels)
@@ -498,6 +485,6 @@ int main(int argc,char **argv) try
     std::cout<<"Largest cloud noise discontinuity: "<<largestSeam<<"/255\n";
     Check(largestSeam<=1,"Cloud noise has discontinuities at lattice planes");
     renderer.Shutdown();
-    std::cout<<(vulkan?"Vulkan":"OpenGL")<<" ocean: surface, animation, masks, transforms, disable, depth occlusion, sun lighting, shadows, physical sky and underwater passed\n";
+    std::cout<<"Vulkan ocean: surface, animation, masks, transforms, disable, depth occlusion, sun lighting, shadows, physical sky and underwater passed\n";
 }
 catch(const std::exception &e){std::cerr<<e.what()<<'\n';return 1;}

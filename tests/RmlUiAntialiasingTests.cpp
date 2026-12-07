@@ -1,9 +1,7 @@
-#include <glad/glad.h>
 #include "PlutoGE/render/RmlUiRhiRenderer.h"
 #include "PlutoGE/render/ShaderArtifacts.h"
 #include "PlutoGE/render/rhi/DeferredCommandList.h"
 #include "PlutoGE/render/rhi/vulkan/VulkanDevice.h"
-#include "PlutoGE/render/rhi/opengl/OpenGLDevice.h"
 #include "PlutoGE/platform/Window.h"
 #include "PlutoGE/render/ScenePortrait.h"
 #include "PlutoGE/render/Camera.h"
@@ -551,24 +549,9 @@ int main(int argc,char** argv) try
         CheckRenderTextureImage(device,[&](TextureHandle texture,int,int) {return device.ReadTextureRgba8(texture);});
         return 0;
     }
-    if(argc>1 && std::string_view(argv[1])=="--opengl")
-    {
-        platform::Window window;
-        Require(window.Create({.title="UI AA test",.width=96,.height=72,.resizable=false,.visible=false}),"Window creation failed");
-        Require(window.EnsureOpenGLContextCurrent(true),"GL context unavailable");
-        opengl::OpenGLDevice device;
-        CheckUi(device,[&](TextureHandle texture,int width,int height) {
-            std::vector<std::byte> pixels(width*height*4);
-            glBindTexture(GL_TEXTURE_2D,static_cast<GLuint>(device.GetTextureNativeHandle(texture)));
-            glGetTexImage(GL_TEXTURE_2D,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data()); return pixels;
-        }, argc==5 ? argv[2] : nullptr, argc==5 ? argv[3] : nullptr, argc==5 ? argv[4] : nullptr);
-    }
-    else
-    {
-        vulkan::VulkanDevice device;
-        CheckUi(device,[&](TextureHandle texture,int,int) {return device.ReadTextureRgba8(texture);},
-                argc==5 ? argv[2] : nullptr, argc==5 ? argv[3] : nullptr, argc==5 ? argv[4] : nullptr);
-    }
+    vulkan::VulkanDevice device;
+    CheckUi(device,[&](TextureHandle texture,int,int) {return device.ReadTextureRgba8(texture);},
+            argc==5 ? argv[2] : nullptr, argc==5 ? argv[3] : nullptr, argc==5 ? argv[4] : nullptr);
     return 0;
 }
 catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}

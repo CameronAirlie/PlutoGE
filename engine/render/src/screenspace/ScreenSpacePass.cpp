@@ -6,7 +6,7 @@ namespace PlutoGE::render
 {
     bool HasShader(const ScreenSpaceShaderCode &code) noexcept
     {
-        return !code.glsl.empty() || !code.spirv.empty();
+        return !code.spirv.empty();
     }
 
     bool HasShader(const ScreenSpaceFullscreenShader &shader) noexcept

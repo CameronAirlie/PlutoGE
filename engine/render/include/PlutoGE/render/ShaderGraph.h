@@ -131,7 +131,7 @@ namespace PlutoGE::render
         std::vector<std::string> passes;
     };
 
-    // std140-compatible bytecode, shared by the OpenGL and Vulkan surface paths.
+    // std140-compatible bytecode for the surface paths.
     constexpr int kMaxShaderGraphInstructions = 64;
     struct alignas(16) ShaderGraphProgramData
     {

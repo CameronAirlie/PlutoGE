@@ -6,7 +6,6 @@
 #include "PlutoGE/platform/LoadingWork.h"
 #include "PlutoGE/ui/EditorCompositor.h"
 #include "PlutoGE/ui/EditorViewportOverlay.h"
-#include <glad/glad.h>
 #include <GLFW/glfw3.h>
 #include <imgui.h>
 #include <fstream>
@@ -31,7 +30,7 @@ public:
     void UpdateTexture(ui::EditorTextureHandle, const ui::EditorTextureDescriptor &) override {}
     void UnregisterTexture(ui::EditorTextureHandle) override {}
     std::uint64_t GetImGuiTextureId(ui::EditorTextureHandle) const noexcept override { return 0; }
-    render::rhi::GraphicsApi GetGraphicsApi() const noexcept override { return render::rhi::GraphicsApi::OpenGL; }
+    render::rhi::GraphicsApi GetGraphicsApi() const noexcept override { return render::rhi::GraphicsApi::Vulkan; }
     ImDrawData *current = nullptr;
 };
 
@@ -82,7 +81,9 @@ static void TestOverlayContract()
     ImGui::DestroyContext();
 }
 
-static void TestGraphics(bool vulkan, bool detached, const char *capture)
+// Drives the Vulkan editor compositor through a loading overlay. Swapchain images are not read back, so this checks
+// composition, frame identity and cleanup; pixel coverage of the overlay lives in the loading target tests.
+static void TestGraphics(bool detached)
 {
     auto &engine = core::Engine::GetInstance();
     core::EngineConfig config;
@@ -91,7 +92,7 @@ static void TestGraphics(bool vulkan, bool detached, const char *capture)
     config.windowConfig.width = 900;
     config.windowConfig.height = 600;
     config.windowConfig.visible = false;
-    config.graphicsApi = vulkan ? render::rhi::GraphicsApi::Vulkan : render::rhi::GraphicsApi::OpenGL;
+    config.graphicsApi = render::rhi::GraphicsApi::Vulkan;
     Check(engine.Initialize(config), "Graphics initialization failed");
     ImGui::CreateContext();
     ImGui::GetIO().IniFilename = nullptr;
@@ -149,71 +150,26 @@ static void TestGraphics(bool vulkan, bool detached, const char *capture)
         .texture = loadingTarget.GetColorTexture(), .width = width, .height = height});
     Check(registration.IsValid(), "Loading texture registration failed");
     const auto texture = static_cast<ImTextureID>(compositor->GetImGuiTextureId(registration));
-    std::vector<unsigned char> baseline, loaded;
-    const auto replay = [&](bool overlay, std::vector<unsigned char> *pixels)
+    const auto replay = [&](bool overlay)
     {
         ui::PresentEditorViewportOverlay(*compositor, overlay ? region : ui::EditorViewportRegion{},
             overlay ? texture : 0, loadingTarget.IsTextureBottomUp(), 900, 600, [&]
         {
-            // The OpenGL compositor draws into the default framebuffer; read it before the swap.
-            if (!vulkan && pixels)
-            {
-                pixels->resize(900*600*4);
-                glReadPixels(0, 0, 900, 600, GL_RGBA, GL_UNSIGNED_BYTE, pixels->data());
-            }
             Check(compositor->Present(service), "Loading editor composition failed");
         });
     };
-    replay(false, &baseline);
+    replay(false);
     {
         platform::LoadingWork pump([] {});
         for (int frame = 0; frame < 12; ++frame)
         {
             Check(loadingTarget.Clear(width, height, amber), "Loading animation failed");
-            replay(true, &loaded);
+            replay(true);
             Check(target->DrawData == originalData && originalData->CmdLists.Size == sourceLists, "Replay mutated editor layout");
             Check(ImGui::GetFrameCount() == frameNumber, "Loading re-entered the UI frame loop");
         }
     }
-    if (!vulkan && detached) Check(loaded == baseline, "Detached loading changed the main editor window");
-    if (!vulkan && !detached)
-    {
-        const auto origin = ImGui::GetMainViewport()->Pos;
-        int changedInside = 0;
-        int amberInside = 0;
-        int brightOutside = 0;
-        for (int y = 0; y < 600; ++y)
-            for (int x = 0; x < 900; ++x)
-            {
-                const bool inside = x >= region.min.x-origin.x && x < region.min.x-origin.x+region.size.x &&
-                                    y >= region.min.y-origin.y && y < region.min.y-origin.y+region.size.y;
-                const auto offset = ((599-y)*900+x)*4;
-                bool changed = false;
-                for (int c = 0; c < 3; ++c) changed |= baseline[offset+c] != loaded[offset+c];
-                if (inside)
-                {
-                    changedInside += changed;
-                    amberInside += loaded[offset] > 160 && loaded[offset+1] > 50 && loaded[offset+2] < 80;
-                }
-                else
-                {
-                    Check(!changed, "Loading altered pixels outside the game viewport");
-                    brightOutside += baseline[offset] > 160;
-                }
-            }
-        Check(changedInside > 1000 && amberInside > 100, "Branded loading viewport did not render");
-        Check(brightOutside > 100, "Surrounding editor UI did not render");
-        if (capture)
-        {
-            std::ofstream image(capture, std::ios::binary);
-            image << "P6\n900 600\n255\n";
-            for (int y = 599; y >= 0; --y)
-                for (int x = 0; x < 900; ++x)
-                    image.write(reinterpret_cast<const char *>(loaded.data()+(y*900+x)*4), 3);
-        }
-        replay(false, &loaded);
-        Check(loaded == baseline, "Loading overlay leaked into resumed editor frame");
-    }
+    replay(false);
     bool rejected = false;
     try { core::LoadingScreenSession(engine, core::LoadingScreenRequest::None()).Present({}); }
     catch (const std::logic_error &) { rejected = true; }
@@ -228,9 +184,9 @@ static void TestGraphics(bool vulkan, bool detached, const char *capture)
 int main(int argc, char **argv) try
 {
     TestOverlayContract();
+    // Usage: [--vulkan [--detached]]. The graphics pass needs a GPU, so CTest runs only the overlay contract.
     if (argc > 1)
-        TestGraphics(std::string(argv[1]) == "--vulkan", argc > 2 && std::string(argv[2]) == "--detached",
-                     argc > 2 && std::string(argv[2]) != "--detached" ? argv[2] : nullptr);
+        TestGraphics(argc > 2 && std::string(argv[2]) == "--detached");
     std::cout << "PASS: viewport clipping, orientation, frozen-frame replay, hidden view, resize and exception cleanup\n";
 }
 catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }

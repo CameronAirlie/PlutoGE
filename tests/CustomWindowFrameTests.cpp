@@ -46,8 +46,7 @@ namespace
                             .width = 640,
                             .height = 480,
                             .visible = false,
-                            .customTitleBar = true,
-                            .clientApi = WindowClientApi::None}))
+                            .customTitleBar = true}))
             return 201;
         auto *native = static_cast<GLFWwindow *>(window.GetWindow());
         CustomWindowFrame *frame = window.GetCustomFrame();

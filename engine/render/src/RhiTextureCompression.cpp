@@ -109,7 +109,7 @@ namespace PlutoGE::render
         };
     }
 
-    std::optional<RhiTextureCompression::IndexedTexture> RhiTextureCompression::LoadIndexed(const Texture &source,
+    std::optional<RhiTextureCompression::StoredLocation> RhiTextureCompression::FindIndexed(const Texture &source,
                                                                                          TextureCacheKind kind) const
     {
         const auto version = source.GetFileVersion();
@@ -133,10 +133,30 @@ namespace PlutoGE::render
                     }
         if (!sampling)
             return std::nullopt;
-        auto encoded = m_store->Load(sampling->entry);
-        if (!encoded || encoded->format != sampling->format || encoded->width != width || encoded->height != height)
+        return StoredLocation{sampling->entry, sampling->format, width, height, record->means};
+    }
+
+    std::optional<EncodedTexture> RhiTextureCompression::LoadStored(const StoredLocation &location) const
+    {
+        if (!m_store)
             return std::nullopt;
-        return IndexedTexture{std::move(*encoded), record->means};
+        auto encoded = m_store->Load(location.entry);
+        if (!encoded || encoded->format != location.format || encoded->width != location.width ||
+            encoded->height != location.height)
+            return std::nullopt;
+        return encoded;
+    }
+
+    std::optional<RhiTextureCompression::IndexedTexture> RhiTextureCompression::LoadIndexed(const Texture &source,
+                                                                                         TextureCacheKind kind) const
+    {
+        const auto location = FindIndexed(source, kind);
+        if (!location)
+            return std::nullopt;
+        auto encoded = LoadStored(*location);
+        if (!encoded)
+            return std::nullopt;
+        return IndexedTexture{std::move(*encoded), location->means};
     }
 
     std::optional<EncodedTexture> RhiTextureCompression::EncodeNow(const Texture &source, TextureCacheKind kind,

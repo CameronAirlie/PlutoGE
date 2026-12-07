@@ -2,15 +2,6 @@
 # on it. The top-level project disables scanning only for PlutoGE targets.
 unset(CMAKE_CXX_SCAN_FOR_MODULES)
 
-add_library(PlutoGE_glad STATIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/glad/src/glad.c
-)
-add_library(PlutoGE::glad ALIAS PlutoGE_glad)
-
-target_include_directories(PlutoGE_glad PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/glad/include
-)
-
 include(FetchContent)
 
 # Vulkan is loaded dynamically through Volk, so development builds do not
@@ -216,7 +207,6 @@ add_library(PlutoGE_imgui STATIC
     ${imgui_SOURCE_DIR}/imgui_demo.cpp
     ${imgui_SOURCE_DIR}/misc/cpp/imgui_stdlib.cpp
     ${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp
-    ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp
     ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp
 )
 add_library(PlutoGE::imgui ALIAS PlutoGE_imgui)
@@ -231,7 +221,7 @@ target_include_directories(PlutoGE_imgui PUBLIC
 
 # RmlUi powers document-driven runtime/game interfaces. Keep its optional
 # samples, tests, Lua bindings, and bundled font engine out of PlutoGE builds;
-# PlutoGE provides the OpenGL renderer, input, and asset integration.
+# PlutoGE provides the Vulkan renderer, input, and asset integration.
 set(FT_DISABLE_BZIP2 ON CACHE BOOL "" FORCE)
 set(FT_DISABLE_BROTLI ON CACHE BOOL "" FORCE)
 set(FT_DISABLE_HARFBUZZ ON CACHE BOOL "" FORCE)

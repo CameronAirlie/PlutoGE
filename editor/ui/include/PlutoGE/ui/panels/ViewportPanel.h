@@ -61,7 +61,7 @@ namespace PlutoGE::ui
         glm::vec4 clearColor = glm::vec4(0.1f, 0.1f, 0.1f, 1.0f);
         float initialRenderScale = 1.0f;
         bool editorViewport = false;
-        render::rhi::GraphicsApi graphicsApi = render::rhi::GraphicsApi::OpenGL;
+        render::rhi::GraphicsApi graphicsApi = render::rhi::GraphicsApi::Vulkan;
         render::rhi::IRenderDevice *sharedRenderDevice = nullptr;
     };
 
@@ -108,7 +108,6 @@ namespace PlutoGE::ui
         void SetPlayState(PlayState state) { m_playState = state; }
         void SetEditorCameraData(const render::CameraData &cameraData);
         void ClearEditorCameraData();
-        void SetGraphicsApi(render::rhi::GraphicsApi graphicsApi);
         void SetTemporalUpscalerOptions(render::rhi::TemporalUpscalerOptions options);
         void SetSharedRenderDevice(render::rhi::IRenderDevice *device) { m_config.sharedRenderDevice = device; }
         static const char *GetDebugViewLabel(render::PostProcessDebugView debugView);

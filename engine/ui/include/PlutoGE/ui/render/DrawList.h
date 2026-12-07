@@ -40,8 +40,8 @@ namespace PlutoGE::ui
         Glyph = 1,  // signed-distance glyph with optional outline and weight
     };
 
-    // One vertex. Every attribute is float because the OpenGL RHI binds all
-    // vertex attributes as GL_FLOAT. Layout mirrors shaders/NativeUI.slang.
+    // One vertex, all float attributes (a layout kept from the removed OpenGL
+    // RHI). Layout mirrors shaders/NativeUI.slang.
     struct DrawVertex
     {
         glm::vec2 position{0.0f};    // target pixels, y-up

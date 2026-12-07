@@ -12,16 +12,12 @@ int main(int argc, char **argv)
                         .width = 64,
                         .height = 64,
                         .resizable = false,
-                        .visible = false,
-                        .clientApi = WindowClientApi::None}))
+                        .visible = false}))
         return 1;
 
-    if (window.GetClientApi() != WindowClientApi::None)
-        return 2;
+    // Windows never carry an OpenGL context: Vulkan presents through its own swapchain.
     if (glfwGetWindowAttrib(static_cast<GLFWwindow *>(window.GetWindow()), GLFW_CLIENT_API) != GLFW_NO_API)
         return 3;
-    if (window.EnsureOpenGLContextCurrent())
-        return 4;
     if (glfwGetCurrentContext() != nullptr)
         return 5;
 
@@ -106,7 +102,7 @@ int main(int argc, char **argv)
     if (window.GetWindowedSize().width != 800 || window.GetWindowedSize().height != 500) return 18;
     window.Close();
     if (!window.Create({.title = "PlutoGE borderless startup test", .width = 640, .height = 480,
-                        .visible = false, .fullscreen = true, .clientApi = WindowClientApi::None})) return 11;
+                        .visible = false, .fullscreen = true})) return 11;
     native = static_cast<GLFWwindow *>(window.GetWindow());
     if (!window.IsFullscreen() || glfwGetWindowMonitor(native) || glfwGetWindowAttrib(native, GLFW_DECORATED)) return 12;
     window.SetFullscreen(false);

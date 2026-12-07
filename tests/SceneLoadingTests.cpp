@@ -1,4 +1,3 @@
-#include <glad/glad.h>
 #include "PlutoGE/core/LoadingScreenSession.h"
 #include "LoadingScreenScriptApi.h"
 #include "PlutoGE/assets/LoadingScreenAsset.h"
@@ -13,7 +12,6 @@
 #include "PlutoGE/platform/LoadingWork.h"
 #include "PlutoGE/scene/Scene.h"
 #include "PlutoGE/render/rhi/vulkan/VulkanDevice.h"
-#include "PlutoGE/render/rhi/opengl/OpenGLDevice.h"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -278,8 +276,7 @@ int main(int argc, char **argv) try
         config.windowConfig.width = 640;
         config.windowConfig.height = 360;
         config.windowConfig.visible = false;
-        config.graphicsApi = std::string(argv[1]) == "--opengl"
-            ? render::rhi::GraphicsApi::OpenGL : render::rhi::GraphicsApi::Vulkan;
+        config.graphicsApi = render::rhi::GraphicsApi::Vulkan;
         Check(engine.Initialize(config), "Graphics fixture initialization failed");
         const bool success = [&]
         {
@@ -293,13 +290,7 @@ int main(int argc, char **argv) try
         const auto status = engine.GetSceneLoading().Status();
         const auto readTexture = [&](render::rhi::TextureHandle texture)
         {
-            if (config.graphicsApi == render::rhi::GraphicsApi::Vulkan)
-                return static_cast<render::rhi::vulkan::VulkanDevice &>(*engine.GetRenderDevice()).ReadTextureRgba8(texture);
-            auto &device = static_cast<render::rhi::opengl::OpenGLDevice &>(*engine.GetRenderDevice());
-            std::vector<std::byte> pixels(640*360*4);
-            glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(device.GetTextureNativeHandle(texture)));
-            glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-            return pixels;
+            return static_cast<render::rhi::vulkan::VulkanDevice &>(*engine.GetRenderDevice()).ReadTextureRgba8(texture);
         };
         {
             // The engine has no built-in screen: without one, frames are cleared black.

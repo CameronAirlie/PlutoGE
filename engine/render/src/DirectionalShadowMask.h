@@ -20,8 +20,7 @@ namespace PlutoGE::render
     // on helper lanes too; once per pixel it costs a fraction.
     //
     // The pass reads the resources the geometry pipelines bind (frame and shadow parameters, virtual shadow maps,
-    // cascades), so it is built on their layout and records with their bindings. Vulkan only: OpenGL has no
-    // specialisation constants to select the mask, so its pipelines filter in place.
+    // cascades), so it is built on their layout and records with their bindings.
     class DirectionalShadowMask
     {
     public:

@@ -7,6 +7,8 @@
 
 namespace PlutoGE::render
 {
+    class Texture;
+
     // Skinned poses are never cached. Instance arrays are cached only when the
     // producer stamps the command with an identity and a revision that changes
     // whenever it rebuilds the array (FoliageComponent).
@@ -33,6 +35,8 @@ namespace PlutoGE::render
             std::uint64_t revision = 0;
             std::uint64_t frame = 0;
             std::uint64_t sourceIdentity = 0, sourceRevision = 0, textureResidencyRevision = 0;
+            // The material's streamed textures (texture streaming demand): each texture and its TextureCacheKind.
+            std::vector<std::pair<const Texture *, std::uint8_t>> streamedTextures;
         };
         struct Entry
         {

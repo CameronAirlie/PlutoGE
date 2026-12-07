@@ -1,30 +1,25 @@
 #include "PlutoGE/ui/panels/ProfilerPanel.h"
-#include <glad/glad.h>
 #include <GLFW/glfw3.h>
 #include <backends/imgui_impl_glfw.h>
-#include <backends/imgui_impl_opengl3.h>
+#include "ImGuiSoftwareRenderer.h"
 #include <cmath>
 #include <fstream>
 #include <iostream>
 
-// A hidden OpenGL window exercises the real panel and can emit a visual QA fixture.
+// A hidden window exercises the real panel and can emit a visual QA fixture.
 // It does not start an engine, open a project, or modify editor preferences.
 int main(int argc, char **argv)
 {
     if (!glfwInit()) return 77;
     glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
     auto *window = glfwCreateWindow(1280, 850, "Profiler UI test", nullptr, nullptr);
     if (!window) { glfwTerminate(); return 77; }
-    glfwMakeContextCurrent(window);
-    if (!gladLoadGLLoader(reinterpret_cast<GLADloadproc>(glfwGetProcAddress))) return 1;
     ImGui::CreateContext();
     ImGui::GetIO().IniFilename = nullptr;
     ImGui::StyleColorsDark();
-    ImGui_ImplGlfw_InitForOpenGL(window, false);
-    ImGui_ImplOpenGL3_Init("#version 330");
+    ImGui_ImplGlfw_InitForOther(window, false);
+    ImGui_ImplSoftware_Init();
     PlutoGE::ui::EditorProfiler profiler;
     PlutoGE::ui::PanelManager manager;
     PlutoGE::render::RenderSceneFrontend renderScene;
@@ -66,7 +61,7 @@ int main(int argc, char **argv)
     }
     auto renderPanel = [&](int width)
     {
-        ImGui_ImplOpenGL3_NewFrame();
+        ImGui_ImplSoftware_NewFrame();
         // Deterministic synthetic input must not be overwritten by the hidden
         // native window's cursor/focus state.
         ImGui::GetIO().DisplaySize = ImVec2(1280, 850);
@@ -78,9 +73,7 @@ int main(int argc, char **argv)
         panel.Render();
         ImGui::End();
         ImGui::Render();
-        glViewport(0, 0, 1280, 850);
-        glClearColor(0.1f, 0.1f, 0.1f, 1); glClear(GL_COLOR_BUFFER_BIT);
-        ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+        ImGui_ImplSoftware_RenderDrawData(ImGui::GetDrawData());
         return ImGui::GetDrawData()->TotalVtxCount > 0;
     };
     bool valid = renderPanel(420) && renderPanel(1280) && renderPanel(1280);
@@ -113,13 +106,7 @@ int main(int argc, char **argv)
     else if (mode == "narrow") valid = renderPanel(420) && renderPanel(420) && valid;
     if (argc > 1)
     {
-        std::vector<unsigned char> pixels(1280 * 850 * 3);
-        glPixelStorei(GL_PACK_ALIGNMENT, 1);
-        glReadPixels(0, 0, 1280, 850, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
-        std::ofstream file(argv[1], std::ios::binary);
-        file << "P6\n1280 850\n255\n";
-        for (int y = 849; y >= 0; --y) file.write(reinterpret_cast<const char *>(pixels.data() + y * 1280 * 3), 1280 * 3);
-        valid = valid && file.good();
+        valid = ImGui_ImplSoftware_WritePpm(argv[1], 1280, 850) && valid;
     }
     // Verify frame identity survives rollover, including clipboard shortcuts that
     // run before the next panel redraw. Keep the system clipboard untouched.
@@ -160,7 +147,7 @@ int main(int argc, char **argv)
     platform.Platform_ClipboardUserData = previousClipboardData;
     profiler.ClearCapture();
     valid = renderPanel(420) && valid;
-    ImGui_ImplOpenGL3_Shutdown(); ImGui_ImplGlfw_Shutdown(); ImGui::DestroyContext();
+    ImGui_ImplSoftware_Shutdown(); ImGui_ImplGlfw_Shutdown(); ImGui::DestroyContext();
     glfwDestroyWindow(window); glfwTerminate();
     std::cout << (valid ? "Profiler panel rendering passed\n" : "Profiler panel rendering failed\n");
     return valid ? 0 : 1;

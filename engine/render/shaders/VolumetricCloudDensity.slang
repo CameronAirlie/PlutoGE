@@ -51,7 +51,9 @@ float cloudDensityLocal(float3 worldPosition, float3 local, CloudDensityParamete
                         smoothstep(0.0, 0.07, min(edge.x, edge.y));
     if (shape <= 0.0 || cloud.density <= 0.0)
         return 0.0;
-    const float coverage = max(cloud.coverage, 0.001);
+    // Coverage thins over the outer 15% of the box's sides, so a deck breaks up into scattered clouds toward its edge
+    // rather than ending in a wall where dense clouds fade only over the shape's edge.
+    const float coverage = max(cloud.coverage * smoothstep(0.0, 0.15, min(edge.x, edge.y)), 0.001);
     float density = baseCloudDensity((worldPosition + cloud.windOffset) * cloud.baseScale, coverage);
     if (density > 0.001 && cloud.erosion > 0.001)
         density = saturate(density - (1.0 - cloudNoise((worldPosition + cloud.windOffset) * cloud.detailScale +

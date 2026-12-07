@@ -3,6 +3,8 @@
 #include "PlutoGE/render/BasicRenderer.h"
 #include "PlutoGE/render/postprocess/IPostProcessEffect.h"
 
+#include <glm/trigonometric.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -31,8 +33,8 @@ namespace PlutoGE::render
         result.directionalContribution = Clamp(directionalContribution, defaults.directionalContribution, 0.0f, 32.0f);
         result.localLightContribution = Clamp(localLightContribution, defaults.localLightContribution, 0.0f, 32.0f);
         result.horizonHaze = Clamp(horizonHaze, defaults.horizonHaze, 0.0f, 4.0f);
-        result.hazeWidth = Clamp(hazeWidth, defaults.hazeWidth, 0.1f, 45.0f);
-        result.hazeDistance = Clamp(hazeDistance, defaults.hazeDistance, 1.0f, 1000000.0f);
+        result.hazeHeight = Clamp(hazeHeight, defaults.hazeHeight, kMinHazeHeight, kMaxHazeHeight);
+        result.hazeDistance = Clamp(hazeDistance, defaults.hazeDistance, kMinHazeDistance, kMaxHazeDistance);
         result.noiseStrength = Clamp(noiseStrength, defaults.noiseStrength, 0.0f, 1.0f);
         result.noiseScale = Clamp(noiseScale, defaults.noiseScale, 1.0f, 10000.0f);
         result.noiseWind = {Clamp(noiseWind.x, defaults.noiseWind.x, -100.0f, 100.0f),
@@ -63,6 +65,27 @@ namespace PlutoGE::render
         return settings;
     }
 
+    float HazeExtinction(const HeightFogSettings &settings) noexcept
+    {
+        return settings.horizonHaze > 0.0f ? 3.0f * settings.horizonHaze / std::max(settings.hazeDistance, 1.0f) : 0.0f;
+    }
+
+    LegacyHaze ConvertLegacyHaze(float widthDegrees, float onsetDistance) noexcept
+    {
+        // The old band (as the old Sanitized clamped it): optical depth 8 s exp(-sin^2(e) / (2 sin^2(w))) in the sky and
+        // 8 s smoothstep(0, D, d) toward the horizon. The layer seen from its base: 3 s d / D' toward the horizon, and
+        // 3 s H / (D' sin(e)) in the sky. Both reach 4 s at d = D / 2, and in the sky at sin(e) = sqrt(2 ln 2) sin(w).
+        const float width = std::clamp(Finite(widthDegrees, 4.0f), 0.1f, 45.0f);
+        const float distance = std::clamp(Finite(onsetDistance, 2000.0f), 1.0f, 1000000.0f);
+        constexpr float kHalfStrengthElevation = 1.17741002f; // sqrt(2 ln 2)
+        LegacyHaze result;
+        result.distance = std::clamp(0.375f * distance, HeightFogSettings::kMinHazeDistance,
+                                     HeightFogSettings::kMaxHazeDistance);
+        result.height = std::clamp(0.5f * kHalfStrengthElevation * distance * std::sin(glm::radians(width)),
+                                   HeightFogSettings::kMinHazeHeight, HeightFogSettings::kMaxHazeHeight);
+        return result;
+    }
+
     BasicPostProcessEffect PackHeightFogEffect(const HeightFogSettings &authored)
     {
         const auto settings = authored.Sanitized();
@@ -73,7 +96,7 @@ namespace PlutoGE::render
         result.parameters[1] = {settings.heightFalloff, settings.baseHeight, settings.volumetricDistance, settings.scattering};
         result.parameters[2] = {settings.anisotropy, settings.ambientContribution, settings.directionalContribution,
                                 settings.maxOpacity};
-        result.parameters[3] = {static_cast<float>(settings.shadowStepStride), settings.horizonHaze, settings.hazeWidth,
+        result.parameters[3] = {static_cast<float>(settings.shadowStepStride), settings.horizonHaze, settings.hazeHeight,
                                 settings.hazeDistance};
         // Lane 4.x and lane 5 are written per frame by the renderer.
         result.parameters[4] = {0.0f, settings.noiseStrength, 1.0f / settings.noiseScale, 0.0f};
@@ -87,6 +110,8 @@ namespace PlutoGE::render
     {
         HeightFogSettings settings;
         settings.localLightContribution = 0.0f;
+        // The effect's haze was always the old band, its defaults included.
+        float hazeWidth = 4.0f, hazeOnset = 2000.0f;
         const auto number = [](const std::string &text, float fallback)
         {
             try { return std::stof(text); }
@@ -111,8 +136,8 @@ namespace PlutoGE::render
             else if (name == "Directional Contribution")
                 settings.directionalContribution = number(value, settings.directionalContribution);
             else if (name == "Horizon Haze") settings.horizonHaze = number(value, settings.horizonHaze);
-            else if (name == "Haze Width") settings.hazeWidth = number(value, settings.hazeWidth);
-            else if (name == "Haze Distance") settings.hazeDistance = number(value, settings.hazeDistance);
+            else if (name == "Haze Width") hazeWidth = number(value, hazeWidth);
+            else if (name == "Haze Distance") hazeOnset = number(value, hazeOnset);
             else if (name == "Noise Strength") settings.noiseStrength = number(value, settings.noiseStrength);
             else if (name == "Noise Scale") settings.noiseScale = number(value, settings.noiseScale);
             else if (name == "Noise Wind X") settings.noiseWind.x = number(value, settings.noiseWind.x);
@@ -123,6 +148,9 @@ namespace PlutoGE::render
                 settings.shadowStepStride = static_cast<int>(number(value, static_cast<float>(settings.shadowStepStride)));
             else if (name == "Half Resolution") settings.halfResolution = value == "true" || value == "1";
         }
+        const auto haze = ConvertLegacyHaze(hazeWidth, hazeOnset);
+        settings.hazeHeight = haze.height;
+        settings.hazeDistance = haze.distance;
         return settings.Sanitized();
     }
 

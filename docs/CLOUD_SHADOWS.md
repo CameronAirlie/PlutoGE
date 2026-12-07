@@ -44,7 +44,7 @@ fills it once per frame. Every consumer reads the same state:
 | Live-sky ambient probe grids | (baked) | Overcast blend of the live sky |
 | DDGI rays that reach the sky | — | Overcast blend |
 | DDGI and VCT sunlight | Deck estimate at the camera, quantized so drifting clouds do not relight voxel caches every frame | — |
-| Horizon haze (fog, glass, particles) | Deck estimate at the camera, evaluated once a frame (`StoreCameraCloudLighting`), with the shadow map at the camera | Overcast blend |
+| Horizon haze (fog, glass, particles) | Shadow map averaged at eight points around the camera (`cloudSunAround`), the deck estimate beyond it | Overcast blend of the deck at the camera (`StoreCameraCloudLighting`) |
 
 Shaders opt into the shadow map by defining `PLUTO_CLOUD_SHADOW_ATLAS` as the sky lighting atlas sampler before
 including `CloudOcclusion.slang`. Without it, `evaluateCloudLighting` falls back to the deck estimate. A new
@@ -107,6 +107,10 @@ interiors therefore glow softly instead of turning black a few metres behind the
 function, 80% forward and 20% back, adds the silver lining toward the sun without flattening the far side. Sky
 light falls to 55% at a cloud's base, so clouds keep their shape when seen from below. The CPU deck estimate
 follows the same lighting, so overcast radiance matches the clouds drawn.
+
+**Edges.** Coverage thins over the outer 15% of a volume's sides (`VolumetricCloudDensity.slang`), so a deck breaks
+up into scattered clouds toward its edge instead of ending in a straight wall on the horizon. Make the volume about
+15% wider than the area that should keep its full coverage.
 
 ## Limits and follow-ups
 

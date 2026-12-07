@@ -210,11 +210,26 @@ namespace PlutoGE::ui
             if (Section("Horizon Haze", false))
             {
                 controls.Slider("Strength", settings.horizonHaze, 0.0f, 4.0f, "%.2f",
-                                "Distant aerial haze, lit by the sky and tinted by Color. Independent of Density; 0 turns it off.");
-                controls.Slider("Width", settings.hazeWidth, 0.1f, 45.0f, "%.1f deg",
-                                "Angular height of the haze band above the horizon.");
-                controls.Drag("Distance", settings.hazeDistance, 10.0f, 1.0f, 1000000.0f, "%.0f m",
-                              "Distance over which the haze builds up.");
+                                "Distant aerial haze: a layer of air over the whole world, lit by the sky and tinted by\n"
+                                "Color. Independent of Density; 0 turns it off.");
+                controls.Drag("Distance", settings.hazeDistance, 10.0f, render::HeightFogSettings::kMinHazeDistance,
+                              render::HeightFogSettings::kMaxHazeDistance, "%.0f m",
+                              "How far you see through the haze at the base height: at Strength 1 it hides 95% of what\n"
+                              "lies this far away.");
+                controls.Drag("Height", settings.hazeHeight, 5.0f, render::HeightFogSettings::kMinHazeHeight,
+                              render::HeightFogSettings::kMaxHazeHeight, "%.0f m",
+                              "How high the haze reaches: it thins by e every this many metres above the base height.\n"
+                              "Low haze hides the distant ground and leaves the sky and clouds clear; from above it,\n"
+                              "it shows as a layer over the land.");
+                if (const float extinction = render::HazeExtinction(settings); extinction > 0.0f)
+                {
+                    ImGui::TextDisabled("Hides 95%% of a surface %.0f m away at the base height.", 3.0f / extinction);
+                    // Seen from the base, the sky is half hazed (optical depth ln 2) where H e / sin(elevation) = ln 2.
+                    const float sine = extinction * settings.hazeHeight / std::log(2.0f);
+                    if (sine < 1.0f)
+                        ImGui::TextDisabled("From the base, the sky is half hidden %.1f deg above the horizon.",
+                                            glm::degrees(std::asin(sine)));
+                }
             }
 
             if (Section("Density Noise", false))

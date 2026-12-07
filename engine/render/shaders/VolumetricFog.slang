@@ -299,9 +299,20 @@ float4 integrateFog(FullscreenVertexOutput input, bool froxels, bool mediaVarian
     const float sceneDepth = depthTexture.Sample(uv).r;
     const float3 rayDirection = reconstructWorldRay(uv, pass.view, pass.projection, pass.flipY);
 
-    const bool sky = sceneDepth <= 0.0;
+    bool sky = sceneDepth <= 0.0;
     float surfaceDistance = 0.0;
-    if (!sky)
+    if (sky)
+    {
+        // The cloud pass has already drawn the clouds over the sky. A sky ray that meets a cloud volume ends there:
+        // fog and haze beyond the deck lie behind its clouds, not over them.
+        const float cloudEntry = cloudVolumeEntryDistance(fogCloudOcclusion, pass.cameraPosition.xyz, rayDirection);
+        if (cloudEntry > 0.0)
+        {
+            sky = false;
+            surfaceDistance = cloudEntry;
+        }
+    }
+    else
     {
         // Ocean fog depth includes the nearest opaque/water surface and stores
         // reciprocal ray distance, independently of the camera clip planes.
@@ -390,8 +401,8 @@ float4 integrateFog(FullscreenVertexOutput input, bool froxels, bool mediaVarian
     }
 
     // Compose the distant integral behind the near volume with its remaining
-    // transmittance. Surface rays stop at the actual opaque/water hit. The
-    // tail is lit at its scattering midpoint, beyond shadow coverage.
+    // transmittance. Surface rays stop at the actual opaque/water hit, and sky
+    // rays at a cloud deck. The tail lies beyond shadow coverage.
     const float tailHeight = pass.cameraPosition.y + rayDirection.y * marchDistance;
     const float tailLength = sky ? 1e30 : max(surfaceDistance - marchDistance, 0.0);
     float tailDepth = sky
@@ -417,15 +428,29 @@ float4 integrateFog(FullscreenVertexOutput input, bool froxels, bool mediaVarian
     const float tailTransmittance = exp(-tailDepth);
     if (transmittance > 0.0 && tailTransmittance < 1.0)
     {
-        const float tailMidpoint = heightFogScatteringMidpoint(medium.density, medium.falloff, medium.heightOffset,
-            tailHeight, rayDirection.y, tailDepth, tailLength);
-        const float3 tailPosition = pass.cameraPosition.xyz + rayDirection * (marchDistance + tailMidpoint);
+        // The tail can be kilometres long and crosses cloud and terrain shadows. It is lit at three points that split
+        // its scattering into thirds, so its light averages those shadows. One point would flip the whole tail between
+        // lit and shadowed, and print the shadows' shapes over the scene behind it.
         const float tailWeight = transmittance * (1.0 - tailTransmittance);
-        FogLighting tailLighting = lighting;
-        tailLighting.environment *= fogAmbientSkyVisibility(tailPosition);
-        accumulatedLight += tailWeight *
-            fogPointRadiance(tailLighting, medium, fogCloudOcclusion, tailPosition, lightDirection,
-                             ray.hasDirectionalLight ? fogTerrainSunVisibility(tailPosition) : 1.0);
+        float3 tailRadiance = 0.0;
+        float tailMidpoint = 0.0;
+        [unroll] for (int third = 0; third < 3; ++third)
+        {
+            const float share = (float(third) + 0.5) / 3.0;
+            const float depth = -log(1.0 - share * (1.0 - tailTransmittance));
+            const float along = min(heightFogDistanceAtOpticalDepth(medium.density, medium.falloff,
+                                                                    medium.heightOffset, tailHeight, rayDirection.y,
+                                                                    depth),
+                                    tailLength);
+            const float3 tailPosition = pass.cameraPosition.xyz + rayDirection * (marchDistance + along);
+            FogLighting tailLighting = lighting;
+            tailLighting.environment *= fogAmbientSkyVisibility(tailPosition);
+            tailRadiance += fogPointRadiance(tailLighting, medium, fogCloudOcclusion, tailPosition, lightDirection,
+                                             ray.hasDirectionalLight ? fogTerrainSunVisibility(tailPosition) : 1.0);
+            if (third == 1)
+                tailMidpoint = along;
+        }
+        accumulatedLight += tailWeight * tailRadiance / 3.0;
         scatterDistance += tailWeight * (marchDistance + tailMidpoint);
         scatterWeight += tailWeight;
     }
@@ -441,11 +466,11 @@ float4 integrateFog(FullscreenVertexOutput input, bool froxels, bool mediaVarian
     if (pass.parameters[3].y > 0.0)
     {
         const float3 hazeLighting = horizonHazeLighting(rayDirection, fogCameraPositionAmbient.w,
-            fogDirectionalColor.rgb * max(fogDirectionalDirectionIntensity.w, 0.0), pass.parameters[3].z,
-            cameraCloudLighting(fogCloudOcclusion, pass.cameraPosition.xyz));
+            fogDirectionalColor.rgb * max(fogDirectionalDirectionIntensity.w, 0.0),
+            hazeCloudLighting(fogCloudOcclusion, pass.cameraPosition.xyz, medium.heightOffset));
         fog = composeHorizonHaze(fog, scatterWeight > 0.0 ? scatterDistance / scatterWeight : 0.0,
-                                 rayDirection.y, surfaceDistance, sky, pass.parameters[3], hazeLighting,
-                                 pass.parameters[0].rgb);
+                                 pass.cameraPosition.y, medium.heightOffset, rayDirection.y, surfaceDistance, sky,
+                                 pass.parameters[3], hazeLighting, pass.parameters[0].rgb);
     }
     return fog;
 }

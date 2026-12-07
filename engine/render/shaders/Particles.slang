@@ -101,10 +101,10 @@ float4 particleFog(float3 worldPosition)
     if (haze.y > 0.0)
     {
         const float3 hazeLighting = horizonHazeLighting(direction, fogCameraPositionAmbient.w,
-            fogDirectionalColor.rgb * max(fogDirectionalDirectionIntensity.w, 0.0), haze.z,
-            cameraCloudLighting(fogCloudOcclusion, fogCameraPositionAmbient.xyz));
-        fog = composeHorizonHaze(fog, midpoint, direction.y, distance, false, haze, hazeLighting,
-                                 colorDensity.rgb);
+            fogDirectionalColor.rgb * max(fogDirectionalDirectionIntensity.w, 0.0),
+            hazeCloudLighting(fogCloudOcclusion, fogCameraPositionAmbient.xyz, medium.heightOffset));
+        fog = composeHorizonHaze(fog, midpoint, fogCameraPositionAmbient.y, medium.heightOffset, direction.y, distance,
+                                 false, haze, hazeLighting, colorDensity.rgb);
     }
     return fog;
 }

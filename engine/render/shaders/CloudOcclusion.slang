@@ -149,6 +149,71 @@ CloudLighting cameraCloudLighting(CloudOcclusionParameters clouds, float3 camera
     return result;
 }
 
+// The share of the sun reaching the air around the camera, for media too distant to resolve cloud shadows per sample
+// (the horizon haze): the cloud shadow map at eight points on the plane at `height`, on two rings around `origin` out
+// to 80% of the map's half-width, averaged; `coarse` (the deck estimate) without the map. It is the same for every
+// pixel, so the medium takes no streaks from shadow edges, and it changes by an eighth at a time as the camera moves,
+// rather than all at once when the camera crosses a shadow's edge.
+float cloudSunAround(CloudOcclusionParameters clouds, float3 origin, float height, float coarse)
+{
+#ifdef PLUTO_CLOUD_SHADOW_ATLAS
+    if (clouds.shadowLight.w <= 0.5 || clouds.shadowMapping.z <= 0.0)
+        return coarse;
+    const float reach = 0.4 * PLUTO_SKY_CLOUD_SHADOW_SIZE / clouds.shadowMapping.z;
+    float sun = 0.0;
+    [unroll] for (int index = 0; index < 8; ++index)
+    {
+        // Alternate rings at a third of the reach and the whole of it, turning 45 degrees each point.
+        const float angle = float(index) * 0.785398163;
+        const float radius = (index & 1) != 0 ? reach : reach / 3.0;
+        const float2 planar = origin.xz + float2(cos(angle), sin(angle)) * radius;
+        sun += sampleCloudShadow(clouds, float3(planar.x, height, planar.y), coarse);
+    }
+    return sun / 8.0;
+#else
+    return coarse;
+#endif
+}
+
+// Distance along a ray from `origin` at which fog and haze in front of a cloud deck end, or 0 when the ray enters no
+// cloud volume or starts inside one: where it first enters a volume, what lies beyond being behind the clouds. Over
+// the outer 15% of a volume's sides, where its coverage thins out (VolumetricCloudDensity.slang), the distance grows
+// without bound, so the deck's edge dissolves into the open sky's haze instead of ending in a step.
+float cloudVolumeEntryDistance(CloudOcclusionParameters clouds, float3 origin, float3 direction)
+{
+    if (!cloudLightingActive(clouds))
+        return 0.0;
+    float entry = 1e30;
+    [unroll] for (int index = 0; index < PLUTO_CLOUD_OCCLUSION_VOLUMES; ++index)
+    {
+        if (clouds.volumes[index].w <= 0.0) continue;
+        const float3 local = mul(clouds.volumeWorldToLocal[index], float4(origin, 1.0)).xyz;
+        const float3 localDirection = mul(clouds.volumeWorldToLocal[index], float4(direction, 0.0)).xyz;
+        float nearDistance = -1e30, farDistance = 1e30;
+        [unroll] for (int axis = 0; axis < 3; ++axis)
+        {
+            if (localDirection[axis] == 0.0)
+            {
+                if (abs(local[axis]) > 0.5) farDistance = -1e30;
+                continue;
+            }
+            const float a = (-0.5 - local[axis]) / localDirection[axis];
+            const float b = (0.5 - local[axis]) / localDirection[axis];
+            nearDistance = max(nearDistance, min(a, b));
+            farDistance = min(farDistance, max(a, b));
+        }
+        if (farDistance <= max(nearDistance, 0.0))
+            continue;
+        if (nearDistance <= 0.0)
+            return 0.0;
+        const float2 side = 0.5 - abs((local + localDirection * nearDistance).xz);
+        const float keep = smoothstep(0.0, 0.15, min(side.x, side.y));
+        if (keep > 0.001)
+            entry = min(entry, nearDistance / keep);
+    }
+    return entry < 1e29 ? entry : 0.0;
+}
+
 // Fraction of overcast light a downward-facing receiver sees back from the ground.
 static const float CloudOvercastGroundReflectance = 0.3;
 

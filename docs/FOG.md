@@ -25,7 +25,7 @@ The inspector has presets (Clear Air, Valley Mist, Thick Fog, Smoke) and these s
 - **Lighting.** Color tints the light the fog scatters, and Scattering is its brightness: low is smoke, high is mist.
   Anisotropy makes the fog glow when looking toward lights. The three contributions scale the sky, the sun and local
   lights. Local Light Contribution at 0 turns light glow off. Fog volumes use these contributions too.
-- **Horizon Haze.** Distant aerial haze, independent of Density.
+- **Horizon Haze.** Distant aerial haze, independent of Density (see [Horizon haze](#horizon-haze)).
 - **Density Noise.** Drifting patchiness that keeps the average density.
 - **Quality.** Volumetric Distance is how far from the camera shadows, noise and shadowed light glow shape the fog.
   Beyond it the height fog, fog volumes and light glow continue smoothly. Step Count, Shadow Step Stride and Half Resolution trade
@@ -37,6 +37,34 @@ The inspector has presets (Clear Air, Valley Mist, Thick Fog, Smoke) and these s
 
 C#: `HeightFogComponent` exposes these settings. Move the entity to change the base height. Ease `Density` from a day
 cycle or weather script to roll fog in. Small changes from frame to frame keep the fog's temporal smoothing.
+
+### Horizon haze
+
+The haze is a layer of air over the whole world, apart from the fog's Density. It is what fades distant hills and
+hides the world's edge. It is lit by the sky's own horizon colour at each azimuth, so hazed ground joins the sky
+without a seam, and the fog's Color tints it. Max Opacity does not limit it.
+
+- **Strength** scales it. 0 turns it off.
+- **Distance** is how far you see through it at the base height: at Strength 1 it hides 95% of what lies that far
+  away. The inspector shows this distance for the current Strength.
+- **Height** is how high it reaches. Its density divides by e every Height metres above the base, and it is even
+  below the base. The inspector shows how high above the horizon the sky is half hidden, seen from the base.
+
+Because it is a layer and not a band around the camera, it behaves like real haze:
+
+- Low haze (a Height of a few hundred metres) hides the distant ground while the sky and the clouds above stay clear.
+- From above the layer, as from an aircraft, it lies below as a pale band over the land, and the sky at eye level is
+  clear.
+- It ends at a cloud deck. Sky rays that meet a Volumetric Cloud volume take haze and fog only up to the volume, so
+  the clouds are not painted over by haze that lies behind them.
+- Its sunlight follows how much of the ground around the camera lies in sun, so it dims under a broken deck and
+  does not flash when the camera flies through one cloud's shadow.
+
+Scenes and scripts saved before the haze was a layer gave it a **Haze Width** in degrees and a **Haze Distance** that
+was the distance over which it built up. They load as the layer that looks like their old band from the base height:
+the Distance becomes 3/8 of the old one and the Height comes from the width. Saving the scene stores the new values.
+The old band followed the camera's altitude and hid everything beyond its distance, so scenes seen from the air look
+clearer after the conversion. Lower the Height to bring the distant ground's haze back without hazing the sky.
 
 ### Older scenes: camera fog
 
@@ -113,6 +141,13 @@ move, without the fog's temporal smoothing there, so a carried torch's glow and 
 fog keeps its history. When more than 8 move at once, the whole fog starts over for a frame.
 
 ## Limits
+
+- **The haze is a flat-world layer.** It has no Earth curvature, so from very high up its horizon stays level with
+  the camera.
+- **The haze ends at a cloud volume's box, not at the clouds in it.** Seen through a gap in a deck, the sky takes only
+  the haze below the deck. A camera inside a cloud volume sees its clouds with the haze of an unbroken sky.
+- **The fog beyond the Volumetric Distance is lit at three points along each ray**, so very large cloud or terrain
+  shadows soften there.
 
 - **Lights without a shadow map glow through walls**, within their range, as they light surfaces through them.
 - **Particles, and glass beyond the Volumetric Distance, see local media without noise or light shadows.**

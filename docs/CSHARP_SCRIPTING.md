@@ -611,8 +611,8 @@ wind above.
 The scene's fog ([fog](FOG.md)), reached through the generic property bridge. The height fog's base is its entity's
 height: move the entity to raise or lower the fog, and ease `Density` to thicken or clear it. Small changes from frame
 to frame keep the fog's temporal smoothing. Other properties: `HeightFalloff`, `MaxOpacity`, `Color`, `Scattering`,
-`Anisotropy`, the `AmbientContribution`, `DirectionalContribution` and `LocalLightContribution`, `HorizonHaze`, the
-noise and `VolumetricDistance`.
+`Anisotropy`, the `AmbientContribution`, `DirectionalContribution` and `LocalLightContribution`, `HorizonHaze` with
+`HazeDistance` and `HazeHeight`, the noise and `VolumetricDistance`.
 
 A `FogVolumeComponent` adds fog in a box or ellipsoid (`Blend = FogVolumeBlend.Add`) or scales the fog inside it
 (`Multiply`, where a `Density` of 0 clears it). Put a Multiply volume on a torch's entity to clear the murk around

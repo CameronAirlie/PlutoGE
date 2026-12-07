@@ -31,7 +31,8 @@ float3 samplePhysicalSkyEnvironment(float3 direction, float discVisibility = 1.0
 // azimuth, and the daylight sun's radiance. SkyQuadrature caches both in the sky lighting atlas (SkyEnvironmentConfig.h,
 // the horizon ring) whenever the sky changes. Includers that bind the atlas define PLUTO_SKY_LIGHTING_ATLAS as its
 // sampler and read the cache when the frame filled it (physicalSkySettings.w); others evaluate the sky directly.
-static const float PhysicalSkyHorizonElevation = 0.025;
+// Just clear of the horizon line: the haze below the horizon meets the sky there, so their colours must match.
+static const float PhysicalSkyHorizonElevation = 0.003;
 
 // The ring's direction toward `rayDirection`'s azimuth.
 float3 physicalSkyHorizonDirection(float3 rayDirection)

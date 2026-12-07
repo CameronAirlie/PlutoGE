@@ -37,10 +37,15 @@ namespace PlutoGE::render
         float directionalContribution = 6.0f;
         float localLightContribution = 1.0f;
 
-        // Distant aerial haze, independent of density.
+        // Horizon haze: a layer of air over the whole world, independent of Density (FogIntegration.slang
+        // hazeOpticalDepth). Horizon Haze scales it; at 1 it hides 95% of what lies hazeDistance away at and below the
+        // base height, and it thins by e every hazeHeight metres above the base, so it lies over the lowlands and
+        // clears toward the clouds.
         float horizonHaze = 1.0f;
-        float hazeWidth = 4.0f;     // degrees above the horizon
-        float hazeDistance = 2000.0f; // metres over which it builds up
+        float hazeHeight = 600.0f;     // metres
+        float hazeDistance = 20000.0f; // metres
+        static constexpr float kMinHazeHeight = 1.0f, kMaxHazeHeight = 20000.0f;
+        static constexpr float kMinHazeDistance = 1.0f, kMaxHazeDistance = 1000000.0f;
 
         // Mean-preserving density variation.
         float noiseStrength = 0.5f;
@@ -69,6 +74,21 @@ namespace PlutoGE::render
         bool operator==(const HeightFogSettings &) const = default;
     };
 
+    // The haze's extinction per metre at and below the base height (FogIntegration.slang hazeExtinction).
+    [[nodiscard]] float HazeExtinction(const HeightFogSettings &settings) noexcept;
+
+    // The haze used to be a band of angle: Haze Width degrees above the camera's horizon, built up over
+    // Haze Distance metres (onset) to an optical depth of 8 x Horizon Haze. These are the height and distance of the
+    // layer that looks like that band from the base height: half built at half the old distance, and at half strength
+    // in the sky as high as the band was. Scenes, legacy camera fog and scripts that still give a Haze Width convert
+    // with it.
+    struct LegacyHaze
+    {
+        float height = 0.0f;
+        float distance = 0.0f;
+    };
+    [[nodiscard]] LegacyHaze ConvertLegacyHaze(float widthDegrees, float onsetDistance) noexcept;
+
     // The renderer's VolumetricFog packet for `settings` (sanitized first). Lane layout in VolumetricFog.slang; the
     // renderer fills lanes 4.x, 4.w, 5 and 7 per frame, and lane 6 carries the noise wind until it does.
     [[nodiscard]] BasicPostProcessEffect PackHeightFogEffect(const HeightFogSettings &settings);
@@ -83,7 +103,7 @@ namespace PlutoGE::render
     // keep their fog until the editor moves it onto a Height Fog component.
     inline constexpr std::string_view LegacyHeightFogEffectType = "VolumetricFog";
     // The height fog a legacy "VolumetricFog" effect's parameters describe, as that effect read them: its Height Offset
-    // is the base height, Shadow Detail Distance (or the older Max Distance) the volumetric distance, and it has no
-    // light glow (local light contribution 0).
+    // is the base height, Shadow Detail Distance (or the older Max Distance) the volumetric distance, its haze the
+    // band ConvertLegacyHaze converts, and it has no light glow (local light contribution 0).
     [[nodiscard]] HeightFogSettings LegacyHeightFog(std::span<const PostProcessParameter> parameters);
 }

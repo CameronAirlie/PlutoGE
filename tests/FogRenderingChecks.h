@@ -278,7 +278,7 @@ void CheckFogRendering(PlutoGE::render::BasicRenderer &renderer, ReadPixels read
     };
     draw.model = glm::translate(glm::mat4(1), glm::vec3(0,0,-2));
     expect(sample(true), std::exp(-.1f), "Near fog extinction");
-    fog.parameters[3] = {1,1,4,2000};
+    fog.parameters[3] = {1,1,500,2000};
     expect(sample(true), std::exp(-.1f), "Horizon haze must preserve nearby surfaces");
     fog.parameters[0].w = 0;
     lighting.ambientIntensity = 1;
@@ -465,7 +465,7 @@ void CheckFogRendering(PlutoGE::render::BasicRenderer &renderer, ReadPixels read
         // Haze accumulates with distance; opaque fog scattering within metres must hide it.
         auto hazed = fog;
         hazed.parameters[0] = {.5f, .5f, .5f, .1f};
-        hazed.parameters[3] = {1, 1, 4, 2000};
+        hazed.parameters[3] = {1, 1, 500, 2000};
         renderer.Render(projection * lighting.view, lighting, {}, std::span(&hazed, 1));
         const auto pixels = readPixels(renderer.GetColorTexture());
         expect(static_cast<int>(pixels[(16 * 33 + 16) * 4]) / 255.0f, .5f,

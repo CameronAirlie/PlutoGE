@@ -3,6 +3,8 @@
 #include "FogPropertyText.h"
 #include "PlutoGE/scene/Entity.h"
 
+#include <optional>
+
 namespace PlutoGE::scene
 {
     std::vector<Property> HeightFogComponent::Serialize() const
@@ -20,7 +22,7 @@ namespace PlutoGE::scene
             {"Directional Contribution", PropertyType::Float, Text(s.directionalContribution)},
             {"Local Light Contribution", PropertyType::Float, Text(s.localLightContribution)},
             {"Horizon Haze", PropertyType::Float, Text(s.horizonHaze)},
-            {"Haze Width", PropertyType::Float, Text(s.hazeWidth)},
+            {"Haze Height", PropertyType::Float, Text(s.hazeHeight)},
             {"Haze Distance", PropertyType::Float, Text(s.hazeDistance)},
             {"Noise Strength", PropertyType::Float, Text(s.noiseStrength)},
             {"Noise Scale", PropertyType::Float, Text(s.noiseScale)},
@@ -38,6 +40,10 @@ namespace PlutoGE::scene
     {
         using namespace fog_text;
         auto s = m_settings;
+        // Scenes saved before the haze was a layer give its old band's Haze Width, and its Haze Distance as the band's
+        // onset; they convert together (HeightFog.h ConvertLegacyHaze).
+        std::optional<float> legacyHazeWidth;
+        bool hazeHeight = false;
         for (const auto &property : properties)
         {
             const auto &name = property.name;
@@ -52,7 +58,12 @@ namespace PlutoGE::scene
             else if (name == "Directional Contribution") s.directionalContribution = Float(value, s.directionalContribution);
             else if (name == "Local Light Contribution") s.localLightContribution = Float(value, s.localLightContribution);
             else if (name == "Horizon Haze") s.horizonHaze = Float(value, s.horizonHaze);
-            else if (name == "Haze Width") s.hazeWidth = Float(value, s.hazeWidth);
+            else if (name == "Haze Height")
+            {
+                s.hazeHeight = Float(value, s.hazeHeight);
+                hazeHeight = true;
+            }
+            else if (name == "Haze Width") legacyHazeWidth = Float(value, 4.0f);
             else if (name == "Haze Distance") s.hazeDistance = Float(value, s.hazeDistance);
             else if (name == "Noise Strength") s.noiseStrength = Float(value, s.noiseStrength);
             else if (name == "Noise Scale") s.noiseScale = Float(value, s.noiseScale);
@@ -63,6 +74,12 @@ namespace PlutoGE::scene
             else if (name == "Step Count") s.stepCount = Int(value, s.stepCount);
             else if (name == "Shadow Step Stride") s.shadowStepStride = Int(value, s.shadowStepStride);
             else if (name == "Half Resolution") s.halfResolution = Bool(value);
+        }
+        if (legacyHazeWidth && !hazeHeight)
+        {
+            const auto haze = render::ConvertLegacyHaze(*legacyHazeWidth, s.hazeDistance);
+            s.hazeHeight = haze.height;
+            s.hazeDistance = haze.distance;
         }
         SetAuthoredSettings(s);
     }

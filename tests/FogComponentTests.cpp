@@ -60,6 +60,44 @@ namespace
         restored.Deserialize({{"Volumetric Distance", scene::PropertyType::Float, "0.01"}});
         Check(restored.GetAuthoredSettings().volumetricDistance >= render::HeightFogSettings::kMinVolumetricDistance,
               "Volumetric distance has a floor");
+
+        // The haze layer survives serialization; a scene saved with the old band's Haze Width converts its width and
+        // onset distance together, as seen from the base.
+        auto hazy = settings;
+        hazy.hazeHeight = 350.0f;
+        hazy.hazeDistance = 9000.0f;
+        fog.SetAuthoredSettings(hazy);
+        restored.Deserialize(fog.Serialize());
+        Check(Near(restored.GetAuthoredSettings().hazeHeight, 350.0f) &&
+                  Near(restored.GetAuthoredSettings().hazeDistance, 9000.0f),
+              "The haze's height and distance survive serialization");
+        scene::HeightFogComponent old;
+        old.Deserialize({{"Haze Distance", scene::PropertyType::Float, "40000"},
+                         {"Haze Width", scene::PropertyType::Float, "2"}});
+        const auto converted = render::ConvertLegacyHaze(2.0f, 40000.0f);
+        Check(Near(old.GetAuthoredSettings().hazeHeight, converted.height) &&
+                  Near(old.GetAuthoredSettings().hazeDistance, converted.distance),
+              "A scene's old Haze Width converts with its Haze Distance");
+        Check(std::abs(converted.distance - 15000.0f) < 1.0f && std::abs(converted.height - 821.9f) < 1.0f,
+              "The old band converts to the layer that matches it from the base");
+        // From the base, the layer's sky reaches the old band's half strength (4 x strength) where the band did, and
+        // the ground half way to the old onset distance.
+        const auto layer = [&](float strength, float elevationDegrees)
+        {
+            render::HeightFogSettings h;
+            h.horizonHaze = strength;
+            h.hazeHeight = converted.height;
+            h.hazeDistance = converted.distance;
+            return render::HazeExtinction(h) * converted.height / std::sin(glm::radians(elevationDegrees));
+        };
+        const float halfStrengthElevation = glm::degrees(std::asin(1.17741f * std::sin(glm::radians(2.0f))));
+        Check(std::abs(layer(1.0f, halfStrengthElevation) - 4.0f) < 0.01f, "The sky matches the old band's height");
+        render::HeightFogSettings atBase;
+        atBase.hazeDistance = converted.distance;
+        Check(std::abs(render::HazeExtinction(atBase) * 20000.0f - 4.0f) < 0.01f,
+              "The ground matches the old band half way to its onset distance");
+        old.Deserialize({{"Haze Width", scene::PropertyType::Float, "2"}, {"Haze Height", scene::PropertyType::Float, "300"}});
+        Check(Near(old.GetAuthoredSettings().hazeHeight, 300.0f), "A Haze Height wins over a stray Haze Width");
     }
 
     void SceneHeightFog()
@@ -108,6 +146,9 @@ namespace
         Check(legacy && Near(legacy->density, 0.07f) && Near(legacy->baseHeight, -4.0f) &&
                   legacy->localLightContribution == 0.0f,
               "An unmigrated scene draws its camera's old fog, without light glow");
+        const auto defaultBand = render::ConvertLegacyHaze(4.0f, 2000.0f);
+        Check(Near(legacy->hazeHeight, defaultBand.height) && Near(legacy->hazeDistance, defaultBand.distance),
+              "The old effect's haze is its default band, converted");
 
         auto *migrated = scene::MigrateLegacyCameraFog(scene);
         Check(migrated && Near(migrated->GetWorldPosition().y, -4.0f), "The migration adds a Height Fog at the old base");

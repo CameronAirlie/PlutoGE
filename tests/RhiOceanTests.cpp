@@ -196,10 +196,11 @@ int main(int argc,char **argv) try
         for (unsigned divisor : {1u,2u,4u})
         {
             altitudeFog.volumetricResolutionDivisor=divisor;
-            altitudeFog.parameters[3]={1,1,4,2000};
+            altitudeFog.parameters[3]={1,1,500,2000};
             atmosphere={sky,altitudeFog};
             const auto softened=render();
             std::cout<<"Haze horizon jump (divisor "<<divisor<<"): "<<horizonJump(softened)<<'\n';
+            if(divisor==1)capture("horizon-after-full",softened);
             Check(horizonJump(softened)<=3,"Horizon haze leaves a visible sky/ocean seam");
             // Preserve the upper sky away from the band. Distant water below
             // the horizon deliberately receives blue aerial perspective.

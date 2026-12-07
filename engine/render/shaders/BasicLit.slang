@@ -1181,11 +1181,12 @@ float4 finishGlassFog(GlassFogRay ray, GlassFogAccumulator accumulated)
     if (glassFog[3].y > 0.0)
     {
         const float3 hazeLighting = horizonHazeLighting(ray.direction, cameraPositionAmbient.w,
-            directionalColor.rgb * max(directionalDirectionIntensity.w, 0.0), glassFog[3].z,
-            cameraCloudLighting(cloudOcclusion, cameraPositionAmbient.xyz));
+            directionalColor.rgb * max(directionalDirectionIntensity.w, 0.0),
+            hazeCloudLighting(cloudOcclusion, cameraPositionAmbient.xyz, ray.medium.heightOffset));
         fog = composeHorizonHaze(fog, accumulated.scatterWeight > 0.0
                                           ? accumulated.scatterDistance / accumulated.scatterWeight : 0.0,
-                                 ray.direction.y, ray.distance, false, glassFog[3], hazeLighting, glassFog[0].rgb);
+                                 cameraPositionAmbient.y, ray.medium.heightOffset, ray.direction.y, ray.distance,
+                                 false, glassFog[3], hazeLighting, glassFog[0].rgb);
     }
     return fog;
 }

@@ -107,4 +107,49 @@ namespace PlutoGE::render
         }
         return result;
     }
+
+    // Mirrors applyTerrainGroundCover (TerrainLayers.slang) with its patches filtered away, as the shader does far off.
+    float TerrainGroundCoverOpacity(const TerrainGroundCover &cover, float elevationSine)
+    {
+        const float s = std::clamp(elevationSine, 0.0f, 1.0f);
+        const float depth = std::max(cover.sideDepth, 0.0f) * std::sqrt(1.0f - s * s) / std::max(s, kTerrainGroundCoverMinSine) +
+                            std::max(cover.topDepth, 0.0f);
+        return 1.0f - std::exp(-depth);
+    }
+
+    float TerrainGroundCoverShare(const TerrainGroundCover &cover, std::span<const float> layerWeights, float normalY, float height,
+                                  float elevationDegrees)
+    {
+        float mask = 1.0f;
+        if (cover.terrainLayer >= 0)
+        {
+            const auto layer = static_cast<std::size_t>(cover.terrainLayer);
+            const float weight = layer < layerWeights.size() ? layerWeights[layer] : 0.0f;
+            mask = std::clamp((weight - cover.weightThreshold) / std::max(1.0f - cover.weightThreshold, 1.0e-4f), 0.0f, 1.0f);
+        }
+        const float cosMax = std::cos(glm::radians(cover.maxSlopeDegrees));
+        const float cosFade = std::cos(glm::radians(std::max(cover.maxSlopeDegrees - 10.0f, 0.0f)));
+        mask *= std::clamp((normalY - cosMax) / std::max(cosFade - cosMax, 1.0e-4f), 0.0f, 1.0f);
+        const float fade = std::max(cover.altitudeFade, 1.0e-3f);
+        mask *= std::clamp((height - cover.minAltitude) / fade + 1.0f, 0.0f, 1.0f) *
+                std::clamp((cover.maxAltitude - height) / fade + 1.0f, 0.0f, 1.0f);
+        // Bare patches leave about their share of the ground uncovered.
+        mask *= 1.0f - std::clamp(cover.clustering, 0.0f, 1.0f);
+        return mask * TerrainGroundCoverOpacity(cover, std::sin(glm::radians(std::clamp(elevationDegrees, 0.0f, 90.0f))));
+    }
+
+    glm::vec3 ApplyTerrainGroundCover(glm::vec3 ground, std::span<const TerrainGroundCover> covers, std::span<const float> layerWeights,
+                                      float normalY, float height, float elevationDegrees)
+    {
+        for (const auto &cover : covers.first(std::min<std::size_t>(covers.size(), kMaxTerrainGroundCover)))
+        {
+            const float share = TerrainGroundCoverShare(cover, layerWeights, normalY, height, elevationDegrees);
+            if (share <= 0.0f)
+                continue;
+            // The blades' average colour: dry patches by their share, the roots toward the ground beneath.
+            const glm::vec3 blades = glm::mix(cover.color, cover.dryColor, std::clamp(cover.dryAmount, 0.0f, 1.0f));
+            ground = glm::mix(ground, glm::mix(blades, ground, cover.groundTint * 0.25f), share);
+        }
+        return ground;
+    }
 }

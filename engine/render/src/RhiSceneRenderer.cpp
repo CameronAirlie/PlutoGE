@@ -929,6 +929,9 @@ namespace PlutoGE::render
                 terrain->tint[index] = glm::vec4(layer.tint, layer.antiTiling ? 1.0f : 0.0f);
                 terrain->farRoughness[index / 4][index % 4] = std::clamp(layer.meanRoughness, 0.04f, 1.0f);
             }
+            // Ground cover past the grass (weight maps only: vertex layers have no painted weights to grow on).
+            if (set->weights == TerrainLayerWeights::Maps)
+                terrain->SetGroundCover(set->groundCover);
             terrain->owner = std::move(arrays);
             return terrain;
         };
@@ -2651,6 +2654,10 @@ namespace PlutoGE::render
             for (auto &field : detailGrass)
                 m_graphicsQuality.Apply(field.layer);
         }
+        // Terrain ground cover fades in where this view's grass fades out; a view without grass shows it everywhere.
+        effectiveLighting.groundCoverDistanceScale =
+            scene && m_sceneEffectsEnabled && m_renderer->DetailGrassAvailable()
+                ? (m_graphicsQuality.enabled ? m_graphicsQuality.grassDistance : 1.0f) : 0.0f;
         // Sun occlusion past the shadow maps' reach (SunOcclusion.h): the terrain layer for volumetric fog and for
         // surfaces' distant shadows and impostor ground shading, the canopy layer for surfaces. Distant shadows continue
         // the sun's shadows, so surfaces ask for them only when it casts some.

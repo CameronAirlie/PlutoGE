@@ -1,5 +1,6 @@
 #pragma once
 
+#include "PlutoGE/render/TerrainGroundCover.h"
 #include "PlutoGE/render/TerrainLayerLimits.h"
 
 #include <glm/glm.hpp>
@@ -64,6 +65,8 @@ namespace PlutoGE::render
         TerrainLayerProjection projection = TerrainLayerProjection::TopDown;
         // Triplanar only: how sharply the projections hand over as the normal turns (higher: narrower blends).
         float triplanarSharpness = 4.0f;
+        // Grass the terrain continues past its draw distance (at most kMaxTerrainGroundCover; weight maps only).
+        std::vector<TerrainGroundCover> groundCover;
     };
 
     // The layers' maps resampled to one size and packed for the GPU, one array layer per terrain layer, two maps

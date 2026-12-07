@@ -293,6 +293,7 @@ namespace PlutoGE::scene
         }
         for (std::size_t plane = 0; plane < m_weightTextures.size(); ++plane)
             set->weightMaps[plane] = m_weightTextures[plane].get();
+        set->groundCover = m_groundCover;
         m_renderSet = std::move(set);
         return m_renderSet;
     }
@@ -306,6 +307,17 @@ namespace PlutoGE::scene
         if (m_macroStale || !m_macroDirty.Empty() || !m_macroAlbedo || m_macroBuild.valid())
             UpdateMacroAlbedo();
         return m_macroAlbedo.get();
+    }
+
+    void TerrainLayerStack::SetGroundCover(std::vector<render::TerrainGroundCover> cover)
+    {
+        if (cover.size() > render::kMaxTerrainGroundCover)
+            cover.resize(render::kMaxTerrainGroundCover);
+        if (cover == m_groundCover)
+            return;
+        m_groundCover = std::move(cover);
+        // Only the shader parameters change: the layer arrays (keyed by their textures) and the macro albedo stay.
+        m_renderSet.reset();
     }
 
     void TerrainLayerStack::MarkLayersChanged()

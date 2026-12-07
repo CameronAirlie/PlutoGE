@@ -533,6 +533,17 @@ namespace PlutoGE::render
         std::array<glm::vec4, kMaxTerrainLayers> tint{};   // rgb tint, w anti-tiling (0 or 1)
         // Each layer's roughness past the detail distance (TerrainLayerSurface::meanRoughness), four layers a vector.
         std::array<glm::vec4, kMaxTerrainLayers / 4> farRoughness{};
+        // Ground cover past the grass's draw distance (TerrainLayerSet::groundCover; TerrainLayers.slang
+        // applyTerrainGroundCover), kTerrainGroundCoverVectors per cover: rgb colour + dry share; rgb dry colour +
+        // roughness; terrain layer (-1 everywhere), threshold, cos max slope, cos where the slope fade ends; altitude
+        // band (min, max, fade) + bare share; 1 / patch size, side depth, top depth, draw distance; root tint, mean
+        // occlusion, seed low and high 16 bits.
+        static constexpr std::size_t kTerrainGroundCoverVectors = 6;
+        std::uint32_t groundCoverCount = 0;
+        float groundCoverStart = 0.0f; // the nearest distance any cover fades in at (before the quality's distance scale)
+        std::array<glm::vec4, kMaxTerrainGroundCover * kTerrainGroundCoverVectors> groundCover{};
+        // Packs `covers` (the first kMaxTerrainGroundCover; a terrain layer past layerCount grows everywhere).
+        void SetGroundCover(std::span<const TerrainGroundCover> covers);
         bool vertexLayers = false; // TerrainLayerWeights::VertexLayer
         bool triplanar = false;    // TerrainLayerProjection::Triplanar
         float triplanarSharpness = 4.0f;
@@ -1173,6 +1184,10 @@ namespace PlutoGE::render
         // Terrain layers may tile stochastically (TerrainLayer::antiTiling, which fetches each map twice). Off, every
         // layer tiles plainly whatever it asks for.
         bool terrainAntiTiling = true;
+        // Detail grass distances in this view relative to the authored ones (the quality's grass distance): terrain
+        // ground cover fades in where the grass fades out. 0 when the view draws no grass, so the ground shows the
+        // grass's colour at every distance.
+        float groundCoverDistanceScale = 1.0f;
     };
 
     struct BasicPostProcessEffect
@@ -1621,6 +1636,8 @@ namespace PlutoGE::render
         bool m_surfaceLightmapSkyVisibility = false;
         // This frame's BasicLighting::terrainAntiTiling, for BindTerrainLayers.
         bool m_terrainAntiTiling = true;
+        // This frame's BasicLighting::groundCoverDistanceScale, for BindTerrainLayers.
+        float m_groundCoverDistanceScale = 1.0f;
         std::array<rhi::GraphicsPipelineDescriptor, 2> m_geometryDescriptors;
         std::array<std::array<rhi::GraphicsPipelineDescriptor::ShaderCode, 2>, 2> m_compactFragments;
         std::array<rhi::GraphicsPipelineDescriptor::ShaderCode, 2> m_coverageFragments;

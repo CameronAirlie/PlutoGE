@@ -10,6 +10,7 @@
 #include "PlutoGE/render/TextureManager.h"
 #include "PlutoGE/scene/Entity.h"
 #include "PlutoGE/scene/Scene.h"
+#include "PlutoGE/scene/components/DetailGrassComponent.h"
 #include "PlutoGE/scene/components/FoliageComponent.h"
 #include "PlutoGE/scene/components/ProceduralTerrainComponent.h"
 #include "PlutoGE/scene/components/TerrainComponent.h"
@@ -134,6 +135,8 @@ namespace PlutoGE::scene
         {
             std::vector<std::string> layerNames;
             std::vector<glm::vec3> layerColours; // linear
+            // The tiles' detail grass, as the terrain continues it past its draw distance.
+            std::vector<render::TerrainGroundCover> groundCover;
             float smoothing = 0.0f;
             const ProceduralTerrainComponent *procedural = nullptr;
             std::vector<std::string> foliageTypes;
@@ -211,6 +214,8 @@ namespace PlutoGE::scene
                     look.layerNames.push_back(layers.GetLayers()[layer].name);
                     look.layerColours.push_back(layers.MeanLinearColour(layer) * tileColour);
                 }
+                if (const auto *grass = source->GetComponent<DetailGrassComponent>(); grass && grass->IsEnabled())
+                    grass->GetGroundCover(layers.GetLayers(), look.groundCover);
             }
             look.procedural = source->GetComponent<ProceduralTerrainComponent>();
             if (const auto *foliage = source->GetComponent<FoliageComponent>())
@@ -353,22 +358,43 @@ namespace PlutoGE::scene
                     {
                         const glm::vec2 uv((static_cast<float>(x) + 0.5f) / resolution, (static_cast<float>(z) + 0.5f) / resolution);
                         glm::vec3 colour(1.0f);
+                        // Unpainted ground shows the first layer.
+                        std::array<float, TerrainWeightMap::kLayers> layerWeights{};
+                        layerWeights[0] = 1.0f;
                         if (!look.layerColours.empty())
                         {
                             colour = glm::vec3(0.0f);
                             if (weights)
                             {
-                                const auto layerWeights = weights->SampleWeights(uv);
+                                const auto sampled = weights->SampleWeights(uv);
                                 float total = 0.0f;
                                 for (std::size_t layer = 0; layer < look.layerColours.size(); ++layer)
                                 {
-                                    colour += look.layerColours[layer] * layerWeights[layer];
-                                    total += layerWeights[layer];
+                                    colour += look.layerColours[layer] * sampled[layer];
+                                    total += sampled[layer];
                                 }
-                                colour = total > 1e-4f ? colour / total : look.layerColours.front();
+                                if (total > 1e-4f)
+                                {
+                                    colour /= total;
+                                    layerWeights = sampled;
+                                }
+                                else
+                                    colour = look.layerColours.front();
                             }
                             else
                                 colour = look.layerColours.front();
+                        }
+                        // The grass the tiles grow, as their terrain shows it past the grass's draw distance.
+                        if (!look.groundCover.empty())
+                        {
+                            const auto &heights = *job.heights;
+                            const float sx = uv.x * static_cast<float>(samples - 1), sz = uv.y * static_cast<float>(samples - 1);
+                            const int ix = static_cast<int>(sx), iz = static_cast<int>(sz);
+                            const float slopeX = (heights.Surface(ix + 1, iz) - heights.Surface(ix - 1, iz)) / (2.0f * m_grid.cellSize);
+                            const float slopeZ = (heights.Surface(ix, iz + 1) - heights.Surface(ix, iz - 1)) / (2.0f * m_grid.cellSize);
+                            const float normalY = 1.0f / std::sqrt(1.0f + slopeX * slopeX + slopeZ * slopeZ);
+                            const float height = (worldTransform * glm::vec4(0.0f, heights.Surface(ix, iz), 0.0f, 1.0f)).y;
+                            colour = render::ApplyTerrainGroundCover(colour, look.groundCover, layerWeights, normalY, height);
                         }
                         if (canopyCover)
                         {

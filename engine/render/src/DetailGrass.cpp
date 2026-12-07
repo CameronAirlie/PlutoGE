@@ -178,9 +178,48 @@ namespace PlutoGE::render
         result.normalBend = Clamp(normalBend, 0.0f, 1.0f, 0.6f);
         result.roughness = Clamp(roughness, 0.04f, 1.0f, 0.6f);
         result.translucency = Clamp(translucency, 0.0f, 1.0f, 0.45f);
+        result.distantCover = Clamp(distantCover, 0.0f, 2.0f, 1.0f);
         result.wind = wind.Sanitized();
         result.shape = shape.Sanitized();
         return result;
+    }
+
+    TerrainGroundCover DetailGrassGroundCover(const DetailGrassLayer &layer, int terrainLayer)
+    {
+        const auto &shape = layer.shape;
+        TerrainGroundCover cover;
+        cover.terrainLayer = terrainLayer;
+        cover.weightThreshold = layer.weightThreshold;
+        cover.maxSlopeDegrees = layer.maxSlopeDegrees;
+        cover.minAltitude = layer.minAltitude, cover.maxAltitude = layer.maxAltitude, cover.altitudeFade = layer.altitudeFade;
+        cover.clustering = layer.clustering;
+        cover.patchSize = layer.patchSize;
+        cover.seed = layer.seed;
+        cover.color = layer.color, cover.dryColor = layer.dryColor, cover.dryAmount = layer.dryAmount;
+        // One side of every blade of a clump: tapering blades (half their root width on average) between the shortest
+        // and the full height, all scaled by the clump's mean height and width.
+        const float height = 0.5f * (layer.minHeight + layer.maxHeight);
+        const float width = 0.5f * (layer.minWidth + layer.maxWidth);
+        const float bladeArea = float(shape.blades) * shape.bladeWidth * width * 0.5f * 0.5f * (1.0f + shape.minBladeHeight) * height;
+        // Blades stand at every yaw: seen from the side a card shows 2/pi of its area on average. From above only their
+        // lean shows, plus the bend of their tips.
+        // The grass the cover takes over from is the thinned grass where the field starts to shrink away: the kept share
+        // of the clumps there, widened by the width compensation (a blade's area grows with its width). Continuing that
+        // keeps the hand-over seamless: seen low along the ground it still hides the soil, seen from above it is as
+        // sparse as the grass it continues.
+        const float fadeStart = layer.drawDistance * (1.0f - float(PLUTO_DETAIL_GRASS_DISTANCE_FADE));
+        const float keep = fadeStart > layer.fullDensityDistance
+            ? std::pow(layer.fullDensityDistance / fadeStart, layer.densityFalloff) : 1.0f;
+        const float widening = std::min(layer.maxWidthCompensation, 1.0f / std::sqrt(std::max(keep, 1.0e-6f)));
+        const float density = std::max(layer.density * keep * widening * layer.distantCover, 0.0f);
+        cover.sideDepth = density * bladeArea * (2.0f / 3.14159265f);
+        cover.topDepth = density * bladeArea * (0.1f + 0.5f * shape.lean);
+        cover.groundTint = layer.groundTint;
+        // The roots' shade over the blade's area (wider at the root), toward full light at three quarters of the height.
+        cover.occlusion = glm::mix(layer.rootOcclusion, 1.0f, 0.55f);
+        cover.roughness = layer.roughness;
+        cover.drawDistance = layer.drawDistance;
+        return cover;
     }
 
     std::uint32_t DetailGrassHash(std::int32_t x, std::int32_t z, std::uint32_t seed, std::uint32_t salt)

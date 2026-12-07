@@ -298,6 +298,8 @@ namespace PlutoGE::scene
 
         TerrainLayerStack m_layers{EngineLayerServices()};
         std::unique_ptr<render::Material> m_layeredMaterial;
+        // This frame's ground cover from the entity's detail grass (GetRenderMaterial), kept to reuse its storage.
+        std::vector<render::TerrainGroundCover> m_groundCover;
         const render::Material *m_layeredBase = nullptr;
         std::uint64_t m_layeredBaseRevision = 0;
         int m_paintLayer = 0;

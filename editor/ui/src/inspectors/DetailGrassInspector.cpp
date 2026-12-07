@@ -883,6 +883,10 @@ namespace PlutoGE::ui
                             "Thinned clumps widen up to this much, so distant grass keeps its coverage.");
             controls.Range("LOD Distances", grass.lod1Distance, grass.lod2Distance, 0.5f, 0.0f, grass.drawDistance, "%.0f m",
                            "Where clumps switch to fewer blades (LOD 1) and to single-triangle blades (LOD 2).");
+            controls.Slider("Distant Cover", grass.distantCover, 0.0f, 2.0f, "x%.2f",
+                            "Past the draw distance the terrain takes the grass's colour, as far as its clumps would hide\n"
+                            "the ground (more when seen low along the ground). This scales that share: 0 leaves the bare\n"
+                            "terrain colour. A terrain world's overview needs Bake Overview again to match.");
 
             ImGui::Spacing();
             if (ImGui::BeginTable("##GrassCost", 4, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_RowBg))

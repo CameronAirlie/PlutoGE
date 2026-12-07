@@ -1,6 +1,9 @@
 #pragma once
 #include "PlutoGE/render/BasicRenderer.h"
 #include <array>
+#include <cmath>
+#include <memory>
+#include <span>
 #include <cstdlib>
 #include <iostream>
 #include <stdexcept>
@@ -87,6 +90,54 @@ void CheckTerrainLayers(PlutoGE::render::BasicRenderer &renderer, PlutoGE::rende
     const auto fading = sample(0.3f);
     require(fading[0] > fading[1] + 20 && fading[1] > 10, "Terrain inside the detail fade band did not blend layers and albedo");
     terrain->detailDistance = terrain->detailFade = 0.0f;
+
+    // Ground cover (TerrainGroundCover): green grass on layer 1 (the right half). The camera is about 1.5 units away;
+    // with a draw distance of 1 the grass has faded out there, so the ground shows the grass's colour; with the
+    // distance scaled to 3 the grass is still drawn there, so the ground keeps its layer; a view that draws no grass
+    // (scale 0) shows the cover at every distance. Layer 0 (the left half) has no grass. The quad's shading normal
+    // points up, so the camera sees it along the ground, where the blades hide all of it.
+    {
+        auto upVertices = vertices;
+        for (auto &vertex : upVertices)
+            vertex.normal = {0, 1, 0};
+        auto upMesh = renderer.CreateMesh({upVertices, indices});
+        TerrainGroundCover grass;
+        grass.terrainLayer = 1;
+        grass.weightThreshold = 0.0f;
+        grass.maxSlopeDegrees = 60.0f;
+        grass.color = {0.05f, 0.6f, 0.05f};
+        grass.dryAmount = 0.0f;
+        grass.sideDepth = 2.0f;
+        grass.topDepth = 1.0f;
+        grass.groundTint = 0.0f;
+        grass.drawDistance = 1.0f;
+        auto covered = std::make_shared<BasicTerrainLayers>(*terrain);
+        covered->SetGroundCover(std::span(&grass, 1));
+        require(covered->groundCoverCount == 1 && std::abs(covered->groundCoverStart - 0.8f) < 1.0e-4f,
+                "Ground cover did not pack, or fades in somewhere else than the grass fades out");
+        auto coverDraw = draw;
+        coverDraw.mesh = &upMesh;
+        coverDraw.terrainLayers = covered;
+        const auto sampleCover = [&](float x, float scale) {
+            auto view = lighting;
+            view.groundCoverDistanceScale = scale;
+            renderer.Render(glm::mat4(1), view, std::span(&coverDraw, 1));
+            const auto image = readPixels(renderer.GetColorTexture());
+            const auto at = (renderer.GetHeight() / 2 * renderer.GetWidth() + static_cast<unsigned>(renderer.GetWidth() * x)) * 4;
+            return std::array<int, 3>{int(image[at]), int(image[at + 1]), int(image[at + 2])};
+        };
+        const auto greenish = [](const std::array<int, 3> &c) { return c[1] > 20 && c[1] > 3 * (c[0] + 1) && c[1] > 3 * (c[2] + 1); };
+        const auto past = sampleCover(0.7f, 1.0f), near = sampleCover(0.7f, 3.0f), noGrass = sampleCover(0.7f, 0.0f);
+        const auto bare = sampleCover(0.3f, 1.0f);
+        std::cout << "Ground cover: past the grass " << past[0] << "," << past[1] << "," << past[2] << "; inside it " << near[0] << ","
+                  << near[1] << "," << near[2] << "; bare layer " << bare[0] << "," << bare[1] << "," << bare[2] << '\n';
+        require(greenish(past), "Ground past the grass's draw distance did not take the grass's colour");
+        require(blue(near), "Ground inside the grass's draw distance took the cover's colour");
+        require(greenish(noGrass), "A view without grass did not show the cover at every distance");
+        require(red(bare), "Ground cover spread to a terrain layer the grass does not grow on");
+        covered->SetGroundCover({});
+        require(blue(sampleCover(0.7f, 1.0f)), "A terrain without ground cover changed colour");
+    }
 
     // Vertex layers (terrain volume chunks): uv.x packs the triangle's layers, uv.y / uv2.x weigh them and uv2.y is
     // occlusion; the weight map is ignored, there is no macro albedo to fade to, and triplanar projection shades a face

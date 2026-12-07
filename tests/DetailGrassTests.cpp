@@ -5,6 +5,7 @@
 #include "PlutoGE/render/DetailGrass.h"
 #include "PlutoGE/scene/Entity.h"
 #include "PlutoGE/scene/Scene.h"
+#include "PlutoGE/scene/TerrainLayerStack.h"
 #include "PlutoGE/scene/components/DetailGrassComponent.h"
 #include "PlutoGE/scene/components/TerrainComponent.h"
 
@@ -12,6 +13,8 @@
 #include <glm/gtc/constants.hpp>
 
 #include <algorithm>
+#include <array>
+#include <span>
 #include <cmath>
 #include <iostream>
 #include <map>
@@ -19,6 +22,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 using namespace PlutoGE;
 using namespace PlutoGE::scene;
@@ -347,6 +351,91 @@ namespace
         Require(holed->holes[2 * 9 + 3] == 1 && holed->holes[2 * 9 + 4] == 0, "The cut cell is marked, its neighbour is not");
     }
 
+    // Past its draw distance the terrain carries on the grass's colour (TerrainGroundCover): how much of the ground the
+    // blades hide follows their area and the view's elevation, placement follows the grass's, and the terrain picks the
+    // cover up from the grass on its entity without remaking its render set when nothing changed.
+    void GroundCover()
+    {
+        const auto meadow = render::DetailGrassPresetLayer(render::DetailGrassPreset::Meadow);
+        const auto tufts = render::DetailGrassPresetLayer(render::DetailGrassPreset::DryTufts);
+        const auto meadowCover = render::DetailGrassGroundCover(meadow, 1);
+        const auto tuftCover = render::DetailGrassGroundCover(tufts, -1);
+        Require(meadowCover.terrainLayer == 1 && tuftCover.terrainLayer == -1, "The cover grows on the grass's terrain layer");
+        Require(meadowCover.sideDepth > meadowCover.topDepth && meadowCover.topDepth > 0.0f,
+                "Blades hide more of the ground seen from the side than from above");
+        Require(tuftCover.sideDepth < meadowCover.sideDepth * 0.25f, "Sparse tufts hide far less than a dense meadow");
+        Require(meadowCover.drawDistance == meadow.drawDistance && meadowCover.seed == meadow.seed &&
+                    meadowCover.color == meadow.color && meadowCover.patchSize == meadow.patchSize,
+                "The cover fades in at the grass's draw distance, with its patches and colours");
+        auto hidden = meadow;
+        hidden.distantCover = 0.0f;
+        Require(render::DetailGrassGroundCover(hidden, 1).sideDepth == 0.0f, "Distant Cover 0 leaves the bare terrain");
+        Require(render::TerrainGroundCoverOpacity(meadowCover, std::sin(glm::radians(1.0f))) > 0.99f,
+                "Seen low along the ground a meadow hides the soil");
+        const float overhead = render::TerrainGroundCoverOpacity(meadowCover, 1.0f);
+        Require(overhead > 0.0f && overhead < 0.25f, "From straight above the soil shows between the clumps");
+        // The cover continues the thinned grass at its draw distance, not the full density near the camera.
+        auto nearer = meadow;
+        nearer.drawDistance = nearer.fullDensityDistance;
+        Require(render::DetailGrassGroundCover(nearer, 1).sideDepth > 4.0f * meadowCover.sideDepth,
+                "Grass that ends before it thins hands over more cover than thinned grass");
+        Require(render::TerrainGroundCoverOpacity(tuftCover, std::sin(glm::radians(30.0f))) <
+                    render::TerrainGroundCoverOpacity(tuftCover, std::sin(glm::radians(3.0f))),
+                "Lower views hide more of the ground");
+
+        // Green grass on brown ground: grass-coloured where it grows, the ground elsewhere.
+        const glm::vec3 brown(0.25f, 0.15f, 0.08f);
+        const std::array<float, 2> painted{0.0f, 1.0f}, unpainted{1.0f, 0.0f};
+        const auto covered = render::ApplyTerrainGroundCover(brown, std::span(&meadowCover, 1), painted, 1.0f, 0.0f);
+        const glm::vec3 blades = glm::mix(meadowCover.color, meadowCover.dryColor, meadowCover.dryAmount);
+        Require(glm::length(covered - blades) < 0.5f * glm::length(brown - blades), "Ground under a meadow takes the grass's colour");
+        Require(render::ApplyTerrainGroundCover(brown, std::span(&meadowCover, 1), unpainted, 1.0f, 0.0f) == brown,
+                "Ground the grass does not grow on keeps its colour");
+        Require(render::ApplyTerrainGroundCover(brown, std::span(&meadowCover, 1), painted, std::cos(glm::radians(60.0f)), 0.0f) == brown,
+                "Slopes too steep for the grass keep their colour");
+        auto banded = meadowCover;
+        banded.maxAltitude = 50.0f;
+        Require(render::ApplyTerrainGroundCover(brown, std::span(&banded, 1), painted, 1.0f, 200.0f) == brown,
+                "Above the grass's height band the ground keeps its colour");
+
+        // The component lists its enabled layers against the terrain's layer names.
+        DetailGrassComponent component;
+        DetailGrassComponent::Layer onFloor{meadow, "Forest floor", ""};
+        DetailGrassComponent::Layer missing{tufts, "Snow", ""};
+        DetailGrassComponent::Layer everywhere{tufts, "", ""};
+        DetailGrassComponent::Layer off{tufts, "", ""};
+        off.settings.enabled = false;
+        component.SetLayers({onFloor, missing, everywhere, off});
+        std::vector<TerrainLayer> terrainLayers(2);
+        terrainLayers[0].name = "Rock";
+        terrainLayers[1].name = "Forest floor";
+        std::vector<render::TerrainGroundCover> covers;
+        component.GetGroundCover(terrainLayers, covers);
+        Require(covers.size() == 2 && covers[0].terrainLayer == 1 && covers[1].terrainLayer == -1,
+                "Layers on missing terrain layers and disabled layers cover nothing");
+
+        DetailGrassComponent::Layer distant{meadow, "", ""};
+        distant.settings.distantCover = 0.4f;
+        component.SetLayers({distant});
+        DetailGrassComponent loaded;
+        loaded.Deserialize(component.Serialize());
+        Require(std::abs(loaded.GetLayers()[0].settings.distantCover - 0.4f) < 1.0e-4f, "Distant Cover round-trips");
+        loaded.Deserialize({{"Layer.0.DistantCover", PropertyType::Float, "9"}});
+        Require(loaded.GetLayers()[0].settings.distantCover == 2.0f, "Distant Cover is clamped");
+
+        // The layer stack hands the cover to its render set, remaking the set only for a change.
+        TerrainLayerStack stack;
+        stack.AddLayer(terrainLayers[0]);
+        stack.AddLayer(terrainLayers[1]);
+        const auto before = stack.GetRenderSet();
+        Require(before && before->groundCover.empty(), "Without grass the terrain has no cover");
+        stack.SetGroundCover(covers);
+        const auto withCover = stack.GetRenderSet();
+        Require(withCover != before && withCover->groundCover == covers, "New cover makes a new render set");
+        stack.SetGroundCover(covers);
+        Require(stack.GetRenderSet() == withCover, "The same cover keeps the render set");
+    }
+
     // Without a terrain the grass grows on a level rectangle (AreaSize) centred on the entity, optionally masked.
     void FlatGround()
     {
@@ -405,6 +494,7 @@ try
     ComponentRoundTrip();
     HeightFieldFollowsTerrain();
     FlatGround();
+    GroundCover();
     std::cout << "Detail grass tests passed\n";
     return 0;
 }

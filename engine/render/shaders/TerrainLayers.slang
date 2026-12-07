@@ -18,10 +18,17 @@
 // - projection: top-down (x and z), or triplanar (each map projected along the three axes and blended by the
 //   normal), for cave walls, overhangs and cliffs a top-down projection would smear.
 //
+// Ground cover (applyTerrainGroundCover): past a detail grass layer's draw distance the terrain takes the grass's
+// average colour, roughness and root shade, so far ground keeps the colour the grass gave it near the camera.
+//
 // OpenGL flattening (NormalizeOpenGLShader.cmake): textures 20..23 -> units 3..6, parameters 25 -> block 4.
+#include "DetailGrassCommon.slang"
 
 static const uint kTerrainMaxLayers = 8;
 static const uint kTerrainShadedLayers = 4;
+// render::kMaxTerrainGroundCover covers of six vectors each (BasicTerrainLayers::groundCover documents the packing).
+static const uint kTerrainMaxGroundCover = 4;
+static const uint kTerrainGroundCoverVectors = 6;
 
 [[vk::binding(20, 1)]] Sampler2D terrainWeights0 : register(t20, space1);
 [[vk::binding(21, 1)]] Sampler2D terrainWeights1 : register(t21, space1);
@@ -37,6 +44,9 @@ cbuffer TerrainLayerParameters : register(b25, space1)
     float4 terrainMapping;                   // x weights (0 maps, 1 vertex layer), y projection (0 top-down, 1 triplanar),
                                              // z triplanar sharpness
     float4 terrainFarRoughness[kTerrainMaxLayers / 4]; // each layer's mean roughness, for past the detail distance
+    float4 terrainCover;                     // x ground covers, y their distance scale (0: no grass in this view, so
+                                             // cover at every distance), z the nearest distance any cover starts (m, unscaled)
+    float4 terrainCoverData[kTerrainMaxGroundCover * kTerrainGroundCoverVectors];
 };
 
 struct TerrainSurface
@@ -404,4 +414,92 @@ TerrainSurface sampleTerrainLayers(float2 terrainUv, float2 terrainUv2, float3 w
         metallic += terrainTiling[layer].w * amount;
     }
     return terrainLayerSurface(albedo, normal, roughness, metallic);
+}
+
+// ---- ground cover -----------------------------------------------------------------------------------------------
+// Each cover is one detail grass layer (render::TerrainGroundCover, DetailGrassGroundCover). Where the grass grows
+// (its terrain layer's weight past the threshold, the slope, the height band and its bare patches, as
+// DetailGrassGenerate.slang decides) the ground takes the blades' colour, as far as the blades would hide it seen from
+// the camera's elevation over the ground, fading in as the grass fades out toward its draw distance. Patches use the
+// grass's own noise, so dry and bare patches carry on past the grass; once a patch shrinks to a few pixels its mean
+// takes over, which is cheaper and does not shimmer. Pixels nearer than every cover's fade skip it all.
+
+// DetailGrassGenerate.slang valueNoise with the layer's seed.
+float terrainCoverNoise(float2 position, uint seed)
+{
+    const int2 cell = int2(floor(position));
+    float2 t = position - float2(cell);
+    t = t * t * (3.0 - 2.0 * t);
+    const float a = detailGrassUnit(detailGrassHash(cell.x, cell.y, seed, PLUTO_DETAIL_GRASS_SALT_PATCH));
+    const float b = detailGrassUnit(detailGrassHash(cell.x + 1, cell.y, seed, PLUTO_DETAIL_GRASS_SALT_PATCH));
+    const float c = detailGrassUnit(detailGrassHash(cell.x, cell.y + 1, seed, PLUTO_DETAIL_GRASS_SALT_PATCH));
+    const float d = detailGrassUnit(detailGrassHash(cell.x + 1, cell.y + 1, seed, PLUTO_DETAIL_GRASS_SALT_PATCH));
+    return lerp(lerp(a, b, t.x), lerp(c, d, t.x), t.y);
+}
+
+// render::kTerrainGroundCoverMinSine.
+static const float kTerrainGroundCoverMinSine = 0.02;
+
+// `albedo` is the ground's final colour (layers or macro, times the material colour); `normal` the geometric normal.
+void applyTerrainGroundCover(float2 terrainUv, float3 worldPosition, float3 worldDx, float3 worldDy, float3 normal,
+                             float3 toCamera, float cameraDistance, inout float3 albedo, inout float roughness,
+                             inout float occlusion)
+{
+    const uint count = min(uint(terrainCover.x + 0.5), kTerrainMaxGroundCover);
+    const float scale = terrainCover.y;
+    if (count == 0 || terrainVertexLayers() || (scale > 0.0 && cameraDistance < terrainCover.z * scale))
+        return;
+    const float4 weights0 = terrainWeights0.SampleLevel(terrainUv, 0.0);
+    const float4 weights1 = terrainWeights1.SampleLevel(terrainUv, 0.0);
+    // The blades hide the ground by their side area times the cotangent of the view's elevation, plus their top area.
+    const float elevation = max(dot(normal, toCamera), kTerrainGroundCoverMinSine);
+    const float cotangent = sqrt(saturate(1.0 - elevation * elevation)) / elevation;
+    // The pixel's footprint on the ground, in metres.
+    const float footprint = max(length(worldDx), length(worldDy));
+    [loop]
+    for (uint cover = 0; cover < count; ++cover)
+    {
+        const uint base = cover * kTerrainGroundCoverVectors;
+        const float4 look = terrainCoverData[base];         // rgb colour, w dry share
+        const float4 dryLook = terrainCoverData[base + 1];  // rgb dry colour, w roughness
+        const float4 where = terrainCoverData[base + 2];    // x terrain layer (-1 everywhere), y threshold, z cos max slope, w cos fade end
+        const float4 band = terrainCoverData[base + 3];     // x min altitude, y max altitude, z altitude fade, w bare share
+        const float4 extent = terrainCoverData[base + 4];   // x 1 / patch size, y side depth, z top depth, w draw distance (m)
+        const float4 shade = terrainCoverData[base + 5];    // x root tint toward the ground, y mean occlusion, zw seed (16 bits each)
+
+        // In as the grass shrinks away over the last fifth of its draw distance (DetailGrassGenerate.slang).
+        const float drawDistance = extent.w * scale;
+        const float fade = scale > 0.0
+            ? saturate((cameraDistance - drawDistance * (1.0 - PLUTO_DETAIL_GRASS_DISTANCE_FADE)) /
+                       max(PLUTO_DETAIL_GRASS_DISTANCE_FADE * drawDistance, 1.0e-3))
+            : 1.0;
+        float mask = fade;
+        if (where.x > -0.5)
+            mask *= saturate((terrainWeight(weights0, weights1, uint(where.x + 0.5)) - where.y) / max(1.0 - where.y, 1.0e-4));
+        mask *= saturate((normal.y - where.z) / max(where.w - where.z, 1.0e-4));
+        const float altitudeFade = max(band.z, 1.0e-3);
+        mask *= saturate((worldPosition.y - band.x) / altitudeFade + 1.0) * saturate((band.y - worldPosition.y) / altitudeFade + 1.0);
+        if (mask <= 0.0)
+            continue;
+
+        // Patches a pixel spans a quarter of keep their shapes; by half a patch a pixel shows their mean.
+        const float patchDetail = saturate(2.0 - 4.0 * footprint * extent.x);
+        const uint seed = uint(shade.z + 0.5) | (uint(shade.w + 0.5) << 16u);
+        const float2 patch = worldPosition.xz * extent.x;
+        float bare = 1.0 - band.w;
+        if (band.w > 0.0 && patchDetail > 0.0)
+            bare = lerp(bare, smoothstep(band.w - 0.08, band.w + 0.08, terrainCoverNoise(patch + float2(53.7, 19.3), seed)), patchDetail);
+        float dryness = look.w;
+        if (look.w > 0.0 && look.w < 1.0 && patchDetail > 0.0)
+        {
+            const float noise = 0.65 * terrainCoverNoise(patch, seed) + 0.35 * terrainCoverNoise(patch * 2.3 + 17.1, seed);
+            dryness = lerp(dryness, smoothstep(1.0 - look.w - 0.12, 1.0 - look.w + 0.12, noise), patchDetail);
+        }
+
+        const float share = mask * bare * (1.0 - exp(-(extent.y * cotangent + extent.z)));
+        const float3 blades = lerp(look.rgb, dryLook.rgb, dryness);
+        albedo = lerp(albedo, lerp(blades, albedo, shade.x), share);
+        roughness = lerp(roughness, dryLook.w, share);
+        occlusion *= lerp(1.0, shade.y, share);
+    }
 }

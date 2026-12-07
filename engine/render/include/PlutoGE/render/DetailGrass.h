@@ -1,6 +1,7 @@
 #pragma once
 #include "PlutoGE/render/DetailGrassLayout.h"
 #include "PlutoGE/render/FoliageWind.h"
+#include "PlutoGE/render/TerrainGroundCover.h"
 
 #include <glm/glm.hpp>
 
@@ -110,6 +111,9 @@ namespace PlutoGE::render
         float normalBend = 0.6f;     // shading normals bend this far toward the ground's normal (soft, less noisy)
         float roughness = 0.6f;      // material used when the layer names none
         float translucency = 0.45f;  // diffuse transmission of that material
+        // Past the draw distance the terrain takes the grass's colour as far as the clumps would hide the ground
+        // (DetailGrassGroundCover); this scales that share: 0 leaves the bare terrain, 2 doubles the blades' cover.
+        float distantCover = 1.0f;
         FoliageWindResponse wind = FoliageWindPresetResponse(FoliageWindPreset::Grass, 1.0f);
         DetailGrassClumpShape shape{};
 
@@ -237,6 +241,12 @@ namespace PlutoGE::render
             return total;
         }
     };
+
+    // What the terrain shows for a layer past its draw distance (TerrainGroundCover): its placement, average look and
+    // how thickly its clumps cover the ground, from the clump's blade area and the density. `terrainLayer` is the
+    // index of the terrain layer the grass grows on (-1 everywhere). `layer` should be sanitized (components keep theirs
+    // so); nothing is copied, so it is cheap to call every frame.
+    TerrainGroundCover DetailGrassGroundCover(const DetailGrassLayer &layer, int terrainLayer);
 
     // The integer hash every random choice of a candidate comes from (DetailGrassGenerate.slang detailGrassHash).
     std::uint32_t DetailGrassHash(std::int32_t x, std::int32_t z, std::uint32_t seed, std::uint32_t salt);

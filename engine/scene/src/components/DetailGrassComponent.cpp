@@ -1,6 +1,7 @@
 #include "PlutoGE/scene/components/DetailGrassComponent.h"
 #include "PlutoGE/scene/Entity.h"
 #include "PlutoGE/scene/Scene.h"
+#include "PlutoGE/scene/TerrainLayerStack.h"
 #include "PlutoGE/scene/water/WaterSystem.h"
 #include <algorithm>
 
@@ -98,6 +99,7 @@ namespace PlutoGE::scene
             visit.Float("NormalBend", grass.normalBend);
             visit.Float("Roughness", grass.roughness);
             visit.Float("Translucency", grass.translucency);
+            visit.Float("DistantCover", grass.distantCover);
             visit.Bool("Wind", grass.wind.enabled);
             visit.Float("WindStiffness", grass.wind.stiffness);
             visit.Float("WindFlutter", grass.wind.flutter);
@@ -187,6 +189,29 @@ namespace PlutoGE::scene
     {
         const auto clean = [](float value) { return std::isfinite(value) ? std::clamp(value, 0.0f, 4096.0f) : 0.0f; };
         m_areaSize = {clean(size.x), clean(size.y)};
+    }
+
+    void DetailGrassComponent::GetGroundCover(std::span<const TerrainLayer> terrainLayers,
+                                              std::vector<render::TerrainGroundCover> &covers) const
+    {
+        covers.clear();
+        for (const auto &layer : m_layers)
+        {
+            if (covers.size() >= render::kMaxTerrainGroundCover)
+                break;
+            if (!layer.settings.enabled || layer.settings.distantCover <= 0.0f)
+                continue;
+            int terrainLayer = -1;
+            if (!layer.densityLayer.empty())
+            {
+                const auto found = std::find_if(terrainLayers.begin(), terrainLayers.end(),
+                                                [&](const TerrainLayer &terrain) { return terrain.name == layer.densityLayer; });
+                if (found == terrainLayers.end())
+                    continue;
+                terrainLayer = static_cast<int>(found - terrainLayers.begin());
+            }
+            covers.push_back(render::DetailGrassGroundCover(layer.settings, terrainLayer));
+        }
     }
 
     bool DetailGrassComponent::GrowsOnFlatGround() const

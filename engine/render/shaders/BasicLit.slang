@@ -1858,6 +1858,11 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
         // only. A torch inside a cave lights its walls in full.
         skyOcclusion = terrain.occlusion;
     }
+    // Past its grass's draw distance the ground takes the grass's colour (TerrainLayers.slang).
+    applyTerrainGroundCover(input.uv, input.worldPosition, derivatives.worldDx, derivatives.worldDy, normalize(input.worldNormal),
+                            normalize(cameraPositionAmbient.xyz - input.worldPosition),
+                            distance(cameraPositionAmbient.xyz, input.worldPosition), sampledColor.rgb, materialRoughness,
+                            materialOcclusion);
 #endif
     // Material emission illuminates the albedo texture. An explicit graph
     // emission output can replace this textured input independently.

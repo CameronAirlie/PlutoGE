@@ -62,6 +62,7 @@ Each layer (`Layer.N.*` in the scene file, up to eight) is one kind of cover:
 | Water | `GrowUnderWater` (off by default), `ShoreMargin` | Off: no grass under lakes, rivers or the sea (their still level, [Water](WATER.md#foliage-and-water)); it stops `ShoreMargin` metres above the waterline (negative reaches into the shallows) and fades in over 15 cm. The component measures the still water over every terrain sample (`DetailGrassHeightField::waterDepths`, packed after the samples in the same GPU buffer) and re-measures only when the water's still surface or the terrain moves, never as waves animate. |
 | How much | `Density` (clumps/m²), `Height`, `Width`, `AlignToGround`, `Seed` | Density is near the camera. Height is metres, width a scale of the clump mesh. |
 | Distance | `FullDensityDistance`, `DensityFalloff`, `DrawDistance`, `WidthCompensation`, `LodDistances` | Every candidate grows within the full-density distance. Beyond it the kept share falls as `(full / distance)^falloff`; 2 keeps the clumps per screen area constant. Thinned clumps widen (up to the compensation) so far grass keeps its coverage, and the whole field shrinks away over the last fifth of the draw distance. |
+| Past it | `DistantCover` | How much of the grass's colour the terrain keeps past the draw distance (below), as a multiple of what the clumps would hide. 1 by default; 0 leaves the bare terrain colour. |
 | Look | `Color`, `DryColor`, `DryAmount`, `PatchSize`, `ColorJitter` | World-space patches of dry and healthy grass, and per-clump brightness variation. Colours are linear albedo. |
 | Shading | `GroundTint`, `RootOcclusion`, `NormalBend`, `Roughness`, `Translucency` | See "Why it looks like grass" below. Roughness and translucency only apply when the layer names no `Material`. |
 | Wind | `Wind`, `WindStiffness`, `WindFlutter` | The scene's `WindComponent` bends the grass as it bends foliage (`docs/FOLIAGE_WIND.md`). |
@@ -151,6 +152,32 @@ as a rounded leaf.
 - **Shadows**: grass receives shadows (trees darken the meadow) but casts none into shadow maps, which would churn
   virtual shadow pages every frame. Screen-space contact shadows and SSAO add the small-scale shading.
 
+## Past the draw distance
+
+Grass is not drawn past its draw distance, but the terrain under it should not suddenly show its bare layer colour: a
+green meadow over brown soil looks green from afar, not brown. So past the draw distance the terrain takes the grass's
+colour (`TerrainGroundCover`, `applyTerrainGroundCover` in `TerrainLayers.slang`):
+
+- **Where:** exactly where the grass grows: its terrain layer's painted weight past the threshold, the slope, the height
+  band and the bare patches. Dry and bare patches use the grass's own noise and seed, so they carry on past the grass.
+  Once a patch shrinks to a few pixels its mean takes over, which is cheaper and does not shimmer.
+- **How much:** as far as the blades would hide the ground. The cover is an optical depth worked out from the clump's
+  blade area, the density and the thinning at the draw distance (`DetailGrassGroundCover`). Seen low along the ground,
+  even sparse grass hides the soil; seen from above, the soil shows through. It continues the thinned grass the field
+  ends with, so nothing steps at the hand-over. **Distant Cover** scales it.
+- **Look:** the blades' average colour (dry patches by their share, the roots tinted toward the ground), the grass's
+  roughness, and its roots' mean ambient occlusion.
+- **When:** it fades in over the last fifth of the draw distance as the field shrinks away. The quality tier's grass
+  distance moves both together. Views that draw no grass (secondary cameras, captures) show the cover at every distance.
+
+The terrain picks the cover up from the Detail Grass component on its own entity (at most four layers, in order), so it
+works on every terrain and on a world's streamed tiles. A world's **Bake Overview** lays the same cover into the
+overview's colours, seen from a low angle (`kTerrainGroundCoverBakeElevation`), so bake again after changing the grass.
+
+Cost: nothing for pixels nearer than every cover's fade. Past that, per pixel, two weight-map fetches and a few dozen
+instructions per cover, plus the patch noise where patches are still several pixels wide. On SurvivalGame's
+LakeDistrict the frame time did not change measurably (opaque pass 2.29 vs 2.30 ms).
+
 ## Cost
 
 Measured on SurvivalGame's forest (two layers: a 22 clumps/m² meadow to 85 m, sparse dry tufts to 55 m), 1080p, RTX
@@ -175,6 +202,8 @@ Ways to make it cheaper if a scene needs it:
 - No trampling yet: a camera-following render target of characters' capsules that the vertex stage bends grass away
   from (`docs/dev/PROCEDURAL_TERRAIN_PLAN.md`, Phase 5b).
 - Grass is invisible to GI (DDGI and voxels): it would add noise and cost for little light.
+- The distant cover is part of the terrain's shading only: GI (which reads the terrain's macro albedo) does not see it,
+  and it ignores water (shallow lake beds past the draw distance take the grass colour too).
 - The terrain's world transform may rotate and translate it. Non-uniform scale stretches the lattice and normals
   slightly.
 - The inspector's estimate assumes a camera on fully painted, flat ground. The renderer's real clump counts
@@ -189,9 +218,14 @@ Ways to make it cheaper if a scene needs it:
   - component round trip and sanitizing, and the height field following its terrain;
   - flat ground: the area and mask round-trip, the field is level, covers and centres on the area, is shared until
     the area changes, and a terrain on the entity takes over.
+  - distant cover: how much the blades hide by density and view elevation, placement (terrain layer, slope, height
+    band), the component's covers against its terrain's layers, `DistantCover` round-trip, and the terrain's render set
+    remade only when the cover changes.
 - `PlutoGEDetailGrassInspectorTests` draws the inspector (`ui::DrawDetailGrassInspector`, through a test host) in a
   hidden OpenGL window with every section open. An untouched inspector must report no edits. With an output prefix
   argument, it writes screenshots for visual review.
+- `PlutoGE{Vulkan,OpenGL}TerrainLayerTests` render the distant cover: grass colour past the draw distance, the layer
+  inside it, the cover everywhere in a view without grass, and nothing on a layer the grass does not grow on.
 - `PlutoGE{Vulkan,OpenGL}DetailGrassTests` (`--detail-grass`): a half-painted flat terrain grows grass only where it is
   painted. Unchanged views render and generate identically, calm wind changes nothing, a disabled layer draws nothing,
   and a small camera step keeps the field.

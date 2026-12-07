@@ -249,6 +249,9 @@ namespace PlutoGE::render
             }
             for (const auto &roughness : terrain->farRoughness)
                 HashBatchValue(hash, roughness);
+            HashBatchValue(hash, terrain->groundCoverCount);
+            for (std::uint32_t vector = 0; vector < terrain->groundCoverCount * BasicTerrainLayers::kTerrainGroundCoverVectors; ++vector)
+                HashBatchValue(hash, terrain->groundCover[vector]);
         }
         return hash;
     }

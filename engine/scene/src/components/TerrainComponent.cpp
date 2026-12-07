@@ -12,6 +12,7 @@
 #include "PlutoGE/render/Material.h"
 #include "PlutoGE/scene/Entity.h"
 #include "PlutoGE/scene/Scene.h"
+#include "PlutoGE/scene/components/DetailGrassComponent.h"
 
 #include <algorithm>
 #include <array>
@@ -1161,6 +1162,14 @@ namespace PlutoGE::scene
             m_layeredBase = m_material;
             m_layeredBaseRevision = baseRevision;
         }
+        // Grass on the terrain's entity: past its draw distance the terrain takes on its colour (docs/DETAIL_GRASS.md).
+        // Unchanged cover keeps the render set.
+        m_groundCover.clear();
+        if (const auto *owner = GetOwner())
+            if (const auto *grass = owner->GetComponent<DetailGrassComponent>(); grass && grass->IsEnabled())
+                grass->GetGroundCover(m_layers.GetLayers(), m_groundCover);
+        if (m_groundCover != m_layers.GetGroundCover())
+            m_layers.SetGroundCover(m_groundCover);
         m_layeredMaterial->SetTerrainLayers(m_layers.GetRenderSet());
         m_layeredMaterial->SetAlbedoTexture(const_cast<render::Texture *>(m_layers.GetMacroAlbedo()));
         return m_layeredMaterial.get();

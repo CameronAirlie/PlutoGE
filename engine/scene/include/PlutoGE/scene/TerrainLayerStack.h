@@ -123,6 +123,10 @@ namespace PlutoGE::scene
         // A layer's mean roughness (its roughness map's average times its Roughness; the Roughness alone without a
         // map): what it shows past the Detail Distance, like MeanLinearColour.
         [[nodiscard]] float MeanRoughness(std::size_t layer);
+        // Ground cover the terrain continues past its draw distance (the DetailGrassComponent on the terrain's entity,
+        // through TerrainComponent). A change makes a new render set; the same cover again changes nothing.
+        [[nodiscard]] const std::vector<render::TerrainGroundCover> &GetGroundCover() const { return m_groundCover; }
+        void SetGroundCover(std::vector<render::TerrainGroundCover> cover);
 
     private:
         void MarkLayersChanged();
@@ -143,6 +147,7 @@ namespace PlutoGE::scene
         float m_heightBlend = 0.0f;
         float m_detailDistance = 0.0f;
         std::array<std::string, render::kTerrainWeightMaps> m_weightMapPaths;
+        std::vector<render::TerrainGroundCover> m_groundCover;
         std::uint64_t m_weightsRevision = 1;
 
         std::shared_ptr<const render::TerrainLayerSet> m_renderSet;

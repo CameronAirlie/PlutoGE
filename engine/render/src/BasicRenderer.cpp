@@ -72,6 +72,8 @@ static_assert(PLUTO_SKY_HORIZON_SUN_X >= 14 && PLUTO_SKY_MEAN_RADIANCE_X >= 14 &
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <limits>
+#include <span>
 #include <ranges>
 #include <stdexcept>
 #include <string>
@@ -137,8 +139,11 @@ namespace PlutoGE::render
             glm::vec4 parameters{0.0f}; // x layer count, y height blend
             glm::vec4 mapping{0.0f};    // x vertex layers, y triplanar, z triplanar sharpness
             std::array<glm::vec4, kMaxTerrainLayers / 4> farRoughness{};
+            glm::vec4 cover{0.0f}; // x covers, y distance scale (0: cover everywhere), z nearest start (m, unscaled)
+            std::array<glm::vec4, kMaxTerrainGroundCover * BasicTerrainLayers::kTerrainGroundCoverVectors> coverData{};
         };
-        static_assert(sizeof(BasicTerrainLayerParameters) == 16 * (2 * kMaxTerrainLayers + 2 + kMaxTerrainLayers / 4));
+        static_assert(sizeof(BasicTerrainLayerParameters) ==
+                      16 * (2 * kMaxTerrainLayers + 3 + kMaxTerrainLayers / 4 + kMaxTerrainGroundCover * BasicTerrainLayers::kTerrainGroundCoverVectors));
 
         struct alignas(16) BasicMaterialParameters
         {
@@ -3072,6 +3077,7 @@ namespace PlutoGE::render
         m_frameStats.surfaceFeatures = m_surfaceFeatures;
         m_surfaceLightmapSkyVisibility = frameParameters.lightmapLayers.y > -0.5f;
         m_terrainAntiTiling = lighting.terrainAntiTiling;
+        m_groundCoverDistanceScale = lighting.groundCoverDistanceScale;
         // The directional shadow is filtered once per pixel of the coverage depth when every condition for reading
         // it holds: a prepass, a shadow to filter, and no diagnostic output that needs the in-shader filter's taps.
         m_shadowMaskActive = m_shadowMask && m_shadowMaskEnabled && depthPrepassActive && frameParameters.shadowsEnabled != 0 &&
@@ -7486,6 +7492,33 @@ namespace PlutoGE::render
         return m_postProcessResourcePool->Get(result);
     }
 
+    void BasicTerrainLayers::SetGroundCover(std::span<const TerrainGroundCover> covers)
+    {
+        groundCoverCount = 0;
+        groundCover.fill(glm::vec4(0.0f));
+        float start = std::numeric_limits<float>::max();
+        for (const auto &cover : covers.first(std::min(covers.size(), kMaxTerrainGroundCover)))
+        {
+            auto *vectors = &groundCover[groundCoverCount * kTerrainGroundCoverVectors];
+            const float maxSlope = std::clamp(cover.maxSlopeDegrees, 0.0f, 90.0f);
+            const bool onLayer = cover.terrainLayer >= 0 && cover.terrainLayer < static_cast<int>(layerCount);
+            vectors[0] = glm::vec4(cover.color, std::clamp(cover.dryAmount, 0.0f, 1.0f));
+            vectors[1] = glm::vec4(cover.dryColor, std::clamp(cover.roughness, 0.04f, 1.0f));
+            vectors[2] = glm::vec4(onLayer ? static_cast<float>(cover.terrainLayer) : -1.0f, std::clamp(cover.weightThreshold, 0.0f, 0.95f),
+                                   std::cos(glm::radians(maxSlope)), std::cos(glm::radians(std::max(maxSlope - 10.0f, 0.0f))));
+            vectors[3] = glm::vec4(cover.minAltitude, cover.maxAltitude, std::max(cover.altitudeFade, 1.0e-3f),
+                                   std::clamp(cover.clustering, 0.0f, 1.0f));
+            vectors[4] = glm::vec4(1.0f / std::max(cover.patchSize, 0.01f), std::max(cover.sideDepth, 0.0f),
+                                   std::max(cover.topDepth, 0.0f), std::max(cover.drawDistance, 0.0f));
+            vectors[5] = glm::vec4(std::clamp(cover.groundTint, 0.0f, 1.0f) * 0.25f, std::clamp(cover.occlusion, 0.0f, 1.0f),
+                                   static_cast<float>(cover.seed & 0xffffu), static_cast<float>(cover.seed >> 16u));
+            // The grass shrinks away over the last share of its draw distance; the cover fades in over the same band.
+            start = std::min(start, std::max(cover.drawDistance, 0.0f) * (1.0f - static_cast<float>(PLUTO_DETAIL_GRASS_DISTANCE_FADE)));
+            ++groundCoverCount;
+        }
+        groundCoverStart = groundCoverCount > 0 ? start : 0.0f;
+    }
+
     void BasicRenderer::BindTerrainLayers(rhi::ICommandContext &commands, const BasicTerrainLayers &terrain)
     {
         // Weight maps cover the terrain once (clamped); the layer arrays tile (repeat, mips, anisotropy).
@@ -7500,6 +7533,9 @@ namespace PlutoGE::render
         parameters.tiling = terrain.tiling;
         parameters.tint = terrain.tint;
         parameters.farRoughness = terrain.farRoughness;
+        parameters.cover = glm::vec4(float(terrain.groundCoverCount), std::max(m_groundCoverDistanceScale, 0.0f),
+                                     terrain.groundCoverStart, 0.0f);
+        parameters.coverData = terrain.groundCover;
         if (!m_terrainAntiTiling)
             for (auto &tint : parameters.tint)
                 tint.w = 0.0f;

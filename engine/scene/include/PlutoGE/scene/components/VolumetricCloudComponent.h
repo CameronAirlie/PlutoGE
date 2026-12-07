@@ -30,6 +30,11 @@ namespace PlutoGE::scene
         float GetBaseNoiseScale() const { return m_baseNoiseScale; }
         float GetDetailNoiseScale() const { return m_detailNoiseScale; }
         float GetDetailErosion() const { return m_detailErosion; }
+        // Cloud height: 0 keeps the clouds to flat layers in the lowest third of the volume, 1 grows them into
+        // towers through all of it. Weather variation: how far coverage and cloud height vary across the deck, so
+        // it gathers into thick and clear regions with taller clouds where it is thick.
+        float GetCloudHeight() const { return m_cloudHeight; }
+        float GetWeatherVariation() const { return m_weatherVariation; }
         float GetWindSpeed() const { return m_windSpeed; }
         float GetSimulationTime() const { return m_simulationTime; }
         float GetRenderScale() const { return m_renderScale; }
@@ -50,6 +55,8 @@ namespace PlutoGE::scene
         void SetCloudColor(const glm::vec3 &color) { m_cloudColor = glm::max(color, glm::vec3(0.0f)); }
         void SetAmbientLight(float ambientLight) { m_ambientLight = std::max(ambientLight, 0.0f); }
         void SetDetailErosion(float erosion) { m_detailErosion = std::clamp(erosion, 0.0f, 1.0f); }
+        void SetCloudHeight(float height) { m_cloudHeight = std::clamp(height, 0.0f, 1.0f); }
+        void SetWeatherVariation(float variation) { m_weatherVariation = std::clamp(variation, 0.0f, 1.0f); }
         void SetWindDirection(const glm::vec3 &direction) { m_windDirection = direction; }
         void SetWindSpeed(float speed) { m_windSpeed = speed; }
         void SetCastShadows(bool castShadows) { m_castShadows = castShadows; }
@@ -71,6 +78,8 @@ namespace PlutoGE::scene
         float m_baseNoiseScale = 0.006f;
         float m_detailNoiseScale = 0.035f;
         float m_detailErosion = 0.32f;
+        float m_cloudHeight = 0.6f;
+        float m_weatherVariation = 0.5f;
         float m_windSpeed = 8.0f;
         float m_simulationTime = 0.0f;
         float m_renderScale = 0.5f;

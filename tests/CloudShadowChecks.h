@@ -1,5 +1,6 @@
 #pragma once
 #include "PlutoGE/render/BasicRenderer.h"
+#include "PlutoGE/render/CloudOcclusion.h"
 #include "PlutoGE/render/CloudShadowMap.h"
 #include "PlutoGE/render/SkyEnvironmentConfig.h"
 #include <glm/gtc/matrix_transform.hpp>
@@ -31,6 +32,8 @@ void CheckCloudShadows(PlutoGE::render::BasicRenderer &renderer, ReadPixels read
     cloud.parameters[4] = {.9f, .6f, 0, .006f};
     cloud.parameters[5] = {.035f, .3f, 0, 0};
     cloud.parameters[CloudShadowLane] = {1, 1000, 1, 0};
+    // The component's default cloud shape (VolumetricCloudComponent: Cloud Height 0.6, Weather Variation 0.5).
+    cloud.quality = PackCloudShapeControls({0.6f, 0.5f});
     cloud.worldToLocal = glm::inverse(glm::translate(glm::mat4(1), glm::vec3(0, 600, 0)) *
                                       glm::scale(glm::mat4(1), glm::vec3(6000, 200, 6000)));
 

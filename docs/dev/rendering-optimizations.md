@@ -28,7 +28,7 @@ The analytical tail stops at opaque geometry or the ocean surface. Sky rays inte
 
 ## Cloud occlusion
 
-Fog, glass and particle fog dim and tint their lighting under the scene's volumetric clouds. `BuildCloudOcclusion` packs up to `PLUTO_CLOUD_OCCLUSION_VOLUMES` (4) cloud boxes, nearest first, into the frame lighting block. Each box replaces its noise with the noise's mean extinction: `EstimateMeanCloudNoiseDensity` integrates the cloud shader's coverage, erosion and octaves over the shared lattice (cached per authored value), multiplied by the vertical profile mean, Density and Extinction. `CloudOcclusion.slang` then evaluates, per fog point:
+Fog, glass and particle fog dim and tint their lighting under the scene's volumetric clouds. `BuildCloudOcclusion` packs up to `PLUTO_CLOUD_OCCLUSION_VOLUMES` (4) cloud boxes, nearest first, into the frame lighting block. Each box replaces its noise with the noise's mean extinction: `EstimateMeanCloudDensity` integrates the cloud shader's density (weather, coverage, height profile and erosion, sampled from the baked noise volume on the CPU, cached per authored value) over one weather tile, multiplied by Density and Extinction. `CloudOcclusion.slang` then evaluates, per fog point:
 
 - sun transmittance along the box chord toward the light;
 - sky visibility along the zenith chord, scaled by the two-stream diffusivity factor 1.66;

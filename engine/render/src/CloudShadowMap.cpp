@@ -1,6 +1,7 @@
 #include "PlutoGE/render/CloudShadowMap.h"
 
 #include "PlutoGE/render/BasicRenderer.h"
+#include "PlutoGE/render/CloudOcclusion.h"
 #include "PlutoGE/render/SkyEnvironmentConfig.h"
 
 #include <algorithm>
@@ -65,7 +66,8 @@ namespace PlutoGE::render
             volume.worldToLocal = effect->worldToLocal;
             volume.wind = {glm::vec3(lanes[1]), density};
             volume.shape = {coverage, extinction, lanes[4].w, lanes[5].x};
-            volume.detail = {lanes[5].y, 0.0f, 0.0f, 0.0f};
+            const auto controls = UnpackCloudShapeControls(effect->quality);
+            volume.detail = {lanes[5].y, controls.cloudHeight, controls.weatherVariation, 0.0f};
             const float bottom = VolumeBottom(effect->worldToLocal);
             planeHeight = count == 0 ? bottom : std::min(planeHeight, bottom);
             distance = std::max(distance, shadow.y);

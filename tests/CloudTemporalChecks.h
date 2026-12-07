@@ -86,8 +86,10 @@ void CheckCloudTemporal(PlutoGE::render::rhi::IRenderDevice &device,
                                       glm::scale(glm::mat4(1), glm::vec3(4000, 300, 4000)));
     cloud.volumetricResolutionDivisor = 1;
     auto reference = cloud;
-    reference.quality = 128u | (8u << 8u);
-    cloud.quality = 12u | (4u << 8u);
+    // The component's default cloud shape (VolumetricCloudComponent: Cloud Height 0.6, Weather Variation 0.5).
+    const std::uint32_t shape = PackCloudShapeControls({0.6f, 0.5f});
+    reference.quality = 128u | (8u << 8u) | shape;
+    cloud.quality = 12u | (4u << 8u) | shape;
 
     const auto render = [&](BasicRenderer &renderer, const BasicPostProcessEffect &effect)
     {

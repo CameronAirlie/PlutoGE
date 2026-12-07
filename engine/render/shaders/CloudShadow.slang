@@ -11,7 +11,7 @@ struct CloudShadowVolume
     column_major float4x4 worldToLocal;
     float4 wind;   // xyz wind offset, w density
     float4 shape;  // coverage, shadow extinction per world unit, base scale, detail scale
-    float4 detail; // detail erosion
+    float4 detail; // detail erosion, cloud height, weather variation
 };
 
 [[vk::binding(0, 0)]] cbuffer CloudShadowParameters : register(b0, space0)
@@ -73,6 +73,8 @@ float4 fragmentMain(FullscreenVertexOutput input) : SV_Target0
         cloud.baseScale = volume.shape.z;
         cloud.detailScale = volume.shape.w;
         cloud.erosion = volume.detail.x;
+        cloud.cloudHeight = volume.detail.y;
+        cloud.weatherVariation = volume.detail.z;
         const float stepLength = (farDistance - nearDistance) / CloudShadowSteps;
         for (uint step = 0; step < CloudShadowSteps; ++step)
         {

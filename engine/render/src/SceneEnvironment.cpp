@@ -1,5 +1,6 @@
 #include "PlutoGE/scene/components/BakedLightingComponent.h"
 #include "PlutoGE/render/SceneEnvironment.h"
+#include "PlutoGE/render/CloudOcclusion.h"
 #include "PlutoGE/render/PhysicalSkyModel.h"
 #include "PlutoGE/render/SkyIrradiance.h"
 #include "PlutoGE/scene/DirectionalShadowLighting.h"
@@ -118,7 +119,8 @@ namespace PlutoGE::render
                     effect.volumetricResolutionDivisor = static_cast<std::uint32_t>(
                         std::clamp(std::lround(1.0f / std::max(cloud->GetRenderScale(), 0.25f)), 1l, 4l));
                     effect.quality = static_cast<std::uint32_t>(std::clamp(cloud->GetPrimaryStepCount(), 1, 128)) |
-                                     (static_cast<std::uint32_t>(std::clamp(cloud->GetLightStepCount(), 1, 16)) << 8u);
+                                     (static_cast<std::uint32_t>(std::clamp(cloud->GetLightStepCount(), 1, 16)) << 8u) |
+                                     render::PackCloudShapeControls({cloud->GetCloudHeight(), cloud->GetWeatherVariation()});
                     effect.parameters[0] = {cloud->GetCloudColor(), cloud->GetCoverage()};
                     effect.parameters[1] = {windDirection * cloud->GetWindSpeed() * cloud->GetSimulationTime(),
                                             cloud->GetDensity()};

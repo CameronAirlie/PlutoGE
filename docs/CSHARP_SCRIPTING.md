@@ -577,7 +577,7 @@ light follow its settings every frame ([cloud shadows](CLOUD_SHADOWS.md)), so a 
 directly.
 
 Properties: `Size`, `Coverage`, `Density`, `Extinction`, `ScatteringAlbedo`, `Anisotropy`, `AmbientLight`,
-`CloudColor`, `BaseNoiseScale`, `DetailNoiseScale`, `DetailErosion`, `WindDirection`, `WindSpeed`, `RenderScale`,
+`CloudColor`, `BaseNoiseScale`, `DetailNoiseScale`, `DetailErosion`, `CloudHeight`, `WeatherVariation`, `WindDirection`, `WindSpeed`, `RenderScale`,
 `PrimarySteps`, `LightSteps`, `CastShadows`, `ShadowDistance`, `ShadowDensity`. Values are clamped as in the
 inspector. `Enabled` is not available for this component.
 

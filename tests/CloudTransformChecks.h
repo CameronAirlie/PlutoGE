@@ -6,6 +6,7 @@
 #include <iostream>
 #include <span>
 #include <stdexcept>
+#include <string>
 
 // Compare the original and hoisted transform paths on the actual GPU. Covers
 // translated/rotated/nonuniform volumes, grazing/parallel light rays, both
@@ -68,7 +69,12 @@ void CheckCloudTransforms(PlutoGE::render::rhi::IRenderDevice &device,
                     maximumError = std::max(maximumError, double(error));
                     totalError += error;
                     if (i % 4 != 3 && int(expected[i]) > 5) scatteringObserved = true;
-                    if (error > 2) throw std::runtime_error("Cloud transform optimization changed image coverage or scattering");
+                    if (error > 2)
+                        throw std::runtime_error("Cloud transform optimization changed image coverage or scattering (divisor " +
+                                                 std::to_string(divisor) + ", primary " + std::to_string(primary) +
+                                                 ", orientation " + std::to_string(orientation) + ", pixel " +
+                                                 std::to_string(i / 4) + ", channel " + std::to_string(i % 4) + ": " +
+                                                 std::to_string(int(actual[i])) + " vs " + std::to_string(int(expected[i])) + ")");
                 }
                 if (totalError / actual.size() > .05)
                     throw std::runtime_error("Cloud transform optimization changed mean image radiance");

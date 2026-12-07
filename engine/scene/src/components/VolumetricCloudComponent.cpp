@@ -42,6 +42,8 @@ namespace PlutoGE::scene
             {"Base Noise Scale", PropertyType::Float, std::to_string(m_baseNoiseScale)},
             {"Detail Noise Scale", PropertyType::Float, std::to_string(m_detailNoiseScale)},
             {"Detail Erosion", PropertyType::Float, std::to_string(m_detailErosion)},
+            {"Cloud Height", PropertyType::Float, std::to_string(m_cloudHeight)},
+            {"Weather Variation", PropertyType::Float, std::to_string(m_weatherVariation)},
             {"Wind Direction", PropertyType::Vec3, ToString(m_windDirection)},
             {"Wind Speed", PropertyType::Float, std::to_string(m_windSpeed)},
             {"Render Scale", PropertyType::Float, std::to_string(m_renderScale)},
@@ -68,6 +70,8 @@ namespace PlutoGE::scene
             else if (property.name == "Base Noise Scale") m_baseNoiseScale = std::max(std::stof(property.value), 0.00001f);
             else if (property.name == "Detail Noise Scale") m_detailNoiseScale = std::max(std::stof(property.value), 0.00001f);
             else if (property.name == "Detail Erosion") m_detailErosion = std::clamp(std::stof(property.value), 0.0f, 1.0f);
+            else if (property.name == "Cloud Height") SetCloudHeight(std::stof(property.value));
+            else if (property.name == "Weather Variation") SetWeatherVariation(std::stof(property.value));
             else if (property.name == "Wind Direction") m_windDirection = ParseVec3(property.value, m_windDirection);
             else if (property.name == "Wind Speed") m_windSpeed = std::stof(property.value);
             else if (property.name == "Render Scale") m_renderScale = std::clamp(std::stof(property.value), 0.25f, 1.0f);

@@ -21,6 +21,10 @@ These properties are on `VolumetricCloudComponent`. They can be set from the ins
 | --- | --- | --- |
 | Coverage | 0.55 | Fraction of the deck that is cloud. Around 0.3 gives scattered clouds; 1 gives a closed overcast deck. |
 | Density, Extinction | 0.42, 0.012 | How opaque the clouds are. Together with coverage they set how dark the shadows get and how much sky the deck replaces. |
+| Cloud Height | 0.6 | How tall the clouds grow in the volume. 0 keeps them to flat layers in its lowest third; 1 grows towers through all of it. |
+| Weather Variation | 0.5 | How far coverage and cloud height vary across the deck. Higher values gather the clouds into thick regions with taller clouds, separated by clearer sky. 0 gives an even deck. |
+| Base Noise Scale, Detail Noise Scale | 0.006, 0.035 | One over the size, in world units, of the cloud masses and of the detail that erodes their edges. |
+| Detail Erosion | 0.32 | How much the detail noise wears away the cloud edges: wispy toward the base, billowy toward the top. |
 | Wind Direction, Wind Speed | (1, 0, 0.25), 8 | Move the clouds and their shadows. |
 | Render Scale | 0.5 | Resolution of the cloud trace. Temporal reconstruction keeps lower scales clean. |
 | Primary Steps, Light Steps | 24, 3 | Samples along each view ray and toward the sun. With temporal reconstruction, 12–24 primary steps resolve as well as 128 without it. |
@@ -74,6 +78,28 @@ toward that radiance by the blocked fraction. `EvaluateCloudLighting` is its CPU
 that, direct light is already fading at the horizon. When the light is below the horizon, no map is built.
 
 ## Cloud rendering
+
+**Shape** (`VolumetricCloudDensity.slang`). Every density sample combines three scales of noise baked into one
+tiling 128³ volume (`CloudNoiseVolume.h`). Each channel is remapped to a uniform distribution, so the fill is
+exact: cloud fills Coverage^1.4 of the volume before the height profile. That leaves about Coverage of the sky
+clouded, because a column is cloudy if any height in it is:
+
+1. **Weather**, 8 base features across. Moves coverage up or down by up to Weather Variation, most at half
+   coverage, so overcast and clear skies stay that way. It also varies each column's cloud type, so thicker regions
+   grow taller clouds.
+2. **Shape**, at Base Noise Scale. Perlin-Worley masses, already eroded into billows by three Worley octaves, are
+   cut by the coverage threshold under a height profile. The profile gives flat bases 5% of the volume above its
+   floor. Tops narrow from partway up the cloud's own height (30% of the volume for type 0, all of it for type 1),
+   so only the cores reach them and they round off. Tops lean downwind by up to half a base feature.
+3. **Detail**, at Detail Noise Scale. Worley fBm erodes the edges, wispy toward the base and billowy toward the
+   top. It is distorted by the shape noise so it does not read as a grid. The detail sample is skipped wherever
+   the shape alone leaves no cloud.
+
+The CPU deck estimate (`EstimateMeanCloudDensity`) evaluates the same function on the same baked volume.
+
+**Grazing rays.** A ray toward the horizon of a wide deck crosses many cloud masses. The trace takes at least two
+samples per base feature along it, up to four times Primary Steps (at most 128). Too few steps there show each
+step's slab as a coarse block in the distance.
 
 A cloud trace marches a fixed number of steps across distances that can be kilometres long. Earlier versions
 used the same step offsets in every pixel to avoid grain, because the trace had no history. Each step's samples

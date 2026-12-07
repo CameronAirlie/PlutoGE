@@ -19,7 +19,7 @@ namespace PlutoGE::render
         glm::mat4 worldToLocal{1.0f};
         glm::vec4 wind{0.0f};  // xyz wind offset, w density
         glm::vec4 shape{0.0f}; // coverage, shadow extinction per world unit, base scale, detail scale
-        glm::vec4 detail{0.0f}; // detail erosion
+        glm::vec4 detail{0.0f}; // detail erosion, cloud height, weather variation (CloudShapeControls)
     };
     static_assert(sizeof(CloudShadowVolume) == 112);
 

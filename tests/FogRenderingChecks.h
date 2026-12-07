@@ -397,6 +397,8 @@ void CheckFogRendering(PlutoGE::render::BasicRenderer &renderer, ReadPixels read
         cloud.parameters[3] = {1, 1, 1, 1};
         cloud.parameters[4] = {.9f, .5f, 0, .01f};
         cloud.parameters[5] = {.05f, 0, 0, 0};
+        // Towers through the whole slab, with no weather: an even deck.
+        cloud.quality = PackCloudShapeControls({1.0f, 0.0f});
         cloud.worldToLocal = glm::inverse(glm::translate(glm::mat4(1), glm::vec3(0, 15, 0)) *
                                           glm::scale(glm::mat4(1), glm::vec3(10000, 10, 10000)));
         fog.parameters[2].y = 0; // Isolate sunlight from the clouds' overcast fill.

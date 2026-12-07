@@ -13,59 +13,70 @@ namespace PlutoGE::render
 {
     namespace
     {
-        // Mean of densityLocal's vertical profile in VolumetricCloud.slang:
-        // smoothstep(0, 0.14, h) * (1 - smoothstep(0.62, 1, h)). The two
-        // transitions do not overlap, so the mean is 1 - 0.14 / 2 - 0.38 / 2.
-        constexpr float kCloudProfileMean = 0.74f;
-        constexpr int kDensitySamples = 4096;
+        constexpr int kDensitySamples = 16384;
         constexpr float kInverseFourPi = 0.0795774715f;
         // Mean of VolumetricCloud.slang's ambient height gradient over the lower half of a deck.
         constexpr float kBaseAmbientHeight = 0.66f;
 
-        float Smooth(float t) { return t * t * (3.0f - 2.0f * t); }
-
-        // Mirrors valueNoise in CloudNoise.slang.
-        float ValueNoise(glm::vec3 p)
+        float Saturate(float value) { return std::clamp(value, 0.0f, 1.0f); }
+        float SmoothStep(float edge0, float edge1, float x)
         {
-            const glm::vec3 cell = glm::floor(p);
-            const glm::vec3 f = p - cell;
-            const glm::vec3 w{Smooth(f.x), Smooth(f.y), Smooth(f.z)};
-            const auto x = static_cast<std::int32_t>(cell.x);
-            const auto y = static_cast<std::int32_t>(cell.y);
-            const auto z = static_cast<std::int32_t>(cell.z);
-            const auto corner = [&](int dx, int dy, int dz)
-            { return CloudNoiseVolume::LatticeValue(x + dx, y + dy, z + dz); };
-            const auto lerp = [](float a, float b, float t) { return a + (b - a) * t; };
-            return lerp(lerp(lerp(corner(0, 0, 0), corner(1, 0, 0), w.x), lerp(corner(0, 1, 0), corner(1, 1, 0), w.x), w.y),
-                        lerp(lerp(corner(0, 0, 1), corner(1, 0, 1), w.x), lerp(corner(0, 1, 1), corner(1, 1, 1), w.x), w.y),
-                        w.z);
+            const float t = Saturate((x - edge0) / (edge1 - edge0));
+            return t * t * (3.0f - 2.0f * t);
+        }
+        float Lerp(float a, float b, float t) { return a + (b - a) * t; }
+
+        // Mirrors cloudDensityLocal in VolumetricCloudDensity.slang away from the volume's sides, before the Density
+        // scale, at q = world position times the base scale (wind shear aside) and height in the volume.
+        float NoiseDensity(const glm::vec3 &q, float height, const CloudDensityShape &shape)
+        {
+            if (height <= 0.0f)
+                return 0.0f;
+            float coverage = std::pow(Saturate(shape.coverage), 1.4f);
+            float type = shape.controls.cloudHeight;
+            if (shape.controls.weatherVariation > 0.0f)
+            {
+                const glm::vec3 weather =
+                    CloudNoiseVolume::SampleShape(glm::vec3(q.x, 0.0f, q.z) * (1.0f / 32.0f) + glm::vec3(0.0f, 0.37f, 0.0f));
+                coverage = Saturate(coverage + (weather.z - 0.5f) * 4.0f * coverage * (1.0f - coverage) *
+                                                   shape.controls.weatherVariation);
+                type = Saturate(type + (weather.z + weather.x - 1.0f) * shape.controls.weatherVariation);
+            }
+            coverage = std::max(coverage, 0.001f);
+            // cloudHeightProfile.
+            const float top = Lerp(0.3f, 1.0f, type);
+            const float relative = height / top;
+            const float profile = SmoothStep(0.0f, 0.05f, height) * (1.0f - SmoothStep(Lerp(0.25f, 0.45f, type), 1.0f, relative));
+            if (profile <= 0.0f)
+                return 0.0f;
+            const glm::vec3 noise = CloudNoiseVolume::SampleShape(q * 0.25f);
+            const float base = Lerp(noise.x, 1.0f, SmoothStep(0.75f, 1.0f, coverage) * 0.6f);
+            float density = Saturate((base * profile - (1.0f - coverage)) / coverage);
+            if (density <= 0.0f)
+                return 0.0f;
+            if (shape.erosion > 0.001f)
+            {
+                const glm::vec3 distortion = glm::vec3(noise.z - 0.5f, noise.y - 0.5f, 0.5f - noise.z) * 0.3f;
+                const float detail = CloudNoiseVolume::SampleShape(q * (shape.detailScaleRatio * 0.125f) + distortion).y;
+                const float erosion = Lerp(detail, 1.0f - detail, Saturate(relative * 3.0f)) * shape.erosion;
+                density = Saturate((density - erosion) / std::max(1.0f - erosion, 0.001f));
+            }
+            return density * Lerp(0.6f, 1.0f, Saturate(relative * 3.0f));
         }
 
-        // Mirrors baseCloudDensity and the detail erosion in densityLocal.
-        float NoiseDensity(glm::vec3 p, float coverage, float erosion, float detailScaleRatio)
+        float ComputeMeanDensity(const CloudDensityShape &shape)
         {
-            const float fbm = ValueNoise(p) * 0.55f + ValueNoise(p * 2.03f + glm::vec3(17.1f, 9.2f, 13.7f)) * 0.275f +
-                              ValueNoise(p * 4.12f + 9.7f) * 0.1375f;
-            float density = std::clamp((fbm - (1.0f - coverage)) / coverage, 0.0f, 1.0f);
-            if (density > 0.001f && erosion > 0.001f)
-                density = std::clamp(density - (1.0f - ValueNoise(p * detailScaleRatio + glm::vec3(31.4f, 7.8f, 19.2f))) *
-                                                   erosion * (1.0f - density), 0.0f, 1.0f);
-            return density;
-        }
-
-        float ComputeMeanNoiseDensity(float coverage, float erosion, float detailScaleRatio)
-        {
-            // An R3 low-discrepancy sequence over many lattice cells converges
-            // far faster than random sampling for this smooth integrand.
+            // An R3 low-discrepancy sequence over one weather tile (32 base features across, the volume one feature
+            // deep) converges far faster than random sampling for this smooth integrand.
             constexpr double g = 1.2207440846057596;
             const glm::dvec3 step{1.0 / g, 1.0 / (g * g), 1.0 / (g * g * g)};
-            constexpr double span = CloudNoiseVolume::Size;
             double sum = 0.0;
             glm::dvec3 u{0.5};
             for (int sample = 0; sample < kDensitySamples; ++sample)
             {
                 u = glm::fract(u + step);
-                sum += NoiseDensity(glm::vec3(u * span), coverage, erosion, detailScaleRatio);
+                const float height = static_cast<float>(u.y);
+                sum += NoiseDensity(glm::vec3(float(u.x * 32.0), height, float(u.z * 32.0)), height, shape);
             }
             return static_cast<float>(sum / kDensitySamples);
         }
@@ -100,24 +111,39 @@ namespace PlutoGE::render
 
     }
 
-    float EstimateMeanCloudNoiseDensity(float coverage, float detailErosion, float detailScaleRatio)
+    std::uint32_t PackCloudShapeControls(const CloudShapeControls &controls)
     {
-        coverage = std::clamp(coverage, 0.001f, 1.0f);
-        detailErosion = std::max(detailErosion, 0.0f);
-        detailScaleRatio = std::max(detailScaleRatio, 0.0f);
+        const auto byte = [](float value)
+        { return static_cast<std::uint32_t>(std::lround(std::clamp(value, 0.0f, 1.0f) * 255.0f)); };
+        return (byte(controls.cloudHeight) << 16u) | (byte(controls.weatherVariation) << 24u);
+    }
+
+    CloudShapeControls UnpackCloudShapeControls(std::uint32_t quality)
+    {
+        return {static_cast<float>((quality >> 16u) & 255u) / 255.0f, static_cast<float>(quality >> 24u) / 255.0f};
+    }
+
+    float EstimateMeanCloudDensity(const CloudDensityShape &shape)
+    {
+        CloudDensityShape key = shape;
+        key.coverage = std::clamp(shape.coverage, 0.001f, 1.0f);
+        key.erosion = std::max(shape.erosion, 0.0f);
+        key.detailScaleRatio = std::max(shape.detailScaleRatio, 0.0f);
         // Authored values change rarely; quantize so slider drags reuse entries.
-        const auto key = std::make_tuple(std::lround(coverage * 1000.0f), std::lround(detailErosion * 1000.0f),
-                                         std::lround(detailScaleRatio * 100.0f));
+        const auto quantized = std::make_tuple(std::lround(key.coverage * 1000.0f), std::lround(key.erosion * 1000.0f),
+                                               std::lround(key.detailScaleRatio * 100.0f),
+                                               std::lround(key.controls.cloudHeight * 255.0f),
+                                               std::lround(key.controls.weatherVariation * 255.0f));
         static std::mutex mutex;
-        static std::map<decltype(key), float> cache;
+        static std::map<decltype(quantized), float> cache;
         {
             const std::lock_guard lock(mutex);
-            if (const auto found = cache.find(key); found != cache.end())
+            if (const auto found = cache.find(quantized); found != cache.end())
                 return found->second;
         }
-        const float mean = ComputeMeanNoiseDensity(coverage, detailErosion, detailScaleRatio);
+        const float mean = ComputeMeanDensity(key);
         const std::lock_guard lock(mutex);
-        return cache.emplace(key, mean).first->second;
+        return cache.emplace(quantized, mean).first->second;
     }
 
     CloudLighting EvaluateCloudLighting(const CloudOcclusionParameters &clouds, const glm::vec3 &position,
@@ -174,8 +200,10 @@ namespace PlutoGE::render
             const float baseScale = lanes[4].w, detailScale = lanes[5].x, erosion = lanes[5].y;
             if (coverage <= 0.0f || density <= 0.0f || extinction <= 0.0f || baseScale <= 0.0f)
                 continue;
-            const float meanExtinction = EstimateMeanCloudNoiseDensity(coverage, erosion, detailScale / baseScale) *
-                                         kCloudProfileMean * density * extinction;
+            const float meanExtinction =
+                EstimateMeanCloudDensity({.coverage = coverage, .erosion = erosion, .detailScaleRatio = detailScale / baseScale,
+                                          .controls = UnpackCloudShapeControls(effect->quality)}) *
+                density * extinction;
             if (meanExtinction <= 0.0f)
                 continue;
 

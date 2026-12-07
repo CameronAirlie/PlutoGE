@@ -31,6 +31,10 @@ public sealed class VolumetricCloudComponent : RegisteredComponent
     public float BaseNoiseScale { get => GetFloat("Base Noise Scale"); set => SetFloat("Base Noise Scale", value); }
     public float DetailNoiseScale { get => GetFloat("Detail Noise Scale"); set => SetFloat("Detail Noise Scale", value); }
     public float DetailErosion { get => GetFloat("Detail Erosion"); set => SetFloat("Detail Erosion", value); }
+    /// <summary>0 keeps the clouds to flat layers low in the volume, 1 grows them into towers through all of it.</summary>
+    public float CloudHeight { get => GetFloat("Cloud Height"); set => SetFloat("Cloud Height", value); }
+    /// <summary>How far coverage and cloud height vary across the deck, 0 to 1.</summary>
+    public float WeatherVariation { get => GetFloat("Weather Variation"); set => SetFloat("Weather Variation", value); }
 
     public Vector3 WindDirection { get => GetVector3("Wind Direction"); set => SetVector3("Wind Direction", value); }
     /// <summary>World units per second.</summary>

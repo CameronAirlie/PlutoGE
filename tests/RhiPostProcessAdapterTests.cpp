@@ -469,12 +469,28 @@ int main()
         !Near(noisyFog.parameters[6].x, 3.0f) || !Near(noisyFog.parameters[6].z, -2.0f))
         return 150;
 
-    // The CPU mean of the cloud noise density matches an independent 40k-sample
-    // estimate of VolumetricCloud.slang's density (0.0619 at the component defaults,
-    // 0.482 at full coverage without erosion).
-    if (std::abs(EstimateMeanCloudNoiseDensity(0.55f, 0.32f, 0.035f / 0.006f) - 0.0619f) > 0.006f ||
-        std::abs(EstimateMeanCloudNoiseDensity(1.0f, 0.0f, 1.0f) - 0.482f) > 0.015f)
-        return 151;
+    // The CPU mean of VolumetricCloudDensity.slang's density over a volume: more cover and taller clouds fill more of
+    // it, erosion takes some away, and the mean stays within a fraction of the coverage.
+    {
+        const CloudDensityShape defaults{.coverage = 0.55f, .erosion = 0.32f, .detailScaleRatio = 0.035f / 0.006f,
+                                         .controls = {.cloudHeight = 0.6f, .weatherVariation = 0.5f}};
+        auto sparse = defaults, overcast = defaults, flat = defaults, smooth = defaults, uniform = defaults;
+        sparse.coverage = 0.2f;
+        overcast.coverage = 1.0f;
+        flat.controls.cloudHeight = 0.0f;
+        smooth.erosion = 0.0f;
+        uniform.controls.weatherVariation = 0.0f;
+        const float mean = EstimateMeanCloudDensity(defaults);
+        if (!(mean > 0.03f && mean < 0.3f) || !(EstimateMeanCloudDensity(sparse) < mean) ||
+            !(EstimateMeanCloudDensity(overcast) > mean) || !(EstimateMeanCloudDensity(flat) < mean) ||
+            !(EstimateMeanCloudDensity(smooth) > mean) || !(EstimateMeanCloudDensity(uniform) > 0.0f) ||
+            EstimateMeanCloudDensity(defaults) != mean)
+            return 151;
+        // Shape controls survive the packet's quality bits.
+        const auto controls = UnpackCloudShapeControls(PackCloudShapeControls({0.6f, 0.5f}) | 24u | (3u << 8u));
+        if (std::abs(controls.cloudHeight - 0.6f) > 0.003f || std::abs(controls.weatherVariation - 0.5f) > 0.003f)
+            return 154;
+    }
     {
         // Cloud occlusion keeps the nearest volumes, which come last.
         BasicPostProcessEffect cloud{BasicPostProcessEffectType::VolumetricCloud};
@@ -489,7 +505,8 @@ int main()
             effects[index].worldToLocal = glm::translate(glm::mat4(1.0f), glm::vec3(float(index), 0, 0));
         effects.push_back(BasicPostProcessEffect{BasicPostProcessEffectType::VolumetricFog});
         const auto occlusion = BuildCloudOcclusion(effects);
-        const float expected = EstimateMeanCloudNoiseDensity(0.55f, 0.32f, 0.035f / 0.006f) * 0.74f * 0.42f * 0.012f;
+        const float expected = EstimateMeanCloudDensity({.coverage = 0.55f, .erosion = 0.32f,
+                                                         .detailScaleRatio = 0.035f / 0.006f}) * 0.42f * 0.012f;
         if (!Near(occlusion.volumes[0].w * 1.0e4f, expected * 1.0e4f) ||
             !Near(occlusion.volumeWorldToLocal[0][3].x, float(PLUTO_CLOUD_OCCLUSION_VOLUMES)) ||
             !Near(occlusion.volumeWorldToLocal[PLUTO_CLOUD_OCCLUSION_VOLUMES - 1][3].x, 1.0f) ||

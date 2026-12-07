@@ -97,6 +97,9 @@ float densityLocal(float3 worldPosition, float3 local)
     cloud.baseScale = pass.parameters[4].w;
     cloud.detailScale = pass.parameters[5].x;
     cloud.erosion = pass.parameters[5].y;
+    const float2 controls = cloudShapeControls(pass.quality);
+    cloud.cloudHeight = controls.x;
+    cloud.weatherVariation = controls.y;
     return cloudDensityLocal(worldPosition, local, cloud);
 }
 
@@ -208,9 +211,16 @@ float4 integrateCloud(FullscreenVertexOutput input)
     if (end <= start)
         return float4(0, 0, 0, 1);
 
-    const uint primarySteps = clamp(pass.quality & 255u, 1u, 128u);
+    // A grazing ray through a wide deck crosses many base features. Take at least two samples per feature along
+    // it, up to four times the authored count: too few steps there show each step's slab as a coarse block. The
+    // count is fractional, its last step shortened to the segment's end, so the image does not change where
+    // neighbouring rays round to a different number of steps.
+    const uint authoredSteps = clamp(pass.quality & 255u, 1u, 128u);
+    const float featureSteps = (end - start) * pass.parameters[4].w * 2.0;
+    const float stepCount = clamp(featureSteps, float(authoredSteps), float(min(authoredSteps * 4u, 128u)));
+    const uint primarySteps = uint(ceil(stepCount));
     const uint lightSteps = clamp((pass.quality >> 8u) & 255u, 1u, 16u);
-    const float stepLength = (end - start) / primarySteps;
+    const float stepLength = (end - start) / stepCount;
     // Vary offsets along the ray, but share them across pixels. Per-pixel
     // random primary and light samples produce screen-space grain, especially
     // at low render scales; this pass has no cloud history to accumulate it.
@@ -233,7 +243,11 @@ float4 integrateCloud(FullscreenVertexOutput input)
     {
         if (index >= primarySteps || transmittance < 0.01)
             break;
-        const float distanceAlongRay = start + (float(index) + cloudStepOffset(index, pixelJitter)) * stepLength;
+        const float segmentStart = start + float(index) * stepLength;
+        const float segmentLength = min(stepLength, end - segmentStart);
+        if (segmentLength <= 0.0)
+            break;
+        const float distanceAlongRay = segmentStart + cloudStepOffset(index, pixelJitter) * segmentLength;
         const float3 samplePosition = pass.cameraPosition.xyz + rayDirection * distanceAlongRay;
         const float3 localPosition = localOrigin + localDirection * distanceAlongRay;
 #ifdef PLUTO_CLOUD_REFERENCE_TRANSFORMS
@@ -244,7 +258,7 @@ float4 integrateCloud(FullscreenVertexOutput input)
         // An empty segment has exactly zero scattering and extinction.
         if (density <= 0.0)
             continue;
-        const float segmentTransmittance = exp(-density * pass.parameters[2].w * stepLength);
+        const float segmentTransmittance = exp(-density * pass.parameters[2].w * segmentLength);
         const float sunlight = pass.parameters[3].w > 0.0001
                                    ? cloudSunScattering(lightOpticalDepth(samplePosition, lightDirection, inverseVolume,
                                                                           lightSteps, localPosition, localLightDirection,

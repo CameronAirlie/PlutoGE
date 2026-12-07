@@ -3,6 +3,7 @@
 #include "PlutoGE/render/CloudOcclusionLayout.h"
 
 #include <array>
+#include <cstdint>
 #include <span>
 
 #include <glm/glm.hpp>
@@ -39,11 +40,32 @@ namespace PlutoGE::render
         glm::vec3 overcast{0.0f};
     };
 
-    // Mean of VolumetricCloud.slang's noise density over its lattice, before
-    // the vertical profile and the Density and Extinction scales. Detail scale
-    // ratio is the detail noise frequency divided by the base frequency.
-    // Results are cached; the estimate is deterministic.
-    [[nodiscard]] float EstimateMeanCloudNoiseDensity(float coverage, float detailErosion, float detailScaleRatio);
+    // The cloud shape controls of a VolumetricCloud packet, carried in bits 16-31 of its quality
+    // (VolumetricCloudDensity.slang cloudShapeControls) at 8 bits each: cloudHeight from 0 (flat layers low in the
+    // volume) to 1 (towers through all of it), and weatherVariation, how far coverage and cloud height vary across
+    // the deck.
+    struct CloudShapeControls
+    {
+        float cloudHeight = 0.0f;
+        float weatherVariation = 0.0f;
+    };
+    [[nodiscard]] std::uint32_t PackCloudShapeControls(const CloudShapeControls &controls);
+    [[nodiscard]] CloudShapeControls UnpackCloudShapeControls(std::uint32_t quality);
+
+    // The inputs of a deck's mean density. Detail scale ratio is the detail noise frequency divided by the base
+    // frequency.
+    struct CloudDensityShape
+    {
+        float coverage = 0.0f;
+        float erosion = 0.0f;
+        float detailScaleRatio = 1.0f;
+        CloudShapeControls controls;
+    };
+
+    // Mean of VolumetricCloudDensity.slang's density over a volume's unit box, including its vertical profile but
+    // before its edge fade and the Density and Extinction scales. Results are cached; the estimate is
+    // deterministic.
+    [[nodiscard]] float EstimateMeanCloudDensity(const CloudDensityShape &shape);
 
     // Packs the VolumetricCloud packets in effects, which BuildSceneAtmosphere
     // orders farthest first. The nearest PLUTO_CLOUD_OCCLUSION_VOLUMES are kept.

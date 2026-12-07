@@ -1,5 +1,6 @@
 #include "PlutoGE/render/RhiSceneRenderer.h"
 #include "PlutoGE/render/RhiOcean.h"
+#include "PlutoGE/render/CloudOcclusion.h"
 #include "PlutoGE/render/ShaderArtifacts.h"
 #include "PlutoGE/render/rhi/vulkan/VulkanDevice.h"
 #include "PlutoGE/platform/Window.h"
@@ -207,7 +208,7 @@ int main(int argc,char **argv) try
     // Looking down through a cloud layer must composite it over the ocean,
     // while an otherwise identical layer below the water must be occluded.
     render::BasicPostProcessEffect cloud{render::BasicPostProcessEffectType::VolumetricCloud};
-    cloud.quality=64u | (4u<<8u);
+    cloud.quality=64u | (4u<<8u) | render::PackCloudShapeControls({1.0f,0.0f}); // towers through the slab, no weather
     cloud.parameters[0]={1,1,1,1};
     cloud.parameters[1]={0,0,0,10};
     cloud.parameters[2]={0,1,0,5};

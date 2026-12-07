@@ -722,12 +722,14 @@ namespace PlutoGE::render
 
     // An instanced draw's octahedral impostor (ImpostorLayout.h): the layout and the uploaded atlases. A draw that
     // carries one as BasicDraw::impostor draws its instances as camera-facing cards (BasicLitImpostor.slang) through
-    // the standard surface shading, with the atlases bound as its base colour and normal maps.
+    // the standard surface shading, with the atlases bound as its base colour and normal maps and, when the impostor was
+    // baked with one, the surface atlas as its occlusion, roughness, metallic and diffuse transmission maps.
     struct BasicImpostor
     {
         impostor::Parameters parameters;
         rhi::TextureHandle albedo;
         rhi::TextureHandle normalDepth;
+        rhi::TextureHandle surface; // invalid for impostors baked without one
     };
 
     // A detail grass draw's generated clumps (DetailGrassRenderer): where this frame's generation pass wrote them and

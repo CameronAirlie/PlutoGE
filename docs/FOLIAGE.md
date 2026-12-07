@@ -531,11 +531,15 @@ layout is shared with the renderer in `ImpostorLayout.h` and `ImpostorLayout.sla
 - **The atlas:** 8 x 8 orthographic views over the upper hemisphere (hemi-octahedral; the grid's edges are the
   horizon), 128 px each. It is rasterized on the CPU, so imports need no GPU, with 2 x 2 supersampled coverage and
   dilated edges.
-- **Two maps, published as the model's textures:**
+- **Three maps, published as the model's textures:**
   - albedo with coverage in alpha (sRGB);
   - normal and depth (linear). Normals are in each frame's own basis (right, up, view), so a card whose tangent frame
-    is that basis decodes them as an ordinary tangent-space normal map.
-- **In the mesh asset:** the `.plutomesh` (format 6) records the layout and the two texture references.
+    is that basis decodes them as an ordinary tangent-space normal map;
+  - surface (linear): the materials' occlusion, roughness and metalness maps in RGB, as the maps store them (1 where a
+    material has none), and the leaf transmission weight in alpha (the transmission map, or 1, on alpha-masked
+    materials; 0 on the rest, such as trunks).
+- **In the mesh asset:** the `.plutomesh` (format 7; 6 had no surface map) records the layout and the texture
+  references.
   `FoliageComponent` loads them with the mesh (`FoliageType::impostor`). Every cluster command carries the impostor,
   and one submesh's commands own it: the first alpha-masked submesh, whose material the cards shade with.
 
@@ -552,7 +556,11 @@ on the same bounding sphere, so each instance draws exactly once.
 
 The impostor draw uses `BasicLitImpostor.slang`'s vertex stages: one card per instance, in the plane of the atlas
 frame nearest the view. Its fragments are BasicLitStandard's unchanged, with the atlas bound as base colour and normal
-maps, so cards light, fog and receive shadows like the meshes. Cards skip shadow casting, GI and VSM receiver depth:
+maps, so cards light, fog and receive shadows like the meshes. The surface atlas binds as the occlusion (R),
+roughness (G), metallic (B) and diffuse transmission (A) maps, under the owning material's factors (occlusion strength,
+roughness, metallic, transmission and its colour), so a change to the leaf material reaches the cards without a rebake.
+Impostors baked before the surface map (`ImpostorBakeVersion` 1) shade with no material maps and the default vegetation
+transmission; reimport such models. Cards skip shadow casting, GI and VSM receiver depth:
 those keep the mesh at the cluster's shadow LOD.
 
 A tree must look the same as a mesh and as a card, or woods show bands where they swap:
@@ -562,6 +570,14 @@ A tree must look the same as a mesh and as a card, or woods show bands where the
   mesh thins to bare branches. Mask materials therefore raise the tested alpha by a quarter per mip level sampled
   (`maskedCoverageAlpha` in `BasicLit.slang`, used by `SurfaceCoverage.slang` in the colour, depth and shadow passes),
   which keeps about the full-size coverage at any distance.
+- **Material occlusion.** Leaf textures often carry an ambient occlusion map (the pines' averages 0.64), which darkens
+  the mesh's ambient light and, as micro-shadowing, its sunlight. Cards without it were about 1.6 times brighter than
+  the mesh they replaced; the surface atlas carries it.
+- **Transmission.** A flat card with camera-facing normals gathers transmitted light differently from a crown of leaves
+  facing every way, so no single strength matches from every side. Measured on the LakeDistrict pines with every
+  instance forced to a card, the leaf material's own transmission keeps cards within 0.65-1.27 of the meshes across
+  front-lit, side-lit and backlit views. The old blanket 0.35 transmission matched front-lit views but was 1.6 times too
+  bright against the light.
 - **Distant shadows.** Cards take the canopy layer's depth above their crown's top, not at each corner
   ([DISTANT_SHADOWS.md](DISTANT_SHADOWS.md#how-it-works)).
 

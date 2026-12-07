@@ -166,9 +166,11 @@ namespace
         binary += logical;
         Write(root / "Logical.plutomesh", binary);
         Require(Has(ScanAssetReferences(root / "Logical.plutomesh"), logical), "Binary logical dependency omitted");
-        // Version 6 appends an impostor block (a flag, its 28-byte layout and two atlas references) after the trailer.
+        // Version 6 appends an impostor block (a flag, its 28-byte layout and two atlas references) after the trailer;
+        // version 7 adds a third atlas (the surface maps).
         for (const auto &[version, impostor] : {std::pair(4u, false), std::pair(5u, false), std::pair(6u, false),
-                                                std::pair(6u, true), std::pair(7u, false)})
+                                                std::pair(6u, true), std::pair(7u, false), std::pair(7u, true),
+                                                std::pair(8u, false)})
         {
             std::string mesh = "LPGM";
             for (std::size_t index = 0; index < 4; ++index) mesh += static_cast<char>((version >> (8 * index)) & 255);
@@ -184,16 +186,17 @@ namespace
                 mesh += std::string(28, '\0');
                 string("asset://model-owner#7");
                 string("asset://model-owner#8");
+                if (version >= 7) string("asset://model-owner#9");
             }
             Write(root / "Provenance.plutomesh", mesh);
             scan = ScanAssetReferences(root / "Provenance.plutomesh");
-            const auto expected = impostor ? 4u : 2u;
+            const auto expected = impostor ? (version >= 7 ? 5u : 4u) : 2u;
             Require(scan.errors.empty() && scan.occurrences.size() == expected && scan.occurrences.front().role == AssetReferenceRole::Runtime &&
-                    scan.occurrences[1].role == (version <= 6 ? AssetReferenceRole::ImportSource : AssetReferenceRole::Runtime),
+                    scan.occurrences[1].role == (version <= 7 ? AssetReferenceRole::ImportSource : AssetReferenceRole::Runtime),
                     "Mesh source provenance lost its role or classified an unsupported future trailer");
             if (impostor)
-                Require(scan.occurrences[2].role == AssetReferenceRole::Runtime && scan.occurrences[3].role == AssetReferenceRole::Runtime,
-                        "Impostor atlases must be runtime dependencies of their mesh");
+                for (std::size_t index = 2; index < scan.occurrences.size(); ++index)
+                    Require(scan.occurrences[index].role == AssetReferenceRole::Runtime, "Impostor atlases must be runtime dependencies of their mesh");
         }
     }
 

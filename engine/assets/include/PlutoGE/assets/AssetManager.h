@@ -44,6 +44,7 @@ namespace PlutoGE::assets
         render::impostor::Parameters parameters;
         std::string albedoReference;      // sRGB colour, coverage in alpha
         std::string normalDepthReference; // linear frame-space normal and depth
+        std::string surfaceReference;     // linear material maps (ImpostorLayout.h); empty in bakes before version 7
         bool operator==(const MeshImpostorAsset &) const = default;
     };
 

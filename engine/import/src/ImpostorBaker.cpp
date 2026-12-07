@@ -35,6 +35,12 @@ namespace PlutoGE::assetimport
                             glm::mix(fetch(x, y + 1), fetch(x + 1, y + 1), weight.x), weight.y);
         }
 
+        // A map's value at uv; 1 without a map, as the shader reads a missing one.
+        float SampleMap(const ImpostorMap &map, glm::vec2 uv)
+        {
+            return map.image ? SampleBilinear(*map.image, uv)[static_cast<int>(std::min(map.channel, 3u))] : 1.0f;
+        }
+
         // The finest-LOD triangles of every submesh, with their materials.
         struct BakeTriangle
         {
@@ -42,14 +48,15 @@ namespace PlutoGE::assetimport
             const ImpostorMaterial *material;
         };
 
-        // One frame's samples: depth toward the viewer (normalized by the radius), colour and normal, at
-        // frameResolution * supersampling on a side. Uncovered samples keep depth = -inf.
+        // One frame's samples: depth toward the viewer (normalized by the radius), colour, normal and surface maps
+        // (ImpostorLayout.h), at frameResolution * supersampling on a side. Uncovered samples keep depth = -inf.
         struct FrameSamples
         {
             std::uint32_t size = 0;
             std::vector<float> depth;
             std::vector<glm::vec4> color;
             std::vector<glm::vec3> normal;
+            std::vector<glm::vec4> surface;
         };
 
         void RasterizeFrame(const render::MeshData &mesh, std::span<const BakeTriangle> triangles,
@@ -91,13 +98,10 @@ namespace PlutoGE::assetimport
                         if (depth <= frame.depth[sample]) continue;
                         const auto &va = mesh.vertices[triangle.vertices[0]], &vb = mesh.vertices[triangle.vertices[1]],
                                    &vc = mesh.vertices[triangle.vertices[2]];
+                        const glm::vec2 uv = w0 * glm::vec2(va.uv[0], va.uv[1]) + w1 * glm::vec2(vb.uv[0], vb.uv[1]) +
+                                             w2 * glm::vec2(vc.uv[0], vc.uv[1]);
                         glm::vec4 color = material.baseColor;
-                        if (material.baseColorTexture)
-                        {
-                            const glm::vec2 uv = w0 * glm::vec2(va.uv[0], va.uv[1]) + w1 * glm::vec2(vb.uv[0], vb.uv[1]) +
-                                                 w2 * glm::vec2(vc.uv[0], vc.uv[1]);
-                            color *= SampleBilinear(*material.baseColorTexture, uv);
-                        }
+                        if (material.baseColorTexture) color *= SampleBilinear(*material.baseColorTexture, uv);
                         if (material.alphaTested && color.a < material.alphaCutoff) continue;
                         glm::vec3 normal = w0 * glm::vec3(va.normal[0], va.normal[1], va.normal[2]) +
                                            w1 * glm::vec3(vb.normal[0], vb.normal[1], vb.normal[2]) +
@@ -107,6 +111,9 @@ namespace PlutoGE::assetimport
                         frame.depth[sample] = depth;
                         frame.color[sample] = glm::vec4(glm::vec3(color), 1.0f);
                         frame.normal[sample] = normal;
+                        frame.surface[sample] = {SampleMap(material.occlusion, uv), SampleMap(material.roughness, uv),
+                                                 SampleMap(material.metallic, uv),
+                                                 material.alphaTested ? SampleMap(material.diffuseTransmission, uv) : 0.0f};
                     }
             }
         }
@@ -116,14 +123,14 @@ namespace PlutoGE::assetimport
             return static_cast<std::uint8_t>(std::lround(std::clamp(value, 0.0f, 1.0f) * 255.0f));
         }
 
-        // Fills uncovered texels' colour and normal from covered neighbours (alpha stays 0), so filtering and mips
-        // near the silhouette do not pull in black.
+        // Fills uncovered texels' colour, normal and surface maps from covered neighbours (alpha stays 0 in the
+        // albedo), so filtering and mips near the silhouette do not pull in black.
         void DilateUncovered(ImpostorAtlas &atlas, std::uint32_t passes)
         {
             const std::uint32_t size = atlas.albedo.width;
             for (std::uint32_t pass = 0; pass < passes; ++pass)
             {
-                auto albedo = atlas.albedo.pixels, normal = atlas.normalDepth.pixels;
+                auto albedo = atlas.albedo.pixels, normal = atlas.normalDepth.pixels, surface = atlas.surface.pixels;
                 std::vector<std::uint8_t> filled(std::size_t(size) * size);
                 for (std::uint32_t y = 0; y < size; ++y)
                     for (std::uint32_t x = 0; x < size; ++x)
@@ -138,6 +145,7 @@ namespace PlutoGE::assetimport
                         const std::size_t texel = std::size_t(y) * size + x;
                         if (filled[texel]) continue;
                         glm::vec3 color{0.0f}, direction{0.0f};
+                        glm::vec4 maps{0.0f};
                         int count = 0;
                         for (int dy = -1; dy <= 1; ++dy)
                             for (int dx = -1; dx <= 1; ++dx)
@@ -151,6 +159,8 @@ namespace PlutoGE::assetimport
                                     color[channel] += atlas.albedo.pixels[neighbour * 4 + channel];
                                     direction[channel] += atlas.normalDepth.pixels[neighbour * 4 + channel];
                                 }
+                                for (int channel = 0; channel < 4; ++channel)
+                                    maps[channel] += atlas.surface.pixels[neighbour * 4 + channel];
                                 ++count;
                             }
                         if (count == 0) continue;
@@ -159,9 +169,12 @@ namespace PlutoGE::assetimport
                             albedo[texel * 4 + channel] = static_cast<std::uint8_t>(std::lround(color[channel] / count));
                             normal[texel * 4 + channel] = static_cast<std::uint8_t>(std::lround(direction[channel] / count));
                         }
+                        for (int channel = 0; channel < 4; ++channel)
+                            surface[texel * 4 + channel] = static_cast<std::uint8_t>(std::lround(maps[channel] / count));
                     }
                 atlas.albedo.pixels = std::move(albedo);
                 atlas.normalDepth.pixels = std::move(normal);
+                atlas.surface.pixels = std::move(surface);
             }
         }
     }
@@ -208,7 +221,7 @@ namespace PlutoGE::assetimport
         if (parameters.boundsRadius <= 0.0f) return {};
 
         const std::uint32_t atlasSize = parameters.AtlasSize();
-        for (auto *image : {&atlas.albedo, &atlas.normalDepth})
+        for (auto *image : {&atlas.albedo, &atlas.normalDepth, &atlas.surface})
         {
             image->width = image->height = atlasSize;
             image->pixels.assign(std::size_t(atlasSize) * atlasSize * 4, 0);
@@ -226,13 +239,15 @@ namespace PlutoGE::assetimport
             samples.depth.assign(count, -std::numeric_limits<float>::infinity());
             samples.color.assign(count, glm::vec4(0.0f));
             samples.normal.assign(count, glm::vec3(0.0f));
+            samples.surface.assign(count, glm::vec4(1.0f, 1.0f, 1.0f, 0.0f));
             RasterizeFrame(mesh, triangles, parameters, basis, samples);
-            // Resolve each pixel from its samples: coverage in alpha, the covered samples' mean colour, normal in
-            // the frame basis and nearest depth.
+            // Resolve each pixel from its samples: coverage in alpha, the covered samples' mean colour and surface
+            // maps, normal in the frame basis and nearest depth.
             for (std::uint32_t y = 0; y < settings.frameResolution; ++y)
                 for (std::uint32_t x = 0; x < settings.frameResolution; ++x)
                 {
                     glm::vec3 color{0.0f}, normal{0.0f};
+                    glm::vec4 maps{0.0f};
                     float depth = -std::numeric_limits<float>::infinity();
                     std::uint32_t covered = 0;
                     for (std::uint32_t sy = 0; sy < supersampling; ++sy)
@@ -242,6 +257,7 @@ namespace PlutoGE::assetimport
                             if (samples.color[sample].a == 0.0f) continue;
                             color += glm::vec3(samples.color[sample]);
                             normal += samples.normal[sample];
+                            maps += samples.surface[sample];
                             depth = std::max(depth, samples.depth[sample]);
                             ++covered;
                         }
@@ -249,6 +265,7 @@ namespace PlutoGE::assetimport
                                                frameCoordinates.x * settings.frameResolution + x) * 4;
                     if (covered == 0) continue;
                     color /= static_cast<float>(covered);
+                    maps /= static_cast<float>(covered);
                     normal = glm::dot(normal, normal) > 1e-12f ? glm::normalize(normal) : basis.view;
                     const glm::vec3 local(glm::dot(normal, basis.right), glm::dot(normal, basis.up), glm::dot(normal, basis.view));
                     const float coverage = static_cast<float>(covered) / static_cast<float>(supersampling * supersampling);
@@ -258,6 +275,8 @@ namespace PlutoGE::assetimport
                     albedo[3] = Unorm8(coverage);
                     normalDepth[0] = Unorm8(local.x * 0.5f + 0.5f); normalDepth[1] = Unorm8(local.y * 0.5f + 0.5f);
                     normalDepth[2] = Unorm8(local.z * 0.5f + 0.5f); normalDepth[3] = Unorm8(depth * 0.5f + 0.5f);
+                    auto *surface = &atlas.surface.pixels[texel];
+                    for (int channel = 0; channel < 4; ++channel) surface[channel] = Unorm8(maps[channel]);
                 }
         });
         DilateUncovered(atlas, 4);
@@ -309,9 +328,21 @@ namespace PlutoGE::assetimport
         };
         std::vector<ImpostorMaterial> materials;
         materials.reserve(asset.materials.size());
+        // Channels as glTF packs them: occlusion in red, roughness in green and metalness in blue of the
+        // metallic-roughness map (which may also hold the occlusion), transmission in alpha.
         for (const auto &material : asset.materials)
-            materials.push_back({material.color, image(material.albedoTextureIndex), material.alphaMode == render::AlphaMode::Mask,
-                                 material.alphaCutoff, material.twoSided});
+        {
+            const auto *metallicRoughness = image(material.metallicRoughnessTextureIndex);
+            ImpostorMaterial baked{.baseColor = material.color, .baseColorTexture = image(material.albedoTextureIndex)};
+            baked.occlusion = {image(material.occlusionTextureIndex), 0};
+            baked.roughness = {metallicRoughness, 1};
+            if (material.metallicRoughnessTextureHasMetallicChannel) baked.metallic = {metallicRoughness, 2};
+            baked.diffuseTransmission = {image(material.diffuseTransmissionTextureIndex), 3};
+            baked.alphaTested = material.alphaMode == render::AlphaMode::Mask;
+            baked.alphaCutoff = material.alphaCutoff;
+            baked.twoSided = material.twoSided;
+            materials.push_back(baked);
+        }
         return BakeImpostor(asset.meshData, asset.submeshes, materials, settings);
     }
 }

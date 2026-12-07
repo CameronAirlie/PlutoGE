@@ -23,7 +23,22 @@ namespace PlutoGE::render
         draw.flipNormalY = false;
         draw.metallicTexture = draw.roughnessTexture = draw.emissionTexture = {};
         draw.surfaceTextures = {};
+        draw.surfaceTextureChannels = {};
         draw.graphTextures = {};
+        // The surface atlas (ImpostorLayout.h) holds every submesh's maps: occlusion, roughness and metalness in RGB,
+        // leaf transmission weight in A. The owner's factors (occlusion strength, roughness, metallic, transmission)
+        // apply to it as they do to the leaves' own maps, so the cards keep the meshes' darkening and translucency.
+        const bool surfaceMaps = static_cast<bool>(impostor.surface);
+        if (surfaceMaps)
+        {
+            draw.metallicTexture = draw.roughnessTexture = impostor.surface;
+            draw.roughnessChannel = 1;
+            draw.metallicChannel = 2;
+            draw.surfaceTextures[static_cast<std::size_t>(BasicSurfaceTexture::Occlusion)] = impostor.surface;
+            draw.surfaceTextureChannels[static_cast<std::size_t>(BasicSurfaceTexture::Occlusion)] = 0;
+            draw.surfaceTextures[static_cast<std::size_t>(BasicSurfaceTexture::DiffuseTransmission)] = impostor.surface;
+            draw.surfaceTextureChannels[static_cast<std::size_t>(BasicSurfaceTexture::DiffuseTransmission)] = 3;
+        }
         draw.emission = glm::vec3(0.0f);
         draw.clearCoat = 0.0f;
         draw.sheenColor = glm::vec3(0.0f);
@@ -36,10 +51,14 @@ namespace PlutoGE::render
         draw.alphaCutoff = 0.5f;
         draw.twoSided = true;
         draw.surfaceType = 0;
-        // The atlas holds leaves and trunk alike and no material's maps: cards all take the vegetation default.
-        draw.diffuseTransmission = VegetationDiffuseTransmission;
-        draw.diffuseTransmissionColor = glm::vec3(1.0f);
-        draw.diffuseTransmissionAlbedoTint = 1.0f;
+        // Without a surface atlas the cards cannot tell leaves from trunk: they all take the vegetation default and no
+        // material occlusion. With one, the atlas alpha confines the owner's transmission to the leaves.
+        if (!surfaceMaps)
+        {
+            draw.diffuseTransmission = VegetationDiffuseTransmission;
+            draw.diffuseTransmissionColor = glm::vec3(1.0f);
+            draw.diffuseTransmissionAlbedoTint = 1.0f;
+        }
         draw.outlinePass = false;
         // Cards stand in for the camera passes only: shadows and GI keep the mesh.
         draw.castsShadow = false;

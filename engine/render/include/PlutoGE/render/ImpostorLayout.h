@@ -14,11 +14,15 @@
 // grid's corners and edges hold the horizon and its centre looks straight down. Each frame covers the model's bounding
 // sphere: its pixels span [-radius, radius] along the frame's right and up axes.
 //
-// Two RGBA8 maps share the layout:
+// Three RGBA8 maps share the layout:
 // - albedo: colour (sRGB) and coverage in alpha;
 // - normalDepth: the surface normal in the frame's own basis (right, up, view direction), encoded n * 0.5 + 0.5, so a
 //   billboard whose tangent frame is that basis reconstructs it with an ordinary tangent-space normal map; alpha is the
-//   surface's depth toward the viewer, depth / radius * 0.5 + 0.5.
+//   surface's depth toward the viewer, depth / radius * 0.5 + 0.5;
+// - surface (linear, optional: older bakes have none): the material maps the shading scales its factors by, so a card
+//   shades as its mesh does. Red is the occlusion map, green roughness, blue metalness (each 1 where a material has no
+//   such map), and alpha the leaf transmission weight: the transmission map (or 1) on alpha-tested surfaces, 0 on the
+//   rest. Cards apply the factors of the material they shade with, the model's first alpha-tested one.
 namespace PlutoGE::render::impostor
 {
     struct Parameters

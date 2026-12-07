@@ -1611,7 +1611,7 @@ namespace PlutoGE::assets
         bool WriteGeneratedMeshAsset(std::ostream &output, const render::MeshConfig &config, const std::vector<std::string> &materialReferences, const MeshAssetMetadata &metadata)
         {
             constexpr std::uint32_t kMagic = 0x4d47504c; // LPGM
-            constexpr std::uint32_t kVersion = 6;        // 6: impostor block after the import options
+            constexpr std::uint32_t kVersion = 7;        // 6: impostor block after the import options; 7: its surface atlas
             WritePod(output, kMagic);
             WritePod(output, kVersion);
 
@@ -1699,6 +1699,7 @@ namespace PlutoGE::assets
                 WritePod(output, parameters.maxScreenRadiusPixels);
                 WriteString(output, metadata.impostor->albedoReference);
                 WriteString(output, metadata.impostor->normalDepthReference);
+                WriteString(output, metadata.impostor->surfaceReference);
             }
             return output.good();
         }
@@ -1708,7 +1709,7 @@ namespace PlutoGE::assets
             constexpr std::uint32_t kMagic = 0x4d47504c; // LPGM
             const auto magic = ReadPod<std::uint32_t>(input);
             const auto version = ReadPod<std::uint32_t>(input);
-            if (magic != kMagic || version < 1 || version > 6)
+            if (magic != kMagic || version < 1 || version > 7)
             {
                 return false;
             }
@@ -1814,6 +1815,7 @@ namespace PlutoGE::assets
                 impostor.parameters.maxScreenRadiusPixels = ReadPod<float>(input);
                 impostor.albedoReference = ReadString(input);
                 impostor.normalDepthReference = ReadString(input);
+                if (version >= 7) impostor.surfaceReference = ReadString(input);
                 if (impostor.parameters.Valid()) metadata.impostor = std::move(impostor);
             }
             return input.good();

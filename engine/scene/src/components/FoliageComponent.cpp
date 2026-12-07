@@ -561,15 +561,19 @@ namespace PlutoGE::scene
             return true;
         }
 
-        // The files of the mesh asset's baked impostor atlases (albedo, normal-depth); empty when it has none.
+        // The files of the mesh asset's baked impostor atlases (albedo, normal-depth, then surface when it was baked
+        // with one); empty when it has none.
         std::vector<std::string> ImpostorTexturePaths(assets::AssetManager &assets, const std::string &meshReference)
         {
             const auto &impostor = assets.GetMeshAssetMetadata(meshReference).impostor;
             if (!impostor) return {};
-            return {assets.ResolveAssetPath(impostor->albedoReference), assets.ResolveAssetPath(impostor->normalDepthReference)};
+            std::vector<std::string> paths{assets.ResolveAssetPath(impostor->albedoReference), assets.ResolveAssetPath(impostor->normalDepthReference)};
+            if (!impostor->surfaceReference.empty()) paths.push_back(assets.ResolveAssetPath(impostor->surfaceReference));
+            return paths;
         }
 
-        // The mesh asset's baked impostor with its atlas textures loaded; null when it has none or they fail to load.
+        // The mesh asset's baked impostor with its atlas textures loaded; null when it has none or its albedo or
+        // normal-depth atlas fails to load. A missing surface atlas only drops the cards' material maps.
         std::shared_ptr<const render::MeshImpostor> LoadImpostor(assets::AssetManager &assets, const std::string &meshReference)
         {
             const auto &impostor = assets.GetMeshAssetMetadata(meshReference).impostor;
@@ -578,7 +582,8 @@ namespace PlutoGE::scene
             const auto *albedo = assets.LoadTexture(paths[0].c_str(), render::TextureColorSpace::SRGB);
             const auto *normalDepth = assets.LoadTexture(paths[1].c_str(), render::TextureColorSpace::Linear);
             if (!albedo || !normalDepth) return nullptr;
-            return std::make_shared<const render::MeshImpostor>(render::MeshImpostor{impostor->parameters, albedo, normalDepth});
+            const auto *surface = paths.size() > 2 ? assets.LoadTexture(paths[2].c_str(), render::TextureColorSpace::Linear) : nullptr;
+            return std::make_shared<const render::MeshImpostor>(render::MeshImpostor{impostor->parameters, albedo, normalDepth, surface});
         }
 
         // The type's drawn impostor: the baked one with the switch moved by the type's Distant Cards distance (cards from

@@ -1429,6 +1429,9 @@ namespace PlutoGE::render
                 impostor->normalDepth = uploadTexture(source.normalDepth, rhi::Format::R8G8B8A8Unorm, TextureCacheKind::Linear,
                                                       "Impostor normal and depth");
                 if (!impostor->albedo || !impostor->normalDepth) return nullptr;
+                if (source.surface)
+                    impostor->surface = uploadTexture(source.surface, rhi::Format::R8G8B8A8Unorm, TextureCacheKind::Linear,
+                                                      "Impostor surface maps");
                 cached = std::move(impostor);
             }
             return cached;

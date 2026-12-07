@@ -524,6 +524,7 @@ namespace PlutoGE::assetimport
                         .parameters = atlas.parameters,
                         .albedoReference = writeAtlas(atlas.albedo, "_ImpostorAlbedo", "texture/impostor/albedo"),
                         .normalDepthReference = writeAtlas(atlas.normalDepth, "_ImpostorNormalDepth", "texture/impostor/normal-depth"),
+                        .surfaceReference = writeAtlas(atlas.surface, "_ImpostorSurface", "texture/impostor/surface"),
                     };
                 }
             }

@@ -3,6 +3,8 @@
 #include "PlutoGE/render/BasicRenderer.h"
 #include "PlutoGE/render/rhi/RenderDevice.h"
 #include <glm/gtc/matrix_transform.hpp>
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <iostream>
 #include <memory>
@@ -128,6 +130,54 @@ inline void CheckImpostors(PlutoGE::render::BasicRenderer &renderer, PlutoGE::re
         throw std::runtime_error("Impostor cards must cover the pixels of their instances");
     if (changed(32, 10))
         throw std::runtime_error("Impostor cards drew where no instance stands");
+    // A surface atlas (occlusion, roughness, metalness, transmission weight) binds as the cards' material maps, and
+    // its occlusion darkens them as the meshes' material occlusion darkens the meshes.
+    {
+        const auto surfaceAtlas = [&](std::uint8_t occlusion)
+        {
+            std::vector<std::uint8_t> pixels(atlasSize * atlasSize * 4);
+            for (std::size_t texel = 0; texel < atlasSize * atlasSize; ++texel)
+            {
+                pixels[texel * 4 + 0] = occlusion;
+                pixels[texel * 4 + 1] = 255;
+                pixels[texel * 4 + 2] = 255;
+                pixels[texel * 4 + 3] = 0;
+            }
+            return texture(pixels, rhi::Format::R8G8B8A8Unorm, "Test impostor surface");
+        };
+        const auto unoccluded = surfaceAtlas(255), occluded = surfaceAtlas(64);
+        const auto cardBrightness = [&](const rhi::Texture &surface)
+        {
+            impostor->surface = surface.Get();
+            const auto card = MakeImpostorDraw(draw);
+            constexpr auto occlusionSlot = static_cast<std::size_t>(BasicSurfaceTexture::Occlusion);
+            constexpr auto transmissionSlot = static_cast<std::size_t>(BasicSurfaceTexture::DiffuseTransmission);
+            if (card.surfaceTextures[occlusionSlot] != surface.Get() || card.surfaceTextureChannels[occlusionSlot] != 0 ||
+                card.roughnessTexture != surface.Get() || card.roughnessChannel != 1 || card.metallicTexture != surface.Get() ||
+                card.metallicChannel != 2 || card.surfaceTextures[transmissionSlot] != surface.Get() ||
+                card.surfaceTextureChannels[transmissionSlot] != 3)
+                throw std::runtime_error("Impostor cards must bind the surface atlas as their material maps");
+            render(far);
+            const auto pixels = readPixels(renderer.GetColorTexture());
+            double sum = 0.0;
+            for (int y = 28; y <= 36; ++y)
+                for (const int x0 : {19, 37})
+                    for (int x = x0; x <= x0 + 8; ++x)
+                    {
+                        const std::size_t texel = (static_cast<std::size_t>(y) * 64 + x) * 4;
+                        sum += static_cast<int>(pixels[texel]) + static_cast<int>(pixels[texel + 1]) + static_cast<int>(pixels[texel + 2]);
+                    }
+            return sum;
+        };
+        const double lit = cardBrightness(unoccluded), darkened = cardBrightness(occluded);
+        impostor->surface = {};
+        std::cout << "Impostor cards with surface occlusion 1 and 0.25: " << lit << " and " << darkened << "\n";
+        if (!(darkened < lit * 0.9))
+            throw std::runtime_error("The surface atlas's occlusion must darken impostor cards");
+        if (MakeImpostorDraw(draw).surfaceTextures != std::array<rhi::TextureHandle, BasicSurfaceTextureCount>{})
+            throw std::runtime_error("Impostor cards without a surface atlas must bind no material maps");
+    }
+
     // GPU instance culling draws the same cards through its bins.
     if (renderer.GpuInstanceCullingAvailable())
     {

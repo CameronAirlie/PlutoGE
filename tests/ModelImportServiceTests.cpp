@@ -15,6 +15,7 @@
 #include "PlutoGE/asset_import/ProjectImportLock.h"
 #include "PlutoGE/asset_import/ModelImportService.h"
 #include "PlutoGE/asset_import/ImportedTextureWriter.h"
+#include "PlutoGE/import/ImpostorBaker.h"
 #include "PlutoGE/import/MeshImporter.h"
 #include "PlutoGE/assets/AssetManager.h"
 #include "PlutoGE/assets/AssetDatabase.h"
@@ -32,6 +33,8 @@
 #include "PlutoGE/assets/ModelArtifactStorage.h"
 #include "PlutoGE/assets/ModelHierarchyAsset.h"
 
+#include <array>
+#include <cmath>
 #include <set>
 #include <filesystem>
 #include <algorithm>
@@ -91,6 +94,56 @@ int main()
     using namespace PlutoGE;
     try
     {
+        // The impostor's surface atlas carries the materials' maps (occlusion R, roughness G, metalness B), 1 where a
+        // material has none, and the transmission weight in A on alpha-tested materials only.
+        {
+            render::MeshData quad;
+            for (const auto [x, z] : {std::pair(-1.0f, -1.0f), std::pair(1.0f, -1.0f), std::pair(1.0f, 1.0f), std::pair(-1.0f, 1.0f)})
+                quad.vertices.push_back({{x, 0.0f, z}, {0.0f, 1.0f, 0.0f}, {x * 0.5f + 0.5f, z * 0.5f + 0.5f}, {1.0f, 0.0f, 0.0f, 1.0f}});
+            quad.indices = {0, 2, 1, 0, 3, 2};
+            render::Submesh submesh;
+            submesh.indexCount = 6;
+            const auto solid = [](std::uint8_t r, std::uint8_t g, std::uint8_t b, std::uint8_t a)
+            {
+                assetimport::ImpostorImage image{2, 2, {}};
+                for (int texel = 0; texel < 4; ++texel) image.pixels.insert(image.pixels.end(), {r, g, b, a});
+                return image;
+            };
+            const auto orm = solid(128, 64, 32, 255), transmission = solid(0, 0, 0, 200);
+            const auto meanSurface = [&](const assetimport::ImpostorMaterial &material)
+            {
+                const auto atlas = assetimport::BakeImpostor(quad, std::span(&submesh, 1), std::span(&material, 1),
+                                                             {.framesPerSide = 4, .frameResolution = 16});
+                Require(atlas.surface.width == atlas.albedo.width && atlas.surface.pixels.size() == atlas.albedo.pixels.size(),
+                        "Impostor surface atlas must match the albedo atlas");
+                std::array<double, 4> sum{};
+                double covered = 0.0;
+                for (std::size_t texel = 0; texel + 3 < atlas.albedo.pixels.size(); texel += 4)
+                {
+                    if (atlas.albedo.pixels[texel + 3] == 0) continue;
+                    for (int channel = 0; channel < 4; ++channel) sum[channel] += atlas.surface.pixels[texel + channel];
+                    ++covered;
+                }
+                Require(covered > 0.0, "Impostor bake covered nothing");
+                for (auto &value : sum) value /= covered;
+                return sum;
+            };
+            const auto within = [](double value, double expected) { return std::abs(value - expected) <= 2.0; };
+            assetimport::ImpostorMaterial leaves;
+            leaves.occlusion = {&orm, 0};
+            leaves.roughness = {&orm, 1};
+            leaves.metallic = {&orm, 2};
+            leaves.diffuseTransmission = {&transmission, 3};
+            leaves.alphaTested = leaves.twoSided = true;
+            const auto leafMaps = meanSurface(leaves);
+            Require(within(leafMaps[0], 128) && within(leafMaps[1], 64) && within(leafMaps[2], 32) && within(leafMaps[3], 200),
+                    "Impostor surface atlas lost a leaf material's maps");
+            leaves.alphaTested = false;
+            Require(within(meanSurface(leaves)[3], 0), "Only alpha-tested materials may carry transmission into the impostor");
+            const auto plain = meanSurface({});
+            Require(within(plain[0], 255) && within(plain[1], 255) && within(plain[2], 255) && within(plain[3], 0),
+                    "A material without maps must bake neutral surface maps");
+        }
         {
             Scratch auditScratch;
             const auto auditAssets = auditScratch.root / "Assets";

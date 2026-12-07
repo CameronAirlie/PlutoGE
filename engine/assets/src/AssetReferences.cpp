@@ -505,10 +505,11 @@ namespace PlutoGE::assets
         }
 
         // Whether the string just read is a mesh's source reference: the trailer of WriteGeneratedMeshAsset follows it
-        // (version 4: three option flags; 5: owner id, object id and the flags; 6: those and an impostor block).
+        // (version 4: three option flags; 5: owner id, object id and the flags; 6: those and an impostor block with two
+        // atlas references; 7: the block with three).
         bool IsMeshSourceTrailer(std::istream &input, std::uint32_t version, std::streamoff fileSize)
         {
-            if (version < 4 || version > 6) return false;
+            if (version < 4 || version > 7) return false;
             const auto position = input.tellg();
             if (position < 0 || fileSize < static_cast<std::streamoff>(position)) return false;
             const auto remaining = fileSize - static_cast<std::streamoff>(position);
@@ -531,13 +532,14 @@ namespace PlutoGE::assets
             }
             if (source && version >= 6)
             {
-                // The impostor block: a flag, then its layout (28 bytes) and two atlas references, ending the file.
+                // The impostor block: a flag, then its layout (28 bytes) and its atlas references, ending the file.
                 const int impostor = input.get();
                 std::streamoff end = input.tellg();
                 if (impostor == 1)
                 {
                     input.seekg(28, std::ios::cur);
-                    for (int atlas = 0; atlas < 2 && input.good(); ++atlas)
+                    const int atlases = version >= 7 ? 3 : 2;
+                    for (int atlas = 0; atlas < atlases && input.good(); ++atlas)
                     {
                         const auto size = ReadUint64(input);
                         if (size > MaxReferenceSize) { source = false; break; }

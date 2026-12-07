@@ -1702,6 +1702,8 @@ namespace PlutoGE::render
                         built->boundsRadius = command.mesh->GetBounds().radius;
                         built->minimumLod = command.GetMinLodIndex();
                         built->distanceScale = distanceScale;
+                        // Trees in a field switch detail across a zone, not along a ring (and their impostors with them).
+                        built->switchSpread = BasicInstanceLodChain::SceneSwitchSpread;
                         built->minScreenRadiusPixels = impostorBelow;
                         const auto &submesh = command.mesh->GetSubmesh(command.submeshIndex);
                         for (std::size_t lod = 0; lod < lodCount; ++lod)

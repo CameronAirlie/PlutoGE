@@ -77,13 +77,17 @@ inline void CheckGpuInstanceCulling(PlutoGE::render::BasicRenderer &renderer, Re
         return std::pair(readPixels(renderer.GetColorTexture()), renderer.GetFrameStats().gpuBinnedDraws);
     };
     // At reduced foliage detail too: both take the view's scaled projection. And with a LOD distance scale, which
-    // drops the far row below the covered size: both must honour it.
-    struct Variant { float detail, distanceScale; };
+    // drops the far row below the covered size: both must honour it. And with switches spread per instance (scene
+    // foliage's spread), which both must derive from the same instance positions.
+    struct Variant { float detail, distanceScale, spread; };
     std::size_t litAtDefaultScale = 0;
-    for (const auto [detail, distanceScale] : {Variant{1.0f, 1.0f}, Variant{0.5f, 1.0f}, Variant{1.0f, 0.2f}})
+    for (const auto [detail, distanceScale, spread] :
+         {Variant{1.0f, 1.0f, 0.0f}, Variant{0.5f, 1.0f, 0.0f}, Variant{1.0f, 0.2f, 0.0f},
+          Variant{1.0f, 1.0f, BasicInstanceLodChain::SceneSwitchSpread}})
     {
         lighting.foliageDetail = detail;
         chain->distanceScale = distanceScale;
+        chain->switchSpread = spread;
         const auto [cpu, cpuBinned] = render(false);
         const auto [gpu, gpuBinned] = render(true);
         std::size_t different = 0, drawn = 0;
@@ -92,7 +96,8 @@ inline void CheckGpuInstanceCulling(PlutoGE::render::BasicRenderer &renderer, Re
             different += cpu[texel] != gpu[texel] || cpu[texel + 1] != gpu[texel + 1] || cpu[texel + 2] != gpu[texel + 2];
             drawn += static_cast<unsigned>(cpu[texel]) > 128u;
         }
-        std::cout << "GPU instance culling (foliage detail " << detail << ", LOD distance scale " << distanceScale << "): "
+        std::cout << "GPU instance culling (foliage detail " << detail << ", LOD distance scale " << distanceScale
+                  << ", switch spread " << spread << "): "
                   << gpuBinned << " draws binned on the GPU, "
                   << different << " of " << cpu.size() / 4 << " pixels differ from CPU binning (" << drawn << " lit)\n";
         renderer.SetGpuInstanceCulling(false);
@@ -102,13 +107,14 @@ inline void CheckGpuInstanceCulling(PlutoGE::render::BasicRenderer &renderer, Re
             throw std::runtime_error("The instance culling scene drew nothing");
         if (different != 0)
             throw std::runtime_error("GPU instance culling must draw what CPU binning draws");
-        if (detail == 1.0f && distanceScale == 1.0f)
+        if (detail == 1.0f && distanceScale == 1.0f && spread == 0.0f)
             litAtDefaultScale = drawn;
         else if (distanceScale != 1.0f && drawn >= litAtDefaultScale)
             throw std::runtime_error("A LOD distance scale must move instances out of the covered size");
     }
     lighting.foliageDetail = 1.0f;
     chain->distanceScale = 1.0f;
+    chain->switchSpread = 0.0f;
 
     // Swaying: both culls widen visibility by the wind's reach (instances at the view's edges sway into it).
     {

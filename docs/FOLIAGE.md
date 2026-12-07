@@ -426,6 +426,14 @@ of a cluster with a LOD chain is:
    `lodDitherDiscards`), which a temporal resolve turns into a blend. The hand-over to an impostor fades the same way:
    the mesh's chain and the impostor's derive the same fade from the same radius. GPU instance culling fades the same
    way, from the switches `BasicInstanceLodChain::BlendSwitches` computes for both.
+4. **Spread** over a zone. If every tree switched at the same projected size, each LOD change and the hand-over to
+   cards would show as a ring around the camera, however smooth each tree's own fade. Scene foliage chains therefore
+   carry a `switchSpread` of 1.2 octaves (`SceneSwitchSpread`). Each instance scales its projected radius by
+   `InstanceSwitchScale`, a hash of its position's bits, between 0.66 and 1.52 before selection. Its switches move
+   with it, so a field mixes LODs over a zone and changes its proportions with distance.
+   `InstanceCulling.slang` mirrors the hash bit for bit, so CPU and GPU binning agree. A mesh and its impostor share
+   their instances, so they still meet. Around 12% more trees draw as meshes, because more fall in the outer half of
+   the zone.
 
 Before any per-instance work, a cluster whose bounds lie wholly outside the view or beyond its draw distance is
 culled whole (`InstanceView::ClusterVisible`). It is neither binned nor recorded: the camera passes make the same test

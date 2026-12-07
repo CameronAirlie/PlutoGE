@@ -102,6 +102,25 @@ inline void CheckInstanceLods(PlutoGE::render::BasicRenderer &renderer)
         meshSide.SelectBlend(28.0f).count != 0 || impostorSide.SelectBlend(28.0f).count != 1)
         throw std::runtime_error("Outside the hand-over band only one of mesh and impostor may draw an instance");
 
+    // Spread switches (BasicInstanceLodChain::switchSpread): a field's instances scale their sizes by 2^(+-spread/2),
+    // a pure function of position, covering the whole range so the switches spread over a zone.
+    {
+        const float spread = BasicInstanceLodChain::SceneSwitchSpread;
+        const float low = std::exp2(-0.5f * spread), high = std::exp2(0.5f * spread);
+        float least = high, most = low;
+        for (int i = 0; i < 400; ++i)
+        {
+            const glm::vec3 position(i * 3.7f - 700.0f, 12.0f + i % 7, i * -2.3f + 50.0f);
+            const float scale = InstanceSwitchScale(spread, position);
+            if (!(scale >= low && scale <= high) || scale != InstanceSwitchScale(spread, position))
+                throw std::runtime_error("An instance's switch scale must stay within its spread and depend only on position");
+            least = std::min(least, scale);
+            most = std::max(most, scale);
+        }
+        if (InstanceSwitchScale(0.0f, glm::vec3(3.0f, 1.0f, 2.0f)) != 1.0f || least > low * 1.1f || most < high / 1.1f)
+            throw std::runtime_error("Switch scales must span their spread, and be 1 without one");
+    }
+
     // Binned instances outside the view are skipped: add some behind the camera and far to each side.
     auto withHidden = std::make_shared<std::vector<glm::mat4>>(*models);
     for (int i = 0; i < 8; ++i)

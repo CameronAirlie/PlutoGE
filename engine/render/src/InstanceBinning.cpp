@@ -72,7 +72,10 @@ namespace PlutoGE::render
                     }
                     // Instances another draw covers (a mesh's impostor-sized ones) go in no bin of this draw; those near
                     // a switch go in both sides' bins, with dither codes in the entries' top byte.
-                    const auto blend = chain.SelectBlend(ProjectedRadius(sphere, view.camera, view.lodProjection));
+                    // Each instance's switches are spread by its position (BasicInstanceLodChain::switchSpread).
+                    const float pixels = ProjectedRadius(sphere, view.camera, view.lodProjection) *
+                        InstanceSwitchScale(chain.switchSpread, glm::vec3(models[instance][3]));
+                    const auto blend = chain.SelectBlend(pixels);
                     for (std::uint32_t side = 0; side < blend.count; ++side)
                         bins[blend.lods[side]].push_back(instance |
                             (std::uint32_t(blend.codes[side]) << BasicInstanceLodChain::DitherShift));

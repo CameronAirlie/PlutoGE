@@ -41,6 +41,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -577,6 +578,25 @@ namespace PlutoGE::render
         std::uint32_t indexCount = 0;
         float maxScreenRadiusPixels = 0.0f;
     };
+    // The factor an instance at `position` (its model's translation) scales its projected radius by before LOD
+    // selection, for a chain with this switch spread: 2^(spread * (u - 0.5)) with u a hash of the position's bits.
+    // InstanceCulling.slang (instanceSwitchScale) mirrors it bit for bit, so CPU and GPU binning agree, as do a mesh
+    // draw and its impostor draw, which share their instances.
+    inline float InstanceSwitchScale(float spread, const glm::vec3 &position)
+    {
+        if (!(spread > 0.0f)) return 1.0f;
+        std::uint32_t hash = std::bit_cast<std::uint32_t>(position.x) * 0x8da6b343u ^
+                             std::bit_cast<std::uint32_t>(position.y) * 0xd8163841u ^
+                             std::bit_cast<std::uint32_t>(position.z) * 0xcb1ab31fu;
+        hash ^= hash >> 16u;
+        hash *= 0x7feb352du;
+        hash ^= hash >> 15u;
+        hash *= 0x846ca68bu;
+        hash ^= hash >> 16u;
+        const float unit = static_cast<float>(hash >> 8u) * (1.0f / 16777216.0f);
+        return std::exp2(spread * (unit - 0.5f));
+    }
+
     struct BasicInstanceLodChain
     {
         std::vector<BasicInstanceLod> lods;
@@ -587,6 +607,15 @@ namespace PlutoGE::render
         // triangle budget are compared with the scaled radius, so they all move with it. A mesh chain and its impostor's
         // must share it for their hand-over to meet (MakeImpostorDraw).
         float distanceScale = DefaultLodDistanceScale;
+        // How widely instances' switches are spread, in octaves of distance: each instance moves every switch (its
+        // LODs, the hand-over to its impostor and the chain's covered range) by up to half of this either way, by a
+        // hash of its position (InstanceSwitchScale). A field of instances then changes detail across a zone rather
+        // than along one ring around the camera; each instance still crossfades over TransitionWidth. 0 switches every
+        // instance at the same size. A mesh chain and its impostor's must share it (MakeImpostorDraw).
+        float switchSpread = 0.0f;
+        // Scene foliage's spread: switches fall between 0.66 and 1.52 times their distance. Narrower spreads leave the
+        // darker far band of cards visible as a line; wider ones turn trees to cards ever closer.
+        static constexpr float SceneSwitchSpread = 1.2f;
         // The projected radii this draw covers, [minimum, maximum): a mesh with an impostor hands instances smaller
         // than the impostor's threshold to its impostor draw, whose chain covers just those.
         float minScreenRadiusPixels = 0.0f;

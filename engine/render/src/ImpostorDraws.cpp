@@ -72,6 +72,7 @@ namespace PlutoGE::render
         chain->boundsCenter = source.instanceLods->boundsCenter;
         chain->boundsRadius = source.instanceLods->boundsRadius;
         chain->distanceScale = source.instanceLods->distanceScale;
+        chain->switchSpread = source.instanceLods->switchSpread;
         chain->maxScreenRadiusPixels = impostor.parameters.maxScreenRadiusPixels;
         draw.instanceLods = std::move(chain);
         draw.preparedMaterialHash = BasicMaterialBatchHash(draw);

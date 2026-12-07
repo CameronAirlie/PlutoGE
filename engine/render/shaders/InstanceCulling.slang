@@ -43,7 +43,8 @@ struct CullDraw
     uint4 items;            // first item, item count, first record, first slot (phase 0's; phase p's are p phase strides later)
     uint4 lodInfo;          // LOD count, finest LOD drawn, switch count, phase stride (its batch's slots per phase)
     float4 bounds;          // model-space sphere: centre, radius
-    float4 screenRange;     // wind reach (a share of the rest radius), unused, draw distance, LOD distance scale
+    float4 screenRange;     // wind reach (a share of the rest radius), switch spread (octaves), draw distance,
+                            // LOD distance scale
     float4 switches[3];     // BasicInstanceLodChain::BlendSwitches radii
     uint4 coarser[3];       // and the coarsest level each switch leads to
 };
@@ -73,6 +74,21 @@ struct CullIndex
 static const uint StatInstances = 0, StatOutside = 1, StatOccluded = 2, StatRecovered = 3, StatDrawn = 4,
                   StatCrossfading = 5, StatTriangles = 6, StatCount = 7;
 [[vk::binding(9, 0)]] RWStructuredBuffer<uint> cullStats : register(u9);
+
+// InstanceSwitchScale (BasicRenderer.h), bit for bit: the factor an instance at `position` scales its projected radius
+// by, so instances of a field spread their switches over 2^(+-spread/2).
+float instanceSwitchScale(float spread, float3 position)
+{
+    if (!(spread > 0.0)) return 1.0;
+    uint hash = asuint(position.x) * 0x8da6b343u ^ asuint(position.y) * 0xd8163841u ^ asuint(position.z) * 0xcb1ab31fu;
+    hash ^= hash >> 16u;
+    hash *= 0x7feb352du;
+    hash ^= hash >> 15u;
+    hash *= 0x846ca68bu;
+    hash ^= hash >> 16u;
+    const float unit = float(hash >> 8u) * (1.0 / 16777216.0);
+    return exp2(spread * (unit - 0.5));
+}
 
 float switchRadius(CullDraw draw, uint k) { return draw.switches[k / 4][k % 4]; }
 uint switchCoarser(CullDraw draw, uint k) { return draw.coarser[k / 4][k % 4]; }
@@ -206,7 +222,8 @@ ItemBins itemBins(uint item, out bool rejectedForOcclusion)
     for (uint plane = 0; plane < 4; ++plane)
         if (dot(cullPlanes[plane].xyz, center) + cullPlanes[plane].w < -visibleRadius) return bins;
 
-    const float pixels = radius / sqrt(max(distanceSquared, 0.000001)) * cameraLod.w * draw.screenRange.w;
+    const float pixels = radius / sqrt(max(distanceSquared, 0.000001)) * cameraLod.w * draw.screenRange.w *
+                         instanceSwitchScale(draw.screenRange.y, instance.modelColumns[3].xyz);
     if (!(pixels > 0.0)) return bins;
     selectBlend(bins, draw, record, pixels);
     if (bins.count != 0u && occluded(center, visibleRadius))

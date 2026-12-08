@@ -56,8 +56,9 @@ namespace PlutoGE::render
     }
 
     bool RayQueryDdgiRaySource::Initialize(rhi::IRenderDevice &device, const ScreenSpaceShaderCode &trace,
-                                           const ScreenSpaceShaderCode &visibility)
+                                           const ScreenSpaceShaderCode &visibility, const ScreenSpaceShaderCode &texturedTrace)
     {
+        m_textured = false;
         if (trace.spirv.empty() || visibility.spirv.empty() || !device.GetRayTracingSupport().supported)
             return false;
         const auto describe = [](const ScreenSpaceShaderCode &shader, const char *name)
@@ -74,14 +75,27 @@ namespace PlutoGE::render
             bind(OcclusionSlot, rhi::ResourceBindingType::StorageBuffer);
             return descriptor;
         };
-        auto traceDescriptor = describe(trace, "DDGI ray query trace");
-        for (const auto &[slot, type] : {std::pair{RaySlot, rhi::ResourceBindingType::StorageImage},
-                                         std::pair{LightingSlot, rhi::ResourceBindingType::UniformBuffer},
-                                         std::pair{RayTracedSceneBinding::InstancesSlot, rhi::ResourceBindingType::StorageBuffer},
-                                         std::pair{IrradianceSlot, rhi::ResourceBindingType::SampledTexture},
-                                         std::pair{DistanceSlot, rhi::ResourceBindingType::SampledTexture}})
-            traceDescriptor.resourceBindings.push_back({slot, 0, slot, type, rhi::ShaderStageMask::Compute});
-        m_pipeline = rhi::GraphicsPipeline(device, device.CreateComputePipeline(traceDescriptor));
+        const auto describeTrace = [&](const ScreenSpaceShaderCode &shader, const char *name)
+        {
+            auto descriptor = describe(shader, name);
+            for (const auto &[slot, type] : {std::pair{RaySlot, rhi::ResourceBindingType::StorageImage},
+                                             std::pair{LightingSlot, rhi::ResourceBindingType::UniformBuffer},
+                                             std::pair{RayTracedSceneBinding::InstancesSlot, rhi::ResourceBindingType::StorageBuffer},
+                                             std::pair{IrradianceSlot, rhi::ResourceBindingType::SampledTexture},
+                                             std::pair{DistanceSlot, rhi::ResourceBindingType::SampledTexture}})
+                descriptor.resourceBindings.push_back({slot, 0, slot, type, rhi::ShaderStageMask::Compute});
+            return descriptor;
+        };
+        // The textured trace where the device can run it; the plain one when it cannot, or its pipeline fails.
+        if (!texturedTrace.spirv.empty() && device.GetRayTracingSupport().texturedHits)
+        {
+            auto descriptor = describeTrace(texturedTrace, "DDGI ray query trace (textured hits)");
+            descriptor.bindlessTextures = true;
+            m_pipeline = rhi::GraphicsPipeline(device, device.CreateComputePipeline(descriptor));
+            m_textured = static_cast<bool>(m_pipeline);
+        }
+        if (!m_pipeline)
+            m_pipeline = rhi::GraphicsPipeline(device, device.CreateComputePipeline(describeTrace(trace, "DDGI ray query trace")));
         m_visibilityPipeline = rhi::GraphicsPipeline(
             device, device.CreateComputePipeline(describe(visibility, "DDGI ray query probe visibility")));
         m_uniforms.Initialize(device, "DDGI ray-traced lighting");
@@ -105,6 +119,7 @@ namespace PlutoGE::render
     {
         if (!Ready() || inputs.probes == 0 || inputs.tracedRays == 0)
             return;
+        // A textured pipeline binds the device's bindless table with its descriptor sets.
         commands.BindPipeline(m_pipeline.Get());
         BindScene(commands);
         commands.BindUniformBuffer(VolumeParametersSlot, inputs.volumeParameters);

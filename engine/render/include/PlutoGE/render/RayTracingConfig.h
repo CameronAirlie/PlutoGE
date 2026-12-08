@@ -9,3 +9,14 @@
 // Top-level instance masks. Foliage is non-opaque (docs/FOLIAGE_TRANSMISSION.md); rays that place probes skip it.
 #define PLUTO_RT_MASK_SOLID 1
 #define PLUTO_RT_MASK_FOLIAGE 2
+
+// Textured hits (RayTracedInstance's geometry and surface members; DDGIRayQueryTrace.slang with
+// PLUTO_RT_TEXTURED_HITS): where a hit triangle's texture coordinates lie in BasicVertex, in bytes, checked against
+// the C++ layout in RayTracedSurface.cpp.
+#define PLUTO_RT_VERTEX_STRIDE 72
+#define PLUTO_RT_VERTEX_UV_OFFSET 24
+#define PLUTO_RT_VERTEX_UV2_OFFSET 64
+// A record's texture index when the hit uses the surface's mean instead.
+#define PLUTO_RT_NO_TEXTURE 0xFFFFFFFFu
+// RayTracedInstance::surface.w flags. The emission texture reads the second texture coordinates.
+#define PLUTO_RT_SURFACE_EMISSION_UV2 1u

@@ -365,8 +365,9 @@ namespace PlutoGE::render
         BasicPostProcessShaderPackage apply, probes;
         // Half-resolution gather and interpolating apply (DdgiSettings::applyResolutionDivisor); optional.
         BasicPostProcessShaderPackage gather, upsampledApply;
-        // The hardware ray tracing source (DDGIRayQueryTrace.slang): SPIR-V only.
-        rhi::ComputePipelineDescriptor::ShaderCode rayQueryTrace, rayQueryVisibility;
+        // The hardware ray tracing source (DDGIRayQueryTrace.slang): SPIR-V only. The textured trace samples hit
+        // materials' textures (rhi::RayTracingSupport::texturedHits); optional.
+        rhi::ComputePipelineDescriptor::ShaderCode rayQueryTrace, rayQueryTraceTextured, rayQueryVisibility;
     };
 
 
@@ -889,6 +890,9 @@ namespace PlutoGE::render
         // were not read, and the constant factors are all there is.
         glm::vec3 meanDiffuse{-1.0f};
         glm::vec3 meanEmission{-1.0f};
+        // The mean metalness meanDiffuse took out (the metallic factor times its texture's mean), for consumers that
+        // sample the base colour but not the metallic texture, such as textured ray-traced hits. Negative when unknown.
+        float meanMetalness = -1.0f;
         // The mean of the base colour's alpha (masked surfaces' open share of a card); negative when unknown.
         float meanCoverage = -1.0f;
         float normalizedLod = 0.0f;
@@ -1300,6 +1304,8 @@ namespace PlutoGE::render
         bool ddgiHardwareRays = false;
         std::size_t rayTracedInstances = 0, rayTracedSkippedInstances = 0, rayTracedOutOfRangeInstances = 0;
         bool rayTracedSceneRebuilt = false;
+        // Traced draws whose hits sample textures, and the bindless textures they name (RayTracingScene).
+        std::size_t rayTracedTexturedRecords = 0, rayTracedHitTextures = 0;
         // Lights the light visibility mask held this frame, those of them tested against the world, and the world
         // representation that tested them ("Hardware", "Voxels", or empty).
         std::size_t lightVisibilitySlots = 0, tracedShadowLights = 0;

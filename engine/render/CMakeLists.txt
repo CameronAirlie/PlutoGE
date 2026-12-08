@@ -8,6 +8,7 @@ add_library(PlutoGERender
     src/OcclusionCulling.cpp
     src/LightClusterGrid.cpp
     src/LtcTable.cpp
+    src/raytracing/RayTracedSurface.cpp
     src/raytracing/RayTracingScene.cpp
     src/gi/RayQueryDdgiRaySource.cpp
     src/GpuDrivenOpaque.cpp
@@ -257,14 +258,20 @@ if (PLUTO_SLANGC_EXECUTABLE)
         set_property(GLOBAL APPEND PROPERTY PLUTO_RHI_SHADER_OUTPUTS ${outputs})
     endfunction()
 
-    # Hardware ray tracing compute shaders (RayQuery): SPIR-V 1.4.
+    # Hardware ray tracing compute shaders (RayQuery): SPIR-V 1.4. Optional DEFINES name preprocessor macros for
+    # variants; the remaining arguments are dependencies.
     function(pluto_add_slang_ray_query_shader MODULE SOURCE ENTRY)
-        set(dependencies "${SOURCE}" ${ARGN})
+        cmake_parse_arguments(PARSE_ARGV 3 RAY_QUERY "" "" "DEFINES")
+        set(dependencies "${SOURCE}" ${RAY_QUERY_UNPARSED_ARGUMENTS})
+        set(defines)
+        foreach(define IN LISTS RAY_QUERY_DEFINES)
+            list(APPEND defines -D ${define})
+        endforeach()
         set(outputs "${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.compute.spv")
         add_custom_command(
         OUTPUT ${outputs}
         COMMAND ${CMAKE_COMMAND} -E make_directory "${PLUTO_RHI_SHADER_OUTPUT_DIR}"
-        COMMAND ${PLUTO_SLANGC_EXECUTABLE} "${SOURCE}" -entry ${ENTRY} -stage compute -target spirv -profile spirv_1_4+spvRayQueryKHR+spvRayQueryPositionFetchKHR -matrix-layout-column-major -o "${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.compute.spv"
+        COMMAND ${PLUTO_SLANGC_EXECUTABLE} "${SOURCE}" ${defines} -entry ${ENTRY} -stage compute -target spirv -profile spirv_1_4+spvRayQueryKHR+spvRayQueryPositionFetchKHR -matrix-layout-column-major -o "${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.compute.spv"
         DEPENDS ${dependencies}
         COMMENT "Compiling ${MODULE} Slang ray query shader for Vulkan"
         VERBATIM)
@@ -447,6 +454,9 @@ if (PLUTO_SLANGC_EXECUTABLE)
         "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/RayTracingConfig.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/RayTracedScene.slang")
     pluto_add_slang_ray_query_shader(DDGIRayQueryTrace "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGIRayQueryTrace.slang" traceMain
         ${pluto_ddgi_ray_query_dependencies})
+    # Textured hits (rhi::RayTracingSupport::texturedHits): base colour and emission sampled through the bindless table.
+    pluto_add_slang_ray_query_shader(DDGIRayQueryTraceTextured "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGIRayQueryTrace.slang" traceMain
+        DEFINES PLUTO_RT_TEXTURED_HITS ${pluto_ddgi_ray_query_dependencies})
     pluto_add_slang_ray_query_shader(DDGIRayQueryVisibility "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGIRayQueryTrace.slang" visibilityMain
         ${pluto_ddgi_ray_query_dependencies})
     pluto_add_slang_ray_query_shader(LightVisibilityRayQuery "${CMAKE_CURRENT_SOURCE_DIR}/shaders/LightVisibilityRayQuery.slang" computeMain
@@ -455,6 +465,7 @@ if (PLUTO_SLANGC_EXECUTABLE)
         "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/LightVisibilityConfig.h" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/RayTracingConfig.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/PostProcessLayout.h")
     pluto_add_slang_ray_query_shader(RayQueryProbe "${CMAKE_CURRENT_SOURCE_DIR}/shaders/RayQueryProbe.slang" main)
+    pluto_add_slang_compute_shader(BindlessComputeProbe "${CMAKE_CURRENT_SOURCE_DIR}/shaders/BindlessComputeProbe.slang" main)
     pluto_add_slang_compute_shader(DDGIProbeReset "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGIProbeUpdate.slang" resetMain)
     pluto_add_slang_compute_shader(DDGIProbeState "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGIProbeUpdate.slang" stateMain)
     pluto_add_slang_compute_shader(DDGIBlendIrradiance "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGIProbeUpdate.slang" blendIrradianceMain)

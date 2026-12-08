@@ -1179,6 +1179,7 @@ namespace PlutoGE::render
                     draw.meanDiffuse = glm::vec3(material.color) * (albedo ? glm::vec3(albedo->srgb) : glm::vec3(1.0f)) *
                                        (1.0f - std::clamp(metalness, 0.0f, 1.0f));
                     draw.meanCoverage = material.color.a * (albedo ? albedo->srgb.a : 1.0f);
+                    draw.meanMetalness = std::clamp(metalness, 0.0f, 1.0f);
                 }
                 const auto *emission = mean(material.emissionTexture);
                 if (!material.emissionChannelMask && (!material.emissionTexture || emission))

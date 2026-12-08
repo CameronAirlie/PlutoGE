@@ -1822,7 +1822,8 @@ namespace PlutoGE::render
                 auto rayTracingScene = std::make_unique<RayTracingScene>();
                 auto rayQueryRays = std::make_unique<RayQueryDdgiRaySource>();
                 if (rayTracingScene->Initialize(device) &&
-                    rayQueryRays->Initialize(device, shaders.ddgi.rayQueryTrace, shaders.ddgi.rayQueryVisibility))
+                    rayQueryRays->Initialize(device, shaders.ddgi.rayQueryTrace, shaders.ddgi.rayQueryVisibility,
+                                             shaders.ddgi.rayQueryTraceTextured))
                 {
                     m_rayTracingScene = std::move(rayTracingScene);
                     m_rayQueryDdgiRays = std::move(rayQueryRays);
@@ -7413,7 +7414,9 @@ namespace PlutoGE::render
         if (settings.raySource != DdgiRaySource::Voxels && m_rayTracingScene && m_rayQueryDdgiRays)
         {
             const ScopedGpuTiming buildTiming(commands, "RHI DDGI / Acceleration structures");
-            m_rayTracingScene->SetSettings(RayTracedSceneSettings(settings.grid, lighting));
+            auto sceneSettings = RayTracedSceneSettings(settings.grid, lighting);
+            sceneSettings.texturedHits = m_rayQueryDdgiRays->TexturedHits();
+            m_rayTracingScene->SetSettings(sceneSettings);
             if (m_rayTracingScene->Update(commands, draws))
             {
                 m_rayQueryDdgiRays->SetScene(*m_rayTracingScene, lighting);
@@ -7425,6 +7428,8 @@ namespace PlutoGE::render
             m_frameStats.rayTracedSkippedInstances = m_rayTracingScene->SkippedInstanceCount();
             m_frameStats.rayTracedOutOfRangeInstances = m_rayTracingScene->OutOfRangeInstanceCount();
             m_frameStats.rayTracedSceneRebuilt = m_rayTracingScene->Rebuilt();
+            m_frameStats.rayTracedTexturedRecords = m_rayTracingScene->TexturedRecordCount();
+            m_frameStats.rayTracedHitTextures = m_rayTracingScene->HitTextureCount();
         }
         // Probe states and light belong to the scene representation that traced them: positions relocated out of one
         // source's geometry (up to the relocation cap) and probes it classified inactive would otherwise stay stuck,

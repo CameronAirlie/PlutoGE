@@ -1389,6 +1389,8 @@ namespace PlutoGE::render::rhi::vulkan
         // Hardware ray tracing: acceleration structures, ray queries and hit triangle positions, enabled when the
         // device has them all and PLUTO_VULKAN_RAY_TRACING is not "0"; otherwise the reason it is off.
         bool rayTracing = false;
+        // Ray tracing with 64-bit shader integers and the bindless table (RayTracingSupport::texturedHits).
+        bool rayTracedTextures = false;
         std::string rayTracingReason = "The Vulkan device has not been created";
         VkDeviceSize accelerationScratchAlignment = 256;
         detail::HandleRegistry<AccelerationStructureHandle, AccelerationStructureResource> accelerationStructures;
@@ -1893,8 +1895,11 @@ namespace PlutoGE::render::rhi::vulkan
         {
             if (capacity == 0)
                 return;
+            // Compute too: ray-traced GI hits sample materials' textures (DDGIRayQueryTrace.slang).
             VkDescriptorSetLayoutBinding binding{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, capacity,
-                                                 VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+                                                 VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT |
+                                                     VK_SHADER_STAGE_COMPUTE_BIT,
+                                                 nullptr};
             const VkDescriptorBindingFlags bindingFlags =
                 VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT;
             VkDescriptorSetLayoutBindingFlagsCreateInfo flags{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO};
@@ -3050,8 +3055,9 @@ namespace PlutoGE::render::rhi::vulkan
             if (!m_pipeline->bindlessTextures || (m_boundBindlessLayout == m_pipeline->layout &&
                                                   m_boundBindlessSetsGeneration == m_descriptorBindGeneration))
                 return;
-            vkCmdBindDescriptorSets(CommandBuffer(), VK_PIPELINE_BIND_POINT_GRAPHICS, m_pipeline->layout,
-                                    BindlessTextureSet, 1, &m_impl.bindless.set, 0, nullptr);
+            vkCmdBindDescriptorSets(CommandBuffer(),
+                                    m_pipeline->compute ? VK_PIPELINE_BIND_POINT_COMPUTE : VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                    m_pipeline->layout, BindlessTextureSet, 1, &m_impl.bindless.set, 0, nullptr);
             ++m_stats.descriptorBindCalls;
             m_boundBindlessLayout = m_pipeline->layout;
             m_boundBindlessSetsGeneration = m_descriptorBindGeneration;
@@ -4902,6 +4908,12 @@ namespace PlutoGE::render::rhi::vulkan
                     enabledDeviceExtensions.push_back(extension);
             m_impl->rayTracing = true;
             m_impl->rayTracingReason.clear();
+            // Textured hits read UVs by buffer address (64-bit) and sample materials through the bindless table.
+            if (supported.features.shaderInt64 && bindlessSupported)
+            {
+                enabledFeatures.shaderInt64 = VK_TRUE;
+                m_impl->rayTracedTextures = true;
+            }
         }
         else if (rayTracingRequested)
             m_impl->rayTracingReason = "The Vulkan device has no buffer device addresses";
@@ -5786,6 +5798,23 @@ namespace PlutoGE::render::rhi::vulkan
                                                                             "vkCreateDescriptorSetLayout(compute)");
         }
         resource.descriptorSetCount = resource.setLayouts.size();
+        if (descriptor.bindlessTextures)
+        {
+            // As graphics pipelines: empty sets up to the table, which binds last (BindBindlessTextures).
+            if (!m_impl->bindless.set)
+                throw std::invalid_argument("Vulkan compute pipeline '" + descriptor.debugName + "' requires bindless textures");
+            if (resource.descriptorSetCount > BindlessTextureSet)
+                throw std::invalid_argument("Bindless pipelines keep their sets below BindlessTextureSet");
+            while (resource.setLayouts.size() < BindlessTextureSet)
+                resource.setLayouts.push_back(
+                    m_impl->layoutCache.AcquireSetLayout(m_impl->device, {}, "vkCreateDescriptorSetLayout(compute)"));
+            resource.descriptorSetCount = resource.setLayouts.size();
+            resource.setLayouts.push_back(m_impl->bindless.layout);
+            resource.bindingsBySet.resize(resource.descriptorSetCount);
+            resource.dynamicUniformSlotsBySet.resize(resource.descriptorSetCount);
+            resource.populatedSets.resize(resource.descriptorSetCount);
+            resource.bindlessTextures = true;
+        }
         resource.layout = m_impl->layoutCache.AcquirePipelineLayout(m_impl->device, resource.setLayouts,
                                                                     "vkCreatePipelineLayout(compute)");
         VkShaderModuleCreateInfo moduleInfo{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
@@ -6013,7 +6042,18 @@ namespace PlutoGE::render::rhi::vulkan
 
     RayTracingSupport VulkanDevice::GetRayTracingSupport() const
     {
-        return {m_impl->rayTracing, m_impl->rayTracingReason};
+        return {m_impl->rayTracing, m_impl->rayTracingReason, m_impl->rayTracedTextures && m_impl->bindless.capacity != 0};
+    }
+
+    std::uint64_t VulkanDevice::GetBufferDeviceAddress(BufferHandle handle) const
+    {
+        // Only geometry buffers get the address usage, and only with ray tracing (CreateBuffer).
+        const auto *resource = m_impl->buffers.Get(handle);
+        if (!m_impl->rayTracing || !resource || !resource->buffer ||
+            (resource->usage != BufferUsage::Vertex && resource->usage != BufferUsage::Index &&
+             resource->usage != BufferUsage::VertexStorage))
+            return 0;
+        return m_impl->BufferAddress(resource->buffer);
     }
 
     AccelerationStructureHandle VulkanDevice::CreateBottomLevelAccelerationStructure(

@@ -95,6 +95,7 @@ namespace PlutoGE::render::rhi::vulkan
         [[nodiscard]] std::uint32_t RegisterBindlessTexture(TextureHandle texture, SamplerHandle sampler) override;
         void ReleaseBindlessTexture(std::uint32_t index) override;
         [[nodiscard]] RayTracingSupport GetRayTracingSupport() const override;
+        [[nodiscard]] std::uint64_t GetBufferDeviceAddress(BufferHandle buffer) const override;
         [[nodiscard]] std::optional<DeviceMemoryBudget> GetMemoryBudget() const override;
         [[nodiscard]] AccelerationStructureHandle CreateBottomLevelAccelerationStructure(
             const BottomLevelAccelerationStructureDescriptor &descriptor) override;

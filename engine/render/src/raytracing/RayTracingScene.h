@@ -2,6 +2,7 @@
 
 #include "PlutoGE/render/BasicRenderer.h"
 #include "PlutoGE/render/rhi/Resource.h"
+#include "RayTracedSurface.h"
 
 #include <glm/glm.hpp>
 
@@ -14,23 +15,15 @@
 
 namespace PlutoGE::render
 {
-    // A traced draw's surface, indexed by the hit's instance custom index (RayTracedInstance in
-    // DDGIRayQueryTrace.slang). Every instance of a draw shares its draw's record.
-    struct alignas(16) RayTracedInstance
-    {
-        glm::vec4 albedo{0.0f};   // rgb diffuse reflectance
-        glm::vec4 emission{0.0f}; // rgb emitted radiance
-        glm::vec4 foliage{0.0f, 0.0f, 0.0f, 1.0f}; // rgb diffuse transmittance, a chance a ray stops at a triangle
-    };
-    static_assert(sizeof(RayTracedInstance) == 48);
-
     // The triangles hardware ray queries trace: a bottom-level acceleration structure per mesh range (built once per
     // geometry revision, released when unused for a while) and a top-level structure over the draws given, with a
     // record per draw. The top level is rebuilt only when the traced draws change: retained draw packets
     // (BasicDraw::preparationRevision) identify unchanged ones, so a static scene builds it once. Like GI, it leaves
-    // out GPU-skinned and transparent geometry; surfaces are their material's mean diffuse reflectance and emission
-    // over its textures (BasicDraw::meanDiffuse), as textures are not sampled at hits. Draws with diffuse transmission
-    // are foliage: non-opaque instances under their own mask that stop a ray by chance (docs/FOLIAGE_TRANSMISSION.md).
+    // out GPU-skinned and transparent geometry. A draw's record (RayTracedInstance) holds its material's mean diffuse
+    // reflectance and emission over its textures (BasicDraw::meanDiffuse) and, with Settings::texturedHits, its
+    // vertex and index buffer addresses and bindless base colour and emission textures, for ray sources that sample
+    // them (RayTracedTextureTable). Draws with diffuse transmission are foliage: non-opaque instances under their own
+    // mask that stop a ray by chance (docs/FOLIAGE_TRANSMISSION.md).
     class RayTracingScene
     {
     public:
@@ -38,6 +31,9 @@ namespace PlutoGE::render
         static constexpr std::size_t BuildBudget = 64;
         // Top-level builds a bottom level stays alive unused.
         static constexpr std::uint64_t RetainFrames = 240;
+        // Updates after a build in which the bindless table refused a texture (still uploading, or the table full)
+        // before the top level is rebuilt to ask again; meanwhile those records use their means.
+        static constexpr std::uint32_t TextureRetryUpdates = 120;
 
         // Which draws are traced.
         struct Settings
@@ -53,6 +49,10 @@ namespace PlutoGE::render
             float range = 0.0f;
             // Which triangles of a traced draw (TracedRange).
             RayTracedGeometryDetail detail = RayTracedGeometryDetail::AsDrawn;
+            // Whether records name textures and geometry addresses for textured hits. Takes effect only where the
+            // device supports them (rhi::RayTracingSupport::texturedHits); set by the consumer that samples them, as
+            // each texture takes a slot of the device's bindless table.
+            bool texturedHits = false;
             bool operator==(const Settings &) const = default;
         };
 
@@ -76,6 +76,9 @@ namespace PlutoGE::render
         // Whether the last Update rebuilt the top level (false when it reused the previous one).
         [[nodiscard]] bool Rebuilt() const noexcept { return m_rebuilt; }
         [[nodiscard]] std::size_t BottomLevelCount() const noexcept { return m_bottomLevels.size(); }
+        // Records of the last top-level build that sample at least one texture, and textures they name.
+        [[nodiscard]] std::size_t TexturedRecordCount() const noexcept { return m_texturedRecordCount; }
+        [[nodiscard]] std::size_t HitTextureCount() const noexcept { return m_textures.Size(); }
         // Whether ray queries see `draw`: static opaque geometry that contributes to GI.
         [[nodiscard]] static bool Traceable(const BasicDraw &draw) noexcept;
         // The index range (first, count; mesh-relative, as BasicDraw::firstIndex) traced for `draw` under `detail`:
@@ -99,6 +102,10 @@ namespace PlutoGE::render
         // Identifies the traced input: every traced draw's retained packet with its geometry and surface. None when a
         // traced draw is not retained (its packet may change in place), which forces a rebuild.
         [[nodiscard]] std::optional<std::uint64_t> InputSignature(std::span<const BasicDraw> draws) const;
+        // Whether this build's records sample textures: asked for, and the device can.
+        [[nodiscard]] bool SamplesTextures() const noexcept { return m_settings.texturedHits && m_textures.Available(); }
+        // `draw`'s record over its traced range starting at `firstIndex` (mesh-relative).
+        [[nodiscard]] RayTracedInstance RecordOf(const BasicDraw &draw, std::uint32_t firstIndex);
 
         rhi::IRenderDevice *m_device = nullptr;
         Settings m_settings;
@@ -110,6 +117,10 @@ namespace PlutoGE::render
         std::size_t m_instanceCount = 0, m_skippedInstanceCount = 0, m_outOfRangeInstanceCount = 0;
         std::vector<rhi::AccelerationStructureInstance> m_instances;
         std::vector<RayTracedInstance> m_records;
+        RayTracedTextureTable m_textures;
+        std::size_t m_texturedRecordCount = 0;
+        bool m_textureRefused = false;
+        std::uint32_t m_textureRetryCountdown = 0;
         // The last top level's input, valid when it held every traced draw (no bottom level was deferred).
         std::optional<std::uint64_t> m_builtSignature;
         bool m_rebuilt = false;

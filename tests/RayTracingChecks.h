@@ -95,3 +95,78 @@ inline void CheckRayTracing(PlutoGE::render::rhi::IRenderDevice &device,
             "A ray did not hit the moved instance at its distance with its custom index");
     require(results[2].w < 0.0f, "A ray between the instances hit something");
 }
+
+// Compute pipelines that read the device's bindless texture table (ComputePipelineDescriptor::bindlessTextures), as
+// textured ray-traced hits do: two registered textures sampled by index must return their own colours. Needs no ray
+// tracing, so devices without it still check the binding textured hits rely on.
+inline void CheckBindlessCompute(PlutoGE::render::rhi::IRenderDevice &device,
+                                 const PlutoGE::render::rhi::ComputePipelineDescriptor::ShaderCode &probe)
+{
+    using namespace PlutoGE::render;
+    const auto require = [](bool condition, const std::string &message) {
+        if (!condition) throw std::runtime_error(message);
+    };
+    if (device.BindlessTextureCapacity() == 0)
+    {
+        std::cout << "Bindless compute: skipped, the device has no bindless table\n";
+        return;
+    }
+    require(!probe.spirv.empty(), "The bindless compute probe shader is missing");
+    const std::array<std::array<std::uint8_t, 4>, 2> colours{{{51, 102, 153, 255}, {255, 0, 204, 255}}};
+    std::array<rhi::Texture, 2> textures;
+    std::array<std::uint32_t, 2> indices{};
+    rhi::Sampler sampler(device, device.CreateSampler({.linearFiltering = false, .repeat = false, .debugName = "Bindless compute"}));
+    for (std::size_t index = 0; index < textures.size(); ++index)
+    {
+        rhi::TextureDescriptor descriptor{1, 1, rhi::Format::R8G8B8A8Unorm, rhi::TextureUsage::Sampled, "Bindless compute texture"};
+        descriptor.mipLevels = 1;
+        textures[index] = rhi::Texture(device, device.CreateTexture(descriptor, std::as_bytes(std::span(colours[index]))));
+        indices[index] = device.RegisterBindlessTexture(textures[index].Get(), sampler.Get());
+        require(indices[index] != rhi::InvalidBindlessIndex, "A sampled texture could not enter the bindless table");
+    }
+    // Listed in reverse, so a shader reading slot order instead of the given indices fails.
+    const std::array<std::uint32_t, 2> listed{indices[1], indices[0]};
+    rhi::Buffer indexBuffer(device, device.CreateBuffer({sizeof(listed), rhi::BufferUsage::Storage, "Bindless compute indices"},
+                                                        std::as_bytes(std::span(listed))));
+    rhi::Buffer resultBuffer(device, device.CreateBuffer({sizeof(glm::vec4) * 2, rhi::BufferUsage::Storage, "Bindless compute results"}));
+    rhi::ComputePipelineDescriptor descriptor{probe,
+                                              {{0, 0, 0, rhi::ResourceBindingType::StorageBuffer, rhi::ShaderStageMask::Compute},
+                                               {1, 0, 1, rhi::ResourceBindingType::StorageBuffer, rhi::ShaderStageMask::Compute}},
+                                              "Bindless compute probe"};
+    descriptor.bindlessTextures = true;
+    rhi::GraphicsPipeline pipeline(device, device.CreateComputePipeline(descriptor));
+    require(static_cast<bool>(pipeline), "A compute pipeline reading the bindless table could not be created");
+
+    auto &commands = device.GetImmediateContext();
+    std::array<glm::vec4, 2> results{};
+    bool delivered = false;
+    commands.BeginFrame();
+    commands.BindPipeline(pipeline.Get());
+    commands.BindStorageBuffer(0, indexBuffer.Get());
+    commands.BindStorageBuffer(1, resultBuffer.Get());
+    commands.Dispatch(2, 1, 1);
+    commands.PipelineBarrier(rhi::BarrierAccess::ComputeShaderWrite, rhi::BarrierAccess::TransferRead);
+    require(commands.QueueBufferReadback(resultBuffer.Get(), sizeof(results), [&](std::span<const std::byte> bytes) {
+                std::memcpy(results.data(), bytes.data(), std::min(bytes.size(), sizeof(results)));
+                delivered = true;
+            }), "Bindless compute results cannot be read back");
+    commands.Submit();
+    for (int frame = 0; frame < 4 && !delivered; ++frame)
+    {
+        commands.BeginFrame();
+        commands.Submit();
+    }
+    require(delivered, "Bindless compute results never arrived");
+    for (const auto index : indices)
+        device.ReleaseBindlessTexture(index);
+    const auto matches = [](const glm::vec4 &value, const std::array<std::uint8_t, 4> &colour) {
+        for (int channel = 0; channel < 4; ++channel)
+            if (std::abs(value[channel] - colour[channel] / 255.0f) > 1.0f / 255.0f)
+                return false;
+        return true;
+    };
+    std::cout << "Bindless compute: sampled (" << results[0].r << ", " << results[0].g << ", " << results[0].b << ") and ("
+              << results[1].r << ", " << results[1].g << ", " << results[1].b << ")\n";
+    require(matches(results[0], colours[1]) && matches(results[1], colours[0]),
+            "A compute shader sampled the wrong bindless texture or colour");
+}

@@ -290,6 +290,9 @@ namespace PlutoGE::render::rhi
             const TopLevelAccelerationStructureDescriptor &) { return {}; }
         // Deferred until work submitted while it existed completes, like buffers.
         virtual void DestroyAccelerationStructure(AccelerationStructureHandle) {}
+        // A geometry buffer's GPU address, for shaders that read vertices or indices at ray-traced hits (Slang
+        // vk::RawBufferLoad). Non-zero only on a device with ray tracing, for Vertex, Index and VertexStorage buffers.
+        [[nodiscard]] virtual std::uint64_t GetBufferDeviceAddress(BufferHandle) const { return 0; }
         // Bindless textures. Zero capacity means the device has no table and pipelines must bind textures to
         // slots. A registration takes one table slot and returns its index (InvalidBindlessIndex when the table is
         // full or the texture is not an initialized, sampled-only texture). Release every slot before destroying its

@@ -231,6 +231,7 @@ int main(int argc, char **argv)
                         .apply = fullscreen("DDGIApply"), .probes = fullscreen("DDGIProbes"),
                         .gather = fullscreen("DDGIGather"), .upsampledApply = fullscreen("DDGIUpsampledApply"),
                         .rayQueryTrace = {.spirv = ReadSpirv("DDGIRayQueryTrace.compute.spv")},
+                        .rayQueryTraceTextured = {.spirv = ReadSpirv("DDGIRayQueryTraceTextured.compute.spv")},
                         .rayQueryVisibility = {.spirv = ReadSpirv("DDGIRayQueryVisibility.compute.spv")}};
         loadPostProcess(BasicPostProcessEffectType::SSR, "SSR");
         loadPostProcess(BasicPostProcessEffectType::VolumetricFog, "VolumetricFog");
@@ -875,6 +876,7 @@ int main(int argc, char **argv)
         if (argc > 1 && std::string_view(argv[1]) == "--rect-lights")
             return 0;
         CheckRayTracing(device, {.spirv = ReadSpirv("RayQueryProbe.compute.spv")});
+        CheckBindlessCompute(device, {.spirv = ReadSpirv("BindlessComputeProbe.compute.spv")});
         if (argc > 1 && std::string_view(argv[1]) == "--ray-tracing")
             return 0;
         CheckGpuDrivenOpaque(renderer, device, [&](auto texture) { return device.ReadTextureRgba8(texture); });

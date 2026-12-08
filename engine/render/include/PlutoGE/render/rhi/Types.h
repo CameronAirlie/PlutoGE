@@ -403,6 +403,8 @@ namespace PlutoGE::render::rhi
         ShaderCode computeShader;
         std::vector<ResourceBinding> resourceBindings;
         std::string debugName;
+        // Also binds the device's bindless texture table at BindlessTextureSet, as for graphics pipelines.
+        bool bindlessTextures = false;
     };
 
     // Hardware ray tracing: inline ray queries against acceleration structures, from compute and fragment shaders
@@ -412,6 +414,9 @@ namespace PlutoGE::render::rhi
     {
         bool supported = false;
         std::string reason;
+        // Shaders can read hit geometry by address (IRenderDevice::GetBufferDeviceAddress, 64-bit integers) and sample
+        // the bindless texture table from compute, so ray-traced hits can be textured.
+        bool texturedHits = false;
     };
 
     // One triangle mesh of a bottom-level acceleration structure. Positions are three floats at the start of each

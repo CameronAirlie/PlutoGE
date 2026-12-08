@@ -313,16 +313,34 @@ probe visibility for leak reduction is an exact segment test. `SurfaceTolerance`
   (`SelectGiSceneLod`: the producer's caster floor) rather than the view's, so walking neither changes the list nor
   rebuilds its packets. The preparation cache compares each list's own LOD (`RhiDrawPreparationCache::Entry::lod`);
   shadow lists use the caster LOD, so they too keep packets while the view LOD changes beneath their floor.
-- **Hits** are shaded from their material's mean diffuse reflectance and emission: textures are not sampled at hits,
-  so each material's textures are averaged once when they are first read (base colour times the albedo texture's mean,
-  less the metallic share from the metallic texture's mean; emission times the emission texture's mean). Imported
-  metal/roughness materials keep a metallic factor of 1 with the real metalness in the texture, so the factors alone
-  made every such surface black and no light bounced off it. Without the textures' pixels the factors are used. Hits
+- **Hits** sample their material's base colour and emission textures where the device supports **textured hits**
+  (below), and otherwise use the material's mean diffuse reflectance and emission. The means are each material's
+  textures averaged once when they are first read (base colour times the albedo texture's mean, less the metallic
+  share from the metallic texture's mean; emission times the emission texture's mean). Imported metal/roughness
+  materials keep a metallic factor of 1 with the real metalness in the texture, so the factors alone made every such
+  surface black and no light bounced off it. Without the textures' pixels the factors are used. Hits
   receive the directional light, shadowed by a second ray, local lights (unshadowed; a rectangle as a
   cosine emitter at its centre) and, with **Multiple Bounces**, the volume's own irradiance. Normals come from the hit
   triangle's positions. A probe whose ray first meets a back face is inside geometry (negative distance), so meshes
   need consistent winding for relocation and classification to see that.
 - **Misses** see the physical sky, or report the distance travelled below the horizon, exactly as the voxel source.
+- **Textured hits** (`DDGIRayQueryTraceTextured`, the trace built with `PLUTO_RT_TEXTURED_HITS`). Each traced draw's
+  record (`RayTracedInstance`, `raytracing/RayTracedSurface.h`, 128 bytes) also holds its vertex and index buffers'
+  device addresses, its first index, and bindless indices of its base colour and emission textures with the factors
+  that scale them. A hit reads its triangle's three indices and texture coordinates through the addresses
+  (`uv`, or `uv2` for emission set to it, times the draw's UV scale), and samples at the mip level of the ray's
+  footprint: a cone as wide as the probe's ray spacing (`sqrt(4 pi / rays)` times the distance, widened by the
+  grazing angle down to a cosine of 0.1), against the triangle's texel density. The sampled base colour is scaled by
+  the base colour factor times one minus the mean metalness (`BasicDraw::meanMetalness`), so it averages to the same
+  albedo the mean path uses. A draw keeps its means for a texture when it has none, when its emission reads a channel
+  mask, when the metalness of a metallic texture is not yet known, or when the bindless table refuses the texture
+  (still uploading, or full; the scene asks again after 120 updates). Foliage alpha is not sampled: leaves still stop
+  rays by their mean coverage. `RayTracedTextureTable` registers each texture once with its own trilinear sampler
+  and releases those the next top-level build no longer names. Textured hits need the bindless table and 64-bit
+  shader integers (`rhi::RayTracingSupport::texturedHits`); the source falls back to the plain trace without them.
+  Frame stats report `rayTracedTexturedRecords` and `rayTracedHitTextures`. Not yet run on ray tracing hardware: the
+  development GPU has no ray queries. `PlutoGERayTracedSurfaceTests` checks the records and
+  `PlutoGEVulkanRhiTests` checks bindless compute pipelines (`CheckBindlessCompute`).
 
 It needs Vulkan with `VK_KHR_acceleration_structure`, `VK_KHR_ray_query` and `VK_KHR_ray_tracing_position_fetch`
 (`IRenderDevice::GetRayTracingSupport` names what is missing; `PLUTO_VULKAN_RAY_TRACING=0` turns it off). Frame stats

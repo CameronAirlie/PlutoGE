@@ -10,12 +10,20 @@
 
 [[vk::binding(5, 0)]] RaytracingAccelerationStructure scene : register(t5, space0);
 
-// Mirrors RayTracedInstance (RayTracingScene.h), indexed by the instance's custom index.
+// Mirrors RayTracedInstance (RayTracedSurface.h), indexed by the instance's custom index.
 struct RayTracedInstance
 {
-    float4 albedo;   // rgb diffuse reflectance
-    float4 emission; // rgb emitted radiance
+    float4 albedo;   // rgb mean diffuse reflectance
+    float4 emission; // rgb mean emitted radiance
     float4 foliage;  // rgb diffuse transmittance, a chance a ray stops at a triangle (1 for solid instances)
+    // Textured hits (zero geometry: the means alone). Vertex and index buffer addresses (low, high words each).
+    uint4 geometry;
+    // x first index in the index buffer, y base colour and z emission bindless indices (PLUTO_RT_NO_TEXTURE: the mean),
+    // w PLUTO_RT_SURFACE_* flags.
+    uint4 surface;
+    float4 albedoFactor;   // rgb times the sampled base colour
+    float4 emissionFactor; // rgb times the sampled emission
+    float4 uvScale;        // xy texture coordinate scale
 };
 [[vk::binding(6, 0)]] StructuredBuffer<RayTracedInstance> instances : register(t6, space0);
 

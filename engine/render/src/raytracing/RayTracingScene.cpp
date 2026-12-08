@@ -3,6 +3,7 @@
 #include "PlutoGE/render/RayTracingConfig.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 
 namespace PlutoGE::render
@@ -14,6 +15,11 @@ namespace PlutoGE::render
             return (std::uint64_t{buffer.generation} << 32) | buffer.index;
         }
 
+        std::uint64_t PackTexture(rhi::TextureHandle texture)
+        {
+            return (std::uint64_t{texture.generation} << 32) | texture.index;
+        }
+
         // The object-to-world matrix's top three rows, row-major.
         std::array<float, 12> RowMajorTransform(const glm::mat4 &model)
         {
@@ -22,28 +28,6 @@ namespace PlutoGE::render
                 for (int column = 0; column < 4; ++column)
                     rows[row * 4 + column] = model[column][row];
             return rows;
-        }
-
-        // Hits are not textured: the material's means over its textures where known, else its factors.
-        RayTracedInstance SurfaceOf(const BasicDraw &draw)
-        {
-            const glm::vec3 diffuse = draw.meanDiffuse.x >= 0.0f
-                ? draw.meanDiffuse : glm::vec3(draw.baseColor) * (1.0f - std::clamp(draw.metallic, 0.0f, 1.0f));
-            const glm::vec3 emission = draw.meanEmission.x >= 0.0f ? draw.meanEmission : draw.emission;
-            const glm::vec3 clamped = glm::clamp(diffuse, glm::vec3(0.0f), glm::vec3(1.0f));
-            const float factor = std::clamp(draw.diffuseTransmission, 0.0f, 1.0f);
-            // A leaf stops a ray where it covers a triangle (the mean alpha, for cards) and passes on what it does not
-            // absorb by transmission. Stops are bounded below so that a canopy always shades what lies under it.
-            const glm::vec3 tint = glm::mix(glm::vec3(1.0f), glm::clamp(clamped * 2.5f, glm::vec3(0.0f), glm::vec3(1.0f)),
-                                            std::clamp(draw.diffuseTransmissionAlbedoTint, 0.0f, 1.0f));
-            const glm::vec3 transmittance = factor * glm::clamp(draw.diffuseTransmissionColor, glm::vec3(0.0f), glm::vec3(1.0f)) * tint;
-            const float coverage = draw.alphaMode == 1 && draw.meanCoverage >= 0.0f ? std::clamp(draw.meanCoverage, 0.05f, 1.0f) :
-                                   draw.alphaMode == 1 ? 0.5f : 1.0f;
-            const float stopChance = factor > 0.0f
-                ? std::clamp(coverage * (1.0f - glm::dot(transmittance, glm::vec3(0.2126f, 0.7152f, 0.0722f))), 0.05f, 0.95f)
-                : 1.0f;
-            return {glm::vec4(clamped * (1.0f - factor), 1.0f), glm::vec4(glm::max(emission, glm::vec3(0.0f)), 0.0f),
-                    glm::vec4(transmittance, stopChance)};
         }
 
         // A mesh-relative index range clamped to the mesh; a zero count means the rest of it.
@@ -78,11 +62,18 @@ namespace PlutoGE::render
         if (!device.GetRayTracingSupport().supported)
             return false;
         m_device = &device;
+        // Without textured hits, records hold the means alone.
+        if (device.GetRayTracingSupport().texturedHits)
+            (void)m_textures.Initialize(device);
         return true;
     }
 
     void RayTracingScene::Shutdown()
     {
+        m_textures.Shutdown();
+        m_texturedRecordCount = 0;
+        m_textureRefused = false;
+        m_textureRetryCountdown = 0;
         m_bottomLevels.clear();
         m_topLevel.Reset();
         m_instanceRecords.Reset();
@@ -128,6 +119,8 @@ namespace PlutoGE::render
         mix(std::bit_cast<std::uint32_t>(m_settings.minimumInstanceRadius));
         mix(std::bit_cast<std::uint32_t>(m_settings.range));
         mix(static_cast<std::uint64_t>(m_settings.detail));
+        const bool textured = SamplesTextures();
+        mix(textured ? 1u : 0u);
         for (int axis = 0; axis < 3; ++axis)
             mix(std::bit_cast<std::uint32_t>(m_settings.center[axis]));
         for (const auto &draw : draws)
@@ -139,15 +132,24 @@ namespace PlutoGE::render
                 return std::nullopt;
             mix(draw.preparationRevision);
             mix(draw.mesh->GetRevision());
-            // The hit surface too: texture means arrive once a texture's pixels are read, without a new packet.
-            const auto surface = SurfaceOf(draw);
-            for (int channel = 0; channel < 3; ++channel)
+            // The hit surface too: texture means arrive once a texture's pixels are read, without a new packet. Textured
+            // records also depend on the textures and buffers they name; placeholder addresses and indices stand in for
+            // what the build acquires, so the factors are hashed as built.
+            RayTracedGeometryAddresses placeholder;
+            RayTracedTextureIndices indices;
+            if (textured)
             {
-                mix(std::bit_cast<std::uint32_t>(surface.albedo[channel]));
-                mix(std::bit_cast<std::uint32_t>(surface.emission[channel]));
-                mix(std::bit_cast<std::uint32_t>(surface.foliage[channel]));
+                const auto wanted = RayTracedTexturesOf(draw);
+                mix(Pack(draw.mesh->VertexBuffer()));
+                mix(Pack(draw.mesh->IndexBuffer()));
+                mix(PackTexture(wanted.baseColor));
+                mix(PackTexture(wanted.emission));
+                placeholder = {1, 1, 0};
+                indices = {wanted.baseColor ? 0u : rhi::InvalidBindlessIndex, wanted.emission ? 0u : rhi::InvalidBindlessIndex};
             }
-            mix(std::bit_cast<std::uint32_t>(surface.foliage.a));
+            const auto surface = MakeRayTracedInstance(draw, placeholder, indices);
+            for (const auto word : std::bit_cast<std::array<std::uint32_t, sizeof(RayTracedInstance) / 4>>(surface))
+                mix(word);
         }
         return hash;
     }
@@ -156,6 +158,8 @@ namespace PlutoGE::render
     {
         if (!Available())
             return false;
+        if (m_textureRetryCountdown != 0 && --m_textureRetryCountdown == 0)
+            m_builtSignature.reset();
         const auto signature = InputSignature(draws);
         m_rebuilt = false;
         if (signature && signature == m_builtSignature && m_topLevel && m_instanceCount != 0)
@@ -166,6 +170,9 @@ namespace PlutoGE::render
         m_records.clear();
         m_skippedInstanceCount = 0;
         m_outOfRangeInstanceCount = 0;
+        m_texturedRecordCount = 0;
+        m_textureRefused = false;
+        m_textures.BeginBuild();
         std::size_t built = 0;
         bool complete = true;
         for (const auto &draw : draws)
@@ -222,7 +229,8 @@ namespace PlutoGE::render
             }
             found->second.lastUsed = m_frame;
             const auto recordIndex = static_cast<std::uint32_t>(m_records.size());
-            m_records.push_back(SurfaceOf(draw));
+            m_records.push_back(RecordOf(draw, firstIndex));
+            m_texturedRecordCount += m_records.back().geometry.x != 0 || m_records.back().geometry.y != 0 ? 1 : 0;
             const auto bottomLevel = found->second.structure.Get();
             const std::uint8_t mask = foliage ? PLUTO_RT_MASK_FOLIAGE : PLUTO_RT_MASK_SOLID;
             if (draw.instanceModels && !draw.instanceModels->empty())
@@ -232,6 +240,8 @@ namespace PlutoGE::render
                 m_instances.push_back({bottomLevel, RowMajorTransform(draw.model), recordIndex, mask});
         }
         std::erase_if(m_bottomLevels, [&](const auto &entry) { return entry.second.lastUsed + RetainFrames < m_frame; });
+        m_textures.EndBuild();
+        m_textureRetryCountdown = m_textureRefused ? TextureRetryUpdates : 0;
         m_instanceCount = m_instances.size();
         m_builtSignature = complete ? signature : std::nullopt;
         if (m_instances.empty())
@@ -256,6 +266,27 @@ namespace PlutoGE::render
         m_device->UpdateBuffer(m_instanceRecords.Get(), 0, std::as_bytes(std::span(m_records)));
         commands.BuildTopLevelAccelerationStructure(m_topLevel.Get(), m_instances);
         return true;
+    }
+
+    RayTracedInstance RayTracingScene::RecordOf(const BasicDraw &draw, std::uint32_t firstIndex)
+    {
+        if (!SamplesTextures())
+            return MakeRayTracedInstance(draw);
+        const auto wanted = RayTracedTexturesOf(draw);
+        if (!wanted.Any())
+            return MakeRayTracedInstance(draw);
+        // Bottom levels index the buffers from their starts (see Update), so the hit's primitive counts from the
+        // range's first index in the whole index buffer.
+        const auto &mesh = *draw.mesh;
+        const RayTracedGeometryAddresses geometry{m_device->GetBufferDeviceAddress(mesh.VertexBuffer()),
+                                                  m_device->GetBufferDeviceAddress(mesh.IndexBuffer()),
+                                                  mesh.BaseIndex() + firstIndex};
+        if (!geometry.Valid())
+            return MakeRayTracedInstance(draw);
+        const RayTracedTextureIndices indices{m_textures.Acquire(wanted.baseColor), m_textures.Acquire(wanted.emission)};
+        m_textureRefused |= (wanted.baseColor && indices.baseColor == rhi::InvalidBindlessIndex) ||
+                            (wanted.emission && indices.emission == rhi::InvalidBindlessIndex);
+        return MakeRayTracedInstance(draw, geometry, indices);
     }
 
     void RayTracedSceneBinding::Describe(rhi::ComputePipelineDescriptor &descriptor, bool instances)

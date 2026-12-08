@@ -125,6 +125,7 @@ namespace PlutoGE::render
                        .gather = {Load("DDGIGather", "vertex"), Load("DDGIGather", "fragment")},
                        .upsampledApply = {Load("DDGIUpsampledApply", "vertex"), Load("DDGIUpsampledApply", "fragment")},
                        .rayQueryTrace = Load("DDGIRayQueryTrace", "compute"),
+                       .rayQueryTraceTextured = Load("DDGIRayQueryTraceTextured", "compute"),
                        .rayQueryVisibility = Load("DDGIRayQueryVisibility", "compute")};
         const auto addPostProcess = [&](BasicPostProcessEffectType type, std::string_view module)
         {

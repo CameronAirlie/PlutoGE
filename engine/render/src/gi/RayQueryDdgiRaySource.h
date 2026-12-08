@@ -10,13 +10,18 @@ namespace PlutoGE::render
 
     // Traces probe rays against the scene's triangles with hardware ray queries (DDGIRayQueryTrace.slang): exact
     // geometry and visibility, at the cost of a ray tracing GPU. Hits are lit by the directional light (shadowed by
-    // a ray), local lights (unshadowed) and, with multiple bounces, the volume itself.
+    // a ray), local lights (unshadowed) and, with multiple bounces, the volume itself. Where the device supports it
+    // and the textured trace is given, hits sample their materials' base colour and emission textures; otherwise they
+    // use the materials' means (RayTracedInstance).
     class RayQueryDdgiRaySource final : public IDdgiRaySource
     {
     public:
-        // False without both shaders (they exist only as SPIR-V) or hardware ray tracing.
+        // False without the trace and visibility shaders (they exist only as SPIR-V) or hardware ray tracing.
+        // `texturedTrace` (the PLUTO_RT_TEXTURED_HITS build of the trace) is optional.
         bool Initialize(rhi::IRenderDevice &device, const ScreenSpaceShaderCode &trace,
-                        const ScreenSpaceShaderCode &visibility);
+                        const ScreenSpaceShaderCode &visibility, const ScreenSpaceShaderCode &texturedTrace = {});
+        // Whether hits sample textures: the scene's records must then name them (RayTracingScene::Settings::texturedHits).
+        [[nodiscard]] bool TexturedHits() const noexcept { return m_textured; }
         [[nodiscard]] bool Available() const noexcept { return m_device && m_pipeline && m_visibilityPipeline; }
         // This frame's scene, already updated, and the lights its hits are lit by. Starts the frame's passes.
         void SetScene(const RayTracingScene &scene, const BasicLighting &lighting);
@@ -38,5 +43,6 @@ namespace PlutoGE::render
         ScreenSpaceUniforms m_uniforms;
         const RayTracingScene *m_scene = nullptr;
         rhi::BufferHandle m_lighting;
+        bool m_textured = false;
     };
 }

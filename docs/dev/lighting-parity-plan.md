@@ -1,6 +1,6 @@
 # Lighting parity programme (2026-12-08)
 
-Status: in progress on branch `lighting-parity`, one commit per step.
+Status: complete on branch `lighting-parity`, one commit per step.
 
 | Step | State |
 | --- | --- |
@@ -9,7 +9,7 @@ Status: in progress on branch `lighting-parity`, one commit per step.
 | 3 GI outside the probes' reach | Done |
 | 4a Contact-hardening shadows | Done (directional; spot/point follow-up) |
 | 4b IES light profiles | Done (surfaces; GI by mean; fog follow-up) |
-| 5 Textured ray-traced GI hits | |
+| 5 Textured ray-traced GI hits | Done (unverified on RT hardware) |
 
 Five steps close the gaps found when comparing PlutoGE's lighting with Flax Engine's (Flax master `ef78cc6`):
 glossy GI reflections, directional lightmaps, GI for surfaces outside the probes' reach, contact-hardening shadows
@@ -150,6 +150,16 @@ so a textured floor bounces one flat colour.
 - **Verification limit.** The development GPU (Vega 8) has no ray queries. The change compiles, the CPU record-building
   tests cover the records, and the fallback path is exercised. The traced path needs a run on RT hardware
   (`PlutoGEVulkanDdgiTests` with Ray Source Hardware).
+
+As built ([DDGI.md](../DDGI.md), "Textured hits"): `RayTracedInstance` grew from 48 to 128 bytes and moved to
+`raytracing/RayTracedSurface.h`, with a pure `MakeRayTracedInstance` that the CPU tests call. Hits read indices and
+UVs through buffer device addresses (`IRenderDevice::GetBufferDeviceAddress`, Slang pointers), not vertex-stream
+bindings. The textured trace is a second build of the same shader, chosen when `rhi::RayTracingSupport::texturedHits`
+holds (bindless table and `shaderInt64`). For it, compute pipelines gained `bindlessTextures`. The base colour is
+scaled by `BasicDraw::meanMetalness`, a new mean beside `meanDiffuse`, so textured and mean albedo agree on average.
+Not done: foliage alpha at hits (leaves keep stopping rays by mean coverage) and channel-masked emission. Verified
+here: the records (`PlutoGERayTracedSurfaceTests`), bindless compute pipelines on the Vega 8 (`CheckBindlessCompute`
+in `PlutoGEVulkanRhiTests`), and the textured shader's compilation. The traced path itself is unverified.
 
 ## Order and validation
 

@@ -9,7 +9,13 @@
 // light with a shadow ray, the local lights unshadowed, and with multiple bounces (ddgiState.w) the volume's own
 // irradiance. Normals come from the hit triangle's positions (VK_KHR_ray_tracing_position_fetch).
 //
-// Foliage instances are non-opaque, as textures are not sampled at hits: a ray meeting a leaf triangle stops with the
+// Built with PLUTO_RT_TEXTURED_HITS (DDGIRayQueryTraceTextured), a hit whose record names textures samples its base
+// colour and emission at the hit's texture coordinates, read through the record's buffer addresses, at the mip level
+// of the ray's footprint (a cone as wide as the probe's ray spacing); other hits, and every hit of the plain build, use
+// the record's means. Textured hits need the device's bindless table and 64-bit shader integers
+// (rhi::RayTracingSupport::texturedHits).
+//
+// Foliage instances are non-opaque, and their alpha is not sampled: a ray meeting a leaf triangle stops with the
 // probability of the instance's mean opacity and passes otherwise (docs/FOLIAGE_TRANSMISSION.md). Rays that place or
 // classify probes, and the occlusion volume, trace solid instances only.
 //
@@ -43,6 +49,60 @@
 #include "RayTracedScene.slang"
 
 static const float RayOffset = 0.001;
+
+#ifdef PLUTO_RT_TEXTURED_HITS
+[[vk::binding(0, 4)]] Sampler2D bindlessTextures[] : register(t0, space4);
+
+// A texture coordinate set at the hit (barycentric `weights`), and twice its triangle's area in it.
+float2 hitCoordinates(uint64_t vertices, uint3 corner, uint offset, float3 weights, out float area)
+{
+    const float2 a = *((float2 *)(vertices + uint64_t(corner.x) * PLUTO_RT_VERTEX_STRIDE + offset));
+    const float2 b = *((float2 *)(vertices + uint64_t(corner.y) * PLUTO_RT_VERTEX_STRIDE + offset));
+    const float2 c = *((float2 *)(vertices + uint64_t(corner.z) * PLUTO_RT_VERTEX_STRIDE + offset));
+    area = abs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y));
+    return a * weights.x + b * weights.y + c * weights.z;
+}
+
+// A bindless texture sampled over a ray's footprint: `footprint` world units wide on a triangle whose texture
+// coordinates cover `uvArea` where it covers `worldArea` (both doubled).
+float3 sampleHitTexture(uint texture, float2 uv, float uvArea, float worldArea, float footprint)
+{
+    uint width, height, levels;
+    bindlessTextures[NonUniformResourceIndex(texture)].GetDimensions(0, width, height, levels);
+    const float texelsPerUnit = sqrt(uvArea * float(width) * float(height) / max(worldArea, 1.0e-12));
+    const float lod = clamp(log2(max(footprint * texelsPerUnit, 1.0e-6)), 0.0, float(max(levels, 1u) - 1u));
+    return bindlessTextures[NonUniformResourceIndex(texture)].SampleLevel(uv, lod).rgb;
+}
+
+// Replaces the record's mean albedo and emission with the textures it names, sampled at the committed hit.
+void texturedSurface(RayTracedInstance instance, uint primitive, float2 barycentrics, float worldArea, float footprint,
+                     inout float3 albedo, inout float3 emission)
+{
+    const uint64_t vertices = (uint64_t(instance.geometry.y) << 32) | uint64_t(instance.geometry.x);
+    const uint64_t indices = (uint64_t(instance.geometry.w) << 32) | uint64_t(instance.geometry.z);
+    uint *triangle = (uint *)(indices + uint64_t(instance.surface.x + primitive * 3u) * 4u);
+    const uint3 corner = uint3(triangle[0], triangle[1], triangle[2]);
+    const float3 weights = float3(1.0 - barycentrics.x - barycentrics.y, barycentrics.x, barycentrics.y);
+    const float2 scale = instance.uvScale.xy;
+    const float scaleArea = abs(scale.x * scale.y);
+    if (instance.surface.y != PLUTO_RT_NO_TEXTURE)
+    {
+        float uvArea;
+        const float2 uv = hitCoordinates(vertices, corner, PLUTO_RT_VERTEX_UV_OFFSET, weights, uvArea) * scale;
+        albedo = saturate(sampleHitTexture(instance.surface.y, uv, uvArea * scaleArea, worldArea, footprint) *
+                          instance.albedoFactor.rgb);
+    }
+    if (instance.surface.z != PLUTO_RT_NO_TEXTURE)
+    {
+        const uint offset = (instance.surface.w & PLUTO_RT_SURFACE_EMISSION_UV2) != 0u ? PLUTO_RT_VERTEX_UV2_OFFSET
+                                                                                     : PLUTO_RT_VERTEX_UV_OFFSET;
+        float uvArea;
+        const float2 uv = hitCoordinates(vertices, corner, offset, weights, uvArea) * scale;
+        emission = max(sampleHitTexture(instance.surface.z, uv, uvArea * scaleArea, worldArea, footprint) *
+                       instance.emissionFactor.rgb, 0.0);
+    }
+}
+#endif
 
 float3 missRadiance(float3 origin, float3 direction)
 {
@@ -128,14 +188,30 @@ float4 traceRay(float3 origin, float3 direction, float reach)
     float3 normal = normalLength > 1.0e-12 ? worldNormal / normalLength : -direction;
     if (dot(normal, direction) > 0.0) normal = -normal;
     const float3 position = origin + direction * distance;
-    float3 radiance = instance.emission.rgb + instance.albedo.rgb * directLight(position, normal);
+    float3 albedo = instance.albedo.rgb;
+    float3 emission = instance.emission.rgb;
+#ifdef PLUTO_RT_TEXTURED_HITS
+    if (any(instance.geometry != 0u))
+    {
+        // The ray stands for a cone as wide as the probe's rays are apart, widened where it meets the surface
+        // obliquely.
+        const float3x4 objectToWorld = query.CommittedObjectToWorld3x4();
+        const float3 worldEdge1 = mul(objectToWorld, float4(corners[1] - corners[0], 0.0));
+        const float3 worldEdge2 = mul(objectToWorld, float4(corners[2] - corners[0], 0.0));
+        const float spread = sqrt(4.0 * PI / float(max(ddgiRays.y, 1u)));
+        const float footprint = distance * spread / max(abs(dot(normal, direction)), 0.1);
+        texturedSurface(instance, query.CommittedPrimitiveIndex(), query.CommittedTriangleBarycentrics(),
+                        length(cross(worldEdge1, worldEdge2)), footprint, albedo, emission);
+    }
+#endif
+    float3 radiance = emission + albedo * directLight(position, normal);
     if (foliage)
         radiance += instance.foliage.rgb * directLight(position, -normal);
     if (ddgiState.w > 0.0)
     {
         float coverage;
         const float3 irradiance = ddgiIrradiance(position, normal, -direction, coverage);
-        radiance += ddgiState.w * instance.albedo.rgb * irradiance * coverage;
+        radiance += ddgiState.w * albedo * irradiance * coverage;
         if (foliage)
         {
             const float3 farIrradiance = ddgiIrradiance(position, -normal, direction, coverage);

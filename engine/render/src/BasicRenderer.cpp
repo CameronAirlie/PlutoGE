@@ -5252,8 +5252,8 @@ namespace PlutoGE::render
             if (!particlesPrepared)
             {
                 particlesPrepared = true;
-                // Copy depth alongside color using the existing portable snapshot pass.
-                auto &snapshot = AcquirePostProcessTarget(targetIndex++, m_width, m_height);
+                // Particles sample scene depth while depth-testing against the attachment, so they read a copy. Only
+                // depth: the glass depth snapshot writes it alone, where the combined snapshot's colour went unread.
                 // Recreate on resize; depth is sampled independently from the depth attachment.
                 if (!m_particleDepthCopy || m_particleDepthSize.width != m_width || m_particleDepthSize.height != m_height)
                 {
@@ -5264,12 +5264,22 @@ namespace PlutoGE::render
                     m_particleDepthSize = {m_width, m_height};
                 }
                 rhi::RenderingInfo copy;
-                copy.colorAttachments = {snapshot.Get(), m_particleDepthCopy.Get()};
                 copy.width = m_width;
                 copy.height = m_height;
-                commands.BeginRendering(copy);
-                commands.BindPipeline(m_glassSceneCopyPipeline.Get());
-                commands.BindTexture(1, m_outputColor, m_screenSampler.Get());
+                if (m_glassDepthCopyPipeline)
+                {
+                    copy.colorAttachments = {m_particleDepthCopy.Get()};
+                    commands.BeginRendering(copy);
+                    commands.BindPipeline(m_glassDepthCopyPipeline.Get());
+                }
+                else
+                {
+                    auto &snapshot = AcquirePostProcessTarget(targetIndex++, m_width, m_height);
+                    copy.colorAttachments = {snapshot.Get(), m_particleDepthCopy.Get()};
+                    commands.BeginRendering(copy);
+                    commands.BindPipeline(m_glassSceneCopyPipeline.Get());
+                    commands.BindTexture(1, m_outputColor, m_screenSampler.Get());
+                }
                 commands.BindTexture(2, m_depthTarget.Get(), m_shadowSampler.Get());
                 commands.Draw(3);
                 commands.EndRendering();

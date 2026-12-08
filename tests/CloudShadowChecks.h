@@ -55,6 +55,20 @@ void CheckCloudShadows(PlutoGE::render::BasicRenderer &renderer, ReadPixels read
         silent.parameters[CloudShadowLane].x = 0;
         require(!BuildCloudShadowMap(std::span(&silent, 1), {0, 0, 0}, {0, 1, 0}).enabled,
                 "Volumes that do not cast shadows must not build a map");
+
+        // Only the wind may move between a whole draw and the bands that follow it.
+        auto windy = cloud;
+        windy.parameters[1] = {350, 0, 120, cloud.parameters[1].w};
+        const auto blown = BuildCloudShadowMap(std::span(&windy, 1), {13, 20, -7}, {0, 1, 0});
+        require(CloudShadowRefresh::Sliceable(map.pass, blown.pass), "Wind alone must refresh the map in bands");
+        const auto moved = BuildCloudShadowMap(std::span(&cloud, 1), {13 + 2 * texel, 20, -7}, {0, 1, 0});
+        require(!CloudShadowRefresh::Sliceable(map.pass, moved.pass), "A map that moves must redraw whole");
+        const auto turned = BuildCloudShadowMap(std::span(&cloud, 1), {13, 20, -7}, {0.05f, 1, 0});
+        require(!CloudShadowRefresh::Sliceable(map.pass, turned.pass), "A turned light must redraw the map whole");
+        auto thicker = cloud;
+        thicker.parameters[0].w = std::min(1.f, cloud.parameters[0].w + .1f);
+        require(!CloudShadowRefresh::Sliceable(map.pass, BuildCloudShadowMap(std::span(&thicker, 1), {13, 20, -7}, {0, 1, 0}).pass),
+                "Reshaped clouds must redraw the map whole");
     }
 
     constexpr unsigned size = 33;
@@ -116,12 +130,14 @@ void CheckCloudShadows(PlutoGE::render::BasicRenderer &renderer, ReadPixels read
     const auto uniform = render(std::span(&coarse, 1));
     require(uniform.maximum - uniform.minimum < .05f, "Without the map a deck must shade uniformly");
 
-    // Moving the clouds by a few hundred metres must move their shadows.
+    // Moving the clouds by a few hundred metres must move their shadows: wind alone refreshes the map a band of rows a
+    // frame (CloudShadowRefresh), so give it every band.
     renderer.Render(projection * lighting.view, lighting, std::span(&draw, 1), std::span(&cloud, 1));
     const auto before = readPixels(renderer.GetColorTexture());
     auto windy = cloud;
     windy.parameters[1] = {350, 0, 120, 1};
-    renderer.Render(projection * lighting.view, lighting, std::span(&draw, 1), std::span(&windy, 1));
+    for (std::uint32_t band = 0; band < CloudShadowSlices; ++band)
+        renderer.Render(projection * lighting.view, lighting, std::span(&draw, 1), std::span(&windy, 1));
     const auto after = readPixels(renderer.GetColorTexture());
     float change = 0;
     for (unsigned i = 0; i < size * size; ++i)

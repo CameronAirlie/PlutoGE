@@ -63,4 +63,15 @@ namespace PlutoGE::render
     // ray meets the plane and snapped to whole texels so it does not shimmer.
     [[nodiscard]] CloudShadowMap BuildCloudShadowMap(std::span<const BasicPostProcessEffect> effects,
                                                      const glm::vec3 &cameraPosition, const glm::vec3 &lightDirection);
+
+    // The map refreshes a band of CloudShadowSlices rows a frame while it stays where it was last drawn whole: the
+    // same origin, plane, clouds and (within LightTolerance) light. Only the wind moves meanwhile, and a band is at
+    // most CloudShadowSlices - 1 frames of wind behind, far below a texel.
+    inline constexpr std::uint32_t CloudShadowSlices = 4;
+    struct CloudShadowRefresh
+    {
+        static constexpr float LightTolerance = 0.001f;
+        // Whether `next` may refresh in bands over a map last drawn whole with `drawn`.
+        [[nodiscard]] static bool Sliceable(const CloudShadowPassParameters &drawn, const CloudShadowPassParameters &next);
+    };
 }

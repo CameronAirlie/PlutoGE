@@ -2153,6 +2153,7 @@ namespace PlutoGE::render
         m_skyQuadratureTexture.Reset();
         m_skyEnvironmentValid = false;
         m_cloudShadowPipeline.Reset();
+        m_cloudShadowValid = false;
         m_cloudShadowBuffer.Reset();
         m_glassDepthCopy.Reset();
         for (auto &texture : m_particleTransparencyDepth) texture.Reset();
@@ -3222,6 +3223,8 @@ namespace PlutoGE::render
             outlineCamera.temporalClipOffset.y = 0.0f;
             outlineLayerCount = m_outlines->Prepare(m_outlineLayers, m_width, m_height, Bytes(outlineCamera));
         }
+        // The sky pass clears the whole atlas when it refilters, the cloud shadow map's rows included.
+        bool skyAtlasCleared = false;
         if (lighting.physicalSkyEnabled && m_skyQuadraturePipeline && geometryMode != GeometryDiagnosticMode::ReferenceSky)
         {
             // Generate before any receiver reads. RHI transitions the render target
@@ -3232,6 +3235,7 @@ namespace PlutoGE::render
             parameters.back() = frameParameters.physicalSkySettings;
             if (!m_skyEnvironmentValid || parameters != m_skyEnvironmentParameters)
             {
+                skyAtlasCleared = true;
                 m_device->UpdateBuffer(m_skyQuadratureBuffer.Get(), 0, Bytes(parameters));
                 rhi::RenderingInfo info;
                 info.colorAttachments = {m_skyQuadratureTexture.Get()};
@@ -3248,20 +3252,39 @@ namespace PlutoGE::render
         if (cloudShadow.enabled)
         {
             // Wind moves the clouds every frame. The pass keeps the sky rows: it
-            // loads the atlas and discards outside its own region.
+            // loads the atlas and discards outside its own region. While the map
+            // stays put, a band of its rows a frame follows the wind; anything
+            // else redraws it whole.
             ScopedGpuTiming cloudShadowTiming(commands, "RHI Cloud Shadow Map");
+            const bool whole = skyAtlasCleared || !m_cloudShadowValid ||
+                               !CloudShadowRefresh::Sliceable(m_cloudShadowDrawn, cloudShadow.pass);
             m_device->UpdateBuffer(m_cloudShadowBuffer.Get(), 0, Bytes(cloudShadow.pass));
             rhi::RenderingInfo info;
             info.colorAttachments = {m_skyQuadratureTexture.Get()};
             info.width = PLUTO_SKY_ATLAS_WIDTH; info.height = PLUTO_SKY_ATLAS_HEIGHT;
             info.clearColor = false; info.clearDepth = false;
             commands.BeginRendering(info);
+            if (whole)
+            {
+                m_cloudShadowDrawn = cloudShadow.pass;
+                m_cloudShadowValid = true;
+                m_cloudShadowSlice = 0;
+            }
+            else
+            {
+                constexpr std::uint32_t band = PLUTO_SKY_CLOUD_SHADOW_SIZE / CloudShadowSlices;
+                commands.SetScissor({0, static_cast<std::int32_t>(PLUTO_SKY_CLOUD_SHADOW_Y + m_cloudShadowSlice * band),
+                                     PLUTO_SKY_CLOUD_SHADOW_SIZE, band});
+                m_cloudShadowSlice = (m_cloudShadowSlice + 1) % CloudShadowSlices;
+            }
             commands.BindPipeline(m_cloudShadowPipeline.Get());
             commands.BindUniformBuffer(0, m_cloudShadowBuffer.Get());
             commands.BindTexture(15, m_cloudNoise->Texture(), m_cloudNoise->Sampler());
             commands.Draw(3);
             commands.EndRendering();
         }
+        else
+            m_cloudShadowValid = false;
         shadowScope.End();
         // Instanced draws' records upload here, outside rendering; resident arrays (static foliage) only stay bound.
         const auto instanceBinningStart = std::chrono::steady_clock::now();

@@ -90,4 +90,23 @@ namespace PlutoGE::render
         result.pass.light = {light, static_cast<float>(count)};
         return result;
     }
+
+    bool CloudShadowRefresh::Sliceable(const CloudShadowPassParameters &drawn, const CloudShadowPassParameters &next)
+    {
+        if (drawn.mapping != next.mapping || drawn.light.w != next.light.w)
+            return false;
+        const glm::vec3 lightChange = glm::abs(glm::vec3(drawn.light) - glm::vec3(next.light));
+        if (glm::max(lightChange.x, glm::max(lightChange.y, lightChange.z)) > LightTolerance)
+            return false;
+        const auto count = std::min<std::size_t>(static_cast<std::size_t>(next.light.w), next.volumes.size());
+        for (std::size_t index = 0; index < count; ++index)
+        {
+            const auto &a = drawn.volumes[index];
+            const auto &b = next.volumes[index];
+            // The wind offset (wind.xyz) moves every frame; the rest places and shapes the clouds.
+            if (a.worldToLocal != b.worldToLocal || a.wind.w != b.wind.w || a.shape != b.shape || a.detail != b.detail)
+                return false;
+        }
+        return true;
+    }
 }

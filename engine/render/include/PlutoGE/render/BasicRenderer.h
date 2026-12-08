@@ -4,6 +4,7 @@
 #include "PlutoGE/render/BakedLighting.h"
 #include "PlutoGE/render/RayTracedGeometryDetail.h"
 #include "PlutoGE/render/CloudOcclusion.h"
+#include "PlutoGE/render/CloudShadowMap.h"
 #include "PlutoGE/render/GeometryDiagnostics.h"
 #include "PlutoGE/render/ShadowCasterLods.h"
 #include "PlutoGE/render/ShadowGeometry.h"
@@ -1968,6 +1969,10 @@ namespace PlutoGE::render
         // Traces the cloud shadow map into its region of m_skyQuadratureTexture (CloudShadowMap.h).
         rhi::GraphicsPipeline m_cloudShadowPipeline;
         rhi::Buffer m_cloudShadowBuffer;
+        // The cloud shadow map as last drawn whole, and the band of rows the next frame refreshes (CloudShadowRefresh).
+        CloudShadowPassParameters m_cloudShadowDrawn{};
+        bool m_cloudShadowValid = false;
+        std::uint32_t m_cloudShadowSlice = 0;
         // This frame's cloud lighting state (CloudOcclusion.h), shared by every pass that lights with the sky.
         CloudOcclusionParameters m_frameCloudOcclusion{};
         // The frame's ambient volume atlas, which fog reads after the geometry (FogAmbientVolumes.slang).

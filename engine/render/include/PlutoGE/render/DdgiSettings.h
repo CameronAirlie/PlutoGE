@@ -67,6 +67,15 @@ namespace PlutoGE::render
         // reflect their surroundings by direction, and no sky leaks back in. Off saves the atlas
         // (DdgiGridSettings::RadianceAtlasBytes).
         bool glossyReflections = true;
+        // Fallback probes: probes on a sparse lattice, every this many cells per axis (in absolute cell coordinates, so
+        // the lattice does not move with the camera), stay active where nothing is near enough to classify them active.
+        // Lookups that no cascade covers (an object in open air, far from every surface) then read the lattice rather
+        // than falling back to the geometry pass's unoccluded ambient. 0 turns them off. Costs about 1 / stride^3 of
+        // the otherwise inactive probes' full ray budget.
+        int fallbackProbeStride = 4;
+        // Transparent surfaces (glass, translucent materials) read the volume's irradiance in their own shader, as
+        // opaque surfaces receive it in screen space. Off, they keep the sky, capture or ambient-volume light.
+        bool transparentSurfaces = true;
         // 2 gathers the probes for one pixel in four and interpolates them (depth- and normal-aware) at full
         // resolution; 1 gathers every pixel. Probe light is low frequency, and the gather was most of the apply's cost.
         int applyResolutionDivisor = 2;

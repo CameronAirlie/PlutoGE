@@ -309,7 +309,7 @@ namespace PlutoGE::render
     {
         const std::uint32_t features = DrawSurfaceFeatures(m_surfaceFeatures, draw,
             SurfaceDrawContext{.lightmapSkyVisibility = m_surfaceLightmapSkyVisibility});
-        const std::uint32_t translucency = DrawTranslucencyFeatures(draw);
+        const std::uint32_t translucency = DrawTranslucencyFeatures(draw, {.globalIllumination = m_ddgiLightsTransparency});
         const auto graphFragment = TransparentGraphFragmentVariant(m_graphVariants.get(), draw);
         if (EvaluatesGraph(draw))
             ++(graphFragment ? m_frameStats.graphSpecializedDraws : m_frameStats.graphInterpretedDraws);

@@ -557,6 +557,106 @@ inline void CheckDdgiRendering(PlutoGE::render::BasicRenderer &renderer, PlutoGE
               << " / open " << openReflection << " and debug views passed\n";
 }
 
+// Fallback probes and transparent surfaces (docs/DDGI.md). A red-glowing floor under flat white ambient light; high
+// above it, beyond every probe's classification reach, a downward-facing quad left out of the ray source
+// (contributesToGi off) and a translucent pane (never in it). No ordinary probe there is active, so without the
+// fallback lattice both keep the geometry pass's white ambient light; with it they take the floor's red bounce, the
+// pane only while Light Transparent Surfaces is on. Coverage near surfaces must not change with the lattice.
+inline void CheckDdgiFallbackProbes(PlutoGE::render::BasicRenderer &renderer, PlutoGE::render::rhi::IRenderDevice &device)
+{
+    using namespace GlobalIlluminationChecks;
+    Require(renderer.Resize(96, 64), "DDGI fallback viewport resize failed");
+    auto floorMesh = MakeQuad(renderer, {0, 0, 0}, {12, 0, 0}, {0, 0, -12});
+    // Facing down, 4 units up: its cells' probes are at least 3.75 above the floor, beyond the 1.5-unit reach.
+    auto quadMesh = MakeQuad(renderer, {0, 4.0f, 0}, {0, 0, -0.8f}, {0.8f, 0, 0});
+    BasicDraw floor{.mesh = &floorMesh};
+    floor.emission = {2.0f, 0.0f, 0.0f};
+    BasicDraw quad{.mesh = &quadMesh};
+    quad.baseColor = {0.8f, 0.8f, 0.8f, 1.0f};
+    quad.contributesToGi = false;
+    quad.castsShadow = false;
+    BasicDraw pane = quad;
+    pane.alphaMode = 2;
+    pane.baseColor.a = 0.7f;
+    Scene scene{renderer, device};
+    scene.lighting.shadowsEnabled = false;
+    scene.lighting.directionalIntensity = 0;
+    scene.lighting.ambientIntensity = 1.0f;
+    // Below and beside the quad, looking up at its underside against the empty sky.
+    scene.Look({0, 3.0f, 5.0f}, {0, 4.0f, 0});
+
+    DdgiSettings settings;
+    // One cascade 12 units tall around the camera: the lattice cell holding the quad (absolute cells 4 to 8 on y, 3 to
+    // 6 units) lies inside it.
+    settings.grid.counts = {16, 16, 16};
+    settings.grid.spacing = 0.75f;
+    settings.grid.cascades = 1;
+    settings.grid.blendedRays = 64;
+    settings.grid.probesPerFrame = DdgiGridSettings::MaxProbesPerFrame;
+    settings.hysteresis = 0.5f;
+    settings.voxels = {.resolution = 64, .cascades = 2, .volumeSize = 24.0f, .updateSpeed = 4.0f,
+                       .injectLocalLights = false, .commandBudget = 256};
+    constexpr int ConvergenceFrames = 48;
+
+    // The pixels `subject` covers: those it changes against the empty sky.
+    const auto redness = [&](const BasicDraw &subject, const DdgiSettings &variant)
+    {
+        const std::array withSubject{floor, subject};
+        const std::array withoutSubject{floor};
+        const auto background = scene.Render(withoutSubject, {}, 2);
+        const auto covered = scene.Render(withSubject, {}, 2);
+        const auto packet = EncodeDdgiPacket(variant, &variant);
+        const auto image = scene.Render(withSubject, std::span(&packet, 1), ConvergenceFrames);
+        double red = 0.0, other = 0.0;
+        std::size_t pixels = 0;
+        for (std::size_t i = 0; i < image.size(); i += 4)
+        {
+            const float change = std::abs(covered[i + 1] - background[i + 1]) + std::abs(covered[i + 2] - background[i + 2]);
+            if (change < 0.02f) continue;
+            red += image[i];
+            other += 0.5 * (image[i + 1] + image[i + 2]);
+            ++pixels;
+        }
+        Require(pixels > 40, "DDGI fallback check cannot see its subject");
+        return red / std::max(other, 1e-6);
+    };
+    auto without = settings, withLattice = settings, opaqueOnly = settings;
+    without.fallbackProbeStride = 0;
+    withLattice.fallbackProbeStride = 4;
+    opaqueOnly.fallbackProbeStride = 4;
+    opaqueOnly.transparentSurfaces = false;
+    const double quadWithout = redness(quad, without), quadWith = redness(quad, withLattice);
+    const double paneWithout = redness(pane, without), paneOpaqueOnly = redness(pane, opaqueOnly),
+                 paneWith = redness(pane, withLattice);
+    std::cout << "DDGI fallback probes: quad redness " << quadWithout << " -> " << quadWith << "; pane " << paneWithout
+              << " (no lattice), " << paneOpaqueOnly << " (opaque only) -> " << paneWith << '\n';
+
+    // Near surfaces the lattice changes nothing: the emitter bounce scene of CheckDdgiRendering, with and without it.
+    auto wallMesh = MakeQuad(renderer, {0, 1.5f, -1}, {4, 0, 0}, {0, 1.5f, 0});
+    BasicDraw wall{.mesh = &wallMesh};
+    wall.emission = {2.0f, 0.0f, 0.0f};
+    BasicDraw greyFloor{.mesh = &floorMesh};
+    scene.lighting.ambientIntensity = 0.0f;
+    scene.Look({0, 1.0f, 3.5f}, {0, 0.3f, 0});
+    const std::array bounceScene{greyFloor, wall};
+    const auto bounceWithout = EncodeDdgiPacket(without, &without), bounceWith = EncodeDdgiPacket(withLattice, &withLattice);
+    // Settle the probes on this scene first: history carried over from the glowing floor above converges slowly where
+    // stable hysteresis takes the change for noise, and would make whichever variant renders first differ.
+    (void)scene.Render(bounceScene, std::span(&bounceWithout, 1), ConvergenceFrames);
+    const auto bounceMeans = LitMeans(scene.Render(bounceScene, std::span(&bounceWithout, 1), ConvergenceFrames),
+                                      scene.Render(bounceScene, std::span(&bounceWith, 1), ConvergenceFrames));
+    const double bounceRatio = bounceMeans[1] / bounceMeans[0];
+    // Every measurement is reported before any is checked.
+    std::cout << "DDGI bounce near surfaces with / without fallback probes: " << bounceRatio << '\n';
+    Require(quadWithout < 1.15, "DDGI lit an open-air quad without fallback probes");
+    Require(quadWith > 1.5 * quadWithout, "DDGI fallback probes did not light an open-air quad with the floor's bounce");
+    Require(paneOpaqueOnly < 1.15, "DDGI lit a transparent pane with Light Transparent Surfaces off");
+    Require(paneWithout < 1.15, "DDGI lit an open-air transparent pane without fallback probes");
+    Require(paneWith > 1.3 * paneOpaqueOnly, "DDGI did not light a transparent pane");
+    Require(std::abs(bounceRatio - 1.0) < 0.02, "DDGI fallback probes changed lighting near surfaces");
+    std::cout << "DDGI fallback probes and transparent surfaces passed (near-surface ratio " << bounceRatio << ")\n";
+}
+
 // A probe classified inactive traces only its fixed rays; its other ray slots keep whatever was traced into them
 // before. When geometry appears beside it, classification reactivates it after that partial trace, and it must not
 // blend those slots: they once replaced its history with rays from the scene as it was when the probe last traced

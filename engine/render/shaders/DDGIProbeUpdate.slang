@@ -3,7 +3,8 @@
 //   resetMain            marks probes without history: every probe on a full reset, or those that entered the volume
 //                        by scrolling (listed after this frame's traced probes). Their offset returns to zero.
 //   stateMain            per listed probe, from its fixed rays: relocation away from nearby geometry (or out of it) and
-//                        classification (inactive when inside geometry or with no surface close enough to sample it).
+//                        classification (inactive when inside geometry or with no surface close enough to sample it,
+//                        unless it is a fallback probe, PLUTO_DDGI_PROBE_FALLBACK).
 //   blendIrradianceMain  one group per listed probe: cosine-weighted mean radiance per octahedral texel, blended into
 //                        history more slowly while the change is within the rays' own noise. Border texels compute
 //                        the interior texel they mirror, so bilinear lookups stay within the tile without a second pass.
@@ -133,15 +134,20 @@ void stateMain(uint3 id : SV_DispatchThreadID)
         }
     }
 
-    bool inactive = false;
+    bool inactive = false, fallbackOnly = false;
     if (ddgiState.y > 0.5)
     {
         // A surface only samples the probes at the corners of its cell: with none within reach (or the probe still
-        // inside geometry) the probe cannot contribute, so it traces just its fixed rays until that changes.
-        inactive = inside || closestFrontface > spacing * PLUTO_DDGI_CLASSIFICATION_REACH;
+        // inside geometry) the probe cannot contribute, so it traces just its fixed rays until that changes. Fallback
+        // lattice probes in open space stay active for the lookups no cascade covers (ddgiFallbackSample).
+        const bool outOfReach = closestFrontface > spacing * PLUTO_DDGI_CLASSIFICATION_REACH;
+        const uint cascade = ddgiCascadeOf(probe);
+        fallbackOnly = !inside && outOfReach &&
+                       ddgiIsFallbackProbe(cascade, ddgiGridFromStorage(cascade, ddgiStorageFromIndex(probe)));
+        inactive = inside || (outOfReach && !fallbackOnly);
     }
     uint next = (flags & PLUTO_DDGI_PROBE_FRESH) | (inactive ? PLUTO_DDGI_PROBE_INACTIVE : 0u) |
-                (moves << PLUTO_DDGI_RELOCATION_SHIFT);
+                (fallbackOnly ? PLUTO_DDGI_PROBE_FALLBACK : 0u) | (moves << PLUTO_DDGI_RELOCATION_SHIFT);
     next |= flags & (PLUTO_DDGI_MAX_HISTORY << PLUTO_DDGI_HISTORY_SHIFT);
     // The trace saw this probe inactive and traced only its fixed rays.
     if ((flags & PLUTO_DDGI_PROBE_INACTIVE) != 0)

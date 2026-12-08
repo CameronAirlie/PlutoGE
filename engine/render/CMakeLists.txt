@@ -198,6 +198,9 @@ if (PLUTO_SLANGC_EXECUTABLE)
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SurfaceNormalMarks.slang"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/AmbientOcclusion.slang"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VirtualShadowTent.slang"
+                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGIForward.slang"
+                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGICommon.slang"
+                "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/DdgiConfig.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/AmbientProbeConfig.h")
         endif()
         set(outputs

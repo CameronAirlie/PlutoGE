@@ -49,6 +49,20 @@
 // noisy estimate does not linger. The highest flag value stays below 2048, which half precision holds exactly.
 #define PLUTO_DDGI_HISTORY_SHIFT 6
 #define PLUTO_DDGI_MAX_HISTORY 15
+// A fallback probe (DdgiSettings::fallbackProbeStride) that is active only because it lies on the fallback lattice:
+// nothing is near enough to classify it active. Ordinary lookups skip it, so coverage near surfaces is exactly what it
+// was without fallbacks; ddgiFallbackSample reads it where no cascade covers a lookup. With it the flags reach 2047.
+#define PLUTO_DDGI_PROBE_FALLBACK 1024
+
+// DDGI for forward-shaded surfaces (DDGIForward.slang; DdgiVolume::ForwardResources): the transparent BasicLit
+// pipelines' set 0 bindings, clear of everything else those pipelines bind. Texture slots equal their bindings except
+// the distance atlas, whose binding 48 lies beyond the RHI's 48 texture slots (slot 40 is free in that layout).
+#define PLUTO_DDGI_FORWARD_PARAMETERS_BINDING 49
+#define PLUTO_DDGI_FORWARD_PARAMETERS_SLOT 44
+#define PLUTO_DDGI_FORWARD_STATE_BINDING 44
+#define PLUTO_DDGI_FORWARD_IRRADIANCE_BINDING 45
+#define PLUTO_DDGI_FORWARD_DISTANCE_BINDING 48
+#define PLUTO_DDGI_FORWARD_DISTANCE_SLOT 40
 
 // Probe occlusion volume (DdgiVolume, DDGICommon.slang): each probe cell is divided into this many sub-cells per axis,
 // and each sub-cell holds the visibility of the cell's eight corner probes from its centre, four bits each (R32UI).

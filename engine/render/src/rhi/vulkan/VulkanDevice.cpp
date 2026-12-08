@@ -2687,7 +2687,8 @@ namespace PlutoGE::render::rhi::vulkan
     protected:
         static constexpr std::size_t FrameCount = 3;
         static constexpr std::size_t MaxDescriptorSets = 32;
-        static constexpr std::size_t MaxDescriptorBindings = 48;
+        // Bindings in one pipeline across all sets (translucent lit pipelines, with forward DDGI, use about 50).
+        static constexpr std::size_t MaxDescriptorBindings = 64;
         // Slots 0..31 cover existing lighting; slot 32 is glass's opaque SSR snapshot; 33 onwards the lit
         // pipelines' optional surface textures (BasicRenderer::SurfaceTextureSlot) and area-light tables.
         static constexpr std::size_t MaxResourceSlots = 48;

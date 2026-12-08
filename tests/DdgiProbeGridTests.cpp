@@ -137,7 +137,7 @@ namespace
         const auto decoded = DecodeDdgiPacket(EncodeDdgiPacket(settings, &settings));
         Check(decoded == settings.Sanitized(), "packet round trip");
         // Every switch travels in one flags lane: each must round-trip on its own.
-        for (int flag = 0; flag < 5; ++flag)
+        for (int flag = 0; flag < 6; ++flag)
         {
             DdgiSettings single;
             single.relocation = flag != 0;
@@ -145,6 +145,8 @@ namespace
             single.multipleBounces = flag != 2;
             single.relocateFromThinSurfaces = flag == 3;
             single.glossyReflections = flag != 4;
+            single.transparentSurfaces = flag != 5;
+            single.fallbackProbeStride = flag;
             Check(DecodeDdgiPacket(EncodeDdgiPacket(single, &single)) == single.Sanitized(), "packet flags");
         }
         for (std::size_t level = 0; level < DdgiQualityNames.size(); ++level)

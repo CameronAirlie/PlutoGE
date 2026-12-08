@@ -37,6 +37,7 @@ namespace PlutoGE::render
             MultipleBouncesFlag = 1u << 2,
             RelocateFromThinSurfacesFlag = 1u << 3,
             GlossyReflectionsFlag = 1u << 4,
+            TransparentSurfacesFlag = 1u << 5,
         };
 
         float PackFlags(const DdgiSettings &settings)
@@ -47,6 +48,7 @@ namespace PlutoGE::render
             flags |= settings.multipleBounces ? MultipleBouncesFlag : 0u;
             flags |= settings.relocateFromThinSurfaces ? RelocateFromThinSurfacesFlag : 0u;
             flags |= settings.glossyReflections ? GlossyReflectionsFlag : 0u;
+            flags |= settings.transparentSurfaces ? TransparentSurfacesFlag : 0u;
             return static_cast<float>(flags);
         }
     }
@@ -65,6 +67,7 @@ namespace PlutoGE::render
         result.brightnessClamp = std::clamp(Finite(brightnessClamp, 32.0f), 0.1f, 10000.0f);
         result.reflectionOcclusion = std::clamp(Finite(reflectionOcclusion, 1.0f), 0.0f, 1.0f);
         result.applyResolutionDivisor = applyResolutionDivisor >= 2 ? 2 : 1;
+        result.fallbackProbeStride = std::clamp(fallbackProbeStride, 0, 16);
         result.debugView = std::clamp(debugView, PLUTO_DDGI_VIEW_NONE, PLUTO_DDGI_VIEW_REFLECTIONS);
         result.probeRadius = std::clamp(Finite(probeRadius, 0.15f), 0.02f, 0.45f);
         result.voxels.resolution = voxels.resolution > 64 ? 128 : 64;
@@ -101,7 +104,7 @@ namespace PlutoGE::render
     }
 
     // Lanes: 0 = probe counts, spacing; 1 = intensity, hysteresis, normal bias, view bias; 2 = probes per frame,
-    // flags (DdgiPacketFlag), unused, debug view; 3 = voxel resolution, cascades, volume size, update speed; 4 = inject
+    // flags (DdgiPacketFlag), fallback probe stride, debug view; 3 = voxel resolution, cascades, volume size, update speed; 4 = inject
     // local lights, local light bounce, secondary bounce, voxelization command budget; 5.xy = debug probe radius,
     // brightness clamp (5.zw carry the camera's clip planes); 6.x = minimum frontface distance, 6.y unused, 6.z = probe
     // cascades, 6.w = reflection occlusion, 7.x unused, 7.y = stable hysteresis, 7.z = leak reduction, 7.w = ray source.
@@ -115,8 +118,8 @@ namespace PlutoGE::render
         packet.quality = settings.grid.blendedRays;
         packet.parameters[0] = {glm::vec3(settings.grid.counts), settings.grid.spacing};
         packet.parameters[1] = {settings.intensity, settings.hysteresis, settings.normalBias, settings.viewBias};
-        packet.parameters[2] = {static_cast<float>(settings.grid.probesPerFrame), PackFlags(settings), 0.0f,
-                                static_cast<float>(settings.debugView)};
+        packet.parameters[2] = {static_cast<float>(settings.grid.probesPerFrame), PackFlags(settings),
+                                static_cast<float>(settings.fallbackProbeStride), static_cast<float>(settings.debugView)};
         packet.parameters[3] = {static_cast<float>(settings.voxels.resolution), static_cast<float>(settings.voxels.cascades),
                                 settings.voxels.volumeSize, settings.voxels.updateSpeed};
         packet.parameters[4] = {settings.voxels.injectLocalLights ? 1.0f : 0.0f, settings.voxels.localLightBounce,
@@ -150,6 +153,8 @@ namespace PlutoGE::render
         settings.multipleBounces = (flags & MultipleBouncesFlag) != 0;
         settings.relocateFromThinSurfaces = (flags & RelocateFromThinSurfacesFlag) != 0;
         settings.glossyReflections = (flags & GlossyReflectionsFlag) != 0;
+        settings.transparentSurfaces = (flags & TransparentSurfacesFlag) != 0;
+        settings.fallbackProbeStride = static_cast<int>(std::lround(lanes[2].z));
         settings.debugView = static_cast<int>(std::lround(lanes[2].w));
         settings.voxels.resolution = static_cast<int>(std::lround(lanes[3].x));
         settings.voxels.cascades = static_cast<int>(std::lround(lanes[3].y));

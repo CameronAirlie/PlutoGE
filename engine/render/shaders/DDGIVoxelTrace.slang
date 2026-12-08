@@ -23,6 +23,8 @@
 [[vk::binding(16, 0)]] RWStructuredBuffer<uint> ddgiOcclusion : register(u16, space0);
 
 #define PLUTO_DDGI_SAMPLING
+// Hits lie on ray-source geometry, which ordinary probes always cover: the fallback lattice is not for them.
+#define PLUTO_DDGI_HIT_LOOKUPS
 #include "DDGICommon.slang"
 #include "PhysicalSkyEnvironment.slang"
 #include "VCTVoxelOpacity.slang"
@@ -245,7 +247,9 @@ void visibilityMain(uint3 group : SV_GroupID, uint threadIndex : SV_GroupIndex)
         return;
     const uint storage = probeList[slot];
     const float4 state = probeStateTexture.Load(int3(ddgiTile(storage), 0));
-    if (ddgiHasFlag(state, PLUTO_DDGI_PROBE_INACTIVE))
+    // Fallback probes are read without the occlusion volume (ddgiFallbackSample), and ordinary lookups skip them, so
+    // they leave the volume as it would be without them.
+    if (ddgiHasFlag(state, PLUTO_DDGI_PROBE_INACTIVE | PLUTO_DDGI_PROBE_FALLBACK))
         return;
     const uint cascade = ddgiCascadeOf(storage);
     const int3 gridCoordinate = ddgiGridFromStorage(cascade, ddgiStorageFromIndex(storage));

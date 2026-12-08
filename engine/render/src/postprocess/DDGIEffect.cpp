@@ -82,6 +82,8 @@ namespace PlutoGE::render
             {"Brightness Clamp", PostProcessParameterType::Float, std::to_string(s.brightnessClamp)},
             {"Reflection Occlusion", PostProcessParameterType::Float, std::to_string(s.reflectionOcclusion)},
             {"Glossy Reflections", PostProcessParameterType::Bool, Bool(s.glossyReflections)},
+            {"Fallback Probe Stride", PostProcessParameterType::Int, std::to_string(s.fallbackProbeStride)},
+            {"Light Transparent Surfaces", PostProcessParameterType::Bool, Bool(s.transparentSurfaces)},
             {"Voxel Resolution", PostProcessParameterType::Enum, s.voxels.resolution == 128 ? "1" : "0", {"64", "128"}},
             {"Voxel Cascades", PostProcessParameterType::Int, std::to_string(s.voxels.cascades)},
             {"Voxel Volume Size", PostProcessParameterType::Float, std::to_string(s.voxels.volumeSize)},
@@ -135,6 +137,9 @@ namespace PlutoGE::render
             else if (p.name == "Reflection Occlusion")
                 s.reflectionOcclusion = ParseFloat(p.value, s.reflectionOcclusion);
             else if (p.name == "Glossy Reflections") s.glossyReflections = ParseBool(p.value);
+            else if (p.name == "Fallback Probe Stride")
+                s.fallbackProbeStride = ParseInt(p.value, s.fallbackProbeStride);
+            else if (p.name == "Light Transparent Surfaces") s.transparentSurfaces = ParseBool(p.value);
             else if (p.name == "Voxel Resolution") s.voxels.resolution = ParseInt(p.value, 0) == 1 ? 128 : 64;
             else if (p.name == "Voxel Cascades") s.voxels.cascades = ParseInt(p.value, s.voxels.cascades);
             else if (p.name == "Voxel Volume Size") s.voxels.volumeSize = ParseFloat(p.value, s.voxels.volumeSize);
@@ -170,7 +175,14 @@ namespace PlutoGE::render
                 (m_settings.glossyReflections ? grid.RadianceAtlasBytes() : 0u)) / (1024.0 * 1024.0)),
             "Rays march the voxel scene. With Voxel Cone Traced GI on the same camera, its voxel settings apply; use one "
             "or the other for diffuse bounce, not both.",
-            "Relights opaque lit surfaces; transparent and unlit ones keep their ambient light.",
+            m_settings.transparentSurfaces
+                ? "Relights lit surfaces, transparent ones in their own shader; unlit ones keep their ambient light."
+                : "Relights opaque lit surfaces; transparent and unlit ones keep their ambient light (Light Transparent "
+                  "Surfaces is off).",
+            m_settings.fallbackProbeStride > 0 && m_settings.classification
+                ? Format("Fallback probes %.0f cells apart stay active in open space, so objects far from surfaces keep "
+                         "probe light.", static_cast<double>(m_settings.fallbackProbeStride))
+                : "No fallback probes: objects far from every surface take the geometry pass's ambient light.",
             m_settings.reflectionOcclusion <= 0.0f
                 ? "Reflection Occlusion is off: surfaces reflect the sky wherever SSR finds no hit."
                 : m_settings.glossyReflections

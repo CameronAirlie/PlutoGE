@@ -6,7 +6,7 @@ Status: in progress on branch `lighting-parity`, one commit per step.
 | --- | --- |
 | 1 Glossy GI reflections | Done |
 | 2 Directional lightmaps | Done |
-| 3 GI outside the probes' reach | |
+| 3 GI outside the probes' reach | Done |
 | 4a Contact-hardening shadows | |
 | 4b IES light profiles | |
 | 5 Textured ray-traced GI hits | |

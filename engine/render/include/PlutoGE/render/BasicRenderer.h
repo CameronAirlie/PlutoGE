@@ -1823,6 +1823,8 @@ namespace PlutoGE::render
         std::unique_ptr<InstanceStorage> m_instanceStorage;
         std::unique_ptr<InstanceBinning> m_instanceBinning;
         rhi::Buffer m_instanceStoragePlaceholder;
+        // A zero DdgiForwardGpuParameters (no cascades): what transparent pipelines read without a DDGI volume.
+        rhi::Buffer m_ddgiForwardPlaceholder;
         std::unique_ptr<CloudNoiseVolume> m_cloudNoise;
         // Surface guides by resolution divisor (full, half), shared by SSAO and SSR.
         std::array<std::unique_ptr<ScreenSpaceGuide>, 2> m_screenSpaceGuides;
@@ -1876,6 +1878,9 @@ namespace PlutoGE::render
         const void *m_ddgiOwner = nullptr;
         // The ray source DDGI's probe history was traced with; another one starts it again.
         const void *m_ddgiHistoryRays = nullptr;
+        // DDGI updated this frame with Transparent Surfaces on: transparent draws read its forward resources
+        // (DdgiVolume::ForwardResources, TranslucencyGlobalIllumination). Cleared at the start of each frame's lighting stage.
+        bool m_ddgiLightsTransparency = false;
         // This frame's scene colour and the ambient light it holds, as DDGI and SSGI leave them; SSAO attenuates
         // that indirect term and SSR replaces the environment reflection where it finds hits. Starts as the geometry
         // pass's colour, indirect and environment specular targets.

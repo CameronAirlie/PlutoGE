@@ -395,6 +395,8 @@ Sampler2D glassSceneDepth : register(t10, space1);
 // samplers per stage and this module had used them all; it frees diffuse transmission's (see shadeSurface).
 [[vk::binding(43, 0)]] Sampler2D fogScatteringVolume : register(t43, space0);
 #include "FogScattering.slang"
+// The DDGI volume's light for transparent surfaces (kTranslucencyGlobalIllumination).
+#include "DDGIForward.slang"
 
 #endif
 // The tangent-space normal in a material normal texel ([-1, 1], not normalised).
@@ -2262,6 +2264,16 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
             farAmbient = lerp(farAmbient, capturedFar / max(captureWeightSum, 0.0001), captureCoverage);
         }
         ambient += farAmbient;
+    }
+#endif
+#ifdef PLUTO_GLASS
+    // The DDGI volume's diffuse light replaces the ambient above where it covers the surface, as DDGIApply.slang replaces
+    // opaque surfaces' (DDGIForward.slang). Unlit and custom-lit surfaces keep theirs.
+    if (kTranslucencyGlobalIllumination && transparentPass && !customLighting)
+    {
+        float ddgiCoverage;
+        const float3 ddgiLight = ddgiForwardIrradiance(input.worldPosition, normal, viewDirection, ddgiCoverage);
+        ambient = lerp(ambient, ddgiLight * diffuseResponse, ddgiCoverage);
     }
 #endif
     const float ambientOcclusion = materialOcclusion * skyOcclusion;

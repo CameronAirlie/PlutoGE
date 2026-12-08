@@ -91,13 +91,21 @@ Other controls:
   glossy floor in a room reflects the room's colours by direction where SSR misses, and less sky leaks back in. It
   adds the radiance atlas (about 42 MiB at Medium, the inspector's figure includes it) and one blend dispatch per
   update. Turning it on or off restarts every probe.
+- **Fallback Probe Stride** (default 4, 0 off): probes on a lattice every this many cells per axis stay active where
+  classification would switch them off for having no surface within reach. Lookups no cascade covers (an object in
+  open air, far from every surface, that is not itself in the ray source) read that lattice instead of keeping the
+  geometry pass's unoccluded ambient light. See [Fallback probes](#fallback-probes). Costs about 1/64 of the inactive
+  probes' full rays at stride 4.
+- **Light Transparent Surfaces** (on by default): glass and translucent materials read the probes in their own shader,
+  as opaque surfaces receive them in screen space. See [Transparent surfaces](#transparent-surfaces).
 - **Voxel** settings (**Resolution**, **Cascades**, **Volume Size**, **Update Speed**, **Inject Local Lights**,
   **Local Light Bounce**, **Secondary Bounce**, **Voxelization Budget**) configure the voxel scene the rays march.
   They mean what they do for [voxel cone traced GI](vct-world-cache.md). When the camera also has **Voxel Cone
   Traced GI**, its voxel settings apply to both.
 - **Debug View**: **Irradiance** shows the probe lighting alone. **Indirect Lighting** shows the diffuse light the
   surfaces receive. **Probes** draws each probe as a sphere shaded with its irradiance, depth-tested against the scene;
-  inactive probes are dark red and probes waiting for their first update purple. **Probe Debug Radius** sizes the
+  inactive probes are dark red and probes waiting for their first update purple; fallback probes show their light like
+  active ones. **Probe Debug Radius** sizes the
   spheres. **Sky Visibility** shows how much sky the probes see along each pixel's reflection (white: open sky,
   black: fully occluded). **Reflections** shows the environment reflection after occlusion, which SSR falls back to.
 
@@ -151,10 +159,53 @@ The frame runs in this order: geometry pass, DDGI, SSGI, SSAO.
    and fades where too few of them can see it (see [Leak reduction](#leak-reduction)). The result *replaces* the
    diffuse ambient the
    geometry pass wrote: sky, reflection-capture or baked-grid irradiance times the surface's diffuse response. It fades
-   out over the grid's outermost cell. Unlit, glass and transparent surfaces keep their own ambient light.
+   out over the grid's outermost cell. Unlit surfaces keep their own ambient light; glass and transparent surfaces
+   take the probes in their own shader ([Transparent surfaces](#transparent-surfaces)).
    A pixel uses the finest cascade that contains it and blends into the next one out over that cascade's outermost
    cell; biases scale with each cascade's spacing. The same pass occludes the pixel's environment reflection (below)
    and writes the result where SSR reads its miss fallback.
+
+### Fallback probes
+
+Classification switches a probe off when no surface lies within two spacings of it, because surface lookups only read
+the probes at the corners of their cell. Objects that are not in the ray source (transparent surfaces, draws with
+`contributesToGi` off) can still sit in open air, where every cascade's probes are off: they then had no probe light at
+all and kept the geometry pass's unoccluded ambient light, popping as they moved into and out of covered cells.
+
+- **Lattice.** Probes whose absolute cell coordinates are multiples of **Fallback Probe Stride** on every axis
+  (`DDGICommon.slang` `ddgiIsFallbackProbe`) stay active with nothing in reach. Absolute coordinates keep the lattice
+  still as cascades scroll, so its probes keep their history. They trace, relocate and blend like any probe and carry
+  `PLUTO_DDGI_PROBE_FALLBACK` while that is the only reason they are active.
+- **Ordinary lookups skip them.** A cell's corner weights (`ddgiCornerWeight`) ignore fallback-only probes, so every
+  lookup the cascades covered before reads exactly the same probes as without fallbacks.
+- **Fallback lookup.** Coverage the cascade walk leaves (`ddgiIrradiance`, `ddgiSample`) is filled from the finest
+  cascade whose lattice cell around the lookup lies inside it (`ddgiFallbackSample`). It interpolates that cell's eight
+  lattice probes, stride cells apart, with the usual trilinear, backface and Chebyshev weights but without the occlusion
+  volume, which only describes fine cells. Its coverage rises from zero over the cascade's second cell in from its
+  edge: the cascade itself fades over its outermost cell, and a lattice filling that fade would read the same in-reach
+  probes and turn the volume's soft edge into a hard one.
+- **Surfaces only.** Multiple-bounce hits (`DDGIVoxelTrace.slang`, `DDGIRayQueryTrace.slang`, which define
+  `PLUTO_DDGI_HIT_LOOKUPS`) lie on ray-source geometry, which ordinary probes always cover, so they skip the lattice.
+  Fallback probes also leave the probe occlusion volume alone (`visibilityMain` skips them): nothing reads their
+  entries, and ordinary lookups see the volume exactly as without fallbacks.
+- The lattice is off with **Classification** off (every probe is active then).
+
+### Transparent surfaces
+
+The screen-space apply only sees the G-buffer, which transparent surfaces do not write. With **Light Transparent
+Surfaces**, the transparent BasicLit pipelines (`Glass.slang`) read the volume themselves through `DDGIForward.slang`:
+
+- The volume pushes a small parameter block each update (`DdgiForwardGpuParameters`, the lookup's lanes only), and
+  `BasicRenderer` binds it with the probe states, irradiance and visibility atlases at set 0 bindings no other
+  transparent resource uses (`DdgiConfig.h` `PLUTO_DDGI_FORWARD_*`). Without a volume that frame it binds a zero block
+  and placeholders, so lookups return no coverage.
+- The surface's diffuse ambient (sky, capture or ambient-volume light) is replaced by the volume's irradiance times its
+  diffuse response, faded by coverage, before ambient occlusion and the environment reflection, as the screen-space
+  apply does for opaque surfaces. Fallback probes cover panes in open air. Reflection occlusion does not apply to them.
+- `DDGICommon.slang` serves both: with `PLUTO_DDGI_FORWARD` it declares the forward block under the same names, leaves
+  out the update-only functions and reads no occlusion volume.
+- Transparent pipelines specialise on `kTranslucencyGlobalIllumination` (`TranslucencyFeatures.h`), on only in frames
+  whose volume lights them, so frames without DDGI compile the lookup out.
 
 ### Leak reduction
 
@@ -332,6 +383,10 @@ separate check holds the gather within 3% of it on the roofed floor.
   to 0.035 at the pipe racks).
 - Coverage is the widest cascade around the camera (about 400 units at the defaults); beyond it, surfaces keep the
   geometry pass's ambient light. Detail drops with each cascade's spacing, so distant bounce light is coarse.
+- Fallback probes are stride cells apart, so open-air light is that coarse, and lookups switch between the lattice
+  and ordinary cells where a cell's corner probes become active: a small step in light at the edge of covered space.
+- Transparent surfaces read neither the occlusion volume nor reflection occlusion, so thin-walled rooms can leak a
+  little more light onto glass inside them than onto opaque surfaces.
 - Changes reach a probe at its next update, so a light switched on takes a sweep (six to eight frames by default) plus
   hysteresis to settle.
 
@@ -386,7 +441,7 @@ VCT's progressive voxelization and relighting work (see [VCT world cache](vct-wo
 ## Validation
 
 - `PlutoGEDdgiProbeGridTests`: storage addressing, scrolling, scheduling, settings sanitising, quality levels,
-  packet round trips (each switch in the flags lane on its own), the radiance atlas' memory, the effect's parameter
+  packet round trips (each switch in the flags lane on its own, and the fallback stride), the radiance atlas' memory, the effect's parameter
   handling, and that DDGI requests the environment reflection.
 - `PlutoGEVulkanDdgiTests`, `PlutoGEOpenGLDdgiTests`: bounce light from an emitter, open-ground brightness (0.85 to
   1.05 of flat ambient), sky occlusion under a roof (below 0.9), and every debug view. Reflection occlusion under the
@@ -397,6 +452,10 @@ VCT's progressive voxelization and relighting work (see [VCT world cache](vct-wo
   bounce light with the grid straddling the world origin and wholly on its positive side, with partial updates. An
   integer `%` on negative cell indices once made surfaces left of or below the origin read other probes' data.
   Switching the emitter off must fade its light as fast with Stable Hysteresis 0.99 as without it (seven frames).
+  Fallback probes and transparent surfaces: a quad left out of the ray source and a translucent pane, both high above
+  a red-glowing floor where no cascade's probes are active, must turn red with fallback probes (and, for the pane,
+  Light Transparent Surfaces) and stay white without; the bounce scene must light the same with and without the
+  lattice.
   Probe reactivation: probes that traced a red floor once and went inactive must not light a wall that appears beside
   them red after the floor goes dark (blending their stale ray slots peaked at 0.09 of the light; now 0).
   Leakage: sealed rooms with 0.3-thick walls at five placements against the grid. An 8-unit room must stay below 0.5%

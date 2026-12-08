@@ -435,6 +435,7 @@ int main(int argc, char **argv)
         if (argc > 1 && std::string_view(argv[1]) == "--ddgi-only")
         {
             CheckDdgiRendering(renderer, device);
+            CheckDdgiFallbackProbes(renderer, device);
             CheckDdgiProbeReactivation(renderer, device);
             CheckDdgiLeakage(renderer, device);
             return 0;

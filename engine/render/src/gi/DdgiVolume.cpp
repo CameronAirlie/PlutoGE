@@ -125,6 +125,7 @@ namespace PlutoGE::render
         m_linearSampler = rhi::Sampler(device, device.CreateSampler({true, false, "DDGI atlas sampler"}));
         m_volumeUniforms.Initialize(device, "DDGI volume parameters");
         m_screenUniforms.Initialize(device, "DDGI screen parameters");
+        m_forwardUniforms.Initialize(device, "DDGI forward parameters");
         m_device = &device;
         return Available();
     }
@@ -230,8 +231,9 @@ namespace PlutoGE::render
         parameters.temporal = {std::max(m_settings.stableHysteresis, m_settings.hysteresis), NoiseChange, RealChange,
                                0.0f};
         // z: reflections read the radiance atlas (its texels share the visibility atlas' size, ddgiAtlas.zw).
-        parameters.sampling = {m_settings.leakReduction, OcclusionTraced() ? 1.0f : 0.0f,
-                               m_radiance ? 1.0f : 0.0f, 0.0f};
+        // w: the fallback lattice (DDGICommon.slang ddgiIsFallbackProbe), which classification needs to tell apart.
+        parameters.sampling = {m_settings.leakReduction, OcclusionTraced() ? 1.0f : 0.0f, m_radiance ? 1.0f : 0.0f,
+                               m_settings.classification ? static_cast<float>(m_settings.fallbackProbeStride) : 0.0f};
         parameters.atlas = {tiles * glm::uvec2(PLUTO_DDGI_IRRADIANCE_TILE), tiles * glm::uvec2(PLUTO_DDGI_DISTANCE_TILE)};
         // Without the physical sky the geometry pass lights a surface with albedo * ambient: a uniform sky of
         // radiance `ambient`, whose cosine-weighted mean radiance (this volume's convention) is `ambient` too.
@@ -244,9 +246,36 @@ namespace PlutoGE::render
         return parameters;
     }
 
+    DdgiForwardGpuParameters MakeDdgiForwardParameters(const DdgiGpuParameters &parameters) noexcept
+    {
+        DdgiForwardGpuParameters forward;
+        forward.cascadeOrigins = parameters.cascadeOrigins;
+        forward.cascadeCells = parameters.cascadeCells;
+        forward.counts = parameters.counts;
+        forward.volume = parameters.volume;
+        forward.bias = parameters.bias;
+        forward.surfaceRegions = parameters.surfaceRegions;
+        forward.surface = parameters.surface;
+        forward.apply = parameters.apply;
+        forward.sampling = parameters.sampling;
+        forward.sampling.y = 0.0f;
+        forward.atlas = parameters.atlas;
+        return forward;
+    }
+
+    DdgiForwardResources DdgiVolume::ForwardResources() const noexcept
+    {
+        if (!m_forwardParameters || !m_hasResources)
+            return {};
+        return {.parameters = m_forwardParameters, .states = m_states.Get(), .irradiance = m_irradiance.Get(),
+                .distance = m_distance.Get(), .pointSampler = m_pointSampler.Get(),
+                .linearSampler = m_linearSampler.Get()};
+    }
+
     void DdgiVolume::Update(rhi::ICommandContext &commands, const DdgiSettings &settings,
                             const DdgiEnvironment &environment, glm::vec3 cameraPosition, IDdgiRaySource &rays)
     {
+        m_forwardParameters = {};
         if (!Available())
             return;
         m_settings = settings.Sanitized();
@@ -254,6 +283,7 @@ namespace PlutoGE::render
         EnsureResources(m_settings.grid);
         m_volumeUniforms.BeginFrame();
         m_screenUniforms.BeginFrame();
+        m_forwardUniforms.BeginFrame();
         const auto &grid = m_grid;
         m_stats = {.framesPerSweep = grid.FramesPerSweep(0)};
 
@@ -301,8 +331,16 @@ namespace PlutoGE::render
         if (!m_upload.empty())
             m_device->UpdateBuffer(m_probeList.Get(), 0, std::as_bytes(std::span(m_upload)));
         const auto listed = static_cast<std::uint32_t>(m_listed.size());
-        const auto parameters = m_volumeUniforms.Push(BuildParameters(
-            listed, resetAll ? -1.0f : static_cast<float>(m_entered.size())));
+        const auto gpuParameters = BuildParameters(listed, resetAll ? -1.0f : static_cast<float>(m_entered.size()));
+        const auto parameters = m_volumeUniforms.Push(gpuParameters);
+        // Transparent surfaces read the volume as this update leaves it (the transparency pass follows the lighting
+        // stage), with the apply's lanes: no reset count, the probe states this update writes.
+        if (m_settings.transparentSurfaces)
+        {
+            auto applied = gpuParameters;
+            applied.apply.w = 0.0f;
+            m_forwardParameters = m_forwardUniforms.Push(MakeDdgiForwardParameters(applied));
+        }
         const auto bindUpdate = [&](const rhi::GraphicsPipeline &pipeline)
         {
             commands.BindPipeline(pipeline.Get());
@@ -507,8 +545,10 @@ namespace PlutoGE::render
         m_states.Reset();
         m_rays.Reset();
         m_probeList.Reset();
+        m_forwardParameters = {};
         m_volumeUniforms.Reset();
         m_screenUniforms.Reset();
+        m_forwardUniforms.Reset();
         m_cascades.clear();
         m_schedulers.clear();
         m_hasResources = false;

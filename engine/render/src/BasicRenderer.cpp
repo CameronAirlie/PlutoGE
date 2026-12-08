@@ -1053,6 +1053,20 @@ namespace PlutoGE::render
                 transparentDescriptor.resourceBindings.push_back(
                     {FogScatteringSlot, 0, FogScatteringSlot, rhi::ResourceBindingType::SampledTexture,
                      rhi::ShaderStageMask::Fragment});
+                // The DDGI volume as transparent surfaces read it (DDGIForward.slang); placeholders without one.
+                transparentDescriptor.resourceBindings.push_back(
+                    {PLUTO_DDGI_FORWARD_PARAMETERS_SLOT, 0, PLUTO_DDGI_FORWARD_PARAMETERS_BINDING,
+                     rhi::ResourceBindingType::UniformBuffer, rhi::ShaderStageMask::Fragment});
+                for (const auto [slot, binding] : {std::pair{PLUTO_DDGI_FORWARD_STATE_BINDING, PLUTO_DDGI_FORWARD_STATE_BINDING},
+                                                   std::pair{PLUTO_DDGI_FORWARD_IRRADIANCE_BINDING, PLUTO_DDGI_FORWARD_IRRADIANCE_BINDING},
+                                                   std::pair{PLUTO_DDGI_FORWARD_DISTANCE_SLOT, PLUTO_DDGI_FORWARD_DISTANCE_BINDING}})
+                    transparentDescriptor.resourceBindings.push_back(
+                        {std::uint32_t(slot), 0, std::uint32_t(binding), rhi::ResourceBindingType::SampledTexture,
+                         rhi::ShaderStageMask::Fragment});
+                if (!m_ddgiForwardPlaceholder)
+                    m_ddgiForwardPlaceholder = rhi::Buffer(device, device.CreateBuffer(
+                        {sizeof(DdgiForwardGpuParameters), rhi::BufferUsage::Uniform, "DDGI forward placeholder"},
+                        Bytes(DdgiForwardGpuParameters{})));
                 transparentDescriptor.cullMode = rhi::CullMode::Back;
                 transparentDescriptor.debugName = "RHI glass and translucency";
                 // The translucency pipelines themselves are created per variant on first use (TransparentPipeline).
@@ -1982,6 +1996,7 @@ namespace PlutoGE::render
         m_instanceStorage.reset();
         m_instanceBinning.reset();
         m_instanceStoragePlaceholder.Reset();
+        m_ddgiForwardPlaceholder.Reset();
         m_ambientOcclusion.reset();
         m_reflections.reset();
         m_globalIllumination.reset();
@@ -5260,6 +5275,23 @@ namespace PlutoGE::render
                 commands.BindUniformBuffer(PLUTO_FOG_MEDIA_GLASS_SLOT, FrameFogMediaBuffer());
                 commands.BindTexture(FogScatteringSlot, fogScattering ? m_frameFogScattering : m_fallbackDataTexture.Get(),
                                      m_screenSampler.Get());
+                // The DDGI volume (DDGIForward.slang): its resources, or a zero parameter block (no cascades) and
+                // placeholders.
+                const auto ddgi = m_ddgiLightsTransparency && m_ddgi ? m_ddgi->ForwardResources() : DdgiForwardResources{};
+                if (ddgi.Valid())
+                {
+                    commands.BindUniformBuffer(PLUTO_DDGI_FORWARD_PARAMETERS_SLOT, ddgi.parameters);
+                    commands.BindTexture(PLUTO_DDGI_FORWARD_STATE_BINDING, ddgi.states, ddgi.pointSampler);
+                    commands.BindTexture(PLUTO_DDGI_FORWARD_IRRADIANCE_BINDING, ddgi.irradiance, ddgi.linearSampler);
+                    commands.BindTexture(PLUTO_DDGI_FORWARD_DISTANCE_SLOT, ddgi.distance, ddgi.linearSampler);
+                }
+                else
+                {
+                    commands.BindUniformBuffer(PLUTO_DDGI_FORWARD_PARAMETERS_SLOT, m_ddgiForwardPlaceholder.Get());
+                    for (const auto slot : {PLUTO_DDGI_FORWARD_STATE_BINDING, PLUTO_DDGI_FORWARD_IRRADIANCE_BINDING,
+                                            PLUTO_DDGI_FORWARD_DISTANCE_SLOT})
+                        commands.BindTexture(std::uint32_t(slot), m_fallbackDataTexture.Get(), m_screenSampler.Get());
+                }
             };
             const bool hasGlass = std::any_of(transparentDraws.begin(), transparentDraws.end(), [](const auto &draw) { return draw.surfaceType == 1u; });
             const bool glassSsr = hasGlass && transparencyPass.trace.x > 0.0f;
@@ -5561,6 +5593,7 @@ namespace PlutoGE::render
                                      geometryLayout == GeometryOutputLayout::SurfaceReflections;
         // VCT GI configures the voxel scene when present; otherwise DDGI's own voxel settings do.
         m_frameVoxelScene.reset();
+        m_ddgiLightsTransparency = false;
         for (const auto type : {BasicPostProcessEffectType::VCTGI, BasicPostProcessEffectType::DDGI})
             if (const auto source = std::ranges::find(postProcessEffects, type, &BasicPostProcessEffect::type);
                 !m_frameVoxelScene && source != postProcessEffects.end())
@@ -7381,6 +7414,7 @@ namespace PlutoGE::render
             const ScopedGpuTiming updateTiming(commands, "RHI DDGI / Probe update");
             m_ddgi->Update(commands, settings, environment, lighting.cameraPosition, *rays);
         }
+        m_ddgiLightsTransparency = m_ddgi->ForwardResources().Valid();
         const auto &stats = m_ddgi->FrameStats();
         m_frameStats.ddgiProbesTraced = stats.probesTraced;
         m_frameStats.ddgiProbesReset = stats.probesReset;

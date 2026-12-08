@@ -43,6 +43,35 @@ namespace PlutoGE::render
     static_assert(sizeof(DdgiGpuParameters) ==
                   16 * (20 + 2 * PLUTO_DDGI_MAX_CASCADES + PLUTO_SKY_LANE_COUNT) + sizeof(CloudOcclusionParameters));
 
+    // Mirrors DdgiForwardParameters in DDGICommon.slang (PLUTO_DDGI_FORWARD): what forward-shaded surfaces' lookups read.
+    // All zero is a frame without a volume.
+    struct alignas(16) DdgiForwardGpuParameters
+    {
+        std::array<glm::vec4, PLUTO_DDGI_MAX_CASCADES> cascadeOrigins{};
+        std::array<glm::ivec4, PLUTO_DDGI_MAX_CASCADES> cascadeCells{};
+        glm::ivec4 counts{0};
+        glm::uvec4 volume{0u};
+        glm::vec4 bias{0.0f};
+        std::array<glm::vec4, 3> surfaceRegions{};
+        glm::vec4 surface{0.0f};
+        glm::vec4 apply{0.0f};
+        glm::vec4 sampling{0.0f};
+        glm::uvec4 atlas{0u};
+    };
+    static_assert(sizeof(DdgiForwardGpuParameters) == 16 * (10 + 2 * PLUTO_DDGI_MAX_CASCADES));
+    // The forward lanes of `parameters` (the occlusion volume left out: forward lookups never read it).
+    [[nodiscard]] DdgiForwardGpuParameters MakeDdgiForwardParameters(const DdgiGpuParameters &parameters) noexcept;
+
+    // What forward-shaded surfaces bind to read the volume (DDGIForward.slang), valid for the frame of the Update that
+    // produced it.
+    struct DdgiForwardResources
+    {
+        rhi::BufferHandle parameters;
+        rhi::TextureHandle states, irradiance, distance;
+        rhi::SamplerHandle pointSampler, linearSampler;
+        [[nodiscard]] bool Valid() const noexcept { return parameters && states && irradiance && distance; }
+    };
+
     // What rays that leave the scene see: the physical sky, or the flat ambient term without it. Matches the
     // environment the geometry pass lights surfaces with, so an unoccluded volume reproduces that lighting.
     struct DdgiEnvironment
@@ -99,6 +128,10 @@ namespace PlutoGE::render
         [[nodiscard]] ScreenSpaceLighting Apply(rhi::ICommandContext &commands, const ScreenSpaceView &view,
                                                 const ScreenSpaceLighting &lighting);
 
+        // The volume as forward-shaded surfaces read it, after an Update with Transparent Surfaces on; empty otherwise.
+        // Valid until the next Update.
+        [[nodiscard]] DdgiForwardResources ForwardResources() const noexcept;
+
         // Discards every probe's history at the next Update (scene change).
         void InvalidateHistory() noexcept { m_resetAll = true; }
         // Releases the screen-sized outputs.
@@ -122,7 +155,8 @@ namespace PlutoGE::render
         rhi::GraphicsPipeline m_reset, m_state, m_blendIrradiance, m_blendDistance, m_blendRadiance, m_apply, m_probes;
         rhi::GraphicsPipeline m_gather, m_upsampledApply;
         rhi::Sampler m_pointSampler, m_linearSampler;
-        ScreenSpaceUniforms m_volumeUniforms, m_screenUniforms;
+        // One ring per value type (ScreenSpaceUniforms reuses buffers by size): forward parameters are smaller.
+        ScreenSpaceUniforms m_volumeUniforms, m_screenUniforms, m_forwardUniforms;
         rhi::Texture m_irradiance, m_distance, m_states, m_rays;
         // Hit radiance by direction (PLUTO_DDGI_RADIANCE_*), while RadianceBlended().
         rhi::Texture m_radiance;
@@ -142,6 +176,8 @@ namespace PlutoGE::render
         float m_surfaceTolerance = 0.0f;
         DdgiSurfaceRegions m_surfaceRegions;
         bool m_hasResources = false, m_resetAll = true;
+        // This frame's forward parameter block (ForwardResources), pushed by Update.
+        rhi::BufferHandle m_forwardParameters;
         Stats m_stats;
     };
 }

@@ -2364,6 +2364,11 @@ namespace PlutoGE::render
                               cameraData.projection * cameraData.view, HeightFogSettings::kMaxVolumetricDistance, 1).empty();
         ResolveFogEffects(basicEffects, fogVolumesInView);
         std::erase_if(basicEffects, [&](const auto &effect) { return !m_graphicsQuality.Allows(effect.type); });
+        // A Scene Composite without a debug view only copies the scene (SceneComposite.slang): leave it out, and with
+        // it the normal, material and motion targets it would otherwise make the geometry pass write.
+        std::erase_if(basicEffects, [](const auto &effect) {
+            return effect.type == BasicPostProcessEffectType::SceneComposite && effect.quality == 0u;
+        });
         // The tier's fog ceilings: the fog's steps and trace resolution, and its froxel grid.
         for (auto &effect : basicEffects)
             m_graphicsQuality.Apply(effect);

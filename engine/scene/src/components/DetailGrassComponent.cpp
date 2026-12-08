@@ -1,4 +1,6 @@
 #include "PlutoGE/scene/components/DetailGrassComponent.h"
+#include "PlutoGE/core/CpuTrace.h"
+#include "PlutoGE/core/TaskPool.h"
 #include "PlutoGE/scene/Entity.h"
 #include "PlutoGE/scene/Scene.h"
 #include "PlutoGE/scene/TerrainLayerStack.h"
@@ -9,7 +11,9 @@
 #include "PlutoGE/scene/components/TerrainComponent.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <functional>
 #include <cstdio>
 #include <limits>
 #include <string>
@@ -361,7 +365,20 @@ namespace PlutoGE::scene
                       m_heightCellSize == terrain->GetCellSize() && m_heightSmoothing == terrain->GetSurfaceSmoothing())))
             return m_heightField;
 
+        core::CpuScope buildScope("Detail grass height field", core::CpuCategory::Rendering);
         auto field = std::make_shared<render::DetailGrassHeightField>();
+        // A streamed terrain tile is tens of thousands of samples with a water query each: bands of rows run on the
+        // shared pool (every read here is const).
+        const auto forRows = [](std::uint32_t rows, const std::function<void(std::uint32_t)> &row)
+        {
+            constexpr std::uint32_t band = 16;
+            const std::uint32_t bands = (rows + band - 1) / band;
+            core::TaskPool::Shared().Run(bands, [&](std::size_t index)
+            {
+                for (std::uint32_t z = static_cast<std::uint32_t>(index) * band; z < std::min(rows, (static_cast<std::uint32_t>(index) + 1) * band); ++z)
+                    row(z);
+            });
+        };
         if (flat)
         {
             // Level ground at the entity's origin: zero heights, nothing cut away.
@@ -380,7 +397,9 @@ namespace PlutoGE::scene
             field->heights.resize(std::size_t(field->columns) * field->rows);
             field->holes.assign(field->heights.size(), 0u);
             const auto &holes = terrain->GetEffectiveHoles();
-            for (int z = 0; z < terrain->GetDepth(); ++z)
+            forRows(field->rows, [&](std::uint32_t row)
+            {
+                const int z = static_cast<int>(row);
                 for (int x = 0; x < terrain->GetWidth(); ++x)
                 {
                     const auto index = std::size_t(z) * field->columns + std::size_t(x);
@@ -389,13 +408,16 @@ namespace PlutoGE::scene
                     if (x + 1 < terrain->GetWidth() && z + 1 < terrain->GetDepth())
                         field->holes[index] = holes.GetCut(x, z) != TerrainHoleCut::None ? 1u : 0u;
                 }
+            });
         }
         if (water)
         {
             // Still water above each sample, where the drawn surface stands in the world.
             field->waterDepths.assign(field->heights.size(), render::DetailGrassNoWaterDepth);
-            bool any = false;
-            for (std::uint32_t z = 0; z < field->rows; ++z)
+            std::atomic<bool> any = false;
+            forRows(field->rows, [&](std::uint32_t z)
+            {
+                bool wet = false;
                 for (std::uint32_t x = 0; x < field->columns; ++x)
                 {
                     const auto index = std::size_t(z) * field->columns + std::size_t(x);
@@ -403,10 +425,13 @@ namespace PlutoGE::scene
                     if (const auto depth = water->StillDepth({world.x, world.z}, world.y))
                     {
                         field->waterDepths[index] = std::clamp(*depth, render::DetailGrassNoWaterDepth, 100.0f);
-                        any = true;
+                        wet = true;
                     }
                 }
-            if (!any)
+                if (wet)
+                    any.store(true, std::memory_order_relaxed);
+            });
+            if (!any.load())
                 field->waterDepths.clear();
         }
         field->revision = ++m_heightFieldRevision;

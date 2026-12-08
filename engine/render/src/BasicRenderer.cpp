@@ -2202,6 +2202,13 @@ namespace PlutoGE::render
 
     BasicMesh BasicRenderer::CreateMesh(const BasicMeshData &data)
     {
+        return CreateMesh(data.vertices, std::vector<std::uint32_t>(data.indices.begin(), data.indices.end()), {});
+    }
+
+    BasicMesh BasicRenderer::CreateMesh(std::span<const BasicVertex> vertices, std::vector<std::uint32_t> indices,
+                                        std::vector<ShadowGeometryCluster> shadowClusters)
+    {
+        const BasicMeshData data{vertices, indices};
         if (!m_device || data.vertices.empty() || data.indices.empty())
             throw std::invalid_argument("BasicRenderer mesh data must be non-empty");
 
@@ -2227,16 +2234,21 @@ namespace PlutoGE::render
         }
         mesh.m_indexCount = static_cast<std::uint32_t>(data.indices.size());
         mesh.m_vertexCount = data.vertices.size();
-        mesh.m_shadowIndices.assign(data.indices.begin(), data.indices.end());
-        // A streamed terrain tile has around a thousand clusters: built serially they cost the frame several
-        // milliseconds. Each cluster is independent.
-        mesh.m_shadowClusters.resize(ShadowGeometryClusterCount(data.indices.size()));
-        core::TaskPool::Shared().RunRanges(mesh.m_shadowClusters.size(), 64,
-            [&](std::size_t, std::size_t begin, std::size_t end)
-            {
-                for (std::size_t cluster = begin; cluster < end; ++cluster)
-                    mesh.m_shadowClusters[cluster] = BuildShadowGeometryCluster(data.vertices, data.indices, cluster);
-            });
+        if (shadowClusters.size() == ShadowGeometryClusterCount(indices.size()))
+            mesh.m_shadowClusters = std::move(shadowClusters);
+        else
+        {
+            // A streamed terrain tile has around a thousand clusters: built serially they cost the frame several
+            // milliseconds. Each cluster is independent.
+            mesh.m_shadowClusters.resize(ShadowGeometryClusterCount(data.indices.size()));
+            core::TaskPool::Shared().RunRanges(mesh.m_shadowClusters.size(), 64,
+                [&](std::size_t, std::size_t begin, std::size_t end)
+                {
+                    for (std::size_t cluster = begin; cluster < end; ++cluster)
+                        mesh.m_shadowClusters[cluster] = BuildShadowGeometryCluster(data.vertices, data.indices, cluster);
+                });
+        }
+        mesh.m_shadowIndices = std::move(indices);
         return mesh;
     }
 

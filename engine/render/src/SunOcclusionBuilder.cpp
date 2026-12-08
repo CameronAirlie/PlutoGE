@@ -136,6 +136,8 @@ namespace PlutoGE::render
             m_sweep.wait();
         if (m_horizonJob.valid())
             m_horizonJob.wait();
+        if (m_canopyJob.valid())
+            m_canopyJob.wait();
     }
 
     void SunOcclusionBuilder::AddCanopySource(std::unique_ptr<ICanopySource> source)
@@ -192,7 +194,7 @@ namespace PlutoGE::render
         if (everything)
         {
             m_terrains.clear();
-            m_ground.assign(m_grid.TexelCount(), kSunOcclusionNoHeight);
+            m_ground = std::make_shared<std::vector<float>>(m_grid.TexelCount(), kSunOcclusionNoHeight);
         }
         std::vector<glm::ivec4> dirty;
         std::unordered_map<const scene::TerrainComponent *, TerrainEntry> current;
@@ -217,16 +219,25 @@ namespace PlutoGE::render
         if (dirty.empty())
             return false;
         core::CpuScope scope("Sun occlusion ground heights", core::CpuCategory::Rendering);
+        auto &ground = MutableGround();
         for (const auto &texels : dirty)
-            RasterizeGround(texels);
+            RasterizeGround(ground, texels);
         return true;
     }
 
-    void SunOcclusionBuilder::RasterizeGround(const glm::ivec4 &texels)
+    std::vector<float> &SunOcclusionBuilder::MutableGround()
+    {
+        // A job still reading the ground it was launched with keeps that copy; this frame's changes go to a new one.
+        if (!m_ground || m_ground.use_count() > 1)
+            m_ground = std::make_shared<std::vector<float>>(m_ground ? *m_ground : std::vector<float>(m_grid.TexelCount(), kSunOcclusionNoHeight));
+        return *m_ground;
+    }
+
+    void SunOcclusionBuilder::RasterizeGround(std::vector<float> &ground, const glm::ivec4 &texels)
     {
         const std::size_t size = static_cast<std::size_t>(m_grid.resolution);
         for (int z = texels.y; z <= texels.w; ++z)
-            std::fill_n(m_ground.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(z) * size + static_cast<std::size_t>(texels.x)),
+            std::fill_n(ground.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(z) * size + static_cast<std::size_t>(texels.x)),
                         texels.z - texels.x + 1, kSunOcclusionNoHeight);
         const float texel = m_grid.TexelSize();
         // Every terrain over the rectangle raises its texels to its surface: where terrains overlap the highest wins.
@@ -247,7 +258,7 @@ namespace PlutoGE::render
                     if (!terrain->TrySampleSurface(local.x, local.z, height, normal))
                         continue;
                     const float worldHeight = glm::vec3(entry.world * glm::vec4(local.x, height, local.z, 1.0f)).y;
-                    float &cell = m_ground[static_cast<std::size_t>(z) * size + static_cast<std::size_t>(x)];
+                    float &cell = ground[static_cast<std::size_t>(z) * size + static_cast<std::size_t>(x)];
                     cell = std::max(cell, worldHeight);
                 }
         }
@@ -255,12 +266,77 @@ namespace PlutoGE::render
 
     void SunOcclusionBuilder::ClearCanopy()
     {
-        if (m_canopy || !m_canopyCoverage.Empty())
+        if (m_canopyJob.valid())
+            m_canopyJob.wait();
+        m_canopyJob = {};
+        m_canopyDirty = false;
+        if (m_canopy || m_canopyCoverage)
             m_canopySolidChanged = true;
         m_canopyEntries.clear();
-        m_canopyCoverage = {};
+        m_canopyCoverage.reset();
         m_canopy.reset();
         m_canopyShadowReach = 0.0f;
+    }
+
+    SunOcclusionBuilder::CanopyBuild SunOcclusionBuilder::BuildCanopy(
+        const std::vector<std::shared_ptr<const CanopyCoverage>> &coverages, const SunOcclusionGrid &grid, float density,
+        std::uint64_t revision)
+    {
+        // The window over every contributor's coverage, square, and their sum in it.
+        glm::ivec2 first(std::numeric_limits<int>::max()), last(std::numeric_limits<int>::lowest());
+        for (const auto &coverage : coverages)
+            if (!coverage->Empty())
+            {
+                first = glm::min(first, coverage->First());
+                last = glm::max(last, coverage->First() + coverage->Size() - 1);
+            }
+        CanopyBuild build;
+        if (first.x > last.x)
+            return build;
+        const int resolution = std::max(last.x - first.x, last.y - first.y) + 1;
+        auto sum = std::make_shared<CanopyCoverage>(CanopyCoverage::Window(first, glm::ivec2(resolution)));
+        for (const auto &coverage : coverages)
+            sum->Add(*coverage);
+        const float texel = grid.TexelSize();
+        auto canopy = std::make_shared<CanopySunOcclusion>();
+        canopy->grid = {grid.origin + glm::vec2(first) * texel, static_cast<float>(resolution) * texel, resolution};
+        canopy->texels = ResolveCanopyTexels(*sum, resolution, texel, density);
+        canopy->revision = revision;
+        build.sum = std::move(sum);
+        build.layer = std::move(canopy);
+        return build;
+    }
+
+    void SunOcclusionBuilder::ApplyCanopy(CanopyBuild build)
+    {
+        m_canopyCoverage = std::move(build.sum);
+        m_canopy = std::move(build.layer);
+        m_canopySolidChanged = true;
+    }
+
+    bool SunOcclusionBuilder::LaunchCanopy()
+    {
+        std::vector<std::shared_ptr<const CanopyCoverage>> coverages;
+        coverages.reserve(m_canopyEntries.size());
+        for (const auto &[object, entry] : m_canopyEntries)
+            if (entry.coverage && !entry.coverage->Empty())
+                coverages.push_back(entry.coverage);
+        m_canopyDirty = false;
+        const auto revision = ++m_revision;
+        // The first canopy, and none, apply at once: a frame with trees has their layer, and removing them removes it.
+        // Later changes re-sum the window on a worker; the window spans every wood, so that is several milliseconds.
+        if (!m_canopy || coverages.empty())
+        {
+            ApplyCanopy(BuildCanopy(coverages, m_grid, m_canopyDensity, revision));
+            return true;
+        }
+        m_canopyJob = std::async(std::launch::async,
+                                 [coverages = std::move(coverages), grid = m_grid, density = m_canopyDensity, revision]
+        {
+            core::CpuScope scope("Sun occlusion canopy layer", core::CpuCategory::Rendering);
+            return BuildCanopy(coverages, grid, density, revision);
+        });
+        return false;
     }
 
     bool SunOcclusionBuilder::UpdateCanopy(const scene::Scene &scene, const SunOcclusionRequest &request, bool everything)
@@ -272,6 +348,13 @@ namespace PlutoGE::render
         }
         if (everything)
             ClearCanopy();
+        bool layerChanged = false;
+        if (m_canopyJob.valid() && m_canopyJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+        {
+            ApplyCanopy(m_canopyJob.get());
+            layerChanged = true;
+        }
+
         std::vector<CanopyContributor> contributors;
         for (const auto &source : m_canopySources)
             source->Collect(scene, request.settings, contributors);
@@ -291,57 +374,38 @@ namespace PlutoGE::render
             }
             core::CpuScope scope("Sun occlusion canopy coverage", core::CpuCategory::Rendering);
             current.emplace(contributor.object,
-                            CanopyEntry{contributor.key, contributor.shadowReach, contributor.summarise(m_grid)});
+                            CanopyEntry{contributor.key, contributor.shadowReach,
+                                        std::make_shared<const CanopyCoverage>(contributor.summarise(m_grid))});
             changed = true;
         }
         changed = changed || current.size() != m_canopyEntries.size();
         m_canopyEntries = std::move(current);
         m_canopyShadowReach = std::min(reach, request.shadowDistance);
-        if (!changed)
-            return false;
-
-        // The window over every contributor's coverage, square, and their sum in it.
-        m_canopyDensity = request.settings.canopyDensity;
-        glm::ivec2 first(std::numeric_limits<int>::max()), last(std::numeric_limits<int>::lowest());
-        for (const auto &[object, entry] : m_canopyEntries)
-            if (!entry.coverage.Empty())
-            {
-                first = glm::min(first, entry.coverage.First());
-                last = glm::max(last, entry.coverage.First() + entry.coverage.Size() - 1);
-            }
-        m_canopySolidChanged = true;
-        if (first.x > last.x)
+        if (changed)
         {
-            m_canopyCoverage = {};
-            m_canopy.reset();
-            return true;
+            m_canopyDensity = request.settings.canopyDensity;
+            m_canopyDirty = true;
         }
-        const int resolution = std::max(last.x - first.x, last.y - first.y) + 1;
-        m_canopyCoverage = CanopyCoverage::Window(first, glm::ivec2(resolution));
-        for (const auto &[object, entry] : m_canopyEntries)
-            m_canopyCoverage.Add(entry.coverage);
-        const float texel = m_grid.TexelSize();
-        auto canopy = std::make_shared<CanopySunOcclusion>();
-        canopy->grid = {m_grid.origin + glm::vec2(first) * texel, static_cast<float>(resolution) * texel, resolution};
-        canopy->texels = ResolveCanopyTexels(m_canopyCoverage, resolution, texel, m_canopyDensity);
-        canopy->revision = ++m_revision;
-        m_canopy = std::move(canopy);
-        return true;
+        // One layer at a time: changes made while a job runs go into the next one.
+        if (m_canopyDirty && !m_canopyJob.valid() && LaunchCanopy())
+            layerChanged = true;
+        return layerChanged;
     }
 
-    std::vector<float> SunOcclusionBuilder::OccluderInput() const
+    std::vector<float> SunOcclusionBuilder::OccluderInput(const std::vector<float> &ground, const CanopyCoverage *canopy,
+                                                          const SunOcclusionGrid &grid, float density)
     {
-        std::vector<float> input = m_ground;
-        if (m_canopyCoverage.Empty())
+        std::vector<float> input = ground;
+        if (!canopy || canopy->Empty())
             return input;
-        const float texel = m_grid.TexelSize();
-        const glm::ivec2 first = glm::max(m_canopyCoverage.First(), glm::ivec2(0));
-        const glm::ivec2 last = glm::min(m_canopyCoverage.First() + m_canopyCoverage.Size() - 1, glm::ivec2(m_grid.resolution - 1));
+        const float texel = grid.TexelSize();
+        const glm::ivec2 first = glm::max(canopy->First(), glm::ivec2(0));
+        const glm::ivec2 last = glm::min(canopy->First() + canopy->Size() - 1, glm::ivec2(grid.resolution - 1));
         for (int z = first.y; z <= last.y; ++z)
             for (int x = first.x; x <= last.x; ++x)
             {
-                float &cell = input[static_cast<std::size_t>(z) * static_cast<std::size_t>(m_grid.resolution) + static_cast<std::size_t>(x)];
-                cell = std::max(cell, CanopyOccluderHeight(m_canopyCoverage.At(x, z), texel, m_canopyDensity));
+                float &cell = input[static_cast<std::size_t>(z) * static_cast<std::size_t>(grid.resolution) + static_cast<std::size_t>(x)];
+                cell = std::max(cell, CanopyOccluderHeight(canopy->At(x, z), texel, density));
             }
         return input;
     }
@@ -357,19 +421,26 @@ namespace PlutoGE::render
 
     void SunOcclusionBuilder::LaunchSweep(const glm::vec3 &sun, bool wait)
     {
+        if (!m_ground)
+            return;
         auto layer = std::make_shared<TerrainSunOcclusion>();
         layer->grid = m_grid;
         layer->revision = ++m_revision;
-        m_sweep = std::async(std::launch::async, [layer, input = OccluderInput(), ground = m_ground, sun]() mutable
+        // The job takes the ground and the canopy as they are now (shared, never changed in place: MutableGround) and
+        // builds its input itself; copying grids this size cost the frame milliseconds.
+        m_sweep = std::async(std::launch::async,
+                             [layer, ground = std::shared_ptr<const std::vector<float>>(m_ground), canopy = m_canopyCoverage,
+                              density = m_canopyDensity, sun]() mutable
         {
             core::CpuScope scope("Sun occlusion sweep", core::CpuCategory::Rendering);
+            const auto input = OccluderInput(*ground, canopy.get(), layer->grid, density);
             const auto occluders = ComputeSunOccluderHeights(input, layer->grid.resolution, layer->grid.TexelSize(), sun);
-            const auto slopes = ComputeGroundSlopes(ground, layer->grid.resolution, layer->grid.TexelSize());
-            layer->texels.resize(ground.size());
-            for (std::size_t index = 0; index < ground.size(); ++index)
+            const auto slopes = ComputeGroundSlopes(*ground, layer->grid.resolution, layer->grid.TexelSize());
+            layer->texels.resize(ground->size());
+            for (std::size_t index = 0; index < ground->size(); ++index)
             {
                 const glm::vec2 slope = index < slopes.size() ? slopes[index] : glm::vec2(0.0f);
-                layer->texels[index] = {index < occluders.size() ? occluders[index] : kSunOcclusionNoHeight, ground[index],
+                layer->texels[index] = {index < occluders.size() ? occluders[index] : kSunOcclusionNoHeight, (*ground)[index],
                                         slope.x, slope.y};
             }
             return SweepResult{std::move(layer)};
@@ -421,22 +492,26 @@ namespace PlutoGE::render
 
     void SunOcclusionBuilder::LaunchHorizons(bool wait)
     {
+        if (!m_ground)
+            return;
         m_horizonJob = std::async(std::launch::async,
-                                  [input = OccluderInput(), resolution = m_grid.resolution, cell = m_grid.TexelSize()]
+                                  [ground = std::shared_ptr<const std::vector<float>>(m_ground), canopy = m_canopyCoverage,
+                                   density = m_canopyDensity, grid = m_grid]
         {
             core::CpuScope scope("Sun occlusion sky horizons", core::CpuCategory::Rendering);
-            return std::make_shared<const std::vector<glm::vec4>>(ComputeSkyHorizons(input, resolution, cell));
+            const auto input = OccluderInput(*ground, canopy.get(), grid, density);
+            return std::make_shared<const std::vector<glm::vec4>>(ComputeSkyHorizons(input, grid.resolution, grid.TexelSize()));
         });
         m_horizonsDirty = false;
         m_lastHorizons = std::chrono::steady_clock::now();
         if (wait)
         {
             m_horizons = m_horizonJob.get();
-            AttachHorizons(false);
+            AttachHorizons(false, true);
         }
     }
 
-    void SunOcclusionBuilder::AttachHorizons(bool fresh)
+    void SunOcclusionBuilder::AttachHorizons(bool fresh, bool wait)
     {
         if (!m_terrain)
             return;
@@ -449,10 +524,27 @@ namespace PlutoGE::render
             m_terrain->horizons = std::move(horizons);
             return;
         }
-        auto layer = std::make_shared<TerrainSunOcclusion>(*m_terrain);
-        layer->horizons = std::move(horizons);
-        layer->revision = ++m_revision;
-        m_terrain = std::move(layer);
+        // The renderer may have seen the layer, so the horizons go on a copy with a new revision. A sweep already
+        // running gets them when it lands (CollectSweep); otherwise the copy is made on a worker, as the texels are large.
+        if (m_sweep.valid() && !wait)
+            return;
+        if (m_sweep.valid())
+        {
+            m_terrain = m_sweep.get().layer;
+            m_terrain->horizons = std::move(horizons);
+            return;
+        }
+        const auto copy = [previous = m_terrain, horizons = std::move(horizons), revision = ++m_revision]
+        {
+            auto layer = std::make_shared<TerrainSunOcclusion>(*previous);
+            layer->horizons = horizons;
+            layer->revision = revision;
+            return SweepResult{std::move(layer)};
+        };
+        if (wait)
+            m_terrain = copy().layer;
+        else
+            m_sweep = std::async(std::launch::async, copy);
     }
 
     SunOcclusionLayers SunOcclusionBuilder::Update(const scene::Scene &scene, const SunOcclusionRequest &input)
@@ -469,7 +561,7 @@ namespace PlutoGE::render
                 m_sweep.wait();
             m_sweep = {};
             m_terrains.clear();
-            m_ground.clear();
+            m_ground.reset();
             ClearCanopy();
             m_terrain.reset();
             if (m_horizonJob.valid())

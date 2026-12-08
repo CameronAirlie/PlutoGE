@@ -205,13 +205,24 @@ namespace PlutoGE::render
         const std::size_t stride = std::max<std::size_t>(1, texels / 65536);
         glm::dvec4 raw(0.0), srgb(0.0);
         std::size_t count = 0;
-        const auto decode = [](double value) { return value <= 0.04045 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4); };
+        // Bytes have 256 values: decode each once rather than a pow per texel (a streamed terrain's macro colour is
+        // averaged as it uploads, on the render thread).
+        static const auto table = []
+        {
+            std::array<std::array<double, 2>, 256> entries{};
+            for (unsigned byte = 0; byte < 256; ++byte)
+            {
+                const double value = static_cast<double>(byte) / 255.0;
+                entries[byte] = {value, value <= 0.04045 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4)};
+            }
+            return entries;
+        }();
         for (std::size_t texel = 0; texel < texels; texel += stride, ++count)
             for (int channel = 0; channel < 4; ++channel)
             {
-                const double value = static_cast<double>(std::to_integer<unsigned>(pixels[texel * 4 + channel])) / 255.0;
-                raw[channel] += value;
-                srgb[channel] += channel < 3 ? decode(value) : value;
+                const auto &entry = table[std::to_integer<unsigned>(pixels[texel * 4 + channel])];
+                raw[channel] += entry[0];
+                srgb[channel] += channel < 3 ? entry[1] : entry[0];
             }
         const double scale = count ? 1.0 / static_cast<double>(count) : 0.0;
         return {glm::vec4(raw * scale), glm::vec4(srgb * scale)};

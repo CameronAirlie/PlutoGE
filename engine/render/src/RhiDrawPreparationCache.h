@@ -5,6 +5,8 @@
 #include "RetainedOpaqueBatches.h"
 #include "PlutoGE/render/RenderCommandView.h"
 
+#include <memory>
+
 namespace PlutoGE::render
 {
     class Texture;
@@ -45,7 +47,9 @@ namespace PlutoGE::render
             // The LOD the list draws the command at (its LOD policy), not the camera's: lists whose LOD does not
             // follow the camera (shadow casters, GI's scene) keep their packets as camera LODs change.
             std::uint32_t lod = 0;
-            BasicDraw draw;
+            // The packet, shared and immutable: lists move entries whenever a command enters or leaves (GI's whole-scene
+            // list holds tens of thousands), and copies share the packet with the retained store and other lists.
+            std::shared_ptr<const BasicDraw> draw;
             bool valid = false;
             bool emitted = false;
 
@@ -81,7 +85,9 @@ namespace PlutoGE::render
                 lod = listLod;
                 emitted = packet != nullptr;
                 if (packet)
-                    draw = *packet;
+                    draw = std::make_shared<const BasicDraw>(*packet);
+                else
+                    draw.reset();
                 valid = Cacheable(command);
             }
         };

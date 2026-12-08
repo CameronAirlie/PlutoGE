@@ -7,6 +7,7 @@
 
 #include "BasicDrawBatching.h"
 #include "CanonicalGeometry.h"
+#include "PreparedMeshUpload.h"
 #include "DirectionalShadowCascades.h"
 #include "DirectionalShadowReach.h"
 #include "PlutoGE/render/VirtualShadowConfig.h"
@@ -1619,7 +1620,7 @@ namespace PlutoGE::render
                 if (entry.Matches(command, revision, lod))
                 {
                     if (entry.emitted && !patch)
-                        destination.push_back(entry.draw);
+                        destination.push_back(*entry.draw);
                     ++m_timingStats.reusedDrawPackets;
                     continue;
                 }
@@ -1640,7 +1641,7 @@ namespace PlutoGE::render
                 {
                     entry = *shared;
                     entry.lod = lod;
-                    if (patch) destination[i] = entry.draw; else destination.push_back(entry.draw);
+                    if (patch) destination[i] = *entry.draw; else destination.push_back(*entry.draw);
                     ++m_timingStats.reusedDrawPackets;
                     ++m_timingStats.sharedDrawPacketHits;
                     continue;
@@ -1669,31 +1670,18 @@ namespace PlutoGE::render
                             continue;
                         const auto meshStart = std::chrono::steady_clock::now();
                         ++m_timingStats.meshUploadCount;
-                        // Split across the pool: a streamed terrain tile is large enough for this to cost a frame.
-                        std::vector<BasicVertex> vertices(source.vertices.size());
-                        core::TaskPool::Shared().RunRanges(vertices.size(), 16384,
-                            [&](std::size_t, std::size_t begin, std::size_t end)
-                            {
-                                for (std::size_t v = begin; v < end; ++v)
-                                {
-                                    const auto &vertex = source.vertices[v];
-                                    vertices[v] = {vertex.position, vertex.normal, vertex.uv, vertex.tangent, {}, vertex.uv2};
-                                }
-                            });
-                        std::vector<GeometryRange> ranges;
-                        for (size_t submesh = 0; submesh < command.mesh->GetSubmeshCount(); ++submesh)
-                            for (size_t lod = 0; lod < command.mesh->GetSubmeshLodCount(submesh); ++lod)
-                            {
-                                const auto range = command.mesh->GetSubmeshLodRange(submesh, lod);
-                                ranges.push_back(
-                                    {range.indexOffset, range.indexCount,
-                                     (std::uint64_t(command.mesh->GetSubmesh(submesh).materialIndex) << 32) | lod});
-                            }
-                        auto packed = PackGeometryRanges({vertices, source.indices}, ranges);
+                        // A producer that built the mesh on a worker prepared this there (PrepareMeshUpload); otherwise it
+                        // is prepared now, split across the pool (a streamed terrain tile takes milliseconds).
+                        auto prepared = command.mesh->TakePreparedUpload();
+                        if (!prepared || prepared->contentRevision != command.mesh->GetContentRevision())
+                            prepared = std::make_shared<PreparedMeshUpload>(BuildMeshUpload(*command.mesh, &core::TaskPool::Shared()));
+                        else
+                            ++m_timingStats.preparedMeshUploads;
                         mesh = m_meshes
                                    .emplace(command.mesh, CachedMesh{command.mesh->GetLifetimeToken(),
-                                                                     m_renderer->CreateMesh({vertices, packed.indices}),
-                                                                     std::move(packed.firstIndices), {}, command.mesh->GetContentRevision()})
+                                                                     m_renderer->CreateMesh(prepared->vertices, std::move(prepared->packed.indices),
+                                                                                            std::move(prepared->shadowClusters)),
+                                                                     std::move(prepared->packed.firstIndices), {}, command.mesh->GetContentRevision()})
                                    .first;
                         m_timingStats.meshUploadMs += millisecondsBetween(meshStart, std::chrono::steady_clock::now());
                     }
@@ -1868,7 +1856,7 @@ namespace PlutoGE::render
             if (patch && std::ranges::any_of(cache.entries, [](const auto &entry) { return !entry.emitted; }))
             {
                 destination.clear();
-                for (const auto &entry : cache.entries) if (entry.emitted) destination.push_back(entry.draw);
+                for (const auto &entry : cache.entries) if (entry.emitted) destination.push_back(*entry.draw);
             }
             return true;
         };

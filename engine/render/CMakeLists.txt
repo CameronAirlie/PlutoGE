@@ -3,6 +3,7 @@ add_library(PlutoGERender
     src/RenderSceneFrontend.cpp
     src/DebugDraw.cpp
     src/BasicRenderer.cpp
+    src/PreparedMeshUpload.cpp
     src/GeometryRendering.cpp
     src/VirtualShadowMaps.cpp
     src/OcclusionCulling.cpp

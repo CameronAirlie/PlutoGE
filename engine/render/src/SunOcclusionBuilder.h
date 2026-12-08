@@ -69,7 +69,8 @@ namespace PlutoGE::render
     //   - the grid covers the enabled terrains' XZ footprint, at their finest cell size up to the settings' resolution;
     //   - ground heights are resampled only over the footprints of terrains that changed (heights, holes, transform,
     //     enabled), so a streaming world swapping a tile for its overview costs that tile's texels;
-    //   - each canopy contributor's coverage is rebuilt only when its key changes, and the layer re-sums them;
+    //   - each canopy contributor's coverage is rebuilt only when its key changes, and the layer re-sums them on a
+    //     worker (the first canopy, and its removal, at once);
     //   - the occluder sweep runs on a worker when the ground, the canopy's solid heights or the sun moved, at most every
     //     kSweepInterval (the first one, and one after the grid changes, runs at once so the frame has a layer);
     //   - the sky horizons (ComputeSkyHorizons) run on a worker when the ground or the canopy's solid heights changed, at
@@ -110,7 +111,13 @@ namespace PlutoGE::render
         {
             std::uint64_t key = 0;
             float shadowReach = 0.0f;
-            CanopyCoverage coverage;
+            std::shared_ptr<const CanopyCoverage> coverage; // shared with canopy jobs
+        };
+        // A canopy layer and the coverage sum it resolves (null when there are no trees).
+        struct CanopyBuild
+        {
+            std::shared_ptr<const CanopyCoverage> sum;
+            std::shared_ptr<CanopySunOcclusion> layer;
         };
         struct SweepResult
         {
@@ -121,20 +128,29 @@ namespace PlutoGE::render
         bool PlaceGrid(const scene::Scene &scene, int maxResolution);
         // Resamples ground heights over the changed terrains' footprints; true when any changed.
         bool UpdateGround(const scene::Scene &scene, bool everything);
-        void RasterizeGround(const glm::ivec4 &texels);
+        // The ground to change: copied first when a job still holds it.
+        std::vector<float> &MutableGround();
+        void RasterizeGround(std::vector<float> &ground, const glm::ivec4 &texels);
         // Rebuilds changed contributors' coverage and the canopy layer; true when the canopy's texels changed.
         bool UpdateCanopy(const scene::Scene &scene, const SunOcclusionRequest &request, bool everything);
         void ClearCanopy();
-        // The sweep's input: ground raised by the canopy's solid heights.
-        [[nodiscard]] std::vector<float> OccluderInput() const;
+        // Sums the contributors' coverage and resolves the layer; true when that happened at once rather than on a worker.
+        bool LaunchCanopy();
+        void ApplyCanopy(CanopyBuild build);
+        static CanopyBuild BuildCanopy(const std::vector<std::shared_ptr<const CanopyCoverage>> &coverages,
+                                       const SunOcclusionGrid &grid, float density, std::uint64_t revision);
+        // The sweep's and the horizons' input: ground raised by the canopy's solid heights. Run by the jobs.
+        [[nodiscard]] static std::vector<float> OccluderInput(const std::vector<float> &ground, const CanopyCoverage *canopy,
+                                                              const SunOcclusionGrid &grid, float density);
         void CollectSweep();
         void LaunchSweep(const glm::vec3 &sun, bool wait);
         // Horizons: collects a finished job, drops them when not requested or the grid changed, and launches a job when
         // the ground or the solid canopy changed.
         void UpdateHorizons(const SunOcclusionRequest &request, bool regrid);
         void LaunchHorizons(bool wait);
-        // Gives the current terrain layer the current horizons, as a new revision if the renderer may have seen it.
-        void AttachHorizons(bool fresh);
+        // Gives the current terrain layer the current horizons, as a new revision (copied on a worker unless `wait`) if
+        // the renderer may have seen it.
+        void AttachHorizons(bool fresh, bool wait = false);
 
         std::vector<std::unique_ptr<ICanopySource>> m_canopySources;
 
@@ -142,14 +158,17 @@ namespace PlutoGE::render
         glm::vec4 m_footprint{0.0f}; // world XZ lower and upper of the terrains
         float m_finestCell = std::numeric_limits<float>::max();
         std::unordered_map<const scene::TerrainComponent *, TerrainEntry> m_terrains;
-        std::vector<float> m_ground;
+        // Shared with the jobs launched from it and never changed while they hold it (MutableGround).
+        std::shared_ptr<std::vector<float>> m_ground;
 
         std::unordered_map<const void *, CanopyEntry> m_canopyEntries;
-        CanopyCoverage m_canopyCoverage; // the sum over m_canopyEntries, on m_grid's texels
+        std::shared_ptr<const CanopyCoverage> m_canopyCoverage; // the sum over m_canopyEntries, on m_grid's texels
         float m_canopyDensity = -1.0f;
         float m_canopyShadowReach = 0.0f;
         std::shared_ptr<CanopySunOcclusion> m_canopy;
         bool m_canopySolidChanged = false;
+        bool m_canopyDirty = false; // the entries changed since the last layer was launched
+        std::future<CanopyBuild> m_canopyJob;
 
         bool m_groundChanged = false;
         glm::vec3 m_sweptSun{0.0f};

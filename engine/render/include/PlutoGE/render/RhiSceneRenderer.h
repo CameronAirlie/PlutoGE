@@ -60,6 +60,8 @@ namespace PlutoGE::render
         float textureReadMs = 0.0f;
         float textureUploadMs = 0.0f;
         std::size_t meshUploadCount = 0;
+        // Of meshUploadCount, those whose CPU work was done ahead on a worker (PrepareMeshUpload).
+        std::size_t preparedMeshUploads = 0;
         std::size_t skinningUpdateCount = 0;
         std::size_t skinningVertexCount = 0;
         std::size_t textureUploadCount = 0;

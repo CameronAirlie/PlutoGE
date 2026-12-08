@@ -1506,6 +1506,10 @@ namespace PlutoGE::render
         bool Initialize(rhi::IRenderDevice &device, const BasicRendererShaderPackage &shaders);
         void Shutdown();
         [[nodiscard]] BasicMesh CreateMesh(const BasicMeshData &data);
+        // Takes the indices it keeps for shadow geometry, and their clusters (BuildShadowGeometryClusters) when the caller
+        // already built them; it builds them otherwise.
+        [[nodiscard]] BasicMesh CreateMesh(std::span<const BasicVertex> vertices, std::vector<std::uint32_t> indices,
+                                           std::vector<ShadowGeometryCluster> shadowClusters);
         [[nodiscard]] bool SupportsGpuSkinning() const noexcept { return m_gpuSkinning != nullptr; }
         // Orders the mesh's vertices coarsest-LOD-first so distant actors can
         // deform only the prefix their drawn LODs reference.

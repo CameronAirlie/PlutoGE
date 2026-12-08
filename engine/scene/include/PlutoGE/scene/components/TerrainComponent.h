@@ -282,7 +282,8 @@ namespace PlutoGE::scene
         HeavyPropertyCache m_holesText;
 
         std::unique_ptr<render::Mesh> m_mesh;
-        std::future<render::MeshConfig> m_meshBuild;
+        // The mesh, built and readied for its first upload (render::PrepareMeshUpload) on a worker.
+        std::future<std::unique_ptr<render::Mesh>> m_meshBuild;
         bool m_asyncMeshBuild = false;
         render::Material *m_material = nullptr;
         std::string m_materialAssetReference;

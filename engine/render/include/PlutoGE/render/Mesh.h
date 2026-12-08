@@ -10,6 +10,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <utility>
 #include <atomic>
 
 namespace PlutoGE::render
@@ -207,6 +208,8 @@ namespace PlutoGE::render
         std::vector<AnimationClip> animations;
     };
 
+    struct PreparedMeshUpload;
+
     class Mesh
     {
     public:
@@ -220,6 +223,11 @@ namespace PlutoGE::render
         static std::uint64_t ContentEpoch() { return s_contentEpoch.load(std::memory_order_relaxed); }
         std::uint64_t GetContentRevision() const { return m_contentRevision; }
         std::weak_ptr<const void> GetLifetimeToken() const { return m_lifetimeToken; }
+        // The renderer's first-upload work done ahead (PrepareMeshUpload, MeshUploadPreparation.h), made from the content
+        // revision it records. The first renderer to upload the mesh takes it (using it only if that revision is still
+        // the mesh's); another prepares its own.
+        void SetPreparedUpload(std::shared_ptr<PreparedMeshUpload> upload) { m_preparedUpload = std::move(upload); }
+        [[nodiscard]] std::shared_ptr<PreparedMeshUpload> TakePreparedUpload() const { return std::exchange(m_preparedUpload, nullptr); }
         Mesh(const MeshConfig &config) : m_config(config)
         {
             ++m_contentRevision; ++s_contentEpoch;
@@ -867,5 +875,6 @@ namespace PlutoGE::render
         inline static std::atomic<std::uint64_t> s_contentEpoch{1};
         std::uint64_t m_contentRevision = 1;
         std::shared_ptr<const void> m_lifetimeToken = std::make_shared<const int>(0);
+        mutable std::shared_ptr<PreparedMeshUpload> m_preparedUpload;
     };
 }

@@ -10,6 +10,7 @@
 #include "PlutoGE/render/RenderSceneFrontend.h"
 #include "PlutoGE/assets/AssetManager.h"
 #include "PlutoGE/render/Material.h"
+#include "PlutoGE/render/MeshUploadPreparation.h"
 #include "PlutoGE/scene/Entity.h"
 #include "PlutoGE/scene/Scene.h"
 #include "PlutoGE/scene/components/DetailGrassComponent.h"
@@ -1696,14 +1697,21 @@ namespace PlutoGE::scene
             return;
         EnsureHeightStorage();
         m_meshDirty = false;
-        m_meshBuild = std::async(std::launch::async, [inputs = CaptureMeshInputs()] { return BuildTerrainMesh(inputs); });
+        // The renderer's share of a tile's first upload (vertex layout, packed LOD ranges, shadow clusters) is done here
+        // too: on the render thread it cost each streamed tile several milliseconds.
+        m_meshBuild = std::async(std::launch::async, [inputs = CaptureMeshInputs()]
+        {
+            std::unique_ptr<render::Mesh> mesh(render::Mesh::FromConfig(BuildTerrainMesh(inputs)));
+            render::PrepareMeshUpload(*mesh);
+            return mesh;
+        });
     }
 
     void TerrainComponent::PollMeshBuild()
     {
         if (!m_meshBuild.valid() || m_meshBuild.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
             return;
-        m_mesh.reset(render::Mesh::FromConfig(m_meshBuild.get()));
+        m_mesh = m_meshBuild.get();
         m_hasPreviousModelMatrix = false;
     }
 

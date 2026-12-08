@@ -2,6 +2,17 @@
 
 Status: plan, 2026-12-08. Follows the [lighting parity programme](lighting-parity-plan.md), whose five steps are done.
 
+| Step | State |
+| --- | --- |
+| 1 Card layout, allocator, residency | Done (`surfacecache/`, `PlutoGESurfaceCacheTests`) |
+| 2 Scene and capture | |
+| 3 Lighting | |
+| 4 Voxel consumer | |
+| 5 Hardware-hit consumer | |
+| 6 Reflections | |
+| 7 Distance-field decision | |
+| 8 Extensions | |
+
 ## Why
 
 GI rays in PlutoGE compute the light at every hit from scratch:
@@ -188,6 +199,11 @@ starts. Only the hardware-hit consumer (step 5) needs RT hardware to verify.
    defragmentation planning.
    - *Tests:* sizing at the distance thresholds, snapping, the refit hysteresis, packing without overlap, free and
      reuse, a defragmentation that preserves contents, and eviction order.
+   - *As built:* cards are rectangular (each side from its own face extent), not Flax's squares, so walls waste less
+     atlas. `AtlasAllocator` is a shelf allocator with height classes (8-192) that merges freed spans and returns empty
+     shelves' rows; `Repack`/`Adopt` plan a compaction. `CardResidency` admits up to 500 new objects a frame, refits past
+     32 texels, evicts objects unused for `retainFrames`, and when full evicts unused objects oldest first, then repacks
+     once a frame below 90% use, listing the copies (`Moves`).
 2. **Scene and capture.** `SurfaceCacheScene` with the per-frame budget, and the capture pipeline for standard
    materials. Includes a **debug view**: the atlas itself, and card coverage on screen in pink where texels are
    missing, as in Flax.

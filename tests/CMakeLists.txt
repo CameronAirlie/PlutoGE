@@ -1512,6 +1512,11 @@ target_include_directories(PlutoGERayTracedSurfaceTests PRIVATE ${CMAKE_SOURCE_D
 target_link_libraries(PlutoGERayTracedSurfaceTests PRIVATE PlutoGE::Render)
 add_test(NAME PlutoGERayTracedSurfaceTests COMMAND PlutoGERayTracedSurfaceTests)
 
+add_executable(PlutoGESurfaceCacheTests SurfaceCacheTests.cpp)
+target_include_directories(PlutoGESurfaceCacheTests PRIVATE ${CMAKE_SOURCE_DIR}/engine/render/src)
+target_link_libraries(PlutoGESurfaceCacheTests PRIVATE PlutoGE::Render)
+add_test(NAME PlutoGESurfaceCacheTests COMMAND PlutoGESurfaceCacheTests)
+
 add_executable(PlutoGEGraphicsQualityProjectTests GraphicsQualityProjectTests.cpp)
 pluto_link_engine(PlutoGEGraphicsQualityProjectTests)
 add_test(NAME PlutoGEGraphicsQualityProjectTests COMMAND PlutoGEGraphicsQualityProjectTests)

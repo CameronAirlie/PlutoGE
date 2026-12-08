@@ -1,0 +1,105 @@
+#pragma once
+
+#include "AtlasAllocator.h"
+#include "CardLayout.h"
+
+#include <array>
+#include <cstdint>
+#include <unordered_map>
+#include <vector>
+
+namespace PlutoGE::render
+{
+    // Which objects hold cards in the surface cache atlas, and where (docs/dev/surface-cache-plan.md, step 1). Pure CPU
+    // bookkeeping: the scene names the objects it wants each frame; residency sizes their cards (CardLayout), allocates,
+    // refits and evicts them (AtlasAllocator), and reports which cards need capturing and which moved.
+    //
+    // A frame is BeginFrame, Request per object, EndFrame. Objects not requested for `retainFrames` frames are evicted.
+    // When the atlas is full, objects not requested this frame are evicted oldest first to make room; if it is still
+    // full while less than `repackBelowUsage` of it is used, the atlas is repacked (Moves() lists the copies).
+    class CardResidency
+    {
+    public:
+        static constexpr std::size_t Faces = PLUTO_SURFACE_CACHE_FACES;
+        using FaceMask = std::uint8_t;
+        static constexpr FaceMask AllFaces = (1u << Faces) - 1u;
+
+        struct Settings
+        {
+            CardSizing sizing;
+            std::uint32_t atlasSize = 2048;
+            // Objects that may enter the atlas per frame, so a camera cut or a load spreads its card captures out.
+            std::uint32_t maxNewObjectsPerFrame = 500;
+            std::uint64_t retainFrames = 60;
+            float repackBelowUsage = 0.9f;
+            bool operator==(const Settings &) const = default;
+        };
+
+        // An object's wish for this frame.
+        struct Request
+        {
+            std::uint64_t key = 0;        // stable identity (a retained draw packet and instance)
+            glm::vec3 worldSize{0.0f};    // its box in world units, along its local axes (WorldBoxSize)
+            float distance = 0.0f;        // from the camera to its bounds
+            std::uint64_t revision = 0;   // changes when what a capture sees changes (geometry, material)
+        };
+
+        struct Object
+        {
+            std::array<AtlasRect, Faces> cards{};
+            std::uint64_t revision = 0;
+            std::uint64_t lastUsed = 0;
+            FaceMask captureDirty = 0; // faces whose atlas contents are stale
+        };
+
+        // A card that moved during a repack: copy `from` (of the previous atlas) to `to`.
+        struct Move
+        {
+            AtlasRect from, to;
+        };
+
+        explicit CardResidency(const Settings &settings = {}) { Reset(settings); }
+        // Evicts everything; the atlas becomes `settings.atlasSize` square.
+        void Reset(const Settings &settings);
+        [[nodiscard]] const Settings &GetSettings() const noexcept { return m_settings; }
+
+        void BeginFrame();
+        // The object's cards after this request, or null when it has none: no face is large enough, or it is new and
+        // this frame's admission budget is spent (it is admitted on a later frame). Faces whose card was allocated,
+        // refitted or whose revision changed are marked captureDirty.
+        const Object *RequestCards(const Request &request);
+        // Evicts objects not requested for `retainFrames` frames.
+        void EndFrame();
+
+        // Clears faces' captureDirty once their capture is recorded.
+        void MarkCaptured(std::uint64_t key, FaceMask faces);
+        [[nodiscard]] const Object *Find(std::uint64_t key) const;
+        [[nodiscard]] const std::unordered_map<std::uint64_t, Object> &Objects() const noexcept { return m_objects; }
+        // Copies a repack this frame requires, in the order made; cleared by BeginFrame.
+        [[nodiscard]] const std::vector<Move> &Moves() const noexcept { return m_moves; }
+        [[nodiscard]] const AtlasAllocator &Atlas() const noexcept { return m_atlas; }
+
+        struct Stats
+        {
+            std::size_t admitted = 0, deferred = 0, refitted = 0, evicted = 0, unplaced = 0, repacks = 0;
+        };
+        // This frame's counts so far.
+        [[nodiscard]] const Stats &FrameStats() const noexcept { return m_stats; }
+
+    private:
+        // Allocates a card, evicting objects not used this frame and then repacking if that is not enough.
+        [[nodiscard]] AtlasRect Place(std::uint64_t key, CardSize size);
+        void Evict(std::uint64_t key);
+        [[nodiscard]] bool EvictOldestUnused(std::uint64_t keep);
+        [[nodiscard]] bool TryRepack();
+
+        Settings m_settings;
+        AtlasAllocator m_atlas;
+        std::unordered_map<std::uint64_t, Object> m_objects;
+        std::vector<Move> m_moves;
+        std::uint64_t m_frame = 0;
+        std::uint32_t m_admittedThisFrame = 0;
+        bool m_repackedThisFrame = false;
+        Stats m_stats;
+    };
+}

@@ -9,6 +9,9 @@ add_library(PlutoGERender
     src/LightClusterGrid.cpp
     src/LtcTable.cpp
     src/raytracing/RayTracedSurface.cpp
+    src/surfacecache/AtlasAllocator.cpp
+    src/surfacecache/CardLayout.cpp
+    src/surfacecache/CardResidency.cpp
     src/raytracing/RayTracingScene.cpp
     src/gi/RayQueryDdgiRaySource.cpp
     src/GpuDrivenOpaque.cpp

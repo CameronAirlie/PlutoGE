@@ -1,0 +1,260 @@
+# Surface cache plan (Flax-style Global Surface Atlas)
+
+Status: plan, 2026-12-08. Follows the [lighting parity programme](lighting-parity-plan.md), whose five steps are done.
+
+## Why
+
+GI rays in PlutoGE compute the light at every hit from scratch:
+
+- **Hardware source** (`DDGIRayQueryTrace.slang`): a shadow ray for the sun, up to 16 local lights *unshadowed*,
+  and the probes' own irradiance. Textures are sampled only on devices with textured hits.
+- **Voxel source** (`DDGIVoxelTrace.slang`, VCT): light is evaluated at voxel centres (`VCTRelight.slang`) on one
+  quantized representative surface per voxel, with local lights unshadowed.
+
+Flax (master `ef78cc6`, `Engine/Renderer/GI/GlobalSurfaceAtlasPass.cpp`) splits this in two. Each object's surface
+properties are captured once into an atlas. The atlas is lit in texture space over several frames. A ray hit then
+*looks up* light that is already shadowed, textured and multi-bounce. That is the main reason Flax's off-screen GI and
+reflections look right on surfaces the camera never saw.
+
+A surface cache gives PlutoGE:
+
+1. **Shadowed local lights** in bounce light. Today a lamp behind a wall still lights the hit.
+2. **Texture-accurate bounce on every GPU**, not only devices with bindless textures and 64-bit integers.
+3. **Cheaper hits.** A lookup replaces a shadow ray and a 16-light loop per ray. The lighting is amortized over
+   frames, and shared by every ray that lands on the same texels.
+4. **One radiance source for several consumers**: DDGI probes, the glossy radiance atlas, SSR's miss fallback, and
+   the voxel scene's injected light.
+
+## How Flax does it (reference)
+
+From the Flax source (`GlobalSurfaceAtlasPass.cpp`, `Shaders/GI/GlobalSurfaceAtlas.hlsl` and `.shader`):
+
+- **Atlas.** One 2D atlas, 2048² by default (`Graphics::GlobalSurfaceAtlasResolution`), with five layers:
+  - emissive (R11G11B10F);
+  - GBuffer0 (albedo) and GBuffer1 (normal), in GBuffer formats;
+  - lighting (R11G11B10F);
+  - depth (D16).
+- **Tiles.** Each object gets up to six tiles, one per face of its oriented bounding box, rendered orthographically
+  along that axis.
+  - Size: the face's extent times 10 texels per metre, scaled down to 0.2 between 20 m and 50 m from the camera.
+  - Clamped to 8-192 texels, snapped down to multiples of 8, with 1 px of padding.
+  - Faces under 4 texels and objects under 0.2 m radius are skipped.
+  - A tile is reallocated only when its ideal size moves by 32 texels or more.
+  - At most 500 new objects are added per frame. Above 90% use, the atlas is defragmented by copying, not redrawing.
+- **Updates.** Dirty objects are redrawn. Lighting is redrawn on a cadence: every 10 frames for dynamic objects, 200
+  for static ones, jittered per light. DDGI bounce light is refreshed every 4 frames.
+- **Lighting pass.** `PS_Lighting` lights each tile texel:
+  - direct light from each light, with shadows from a Global SDF ray (`RayTraceGlobalSDF`);
+  - plus `SampleDDGIIrradiance` times the bounce intensity, so the probes feed the atlas and the atlas feeds the
+    probes (infinite bounces).
+- **Lookup.**
+  - Objects are culled into a 40³ grid of chunks around the camera (`CS_CullObjects`, up to 511 objects per 4³-chunk
+    group).
+  - At a hit, `SampleGlobalSurfaceAtlas` walks the chunk's objects. It projects the hit into each overlapping tile,
+    depth-tests against the tile's depth, weights by how squarely the tile faces the normal, and averages.
+  - Missing data shows pink in the debug view.
+- **Tracer.** Probe rays march the **Global SDF**: cascaded R8_SNORM clipmaps assembled from per-model SDFs baked at
+  import, with 32³ chunks and heightfields for terrain. Flax has no hardware ray tracing path.
+
+## What PlutoGE already has
+
+- **Two ray tracers** behind `IDdgiRaySource`: `VoxelDdgiRaySource` and `RayQueryDdgiRaySource`. There are matching
+  light-occlusion sources behind `ILightOcclusionSource`. The surface cache is a *hit-shading* layer, so it
+  plugs into both without a new tracer.
+- **A per-draw hit record** (`RayTracedInstance`, `raytracing/RayTracedSurface.h`). The record is the natural place
+  to name a draw's cards. A hardware hit needs no grid search.
+- **Material evaluation outside the camera**: the VCT voxelizer (`VCTVoxelize.slang`) and the GPU-driven bindless
+  material table (`BindlessMaterialTable`, `GpuDrivenOpaque.h`). Card capture can draw every material through one
+  bindless pipeline.
+- **Stable GI draw lists** (`RayTracingScene::InputSignature`, retained packets with `preparationRevision`).
+  These say which cards are still valid.
+- **Shadows reaching off-screen**: VSM clipmaps around the camera, distant shadow lanes, and the voxel or RT
+  occlusion sources for local lights.
+- **The DDGI irradiance** the cache needs for multiple bounces, already bound by every hit shader (`DDGICommon.slang`).
+
+What it lacks is a distance field. The plan does not depend on one: steps 1-6 shade hits from both existing tracers.
+Step 7 makes an SDF tracer a separate decision.
+
+## Design
+
+New module `engine/render/src/surfacecache/`, one responsibility per file:
+
+| File | Role | Device? |
+| --- | --- | --- |
+| `include/PlutoGE/render/SurfaceCacheConfig.h` | C++/Slang constants: tile limits, texels per unit, layer formats, grid size | no |
+| `CardLayout.h/.cpp` | A draw's cards: the six OBB faces, ideal resolution (distance scaling), keep or refit | no |
+| `AtlasAllocator.h/.cpp` | Rectangle packing (skyline, 8-texel granularity), free, defragmentation plan | no |
+| `SurfaceCacheScene.h/.cpp` | Cards per traced draw, keyed like `RayTracingScene`; dirty tracking, LRU eviction, budgets | uses the device |
+| `SurfaceCacheCapture.h/.cpp` | Orthographic raster of dirty cards into the material layers through the bindless material table | yes |
+| `SurfaceCacheLighting.h/.cpp` | Texture-space lighting of scheduled card texels (direct, shadowed, DDGI bounce, emission) | yes |
+| `SurfaceCacheGrid.h/.cpp` | Culls card objects into a camera-centred chunk grid for position-only lookups | yes |
+| `shaders/SurfaceCacheSampling.slang` | `surfaceCacheRadiance(position, normal, threshold, out coverage)` and `surfaceCacheRadianceOf(object, ...)` | — |
+| `SurfaceCacheBinding` | `Describe`/`Bind` for consumers, as `RayTracedSceneBinding` and `VoxelSceneBinding` do | — |
+
+The rules from the parity programme still apply:
+
+- **A layer, not a flag on everything.** With the cache off, nothing is allocated and every consumer shades hits as
+  today. Each consumer falls back per hit wherever coverage is low (no card, or a depth mismatch).
+- **Extension points stay explicit.** DDGI gets `DdgiHitLighting { Direct, SurfaceCache }` beside `DdgiRaySource`.
+  Consumers bind the cache through `SurfaceCacheBinding` and call `SurfaceCacheSampling.slang`. The cache holds no
+  consumer-specific code.
+- **Pure logic is CPU-tested.** Card sizing, packing, eviction and scheduling have no device dependency.
+
+### Atlas layers
+
+The default is 2048², with 1024² at Low and 4096² at Ultra (a new `GraphicsQualitySettings` row). The layers:
+
+| Layer | Format | Contents |
+| --- | --- | --- |
+| Albedo | RGBA8 sRGB | diffuse reflectance (base colour less metal), a = coverage (cutouts) |
+| Normal | RGBA8 | octahedral world normal (xy); z = whether the texel holds a surface |
+| Emission | R11G11B10F | emitted radiance |
+| Depth | R16 unorm | depth along the card's axis, 0-1 across the box |
+| Radiance | R11G11B10F | lit result: direct + bounce + emission, what consumers read |
+
+Total memory is 18 MiB at 1024², 72 MiB at 2048² and 288 MiB at 4096². Low therefore stays inside the Vega 8 budget
+([DDGI cost](../DDGI.md#cost)). Flax's TODOs (block-compressing material layers, folding emission into
+albedo) are left as later memory work.
+
+### Cards
+
+- **Which draws get cards:** draws for which `RayTracingScene::Traceable` holds, with a bounding radius at least
+  `Surface Cache Minimum Radius`. The default is 0.2 units, as Flax uses; it reuses the
+  `rayTracedMinimumInstanceRadius` idea. Draws are kept within the DDGI reach (`RayTracedSceneSettings`).
+- **Card sizing** follows Flax:
+  - texels per unit times a distance scale (1 → 0.2 between two distances);
+  - clamped to 8-192 texels, snapped to 8;
+  - refit only past a 32-texel change;
+  - faces under 4 texels dropped.
+- **Instances** of one draw (foliage, scattered props) each get cards, as in Flax. Shared material cards are an
+  extension (step 8).
+- **Terrain** uses heightfield cards: a top-down card per terrain tile, captured from the terrain material. Its depth
+  is the heightfield, so no OBB faces are needed.
+- **Skinned and transparent geometry** get no cards and fall back to today's shading, as the RT scene already excludes
+  them.
+
+### Capture
+
+- Dirty cards are rasterized into all material layers at once. Each card has its own viewport and an orthographic
+  projection along its axis.
+- The draw goes through a capture variant of the GPU-driven bindless pipeline, so one pipeline serves every standard
+  material. Shader-graph materials need a capture entry point. The voxelizer already evaluates graphs off-camera; the
+  plan reuses its evaluation path.
+- Budget: N cards or M texels per frame, nearest first. New objects are capped per frame, as Flax caps them at 500.
+- A card is captured again when:
+  - the draw's retained packet changes (`preparationRevision`, mesh revision);
+  - a texture mean or texture handle changes (the `InputSignature` rules);
+  - the card is refit.
+
+### Lighting
+
+Texture-space compute over scheduled texels:
+
+- **Sun:** the VSM clipmap where it covers the texel, otherwise the distant shadow lanes, otherwise one ray through the
+  active occlusion source (`ILightOcclusionSource`: voxel march or ray query).
+- **Local lights:** the frame's point, spot and rect lights whose ranges reach the card. A card selects them as VCT
+  injection selects up to 16 per cascade; the camera's `LightClusterGrid` does not cover off-screen texels. Shadows
+  come from the occlusion source, and light profiles use `sampleLightProfile`. This makes bounce light respect walls
+  and IES shapes.
+- **Bounce:** `ddgiIrradiance(position, normal)` times albedo, from the previous frame's probes. This is the infinite
+  bounce loop.
+- **Emission** is added last.
+
+Scheduling follows Flax's cadence but is driven by budget:
+
+- cards whose material was recaptured, or that a changed light's bounds touch, go first;
+- then a sweep relights every card every *K* frames (static) or *k* frames (dynamic);
+- bounce is refreshed every 4 frames.
+
+### Lookup
+
+- **Hardware hits:** the hit record names the draw's card object. `surfaceCacheRadianceOf(object, position, normal)`
+  projects the hit into the up to three cards facing the normal, depth-tests, and blends by normal weight. There is
+  no grid search.
+- **Position-only hits** (voxel marches, SSR, an SDF later):
+  - `SurfaceCacheGrid` culls card objects into a 32³-40³ chunk grid around the camera, with object lists in a byte
+    buffer, as `CS_CullObjects` does;
+  - the lookup walks the hit's chunk;
+  - the surface threshold scales with the tracer's tolerance (`IDdgiRaySource::SurfaceTolerance`).
+- **Coverage** says how much of the result came from cards. Consumers blend to their current shading by it, so a hit
+  on uncaptured geometry is never black.
+
+## Steps
+
+The steps are ordered so that each can be verified on the development GPU (Vega 8, no ray queries) before the next
+starts. Only the hardware-hit consumer (step 5) needs RT hardware to verify.
+
+1. **Card layout and allocator (CPU).** `SurfaceCacheConfig.h`, `CardLayout`, `AtlasAllocator`, LRU eviction and
+   defragmentation planning.
+   - *Tests:* sizing at the distance thresholds, snapping, the refit hysteresis, packing without overlap, free and
+     reuse, a defragmentation that preserves contents, and eviction order.
+2. **Scene and capture.** `SurfaceCacheScene` with the per-frame budget, and the capture pipeline for standard
+   materials. Includes a **debug view**: the atlas itself, and card coverage on screen in pink where texels are
+   missing, as in Flax.
+   - *Tests:* a red quad's card reads back red albedo, its normal and its depth. Recapture after a material change.
+     Nothing is recaptured for a static scene over 100 frames.
+3. **Lighting.** Sun with VSM or occlusion-source shadows, clustered local lights with occlusion and profiles, DDGI
+   bounce, emission. Change-driven scheduling.
+   - *Tests:*
+     - a wall's cache radiance against the analytic sun term;
+     - a lamp behind a wall leaves the far side's cache dark, which the hit shading today does not;
+     - a light change relights only the cards within its bounds.
+4. **Voxel consumer.** `VCTRelight` takes voxel radiance from the surface cache where coverage is high, and keeps
+   voxel-centre lighting elsewhere. This is the change that improves every GPU.
+   - *Tests:* the existing VCT and DDGI image regressions stay within tolerance with the cache off. With the cache on,
+     the red-emitter bounce and the shadowed-lamp case improve. Measure the Vega 8 cost at Low and Medium.
+5. **Hardware-hit consumer.** `DDGIRayQueryTrace.slang` replaces `directLight` and textured sampling with
+   `surfaceCacheRadianceOf` where coverage is high, behind `DdgiHitLighting::SurfaceCache`.
+   - *Tests:* the CPU tests cover record wiring. Mark the step **unverified until run on RT hardware**, as step 5 of the
+     parity programme was.
+6. **Reflections.** SSR's miss fallback and DDGI glossy radiance gain from steps 4-5 automatically.
+   - Add an optional *reflection trace*: one ray (voxel or RT) per rough-enough pixel, shaded from the cache, for
+     sharp off-screen reflections. Flax's "software reflections" mode is the reference.
+   - *Tests:* a mirror floor beside an off-screen red wall reflects red where SSR misses.
+7. **Decision point: a distance-field tracer.** Measure steps 4-6 on the Vega 8. Build Flax's Global SDF only if the
+   voxel tracer stays the quality or cost bottleneck. That work is per-model SDFs baked at import into cooked assets,
+   cascaded R8_SNORM clipmaps composed in 32³ chunks, and an `SdfDdgiRaySource` plus `SdfLightOcclusionSource`. The
+   cache's position-only lookup (step 2's grid) is already what an SDF tracer needs, so this step adds a tracer and
+   changes no consumer.
+8. **Extensions** (each optional):
+   - **Shared material cards:** albedo, normal, emission and depth are object-space for rigid meshes. Instances of a
+     mesh and material could share one capture, with only lower-resolution radiance per instance. This is a large win
+     for LakeDistrict-style scenes with about 111k instances.
+   - **Block-compressed material layers.**
+   - **Persisting static cards** with the lightmap bake.
+
+## Settings and editor
+
+- **DDGI effect:**
+  - **Hit Lighting** (Direct / Surface Cache), on by default once steps 4-5 are validated;
+  - **Surface Cache Distance**;
+  - **Minimum Radius**.
+- **`GraphicsQualitySettings`:** atlas resolution, texels per unit, capture and lighting budgets per frame. These are
+  ceilings, as every other row is.
+- **Profiler:** **RHI Surface Cache / Capture**, **/ Lighting** and **/ Grid** lines.
+- **Frame stats:** cards resident, captured and lit; atlas use; evictions.
+- **Debug views:** Atlas, Coverage, Card Bounds and Cache Radiance, on the existing DDGI debug selector.
+
+## Risks
+
+- **Concave and enclosed surfaces.** Six box faces cannot see inside a cup or the inner walls of one mesh that is a
+  whole room. Flax has the same limit. Depth tests reject such hits, and coverage hands them back to today's shading.
+  Large interiors should be split into meshes, which import may suggest.
+- **Card count in instanced scenes.** Per-instance cards would overrun the atlas, so step 8's shared cards matter
+  there. Until then, the minimum radius and reach keep the count bounded, and the rest falls back.
+- **Light leaking through thin walls in texture space.** A card texel is lit at its own position, so it is only as
+  good as the shadow lookup there. The VSM covers the camera's surroundings; farther texels use the occlusion
+  source's precision (one voxel on the voxel source).
+- **Cost on the Vega 8.** Capture and lighting are budgeted, but the first fill after a scene load or camera cut is
+  large. Measure it with the cold-launch harness before choosing defaults.
+- **Latency.** Light changes reach bounce light after a capture or lighting sweep, as probes already lag. The
+  change-driven priority (step 3) keeps it to a few frames for local edits.
+
+## Validation
+
+As in the parity programme:
+
+- build with `PlutoGERhiShaders` and copy the shaders into `runtime/Release/Shaders`;
+- run `PlutoGEShaderSizeBudgets` after any lit-shader change;
+- run the DDGI, VCT, GPU-driven, light-visibility and light-profile suites at every step;
+- commit one step at a time.

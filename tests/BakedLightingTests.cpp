@@ -220,7 +220,8 @@ namespace
         render::LightmapAtlas atlas;
         atlas.width = 5;
         atlas.height = 3;
-        for (const auto encoding : {render::LightmapEncoding::IrradianceShadowMask, render::LightmapEncoding::SkyVisibility})
+        for (const auto encoding : {render::LightmapEncoding::IrradianceShadowMask, render::LightmapEncoding::SkyVisibility,
+                                    render::LightmapEncoding::Directionality})
         {
             auto &layer = atlas.layers.emplace_back();
             layer.encoding = encoding;
@@ -232,14 +233,16 @@ namespace
         Require(scene::WriteLightmapFile(path, atlas, &error), "Lightmap write failed: " + error);
         const auto read = scene::ReadLightmapFile(path, &error);
         Require(read.has_value(), "Lightmap read failed: " + error);
-        Require(read->width == 5 && read->height == 3 && read->layers.size() == 2 &&
+        Require(read->width == 5 && read->height == 3 && read->layers.size() == 3 &&
                     read->layers[0].texels == atlas.layers[0].texels &&
-                    read->Find(render::LightmapEncoding::SkyVisibility)->texels == atlas.layers[1].texels,
+                    read->Find(render::LightmapEncoding::SkyVisibility)->texels == atlas.layers[1].texels &&
+                    read->Find(render::LightmapEncoding::Directionality)->texels == atlas.layers[2].texels,
                 "Lightmap file does not round trip its layers");
 
         // The renderer stacks layers in LightmapLayerOrder and says where the optional ones went.
         const auto stacked = render::StackLightmapLayers(atlas);
-        Require(stacked.layerCount == 2 && stacked.skyVisibilityLayer == 1 && stacked.texels.size() == 2u * 5 * 3 * 4,
+        Require(stacked.layerCount == 3 && stacked.skyVisibilityLayer == 1 && stacked.directionalityLayer == 2 &&
+                    stacked.texels.size() == 3u * 5 * 3 * 4,
                 "Lightmap layers do not stack in order");
 
         // Version 1 files (one layer named in the header) still read.
@@ -415,6 +418,58 @@ namespace
         // Under the box, light arrives by bounce and from the sky around it.
         Require(shadowed > 0.0f, "Nothing reaches the floor under the box");
         std::cout << "PASS baked sun direct light\n";
+    }
+
+    // Directional lightmaps (LightmapEncoding::Directionality): open floor under a tilted Baked sun keeps a dominant
+    // direction leaning towards the sun, and the response at the baked normal matches the stored radiance.
+    void CheckDirectionalBake()
+    {
+        ShadowScene shadow(render::LightBakeMode::Baked);
+        auto *sunEntity = shadow.sun->GetOwner();
+        sunEntity->SetRotation({-55.0f, 30.0f, 0.0f});
+        const glm::vec3 towardsSun = glm::normalize(glm::vec3(sunEntity->GetWorldTransform()[2]));
+        Require(towardsSun.y > 0.5f, "The test sun should shine down onto the floor");
+        const auto result = scene::SceneBaker().Bake(shadow.scene, LightmapOnly());
+        Require(result.succeeded, "Directional bake failed: " + result.message);
+        const auto *baked = shadow.scene.GetBakedLighting();
+        Require(baked->GetBakeSettings().directionality == render::LightmapDirectionality::DominantDirection,
+                "New Baked Lighting objects bake directional lightmaps");
+        const auto &atlas = *baked->GetBake().atlas;
+        Require(atlas.Find(render::LightmapEncoding::Directionality) != nullptr, "The bake has no directionality layer");
+        // The open corner away from the box's shadow.
+        const glm::vec2 uv = shadow.TopFace(*baked, 0.1f, 0.1f);
+        const auto direction = [&](int channel) { return Channel(atlas, uv, channel, render::LightmapEncoding::Directionality); };
+        const glm::vec3 v(direction(0), direction(1), direction(2));
+        const float response = direction(3);
+        const glm::vec2 horizontal(v.x, v.z), sunHorizontal(towardsSun.x, towardsSun.z);
+        const float leaning = glm::dot(glm::normalize(horizontal), glm::normalize(sunHorizontal));
+        Require(glm::length(v) > 0.5f && glm::length(v) <= 1.001f, "A sunlit texel's direction should be strong: " +
+                                                                     std::to_string(glm::length(v)));
+        Require(leaning > 0.9f && glm::length(horizontal) > 0.2f,
+                "The direction should lean towards the sun: " + std::to_string(leaning));
+        Require(v.y > 0.0f && std::abs(response - (0.5f + 0.5f * v.y)) < 0.02f,
+                "The stored response is f(n_bake) for the floor's normal: " + std::to_string(response));
+
+        // Off: no layer. And scenes saved before the setting existed keep baking without one.
+        auto settings = baked->GetBakeSettings();
+        settings.directionality = render::LightmapDirectionality::None;
+        shadow.scene.GetBakedLighting()->SetBakeSettings(settings);
+        Require(scene::SceneBaker().Bake(shadow.scene, LightmapOnly()).succeeded, "Non-directional bake failed");
+        Require(!shadow.scene.GetBakedLighting()->GetBake().atlas->Find(render::LightmapEncoding::Directionality),
+                "A non-directional bake wrote a directionality layer");
+        scene::BakedLightingComponent roundTrip;
+        auto properties = shadow.scene.GetBakedLighting()->Serialize();
+        roundTrip.Deserialize(properties);
+        Require(roundTrip.GetBakeSettings().directionality == render::LightmapDirectionality::None,
+                "Directional Lightmaps does not persist");
+        std::erase_if(properties, [](const scene::Property &property) { return property.name == "Directional Lightmaps"; });
+        scene::BakedLightingComponent legacy;
+        settings.directionality = render::LightmapDirectionality::DominantDirection;
+        legacy.SetBakeSettings(settings);
+        legacy.Deserialize(properties);
+        Require(legacy.GetBakeSettings().directionality == render::LightmapDirectionality::None,
+                "Scenes saved without the setting should not bake directional lightmaps");
+        std::cout << "PASS directional lightmaps\n";
     }
 
     void CheckBakePersistence()
@@ -731,6 +786,7 @@ int main()
         CheckLightModes();
         CheckMixedShadowMask();
         CheckBakedDirectLight();
+        CheckDirectionalBake();
         CheckBakePersistence();
         CheckStretchedFloorDensity();
         CheckLightmapScale();

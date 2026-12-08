@@ -116,6 +116,8 @@ namespace PlutoGE::scene
         settings.skyVisibilitySamples = std::clamp(settings.skyVisibilitySamples, 0, 1024);
         settings.bounces = std::clamp(settings.bounces, 0, 8);
         settings.bounceStrength = std::clamp(finite(settings.bounceStrength, 1.0f), 0.0f, 4.0f);
+        if (settings.directionality != render::LightmapDirectionality::DominantDirection)
+            settings.directionality = render::LightmapDirectionality::None;
     }
 
     void BakedLightingComponent::SetLightingMode(SceneLightingMode mode)
@@ -247,6 +249,8 @@ namespace PlutoGE::scene
             {"Bounces", PropertyType::Int, std::to_string(m_settings.bounces)},
             {"Bounce Strength", PropertyType::Float, std::to_string(m_settings.bounceStrength)},
             {"Denoise", PropertyType::Bool, m_settings.denoise ? "true" : "false"},
+            {"Directional Lightmaps", PropertyType::Enum, std::to_string(static_cast<int>(m_settings.directionality)),
+             {"None", "Dominant Direction"}},
         };
     }
 
@@ -272,7 +276,7 @@ namespace PlutoGE::scene
         auto settings = m_settings;
         std::string atlasReference;
         std::optional<LightmapBakeOutput> bake;
-        bool sawLightingMode = false, sawMixedShadows = false;
+        bool sawLightingMode = false, sawMixedShadows = false, sawDirectionality = false;
         for (const auto &property : properties)
         {
             try
@@ -297,6 +301,11 @@ namespace PlutoGE::scene
                 else if (property.name == "Bounces") settings.bounces = std::stoi(property.value);
                 else if (property.name == "Bounce Strength") settings.bounceStrength = std::stof(property.value);
                 else if (property.name == "Denoise") settings.denoise = property.value == "true" || property.value == "1";
+                else if (property.name == "Directional Lightmaps")
+                {
+                    sawDirectionality = true;
+                    settings.directionality = static_cast<render::LightmapDirectionality>(std::clamp(std::stoi(property.value), 0, 1));
+                }
                 else if (property.name == "Lightmap Atlas") atlasReference = property.value;
                 else if (property.name == "Lightmap Rects")
                 {
@@ -313,6 +322,9 @@ namespace PlutoGE::scene
         // A complete property set without the setting was saved before it existed, when every caster was realtime.
         if (sawLightingMode && !sawMixedShadows)
             SetMixedShadows(MixedShadowMode::Realtime);
+        // Likewise for directional lightmaps: a rebake keeps the lighting the scene was saved with.
+        if (sawLightingMode && !sawDirectionality)
+            settings.directionality = render::LightmapDirectionality::None;
         SetBakeSettings(settings);
         if (bake && !atlasReference.empty())
         {

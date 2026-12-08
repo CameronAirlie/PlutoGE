@@ -1,7 +1,8 @@
 #pragma once
 
 // The lightmap stage of a scene bake: which static draws get texels, where they go in the atlas, and what each
-// texel holds (render::LightmapEncoding::IrradianceShadowMask). Runs on the bake's background thread over the
+// texel holds (render::LightmapEncoding: irradiance and shadow mask, and the optional sky visibility and
+// directionality layers). Runs on the bake's background thread over the
 // prepared snapshot (bake/BakeKernel.h); never touches the scene. See docs/BAKED_LIGHTING.md.
 
 #include "../bake/BakeKernel.h"

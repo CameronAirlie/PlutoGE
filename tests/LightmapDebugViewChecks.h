@@ -1,6 +1,8 @@
 #pragma once
 // The Lightmap and Lightmap Coverage debug views (docs/BAKED_LIGHTING.md): three quads side by side, one lightmapped,
 // one static mesh missing from the bake (LightmapRect::staticReceiver) and one moving, read back through the display.
+// Then directional lightmaps (LightmapEncoding::Directionality): three lightmapped quads whose normals face the baked
+// light, away from it and the way they were baked.
 #include "PlutoGE/render/BasicRenderer.h"
 #include "PlutoGE/render/rhi/Resource.h"
 
@@ -117,4 +119,57 @@ void CheckLightmapDebugViews(PlutoGE::render::BasicRenderer &renderer, PlutoGE::
     // Ordinary frames are untouched by the views.
     renderer.Render(glm::mat4(1.0f), lighting, draws);
     std::cout << "PASS lightmap debug views\n";
+
+    // Directional lightmaps. The bake saw light from 37 degrees off the +z normal towards +x (v = (0.8, 0, 0.6), so
+    // f(n_bake) = 0.8). The quads' normals stand in for normal-mapped ones: as baked, turned towards the light and
+    // turned away. Expected responses: 1, (0.5 + 0.5 * 0.96) / 0.8 = 1.225 and 0.5 / 0.8 = 0.625.
+    const std::array<glm::vec3, 3> normals{glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(0.6f, 0.0f, 0.8f), glm::vec3(-0.6f, 0.0f, 0.8f)};
+    std::vector<BasicMesh> tiltedMeshes;
+    tiltedMeshes.reserve(normals.size());
+    for (const auto &normal : normals)
+    {
+        auto tilted = vertices;
+        for (auto &vertex : tilted)
+            vertex.normal = {normal.x, normal.y, normal.z};
+        tiltedMeshes.push_back(renderer.CreateMesh({tilted, indices}));
+    }
+    // The stacked atlas (StackLightmapLayers): the same radiance, then the directionality layer.
+    auto stackedTexels = texels;
+    for (int texel = 0; texel < 16; ++texel)
+        for (const float value : {0.8f, 0.0f, 0.6f, 0.8f})
+            stackedTexels.push_back(glm::packHalf1x16(value));
+    descriptor.height = 8;
+    descriptor.debugName = "Directional lightmap atlas";
+    rhi::Texture stackedAtlas(device, device.CreateTexture(descriptor, std::as_bytes(std::span(stackedTexels))));
+    auto directionalDraws = draws;
+    for (std::size_t index = 0; index < directionalDraws.size(); ++index)
+    {
+        directionalDraws[index].mesh = &tiltedMeshes[index];
+        directionalDraws[index].lightmap = draws[0].lightmap;
+        // Uniformly scaled, so the normals reach the shader as written.
+        directionalDraws[index].model = glm::translate(glm::mat4(1.0f), glm::vec3(-0.66f + 0.66f * float(index), 0.0f, 0.5f)) *
+                                        glm::scale(glm::mat4(1.0f), glm::vec3(0.3f));
+    }
+    lighting.bakedLighting.active = true;
+    lighting.bakedLighting.atlas = stackedAtlas.Get();
+    lighting.bakedLighting.atlasSize = {4, 4};
+    lighting.bakedLighting.layerCount = 2;
+    lighting.bakedLighting.directionalityLayer = 1;
+    renderer.Render(glm::mat4(1.0f), lighting, directionalDraws, {}, {}, PostProcessDebugView::Lightmap);
+    const auto directionalPixels = readPixels(renderer.GetColorTexture());
+    std::array<Pixel, 3> directional{};
+    for (int index = 0; index < 3; ++index)
+    {
+        const auto offset = (std::size_t(height / 2) * width + std::size_t(8 + 16 * index)) * 4;
+        directional[index] = {int(directionalPixels[offset]), int(directionalPixels[offset + 1]), int(directionalPixels[offset + 2])};
+    }
+    require(std::abs(directional[0].r - lightmap[0].r) <= 3 && std::abs(directional[0].g - lightmap[0].g) <= 3,
+            "a surface facing the way it was baked should see the stored radiance: " + describe(directional[0]) +
+                " vs " + describe(lightmap[0]));
+    require(directional[1].r > directional[0].r + 8, "a normal turned to the baked light should brighten: " +
+                                                         describe(directional[1]) + " vs " + describe(directional[0]));
+    require(directional[2].r + 8 < directional[0].r, "a normal turned away from the baked light should darken: " +
+                                                         describe(directional[2]) + " vs " + describe(directional[0]));
+    std::cout << "PASS directional lightmaps: flat " << describe(directional[0]) << ", towards " << describe(directional[1])
+              << ", away " << describe(directional[2]) << '\n';
 }

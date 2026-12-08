@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <glm/glm.hpp>
 #include <vector>
@@ -65,7 +66,30 @@ namespace PlutoGE::render
         // captures without the ambient volumes: visibility(d) = a + dot(rgb, d), the cosine-convolved L1 form
         // SkyVisibilityAccumulator (SkyIrradiance.h) gives the probes. Below the surface counts as blocked.
         SkyVisibility = 2,
+        // Where the baked light comes from, so normal maps and detail normals pick it up (LightmapDirectionality::
+        // DominantDirection). rgb: the luminance-weighted mean direction of the light the IrradianceShadowMask layer
+        // holds (|v| <= 1: short where light arrives from many sides). a: the response f(n_bake) = 0.5 + 0.5 dot(n_bake,
+        // v) at the normal the texel was baked with. A surface's radiance is the stored radiance times f(n) / a, so an
+        // unperturbed normal renders exactly as without the layer.
+        Directionality = 3,
     };
+
+    // How much of the incoming light's direction a bake keeps (LightmapBakeSettings::directionality). Serialized by
+    // value: append new modes only. Per-channel L1 spherical harmonics would be a further mode with its own encoding.
+    enum class LightmapDirectionality : std::uint8_t
+    {
+        // One value per texel: normal maps see flat baked light.
+        None,
+        // Adds the Directionality layer: one dominant direction for all colours.
+        DominantDirection,
+    };
+
+    // The Directionality layer's response at `normal` relative to the baked normal (stored, the layer's texel): the
+    // factor LightmapSampling.slang applies to the baked radiance. The guard keeps filtered texels at chart seams sane.
+    [[nodiscard]] inline float LightmapDirectionalResponse(const glm::vec4 &stored, const glm::vec3 &normal) noexcept
+    {
+        return (0.5f + 0.5f * glm::dot(normal, glm::vec3(stored))) / std::max(stored.w, 0.25f);
+    }
 
     // One quantity over the whole atlas: RGBA texels, half floats, row-major from the top-left texel (UV (0,0)).
     struct LightmapLayer
@@ -109,7 +133,8 @@ namespace PlutoGE::render
     // Where each encoding sits in the renderer's stacked atlas texture, so shaders address layers by constant. Append
     // new encodings; an atlas without one leaves its slot out of the texture and the frame says so.
     inline constexpr LightmapEncoding LightmapLayerOrder[] = {LightmapEncoding::IrradianceShadowMask,
-                                                             LightmapEncoding::SkyVisibility};
+                                                             LightmapEncoding::SkyVisibility,
+                                                             LightmapEncoding::Directionality};
 
     // An atlas as the renderer uploads it: its layers one above the other (width x height * layerCount texels) in
     // LightmapLayerOrder, and where each optional layer landed (-1 when the atlas has none).
@@ -118,6 +143,7 @@ namespace PlutoGE::render
         std::vector<std::uint16_t> texels;
         std::uint32_t layerCount = 0;
         int skyVisibilityLayer = -1;
+        int directionalityLayer = -1;
     };
     [[nodiscard]] inline StackedLightmapAtlas StackLightmapLayers(const LightmapAtlas &atlas)
     {
@@ -129,6 +155,8 @@ namespace PlutoGE::render
             {
                 if (encoding == LightmapEncoding::SkyVisibility)
                     stacked.skyVisibilityLayer = static_cast<int>(stacked.layerCount);
+                else if (encoding == LightmapEncoding::Directionality)
+                    stacked.directionalityLayer = static_cast<int>(stacked.layerCount);
                 stacked.texels.insert(stacked.texels.end(), layer->texels.begin(), layer->texels.end());
                 ++stacked.layerCount;
             }

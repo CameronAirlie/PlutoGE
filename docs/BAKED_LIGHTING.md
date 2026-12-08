@@ -126,6 +126,7 @@ Pixels are written by `BasicLit.slang` into the albedo target (`LightmapSampling
 | Bounces | 2 | Diffuse bounces. 1 is light reflected once off a surface. |
 | Bounce Strength | 1 | Scales every bounce. 1 is physically based. |
 | Denoise | on | Edge-stopping filtering of the gathered light and sky visibility within each draw: removes sampling noise, keeps contact occlusion (see below). |
+| Directional Lightmaps | Dominant Direction | Keeps where each texel's light comes from, so normal maps and detail normals on lightmapped surfaces pick up the baked sun and bounce (see "Directional lightmaps" below). None bakes one value per texel. Scenes saved before the setting existed load as None. Costs a layer (8 bytes per texel) and one texture read per lightmapped pixel. |
 
 ## How it works
 
@@ -143,7 +144,9 @@ Pixels are written by `BasicLit.slang` into the albedo target (`LightmapSampling
     bake's set, turned per texel), those below the surface blocked, reduced by `SkyVisibilityAccumulator` to the same
     L1 form the probes store;
   - cosine-weighted, stratified gather rays that read sky radiance when they escape. At surfaces they hit, they add that
-    surface's emission and the direct light of every Mixed and Baked light, then bounce on.
+    surface's emission and the direct light of every Mixed and Baked light, then bounce on;
+  - with Directional Lightmaps, where that light comes from: each gather ray and each Baked light's direct light adds its
+    direction weighted by its luminance.
 - The gathered (indirect) light and the sky visibility layer are denoised within each draw, then each draw is dilated
   into its padding. Direct light and the shadow mask are not filtered. The denoiser is an edge-stopping à-trous filter
   in the manner of SVGF: three passes of a 5 x 5 B3-spline kernel at steps of 1, 2 and 4 texels, where a neighbour
@@ -169,7 +172,8 @@ Pixels are written by `BasicLit.slang` into the albedo target (`LightmapSampling
 - `BakedLightingComponent` owns the lighting mode, settings and bake output: the atlas, each draw's rect and the mask's
   light direction.
 - The atlas is a `.plutolightmap` file (`LightmapFile.h`): versioned, one or more half-float RGBA layers sharing the
-  charts (`LightmapAtlas::layers`): `IrradianceShadowMask`, then optionally `SkyVisibility`. Version 2 lists the layers;
+  charts (`LightmapAtlas::layers`): `IrradianceShadowMask`, then optionally `SkyVisibility` and `Directionality`.
+  Version 2 lists the layers;
   version 1 files load as one layer. New layer kinds append a `LightmapEncoding` and a slot in `LightmapLayerOrder`.
 - Rects are stored in the scene as compact text.
 - Ambient volumes store their probes as versioned text; version 4 adds the sun's visibility and its direction. Older
@@ -219,6 +223,22 @@ Pixels are written by `BasicLit.slang` into the albedo target (`LightmapSampling
     `BasicRenderer::SetDirectionalShadowMaskOnly` keeps it, for comparisons. Together with deferred capture
     reflections (BAKED_ENVIRONMENT_LIGHTING.md) this takes lightmapped surfaces' shaders under 128 VGPRs on GCN.
 
+**Directional lightmaps** (`LightmapEncoding::Directionality`, `LightmapDirectionality::DominantDirection`). A lightmap
+texel holds light for the normal it was baked with, so a normal map on a lightmapped wall would otherwise see flat
+light. The directionality layer stores, per texel:
+
+- rgb: `v`, the luminance-weighted mean direction of the light the irradiance layer holds. Its length is at most 1:
+  close to 1 when light comes from one side (a sunlit floor), short when it arrives from everywhere (an overcast sky).
+- a: `f(n_bake) = 0.5 + 0.5 dot(n_bake, v)`, the response at the baked normal.
+
+`LightmapSampling.slang` scales the stored radiance by `f(n) / f(n_bake)` for the shading normal `n` (the rebalanced
+half-Lambert form, `LightmapDirectionalResponse`). A surface whose normal is the baked one renders exactly as it did
+without the layer; normals turned towards the dominant light brighten, normals turned away darken. The gathered light's
+direction is denoised together with that light (one filter weight for both), so their ratio stays consistent. One
+direction serves all three colour channels: light of two colours from opposite sides averages to a direction between
+them. Per-channel L1 spherical harmonics (three layers) would separate them; they would be a further
+`LightmapDirectionality` mode with its own encodings.
+
 **Performance.** What baking saves depends on the lights' modes and Mixed Shadows. With **All Realtime**, a Mixed sun
 keeps all of its realtime cost (shadow maps, shadow mask, contact shadows, direct shading): only the ambient term
 changes source. **Moving Objects Only** filters the realtime shadow over the screen near moving objects only and skips
@@ -238,8 +258,8 @@ cost of moving objects' realtime sun shadows.
 - **One shadow-mask channel** (the sun). Mixed local lights keep realtime shadows only; Mixed Shadows applies to the sun.
 - **Shadowmask and scattering particles**: particles lit by the sun read the realtime shadow maps, which may hold moving
   objects only, so static objects do not shade them.
-- **Non-directional lightmaps.** Normal maps on lightmapped surfaces see a flat baked bounce; direct light from Mixed
-  lights keeps them.
+- **One direction per texel.** Directional lightmaps keep one dominant direction for all colours (above); specular
+  highlights from baked light still come from the reflection captures, not the lightmap.
 - **Chart seams** are not stitched, so a seam between charts can show a small discontinuity.
 - **Time of day.** Lightmaps bake the sky and sun as they are. With a moving sun, use Realtime lighting mode, or Mixed
   lights with a Live ambient volume.
@@ -261,6 +281,8 @@ cost of moving objects' realtime sun shadows.
   - Baked Lighting persistence;
   - a Mixed sun's static shadow in the mask;
   - a Baked sun's direct light (3/π on open ground);
+  - directional lightmaps: a tilted Baked sun's direction on open floor, the stored response, the setting's persistence
+    and older scenes loading without it;
   - reports of meshes without lightmap UVs;
   - shadowmask: the probes' sun visibility under and beside a box, the renderer's decision and the editor's status
     (including after the sun turns), and Mixed Shadows persistence with older scenes loading as All Realtime.
@@ -272,7 +294,11 @@ cost of moving objects' realtime sun shadows.
   alone and with the in-shader fallback, which must match.
 - `PlutoGESceneEditHistoryTests` round-trips ambient volume bakes, including version 4's sun visibility.
 - `PlutoGEVulkanRhiTests` checks that streamed and bound recording still match, with the new object constants.
-- `PlutoGEVulkanRhiTests` and `PlutoGEOpenGLRhiTests` (`--lightmap-debug-views` runs only this check) render a
-  lightmapped, a missing and a moving quad through both debug views (`tests/LightmapDebugViewChecks.h`). It is also the
-  only render check that samples a lightmap atlas, so it covers the atlas binding on both backends.
+- `PlutoGEVulkanRhiTests` (`--lightmap-debug-views` runs only this check) renders a lightmapped, a missing and a
+  moving quad through both debug views (`tests/LightmapDebugViewChecks.h`). It is also the only render check that
+  samples a lightmap atlas, so it covers the atlas binding. It then renders three quads over a directional atlas: the
+  one facing the way it was baked must match the plain lightmap, and the ones turned towards and away from the baked
+  light must brighten and darken.
+- `PlutoGELightmapLayerTests` (CPU) covers atlas validity, layer stacking (directionality included) and the directional
+  response.
 - `PlutoGERenderSceneShot --bake-lighting`, then a render of the saved scene, checks lightmaps end to end.

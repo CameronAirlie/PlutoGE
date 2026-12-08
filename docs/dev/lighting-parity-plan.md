@@ -2,6 +2,15 @@
 
 Status: in progress on branch `lighting-parity`, one commit per step.
 
+| Step | State |
+| --- | --- |
+| 1 Glossy GI reflections | Done |
+| 2 Directional lightmaps | Done |
+| 3 GI outside the probes' reach | |
+| 4a Contact-hardening shadows | |
+| 4b IES light profiles | |
+| 5 Textured ray-traced GI hits | |
+
 Five steps close the gaps found when comparing PlutoGE's lighting with Flax Engine's (Flax master `ef78cc6`):
 glossy GI reflections, directional lightmaps, GI for surfaces outside the probes' reach, contact-hardening shadows
 with IES profiles, and texture-accurate hardware-ray-traced GI hits. A plan for a Flax-style surface cache, the larger

@@ -47,6 +47,9 @@ namespace PlutoGE::scene
         int bounces = 2;             // diffuse bounces (1: light reflected once off a surface)
         float bounceStrength = 1.0f; // scales every bounce; 1 is physically based
         bool denoise = true;         // edge-aware filtering of the gathered light
+        // Whether texels keep where their light comes from, so normal maps on lightmapped surfaces see it
+        // (render::LightmapEncoding::Directionality). Off for scenes saved before the setting existed.
+        render::LightmapDirectionality directionality = render::LightmapDirectionality::DominantDirection;
 
         bool operator==(const LightmapBakeSettings &) const = default;
     };

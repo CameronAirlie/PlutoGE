@@ -87,6 +87,9 @@ cbuffer CameraParameters : register(b0, space0)
     float4 distantShadowParameters;
     // x how far the canopy dims sky light inside its trees' own shadow reach (0..1); yzw reserved.
     float4 distantCanopySky;
+    // More lightmap layers (LightmapSampling.slang): x the directionality layer (render::LightmapEncoding::
+    // Directionality; -1 none); yzw reserved for further encodings.
+    float4 lightmapLayersExtra;
 };
 
 // Local light types, as BasicRenderer packs them into pointDirectionSpot.w: points, then spots, then rectangles.

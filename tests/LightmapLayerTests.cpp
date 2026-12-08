@@ -3,6 +3,7 @@
 // trips and the bake itself are covered by BakedLightingTests.
 #include "PlutoGE/render/BakedLighting.h"
 
+#include <cmath>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -54,7 +55,38 @@ namespace
                     both.texels.front() == 7 && both.texels.back() == 9,
                 "Sky visibility stacks below irradiance");
         Require(StackLightmapLayers(Atlas({})).layerCount == 0, "An invalid atlas stacks nothing");
+        // Directionality without sky visibility takes the next slot; with it, the one after.
+        const auto directional = StackLightmapLayers(Atlas({Layer(LightmapEncoding::IrradianceShadowMask, 7),
+                                                            Layer(LightmapEncoding::Directionality, 5)}));
+        Require(directional.layerCount == 2 && directional.directionalityLayer == 1 && directional.skyVisibilityLayer == -1,
+                "Directionality stacks below irradiance");
+        const auto all = StackLightmapLayers(Atlas({Layer(LightmapEncoding::IrradianceShadowMask, 7),
+                                                    Layer(LightmapEncoding::Directionality, 5),
+                                                    Layer(LightmapEncoding::SkyVisibility, 9)}));
+        Require(all.layerCount == 3 && all.skyVisibilityLayer == 1 && all.directionalityLayer == 2 &&
+                    all.texels[16] == 9 && all.texels.back() == 5,
+                "Every layer stacks in LightmapLayerOrder");
         std::cout << "PASS lightmap layer stacking\n";
+    }
+
+    // The renderer's directional response (LightmapSampling.slang applies the same formula).
+    void CheckDirectionalResponse()
+    {
+        const auto near = [](float a, float b) { return std::abs(a - b) < 1.0e-5f; };
+        const glm::vec3 up(0.0f, 1.0f, 0.0f);
+        // Light from 45 degrees towards +x of the baked normal.
+        const glm::vec3 direction = glm::normalize(glm::vec3(1.0f, 1.0f, 0.0f));
+        const glm::vec4 stored(direction, 0.5f + 0.5f * glm::dot(up, direction));
+        Require(near(LightmapDirectionalResponse(stored, up), 1.0f), "The baked normal gets the stored radiance");
+        Require(LightmapDirectionalResponse(stored, direction) > 1.1f, "A normal turned to the light brightens");
+        Require(LightmapDirectionalResponse(stored, glm::normalize(glm::vec3(-1.0f, 1.0f, 0.0f))) < 0.8f,
+                "A normal turned away darkens");
+        // Light from everywhere keeps no direction: every normal gets the stored radiance.
+        const glm::vec4 diffuse(0.0f, 0.0f, 0.0f, 0.5f);
+        Require(near(LightmapDirectionalResponse(diffuse, glm::vec3(1.0f, 0.0f, 0.0f)), 1.0f) &&
+                    near(LightmapDirectionalResponse(diffuse, up), 1.0f),
+                "Undirected light ignores the normal");
+        std::cout << "PASS lightmap directional response\n";
     }
 }
 
@@ -64,6 +96,7 @@ int main()
     {
         CheckValidity();
         CheckStacking();
+        CheckDirectionalResponse();
         std::cout << "PASS lightmap layers\n";
         return 0;
     }

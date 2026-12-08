@@ -1,7 +1,8 @@
 // Lightmaps (docs/BAKED_LIGHTING.md): static draws sample baked light from one atlas through their secondary UVs.
 // The atlas holds render::LightmapEncoding::IrradianceShadowMask: rgb is cosine-weighted mean radiance (irradiance /
 // pi, the convention every ambient layer multiplies by the diffuse response), a is the directional light's static
-// shadow mask. Requires SceneLightingParameters.slang (bakedLighting, lightmapLayers) and SurfaceFeatures.slang.
+// shadow mask. An optional Directionality layer turns the radiance towards the shading normal (sampleLightmap).
+// Requires SceneLightingParameters.slang (bakedLighting, lightmapLayers, lightmapLayersExtra) and SurfaceFeatures.slang.
 
 // BasicRenderer::LightmapAtlasSlot / LightmapAtlasBinding (equal: OpenGL uses the binding as the texture unit). Glass (blended, never lightmapped) leaves it out: its
 // pipeline is at OpenGL's fragment sampler limit.
@@ -26,7 +27,7 @@ float3 lightmapCoordinate(float2 uv2, float4 scaleOffset)
 struct LightmapSample
 {
     bool present;
-    float3 radiance;  // mean radiance from baked sources
+    float3 radiance;  // mean radiance from baked sources, turned towards the shading normal when the bake is directional
     float shadowMask; // 1 lit, 0 in static shadow; 1 without a mask
     // The texel's sky visibility (render::LightmapEncoding::SkyVisibility: w share, xyz gradient), scaled by the bake's
     // reflection occlusion; valid when hasSkyVisibility.
@@ -47,7 +48,9 @@ float2 lightmapLayerCoordinate(float2 coordinate, int layer)
 }
 #endif
 
-LightmapSample sampleLightmap(float3 coordinate)
+// The baked light at `coordinate` for a surface facing `normal` (world space, after normal mapping). Without a
+// directionality layer the normal is unused: lightmaps then hold light for the baked normal only.
+LightmapSample sampleLightmap(float3 coordinate, float3 normal)
 {
     LightmapSample result;
     result.present = false;
@@ -63,6 +66,13 @@ LightmapSample sampleLightmap(float3 coordinate)
     result.present = true;
     result.radiance = max(texel.rgb, float3(0.0, 0.0, 0.0));
     result.shadowMask = bakedLighting.z > 0.5 ? saturate(texel.a) : 1.0;
+    if (lightmapLayersExtra.x > -0.5)
+    {
+        // render::LightmapDirectionalResponse: half-Lambert about the dominant direction, rebalanced so the baked
+        // normal gets the stored radiance back. The guard keeps texels filtered across chart seams sane.
+        const float4 direction = lightmapAtlas.SampleLevel(lightmapLayerCoordinate(coordinate.xy, int(lightmapLayersExtra.x)), 0.0);
+        result.radiance *= (0.5 + 0.5 * dot(normal, direction.xyz)) / max(direction.w, 0.25);
+    }
     if (lightmapLayers.y > -0.5)
     {
         // Occlusion strength blends towards an open sky (share 1, no gradient).

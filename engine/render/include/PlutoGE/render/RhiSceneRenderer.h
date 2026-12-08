@@ -549,6 +549,7 @@ namespace PlutoGE::render
       std::uint64_t m_lightmapRevision = 0;
       std::uint32_t m_lightmapLayerCount = 1;
       int m_lightmapSkyVisibilityLayer = -1;
+      int m_lightmapDirectionalityLayer = -1;
       void UploadLightmapAtlas(const scene::Scene *scene, BasicLighting &lighting);
       int m_diffuseProbeHitPointRow = 0, m_diffuseProbeSummaryRow = 0;
       const scene::Scene *m_diffuseProbeScene = nullptr;

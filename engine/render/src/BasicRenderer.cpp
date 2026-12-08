@@ -323,9 +323,12 @@ namespace PlutoGE::render
             glm::vec4 distantCanopyShadow{0.0f};
             glm::vec4 distantShadowParameters{0.0f};
             glm::vec4 distantCanopySky{0.0f};
+            // More lightmap layers (LightmapSampling.slang): x the directionality layer (-1 none); yzw reserved for
+            // further encodings.
+            glm::vec4 lightmapLayersExtra{-1.0f, -1.0f, -1.0f, -1.0f};
         };
         static_assert(sizeof(BasicFrameParameters) ==
-                      6880 + 16 * PLUTO_LIGHT_VISIBILITY_ID_ROWS + 16 * PLUTO_SKY_LANE_COUNT + sizeof(CloudOcclusionParameters));
+                      6896 + 16 * PLUTO_LIGHT_VISIBILITY_ID_ROWS + 16 * PLUTO_SKY_LANE_COUNT + sizeof(CloudOcclusionParameters));
         static_assert(PLUTO_MAX_LOCAL_LIGHTS == 32, "Frame parameters carry 32 local lights");
 
         // The SurfaceFeature bits whose BasicLit paths this frame's parameters can reach (SurfaceFeatures.slang states
@@ -2953,6 +2956,8 @@ namespace PlutoGE::render
                 baked.HasSkyVisibility() ? static_cast<float>(baked.skyVisibilityLayer) : -1.0f,
                 std::clamp(baked.reflectionOcclusion, 0.0f, 1.0f),
                 m_deferredCapturesActive ? CaptureRelightReference(lighting.iblCaptures) : 0.0f);
+            frameParameters.lightmapLayersExtra.x =
+                baked.HasDirectionality() ? static_cast<float>(baked.directionalityLayer) : -1.0f;
         }
         // Clouds shade the directional light through a map traced into the sky atlas before any receiver reads it.
         const CloudShadowMap cloudShadow = m_cloudShadowPipeline && m_cloudNoise && geometryMode != GeometryDiagnosticMode::ReferenceSky

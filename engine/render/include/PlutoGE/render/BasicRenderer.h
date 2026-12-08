@@ -1121,6 +1121,10 @@ namespace PlutoGE::render
             int skyVisibilityLayer = -1;
             float reflectionOcclusion = 1.0f;
             [[nodiscard]] bool HasSkyVisibility() const noexcept { return active && atlas && skyVisibilityLayer >= 0; }
+            // Where the directionality layer is (-1: none; LightmapEncoding::Directionality). With it, normal maps on
+            // lightmapped surfaces pick up the baked light's dominant direction.
+            int directionalityLayer = -1;
+            [[nodiscard]] bool HasDirectionality() const noexcept { return active && atlas && directionalityLayer >= 0; }
             // The directional light is Baked: its light, shadows included, lives only in lightmaps and probes, so no
             // realtime pass (direct light, shadow maps, contact shadows, realtime GI) adds any of it.
             [[nodiscard]] bool DirectionalBaked() const noexcept

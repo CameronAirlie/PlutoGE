@@ -479,12 +479,14 @@ namespace PlutoGE::render
             m_lightmapAtlas = rhi::Texture(*m_device, m_device->CreateTexture(descriptor, std::as_bytes(std::span(stacked.texels))));
             m_lightmapLayerCount = stacked.layerCount;
             m_lightmapSkyVisibilityLayer = stacked.skyVisibilityLayer;
+            m_lightmapDirectionalityLayer = stacked.directionalityLayer;
             m_lightmapScene = scene;
             m_lightmapRevision = component->GetRevision();
         }
         baked.atlas = m_lightmapAtlas.Get();
         baked.layerCount = m_lightmapLayerCount;
         baked.skyVisibilityLayer = m_lightmapSkyVisibilityLayer;
+        baked.directionalityLayer = m_lightmapDirectionalityLayer;
     }
 
     std::optional<RhiSceneRenderer::PreparedFrame> RhiSceneRenderer::Prepare(std::uint32_t width, std::uint32_t height, const CameraData &cameraData,

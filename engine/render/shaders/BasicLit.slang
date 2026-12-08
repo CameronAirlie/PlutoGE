@@ -1955,7 +1955,7 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
     // Baked lighting (LightmapSampling.slang): a Baked directional light reaches surfaces only through lightmaps and
     // ambient volumes, and a lightmapped surface takes its ambient light (and the sun's static shadows) from its texels.
     const float sunIntensity = directionalLightBaked() ? 0.0 : directionalDirectionIntensity.w;
-    const LightmapSample lightmap = sampleLightmap(input.lightmapUv);
+    const LightmapSample lightmap = sampleLightmap(input.lightmapUv, normal);
     // What relights the captures a pipeline defers (kSurfaceDeferredCaptures), for the material target: deferred
     // surfaces relight from their lightmap's sky-visibility texel (lightmapEnvironment below), never from a grid sample.
     const float deferredCaptureRelight = kSurfaceDeferredCaptures

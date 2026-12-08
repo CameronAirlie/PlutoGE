@@ -84,6 +84,44 @@ namespace PlutoGE::scene::lightmap
             int target = -1;                  // covered texels only
         };
 
+        // Light reaching a texel and where it comes from: radiance, and the luminance-weighted sum of its directions
+        // (render::LightmapEncoding::Directionality divides it by the luminance). Denoised as one value, so the
+        // direction is filtered with exactly the weights its light is.
+        struct DirectionalLight
+        {
+            glm::vec3 radiance{0.0f};
+            glm::vec3 direction{0.0f};
+
+            DirectionalLight() = default;
+            explicit DirectionalLight(float value) : radiance(value), direction(value) {}
+            DirectionalLight(const glm::vec3 &radiance, const glm::vec3 &direction) : radiance(radiance), direction(direction) {}
+            DirectionalLight &operator+=(const DirectionalLight &other)
+            {
+                radiance += other.radiance;
+                direction += other.direction;
+                return *this;
+            }
+            friend DirectionalLight operator*(const DirectionalLight &light, float scale)
+            {
+                return {light.radiance * scale, light.direction * scale};
+            }
+            friend DirectionalLight operator/(const DirectionalLight &light, float scale)
+            {
+                return {light.radiance / scale, light.direction / scale};
+            }
+        };
+
+        // The Directionality texel (render::LightmapEncoding::Directionality) for `light` baked at `normal`.
+        glm::vec4 DirectionalityTexel(const DirectionalLight &light, const glm::vec3 &normal)
+        {
+            const float luminance = Luminance(light.radiance);
+            glm::vec3 direction = luminance > 1.0e-6f ? light.direction / luminance : glm::vec3(0.0f);
+            const float length = glm::length(direction);
+            if (length > 1.0f)
+                direction /= length;
+            return {direction, 0.5f + 0.5f * glm::dot(normal, direction)};
+        }
+
         struct Surface
         {
             glm::vec3 albedo{0.0f};
@@ -172,8 +210,8 @@ namespace PlutoGE::scene::lightmap
 
             struct Result
             {
-                glm::vec3 direct{0.0f};
-                glm::vec3 indirect{0.0f};
+                DirectionalLight direct;
+                DirectionalLight indirect;
                 float shadowMask = 1.0f;
                 glm::vec4 skyVisibility{0.0f, 0.0f, 0.0f, 1.0f}; // LightmapEncoding::SkyVisibility
                 // Sampling variance of the estimates (per-sample spread / sample count) of what the denoiser compares:
@@ -183,6 +221,10 @@ namespace PlutoGE::scene::lightmap
             };
 
             [[nodiscard]] bool BakesSkyVisibility() const noexcept { return !m_skyDirections.empty(); }
+            [[nodiscard]] bool KeepsDirection() const noexcept
+            {
+                return m_input.settings.directionality == render::LightmapDirectionality::DominantDirection;
+            }
 
             // The share of the sky a texel sees by direction (SkyVisibilityAccumulator), from rays spread evenly over
             // the sphere as the probes trace them: those below the surface are blocked by it. The direction set turns
@@ -235,7 +277,11 @@ namespace PlutoGE::scene::lightmap
                         const auto sample = bake::EvaluateBakeLight(light, texel.position, texel.normal, texel.geometricNormal,
                             texel.rayEpsilon, *m_input.triangles, *m_input.acceleration, *m_input.textures,
                             settings.directShadowSamples, false);
-                        result.direct += sample.irradiance * sample.visibility / kPi;
+                        const glm::vec3 radiance = sample.irradiance * sample.visibility / kPi;
+                        result.direct.radiance += radiance;
+                        if (KeepsDirection())
+                            result.direct.direction += Luminance(radiance) *
+                                bake::ResolveBakeLightPath(light, texel.position, texel.rayEpsilon).direction;
                     }
                     if (static_cast<int>(index) == m_input.shadowMaskLight)
                     {
@@ -250,7 +296,7 @@ namespace PlutoGE::scene::lightmap
                 {
                     const std::uint32_t seed = Hash(texelIndex * 9781u + 1u);
                     const float rotateU = Unit(seed), rotateV = Unit(seed ^ 0x68bc21ebu);
-                    glm::vec3 sum(0.0f);
+                    DirectionalLight sum;
                     double luminanceSquares = 0.0;
                     for (int sample = 0; sample < samples; ++sample)
                     {
@@ -261,12 +307,14 @@ namespace PlutoGE::scene::lightmap
                         if (glm::dot(direction, texel.geometricNormal) <= 0.0f)
                             continue;
                         const glm::vec3 radiance = TracePath(origin, direction, seed + std::uint32_t(sample) * 7919u);
-                        sum += radiance;
-                        const double luminance = Luminance(radiance);
-                        luminanceSquares += luminance * luminance;
+                        const float luminance = Luminance(radiance);
+                        sum.radiance += radiance;
+                        if (KeepsDirection())
+                            sum.direction += luminance * direction;
+                        luminanceSquares += double(luminance) * luminance;
                     }
                     result.indirect = sum / float(samples);
-                    result.indirectVariance = SampleMeanVariance(Luminance(sum), luminanceSquares, std::size_t(samples));
+                    result.indirectVariance = SampleMeanVariance(Luminance(sum.radiance), luminanceSquares, std::size_t(samples));
                 }
                 return result;
             }
@@ -648,7 +696,7 @@ namespace PlutoGE::scene::lightmap
         if (progress)
             progress->totalTexels.store(covered.size(), std::memory_order_relaxed);
 
-        std::vector<glm::vec3> direct(texelCount, glm::vec3(0.0f)), indirect(texelCount, glm::vec3(0.0f));
+        std::vector<DirectionalLight> direct(texelCount), indirect(texelCount);
         std::vector<float> mask(texelCount, 1.0f);
         std::vector<glm::vec4> sky(texelCount, glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
         std::vector<float> indirectVariance(texelCount, 0.0f), skyVariance(texelCount, 0.0f);
@@ -676,7 +724,8 @@ namespace PlutoGE::scene::lightmap
         for (std::size_t targetIndex = 0; targetIndex < targets.size(); ++targetIndex)
             texelWorldSize[targetIndex] = 1.0f / std::max(layout.texelsPerUnit * targets[targetIndex].texelScale, 1.0e-3f);
         if (input.settings.denoise && input.settings.indirectSamples > 0)
-            Denoise(indirect, std::move(indirectVariance), [](const glm::vec3 &value, const Texel &) { return Luminance(value); },
+            Denoise(indirect, std::move(indirectVariance),
+                    [](const DirectionalLight &value, const Texel &) { return Luminance(value.radiance); },
                     texels, width, height, texelWorldSize);
         if (input.settings.denoise && integrator.BakesSkyVisibility())
             Denoise(sky, std::move(skyVariance),
@@ -684,9 +733,10 @@ namespace PlutoGE::scene::lightmap
                     texels, width, height, texelWorldSize);
 
         // One layer per encoding, each dilated into its targets' padding and chart gutters.
-        const auto addLayer = [&](render::LightmapEncoding encoding, const auto &valueAt)
+        const auto addLayer = [&](render::LightmapEncoding encoding, const auto &valueAt,
+                                  glm::vec4 empty = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f))
         {
-            std::vector<glm::vec4> values(texelCount, glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+            std::vector<glm::vec4> values(texelCount, empty);
             for (const auto index : covered)
                 values[index] = valueAt(index);
             Dilate(values, covered, owner, width, height, padding + 2);
@@ -699,9 +749,18 @@ namespace PlutoGE::scene::lightmap
                         glm::packHalf1x16(std::clamp(values[index][channel], -65000.0f, 65000.0f));
         };
         addLayer(render::LightmapEncoding::IrradianceShadowMask, [&](std::size_t index)
-                 { return glm::max(glm::vec4(direct[index] + indirect[index], mask[index]), glm::vec4(0.0f)); });
+                 { return glm::max(glm::vec4(direct[index].radiance + indirect[index].radiance, mask[index]), glm::vec4(0.0f)); });
         if (integrator.BakesSkyVisibility())
             addLayer(render::LightmapEncoding::SkyVisibility, [&](std::size_t index) { return sky[index]; });
+        // Texels outside every chart keep no direction and a response of 1/2, so they read as non-directional.
+        if (integrator.KeepsDirection())
+            addLayer(render::LightmapEncoding::Directionality, [&](std::size_t index)
+                     {
+                         auto light = direct[index];
+                         light += indirect[index];
+                         return DirectionalityTexel(light, texels[index].normal);
+                     },
+                     glm::vec4(0.0f, 0.0f, 0.0f, 0.5f));
         atlas.width = width;
         atlas.height = height;
         return atlas;

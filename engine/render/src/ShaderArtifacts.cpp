@@ -194,6 +194,7 @@ namespace PlutoGE::render
         result.diffuseProbeCompositeReflections = {Load("DiffuseProbeCompositeReflections", "vertex"), Load("DiffuseProbeCompositeReflections", "fragment")};
         result.backgroundMotion = {Load("BackgroundMotion", "vertex"), Load("BackgroundMotion", "fragment")};
         result.upscalerSharpening = {Load("UpscalerSharpening", "vertex"), Load("UpscalerSharpening", "fragment")};
+        result.oceanCamera = {Load("OceanCamera", "vertex"), Load("OceanCamera", "fragment")};
         result.occlusion = {Load("OcclusionDepth", "vertex"), Load("OcclusionDepth", "fragment"),
                             Load("OcclusionReduce", "compute"), Load("OcclusionTest", "compute")};
         result.lightClusterCulling = Load("LightClusterCulling", "compute");

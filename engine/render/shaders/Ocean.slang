@@ -65,6 +65,32 @@ float oceanDisplacementLod(float distance)
 {
     return 1.0-smoothstep(max(waves.y*3.0,60.0),max(waves.y*12.0,240.0),distance);
 }
+// The camera's water state, the same for every pixel: computed once a frame by cameraMain into a 1 x 1 target
+// (OceanCameraSlot) rather than per pixel. rgb the light reaching the water column above the camera, a the water's
+// height above the camera, or -OCEAN_DRY when the camera is not underwater.
+#define OCEAN_DRY 3.0e38
+[[vk::binding(45, 0)]] Sampler2D oceanCameraState : register(t45, space0);
+
+float4 evaluateOceanCamera()
+{
+    float3 origin = mul(pass.worldToLocal, float4(pass.cameraPosition.xyz, 1)).xyz;
+    float cameraHeight = sampleWaves(origin.xz).height;
+    if (!(origin.y < cameraHeight && waterAt(origin.xz)))
+        return float4(0, 0, 0, -OCEAN_DRY);
+    float3 surfaceWorld = mul(localToWorld, float4(origin.x, cameraHeight, origin.z, 1)).xyz;
+    float3 up = normalize(mul(float3(0,1,0), (float3x3)pass.worldToLocal));
+    float3 illumination = oceanAmbient(up) + max(directionalColor.rgb, 0.0) *
+        max(directionalDirectionIntensity.w, 0.0) * saturate(dot(up, normalize(-directionalDirectionIntensity.xyz))) *
+        oceanVisibility(surfaceWorld, up) / PI;
+    return float4(illumination, cameraHeight);
+}
+
+[shader("fragment")]
+float4 cameraMain(FullscreenVertexOutput input) : SV_Target
+{
+    return evaluateOceanCamera();
+}
+
 [shader("fragment")]
 float4 fragmentMain(FullscreenVertexOutput input) : SV_Target
 {
@@ -84,8 +110,10 @@ float4 fragmentMain(FullscreenVertexOutput input) : SV_Target
         original = float4(max(pass.parameters[4].y > .5 ? original.r : 0.0,
                               depth > .0000001 ? 1.0/(1.0+sceneDistance) : 0.0), 0, 0, 1);
     float visibility = max(foamVisibility.w, .01);
-    float cameraHeight = sampleWaves(origin.xz).height;
-    if (origin.y < cameraHeight && waterAt(origin.xz))
+    // The camera's state from cameraMain (written this frame before this pass).
+    float4 camera = oceanCameraState.SampleLevel(float2(0.5, 0.5), 0.0);
+    float cameraHeight = camera.a;
+    if (cameraHeight > -OCEAN_DRY * 0.5)
     {
         if (fogDepthPass) return float4(1, 0, 0, 1);
         float path = sceneDistance;
@@ -93,11 +121,7 @@ float4 fragmentMain(FullscreenVertexOutput input) : SV_Target
         float ratio = path / visibility;
         float available = exp(-max(cameraHeight-origin.y, 0.0) / visibility * max(underwater.w, 0.0));
         float3 transmission = waterTransmission(path);
-        float3 surfaceWorld = mul(localToWorld, float4(origin.x, cameraHeight, origin.z, 1)).xyz;
-        float3 up = normalize(mul(float3(0,1,0), (float3x3)pass.worldToLocal));
-        float3 illumination = oceanAmbient(up) + max(directionalColor.rgb, 0.0) *
-            max(directionalDirectionIntensity.w, 0.0) * saturate(dot(up, normalize(-directionalDirectionIntensity.xyz))) *
-            oceanVisibility(surfaceWorld, up) / PI;
+        float3 illumination = camera.rgb;
         float3 tint = lerp(shallowOpacity.xyz, deepSmoothness.xyz, saturate(max(ratio, 1.0 - available))) * available * illumination;
         return float4(original.rgb * transmission + tint * (1.0-transmission), original.a);
     }

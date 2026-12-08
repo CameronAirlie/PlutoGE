@@ -31,6 +31,7 @@ int main(int argc,char **argv) try
     shaders.maskedShadowFragment=library.Load("DirectionalShadowMasked","fragment");
     shaders.displayOutput={library.Load("DisplayOutput","vertex"),library.Load("DisplayOutput","fragment")};
     shaders.postProcess[static_cast<unsigned>(render::BasicPostProcessEffectType::Ocean)]={library.Load("Ocean","vertex"),library.Load("Ocean","fragment")};
+    shaders.oceanCamera={library.Load("OceanCamera","vertex"),library.Load("OceanCamera","fragment")};
     shaders.postProcess[static_cast<unsigned>(render::BasicPostProcessEffectType::PhysicalSky)]={library.Load("PhysicalSky","vertex"),library.Load("PhysicalSky","fragment")};
     shaders.postProcess[static_cast<unsigned>(render::BasicPostProcessEffectType::GammaCorrection)]={library.Load("GammaCorrection","vertex"),library.Load("GammaCorrection","fragment")};
     shaders.virtualShadows=library.LoadBasicRendererPackage().virtualShadows;

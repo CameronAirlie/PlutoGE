@@ -1444,13 +1444,28 @@ namespace PlutoGE::render
                 if ((shaders.postProcess[index].vertex.spirv.empty()) ||
                     (shaders.postProcess[index].fragment.spirv.empty()))
                     continue;
-                m_postProcessPipelines[index] = createPostProcessPipeline(
-                    shaders.postProcess[index].vertex, shaders.postProcess[index].fragment, debugNames[index],
-                    static_cast<BasicPostProcessEffectType>(index));
-                if (static_cast<BasicPostProcessEffectType>(index) == BasicPostProcessEffectType::Ocean)
+                if (type == BasicPostProcessEffectType::Ocean)
+                {
+                    // The ocean reads its camera state (Ocean.slang cameraMain) from a pass of its own. Without that
+                    // shader the state is cleared to "above the water" instead.
+                    if (!shaders.oceanCamera.vertex.spirv.empty() && !shaders.oceanCamera.fragment.spirv.empty())
+                        m_oceanCameraPipeline = createPostProcessPipeline(
+                            shaders.oceanCamera.vertex, shaders.oceanCamera.fragment, "Ocean camera state",
+                            BasicPostProcessEffectType::Ocean, rhi::Format::R32G32B32A32Float, {OceanCameraSlot});
+                    m_oceanCameraTarget = rhi::Texture(device, device.CreateTexture(
+                        {1, 1, rhi::Format::R32G32B32A32Float, rhi::TextureUsage::ColorAttachment, "Ocean camera state", true}));
+                    if (!m_oceanCameraTarget)
+                        continue;
+                    m_postProcessPipelines[index] = createPostProcessPipeline(
+                        shaders.postProcess[index].vertex, shaders.postProcess[index].fragment, debugNames[index],
+                        type, rhi::Format::R16G16B16A16Float, {OceanCameraSlot});
                     m_oceanVolumeDepthPipeline = createPostProcessPipeline(
                         shaders.postProcess[index].vertex, shaders.postProcess[index].fragment,
-                        "Ocean volume distance", BasicPostProcessEffectType::Ocean, rhi::Format::R32Float);
+                        "Ocean volume distance", BasicPostProcessEffectType::Ocean, rhi::Format::R32Float, {OceanCameraSlot});
+                    continue;
+                }
+                m_postProcessPipelines[index] = createPostProcessPipeline(
+                    shaders.postProcess[index].vertex, shaders.postProcess[index].fragment, debugNames[index], type);
             }
             const auto hasShader = [](const BasicPostProcessShaderPackage &shader)
             {
@@ -1979,6 +1994,8 @@ namespace PlutoGE::render
         m_fusedColorBuffers.clear();
         m_volumetricCompositePipeline.Reset();
         m_oceanVolumeDepthPipeline.Reset();
+        m_oceanCameraPipeline.Reset();
+        m_oceanCameraTarget.Reset();
         m_fogFroxelPipeline.Reset();
         m_fogFroxelMediumPipeline.Reset();
         for (auto &pipeline : m_fogMediaMarchPipelines)
@@ -6022,7 +6039,9 @@ namespace PlutoGE::render
             }
             const auto depthDestination = writeOceanDepth
                 ? AcquirePostProcessTarget(targetIndex++, passWidth, passHeight, rhi::Format::R32Float).Get() : rhi::TextureHandle{};
-            for (int drawPass = 0; drawPass < (writeOceanDepth ? 2 : 1); ++drawPass)
+            // The ocean first writes its camera state (drawPass -1), which both of its passes read.
+            const bool oceanCamera = effect.type == BasicPostProcessEffectType::Ocean;
+            for (int drawPass = oceanCamera ? -1 : 0; drawPass < (writeOceanDepth ? 2 : 1); ++drawPass)
             {
                 if (drawPass == 1)
                 {
@@ -6031,17 +6050,30 @@ namespace PlutoGE::render
                     m_device->UpdateBuffer(depthBuffer.Get(), 0, Bytes(parameters));
                     drawParameterBuffer = depthBuffer.Get();
                 }
-                postInfo.colorAttachments = {drawPass == 0 ? colorDestination : depthDestination};
+                if (drawPass == -1 && !m_oceanCameraPipeline)
+                {
+                    // Without the camera state shader the camera counts as above the water (Ocean.slang OCEAN_DRY).
+                    rhi::RenderingInfo dry;
+                    dry.colorAttachments = {m_oceanCameraTarget.Get()};
+                    dry.width = dry.height = 1;
+                    dry.clearDepth = false;
+                    dry.clearColorValues = {{0.0f, 0.0f, 0.0f, -3.0e38f}};
+                    commands.BeginRendering(dry);
+                    commands.EndRendering();
+                    continue;
+                }
+                postInfo.colorAttachments = {drawPass == -1 ? m_oceanCameraTarget.Get() : drawPass == 0 ? colorDestination : depthDestination};
                 if (effect.type == BasicPostProcessEffectType::TAA)
                 {
                     postInfo.colorAttachments.push_back(m_taaCoverageHistoryTargets[1u - m_taaHistoryIndex].Get());
                     postInfo.colorAttachments.push_back(m_taaDepthHistoryTargets[1u - m_taaHistoryIndex].Get());
                 }
-                postInfo.width = drawPass == 0 ? cloudTrace.width : passWidth;
-                postInfo.height = drawPass == 0 ? cloudTrace.height : passHeight;
+                postInfo.width = drawPass == -1 ? 1u : drawPass == 0 ? cloudTrace.width : passWidth;
+                postInfo.height = drawPass == -1 ? 1u : drawPass == 0 ? cloudTrace.height : passHeight;
                 postInfo.clearDepth = false;
                 commands.BeginRendering(postInfo);
-                commands.BindPipeline(drawPass == 1 ? m_oceanVolumeDepthPipeline.Get() : pipeline);
+                commands.BindPipeline(drawPass == -1 ? m_oceanCameraPipeline.Get()
+                                      : drawPass == 1 ? m_oceanVolumeDepthPipeline.Get() : pipeline);
                 commands.BindUniformBuffer(0, drawParameterBuffer);
                 if (effect.type == BasicPostProcessEffectType::Ocean) commands.BindUniformBuffer(15, oceanBuffer);
                 if (effect.type == BasicPostProcessEffectType::VolumetricCloud ||
@@ -6071,7 +6103,11 @@ namespace PlutoGE::render
                 if (effect.type == BasicPostProcessEffectType::VolumetricFog)
                     bindFogLighting();
                 if (effect.type == BasicPostProcessEffectType::Ocean)
+                {
                     bindSceneLighting();
+                    commands.BindTexture(OceanCameraSlot, drawPass == -1 ? m_fallbackDataTexture.Get() : m_oceanCameraTarget.Get(),
+                                         m_shadowSampler.Get());
+                }
                 if (fogFroxels && drawPass == 0)
                 {
                     commands.BindTexture(FogFroxelSlot, fogFroxels->target, m_screenSampler.Get());

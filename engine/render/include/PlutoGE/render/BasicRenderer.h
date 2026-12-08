@@ -451,6 +451,10 @@ namespace PlutoGE::render
         BasicPostProcessShaderPackage diffuseProbeTraceReflections, diffuseProbeCompositeReflections;
         // Temporal reconstruction inputs/outputs: background camera motion and upscaler sharpening.
         BasicPostProcessShaderPackage backgroundMotion, upscalerSharpening;
+        // The ocean's per-frame camera state (Ocean.slang cameraMain): whether the camera is underwater, the water
+        // above it and the light reaching it, which every ocean pixel would otherwise compute. Optional: without it the
+        // camera always counts as above the water.
+        BasicPostProcessShaderPackage oceanCamera;
         std::array<rhi::ComputePipelineDescriptor::ShaderCode, 5> vctCompute;
         // The surface cache (docs/dev/surface-cache-plan.md): card capture, card lighting, VCT's relight reading the
         // cache, and its debug views. Optional: without them DDGI's Surface Cache setting does nothing.
@@ -1988,6 +1992,10 @@ namespace PlutoGE::render
         std::array<rhi::GraphicsPipeline, 2> m_volumetricTracePipelines;
         rhi::GraphicsPipeline m_volumetricCompositePipeline;
         rhi::GraphicsPipeline m_oceanVolumeDepthPipeline;
+        // The ocean's camera state pass and its 1 x 1 RGBA32F result (Ocean.slang cameraMain, OceanCameraSlot).
+        rhi::GraphicsPipeline m_oceanCameraPipeline;
+        rhi::Texture m_oceanCameraTarget;
+        static constexpr std::uint32_t OceanCameraSlot = 45;
         rhi::GraphicsPipeline m_fusedColorPipeline;
         std::vector<rhi::Buffer> m_fusedColorBuffers;
         rhi::Buffer m_cameraBuffer;

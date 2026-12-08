@@ -218,7 +218,8 @@ namespace
     {
         // 40 small objects (six 8 x 8 cards each) fill 15 of a 128 atlas' 16 shelves of 8 rows. Keeping every other one
         // leaves the shelves half used but none empty, so a larger object fits only after evicting the unused ones and
-        // repacking. The survivors move without needing a recapture.
+        // repacking. The survivors move without needing a recapture. (Objects unused for a whole frame are stale: one
+        // requested last frame is still wanted, and goes only to make room a card fits in.)
         CardResidency::Settings settings;
         settings.atlasSize = 128;
         settings.retainFrames = 1000;
@@ -232,6 +233,13 @@ namespace
             residency.MarkCaptured(key, CardResidency::AllFaces);
         residency.EndFrame();
 
+        const auto keepHalf = [&] {
+            residency.BeginFrame();
+            for (std::uint64_t key = 0; key < 40; key += 2)
+                (void)residency.RequestCards(Box(key, {0.8f, 0.8f, 0.8f}));
+            residency.EndFrame();
+        };
+        keepHalf();
         residency.BeginFrame();
         for (std::uint64_t key = 0; key < 40; key += 2)
             (void)residency.RequestCards(Box(key, {0.8f, 0.8f, 0.8f}));
@@ -261,6 +269,7 @@ namespace
         for (const auto &[key, object] : residency.Objects())
             residency.MarkCaptured(key, CardResidency::AllFaces);
         residency.EndFrame();
+        keepHalf();
         residency.BeginFrame();
         for (std::uint64_t key = 0; key < 40; key += 2)
             (void)residency.RequestCards(Box(key, {0.8f, 0.8f, 0.8f}));
@@ -271,6 +280,60 @@ namespace
         Require(residency.FrameStats().repacks == 1 && recapture > 0, "moved cards are recaptured when not copied");
         residency.EndFrame();
         std::cout << "PASS card repack\n";
+    }
+
+    void CheckDisplacement()
+    {
+        // 60 small objects near the camera want cards in an atlas that holds 40, requested nearest first every frame. The
+        // nearest settle in and the rest go without, with no object evicted or captured again once settled.
+        CardResidency::Settings settings;
+        settings.atlasSize = 128;
+        settings.maxNewObjectsPerFrame = 1000;
+        CardResidency residency(settings);
+        const auto frame = [&](std::vector<CardResidency::Request> requests)
+        {
+            std::ranges::stable_sort(requests, {}, &CardResidency::Request::distance);
+            residency.BeginFrame();
+            std::size_t dirty = 0;
+            for (const auto &request : requests)
+                if (const auto *object = residency.RequestCards(request); object && object->captureDirty)
+                {
+                    ++dirty;
+                    residency.MarkCaptured(request.key, CardResidency::AllFaces);
+                }
+            residency.EndFrame();
+            return dirty;
+        };
+        std::vector<CardResidency::Request> requests;
+        for (std::uint64_t key = 0; key < 60; ++key)
+            requests.push_back(Box(key, {0.8f, 0.8f, 0.8f}, 1.0f + 0.01f * float(key)));
+        frame(requests);
+        const auto resident = residency.Objects().size();
+        Require(resident >= 30 && resident < 60, "the atlas holds some of the objects, held " + std::to_string(resident));
+        for (int settle = 0; settle < 5; ++settle)
+        {
+            const auto dirty = frame(requests);
+            Require(dirty == 0 && residency.FrameStats().evicted == 0, "a full atlas settles: no evictions, no recaptures");
+        }
+        std::uint64_t farthest = 0;
+        for (const auto &[key, object] : residency.Objects())
+            farthest = std::max(farthest, key);
+        Require(farthest + 1 == resident, "the nearest objects hold the atlas");
+        // A new object nearer than all of them displaces the farthest resident ones (as many as its cards need; the
+        // last of them may hold only some of its cards), so the nearest still hold the atlas.
+        requests.push_back(Box(100, {0.8f, 0.8f, 0.8f}, 0.9f));
+        frame(requests);
+        const auto *added = residency.Find(100);
+        Require(added && std::ranges::all_of(added->cards, [](const AtlasRect &card) { return card.Valid(); }) &&
+                    !residency.Find(farthest) && residency.FrameStats().evicted >= 1 && residency.FrameStats().evicted <= 2,
+                "a nearer object displaces the farthest, evicted " + std::to_string(residency.FrameStats().evicted));
+        std::uint64_t kept = 0;
+        for (const auto &[key, object] : residency.Objects())
+            if (key != 100)
+                kept = std::max(kept, key);
+        Require(kept + 2 == residency.Objects().size(), "the nearest objects still hold the atlas");
+        Require(frame(requests) == 0 && residency.FrameStats().evicted == 0, "and the atlas settles again");
+        std::cout << "PASS card displacement\n";
     }
 }
 
@@ -365,6 +428,7 @@ int main()
         CheckAllocator();
         CheckResidency();
         CheckRepackMoves();
+        CheckDisplacement();
         CheckObjectBoxes();
         CheckCardToWorld();
         CheckRelightSchedule();

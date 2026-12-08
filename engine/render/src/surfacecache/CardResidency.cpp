@@ -11,14 +11,19 @@ namespace PlutoGE::render
         m_objects.clear();
         m_moves.clear();
         m_stats = {};
-        m_admittedThisFrame = 0;
-        m_repackedThisFrame = false;
+        m_admittedThisFrame = m_displacedThisFrame = 0;
+        m_repackedThisFrame = m_repacked = false;
+        m_lastRepackFrame = 0;
+        m_noStaleObjects = false;
+        m_noVictimWidth.clear();
     }
 
     void CardResidency::BeginFrame()
     {
         ++m_frame;
-        m_admittedThisFrame = 0;
+        m_noStaleObjects = false;
+        m_noVictimWidth.clear();
+        m_admittedThisFrame = m_displacedThisFrame = 0;
         m_repackedThisFrame = false;
         m_moves.clear();
         m_stats = {};
@@ -35,23 +40,66 @@ namespace PlutoGE::render
         ++m_stats.evicted;
     }
 
-    bool CardResidency::EvictOldestUnused(std::uint64_t keep)
+    bool CardResidency::EvictUnused(std::uint64_t keep, bool displace, CardSize size)
     {
-        auto oldest = m_objects.end();
-        for (auto object = m_objects.begin(); object != m_objects.end(); ++object)
-            if (object->first != keep && object->second.lastUsed < m_frame &&
-                (oldest == m_objects.end() || object->second.lastUsed < oldest->second.lastUsed))
-                oldest = object;
-        if (oldest == m_objects.end())
+        // Candidates only drop out during a frame (requests make them current), so a search that found none is not
+        // repeated: with more objects than the atlas holds, every failed placement would otherwise scan them all.
+        // Stale objects first (not requested last frame or this one): the least recently used.
+        auto victim = m_objects.end();
+        if (!m_noStaleObjects)
+        {
+            for (auto object = m_objects.begin(); object != m_objects.end(); ++object)
+            {
+                const auto &candidate = object->second;
+                if (object->first != keep && candidate.lastUsed + 1 < m_frame &&
+                    (victim == m_objects.end() || candidate.lastUsed < victim->second.lastUsed))
+                    victim = object;
+            }
+            if (victim != m_objects.end())
+            {
+                Evict(victim->first);
+                return true;
+            }
+            m_noStaleObjects = true;
+        }
+        // Then objects requested last frame but not yet this one: still wanted, and farther than the requester
+        // (requests come nearest first). Only displacing requests take them, within the frame's budget, and only one
+        // whose freed card the card being placed will fit (a card of its shelf height and at least its width), so no
+        // object is evicted for nothing.
+        if (!displace || m_displacedThisFrame >= m_settings.maxDisplacedPerFrame)
             return false;
-        Evict(oldest->first);
+        const auto shelf = AtlasAllocator::ShelfHeight(size.height);
+        const auto failed = m_noVictimWidth.find(shelf);
+        if (failed != m_noVictimWidth.end() && size.width >= failed->second)
+            return false;
+        for (auto object = m_objects.begin(); object != m_objects.end(); ++object)
+        {
+            const auto &candidate = object->second;
+            if (object->first == keep || candidate.lastUsed >= m_frame ||
+                (victim != m_objects.end() && candidate.distance <= victim->second.distance))
+                continue;
+            if (std::ranges::any_of(candidate.cards, [&](const AtlasRect &card) {
+                    return card.Valid() && AtlasAllocator::ShelfHeight(card.height) == shelf && card.width >= size.width;
+                }))
+                victim = object;
+        }
+        if (victim == m_objects.end())
+        {
+            auto &width = m_noVictimWidth[shelf];
+            width = width == 0 ? size.width : std::min(width, size.width);
+            return false;
+        }
+        ++m_displacedThisFrame;
+        Evict(victim->first);
         return true;
     }
 
     bool CardResidency::TryRepack()
     {
-        // One repack a frame at most: its copies go through a second atlas.
-        if (m_repackedThisFrame || m_atlas.Usage() >= m_settings.repackBelowUsage)
+        // One repack a frame at most (its copies go through a second atlas), and after the first one a repack interval
+        // apart: each recaptures the cards it moves.
+        if (m_repackedThisFrame || m_atlas.Usage() >= m_settings.repackBelowUsage ||
+            (m_repacked && m_frame - m_lastRepackFrame < m_settings.repackIntervalFrames))
             return false;
         std::vector<AtlasRect> live;
         std::vector<std::pair<Object *, std::size_t>> owners;
@@ -77,18 +125,19 @@ namespace PlutoGE::render
             object->cards[face] = (*placed)[index];
         }
         m_atlas.Adopt(*placed);
-        m_repackedThisFrame = true;
+        m_repackedThisFrame = m_repacked = true;
+        m_lastRepackFrame = m_frame;
         ++m_stats.repacks;
         return true;
     }
 
-    AtlasRect CardResidency::Place(std::uint64_t key, CardSize size)
+    AtlasRect CardResidency::Place(std::uint64_t key, CardSize size, bool displace)
     {
         for (;;)
         {
             if (const auto rect = m_atlas.Allocate(size.width, size.height))
                 return *rect;
-            if (EvictOldestUnused(key))
+            if (EvictUnused(key, displace, size))
                 continue;
             if (TryRepack())
                 continue;
@@ -114,7 +163,11 @@ namespace PlutoGE::render
             found = m_objects.emplace(request.key, Object{.revision = request.revision}).first;
         }
         auto &object = found->second;
+        // A new object, or one whose cards were all lost, competes for space; an object completing the faces it lacks
+        // takes only free space and stale objects (else a face that never fits would evict others every frame).
+        const bool displace = std::ranges::none_of(object.cards, [](const AtlasRect &card) { return card.Valid(); });
         object.lastUsed = m_frame;
+        object.distance = request.distance;
         if (object.revision != request.revision)
         {
             object.revision = request.revision;
@@ -126,13 +179,15 @@ namespace PlutoGE::render
             const CardSize current{card.width, card.height};
             if (KeepCard(current, ideal[face], m_settings.sizing))
                 continue;
-            if (card.Valid())
+            // A refit (the card resized) competes as a new object does.
+            const bool refit = card.Valid();
+            if (refit)
             {
                 m_atlas.Free(card);
                 card = {}; // a repack while placing must not count it as live
                 ++m_stats.refitted;
             }
-            card = ideal[face].Valid() ? Place(request.key, ideal[face]) : AtlasRect{};
+            card = ideal[face].Valid() ? Place(request.key, ideal[face], displace || refit) : AtlasRect{};
             if (ideal[face].Valid() && !card.Valid())
                 ++m_stats.unplaced;
             object.captureDirty = static_cast<FaceMask>(card.Valid() ? object.captureDirty | (1u << face)

@@ -31,7 +31,13 @@ namespace PlutoGE::render
             // Objects that may enter the atlas per frame, so a camera cut or a load spreads its card captures out.
             std::uint32_t maxNewObjectsPerFrame = 500;
             std::uint64_t retainFrames = 60;
+            // Objects still in use (requested last frame) that requests may displace per frame, farthest first. When
+            // more objects want cards than the atlas holds, the nearest take over in steps rather than the objects at
+            // the boundary trading places, and recapturing, every frame.
+            std::uint32_t maxDisplacedPerFrame = 64;
             float repackBelowUsage = 0.9f;
+            // Frames between repacks after the first: a repack moves cards, which their owners must then recapture.
+            std::uint64_t repackIntervalFrames = 300;
             // Whether the atlas' owner copies moved cards (Moves()). When it does not, moved cards are marked for
             // capture instead.
             bool movesKeepContents = false;
@@ -52,6 +58,7 @@ namespace PlutoGE::render
             std::array<AtlasRect, Faces> cards{};
             std::uint64_t revision = 0;
             std::uint64_t lastUsed = 0;
+            float distance = 0.0f;     // from the camera when last requested: displacement takes the farthest first
             FaceMask captureDirty = 0; // faces whose atlas contents are stale
         };
 
@@ -90,10 +97,12 @@ namespace PlutoGE::render
         [[nodiscard]] const Stats &FrameStats() const noexcept { return m_stats; }
 
     private:
-        // Allocates a card, evicting objects not used this frame and then repacking if that is not enough.
-        [[nodiscard]] AtlasRect Place(std::uint64_t key, CardSize size);
+        // Allocates a card, evicting objects not requested last frame or this one, then (when `displace`, within the
+        // frame's budget) the farthest object not yet requested this frame whose card makes room for it, and then
+        // repacking if that is not enough.
+        [[nodiscard]] AtlasRect Place(std::uint64_t key, CardSize size, bool displace);
         void Evict(std::uint64_t key);
-        [[nodiscard]] bool EvictOldestUnused(std::uint64_t keep);
+        [[nodiscard]] bool EvictUnused(std::uint64_t keep, bool displace, CardSize size);
         [[nodiscard]] bool TryRepack();
 
         Settings m_settings;
@@ -101,8 +110,14 @@ namespace PlutoGE::render
         std::unordered_map<std::uint64_t, Object> m_objects;
         std::vector<Move> m_moves;
         std::uint64_t m_frame = 0;
-        std::uint32_t m_admittedThisFrame = 0;
+        std::uint32_t m_admittedThisFrame = 0, m_displacedThisFrame = 0;
         bool m_repackedThisFrame = false;
+        std::uint64_t m_lastRepackFrame = 0;
+        bool m_repacked = false;
+        // This frame's fruitless victim searches: no stale object left; per shelf height, the narrowest card no
+        // displaceable object made room for.
+        bool m_noStaleObjects = false;
+        std::unordered_map<std::uint32_t, std::uint16_t> m_noVictimWidth;
         Stats m_stats;
     };
 }

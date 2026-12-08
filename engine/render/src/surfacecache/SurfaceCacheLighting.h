@@ -4,6 +4,8 @@
 #include "SurfaceCacheScene.h"
 
 #include "../gi/DdgiVolume.h"
+#include "../gi/VoxelSceneBinding.h"
+#include "PlutoGE/render/VirtualShadowMaps.h"
 #include "PlutoGE/render/rhi/Resource.h"
 #include "../screenspace/ScreenSpacePass.h"
 
@@ -15,14 +17,17 @@
 
 namespace PlutoGE::render
 {
-    // A local light as the surface cache lights cards with it (VCT injection's form: no shape, no profile table, the
-    // profile's mean intensity). Mirrors SurfaceCacheLocalLight in SurfaceCacheLighting.slang.
+    // A local light as the surface cache lights cards with it: VCT injection's attenuation (no emitter shape), shaped
+    // by its photometric profile when it has one. Mirrors SurfaceCacheLocalLight in SurfaceCacheLighting.slang.
     struct alignas(16) SurfaceCacheLocalLight
     {
         glm::vec4 positionRange{0.0f};  // xyz position, w range
-        glm::vec4 colorIntensity{0.0f}; // rgb colour, a intensity
+        glm::vec4 colorIntensity{0.0f}; // rgb colour, a intensity (the peak intensity with a profile)
         glm::vec4 directionSpot{0.0f};  // xyz direction, w 1 for spots
         glm::vec4 cone{0.0f};           // x outer, y inner cone cosines
+        glm::vec4 profileAxisLayer{0.0f, -1.0f, 0.0f, -1.0f}; // the profile's nadir and atlas layer, w < 0 for none
+        glm::vec4 profileRight{1.0f, 0.0f, 0.0f, 0.0f};       // its horizontal angle 0
+        bool operator==(const SurfaceCacheLocalLight &) const = default;
     };
 
     // What lights the cards this frame. Every part is optional: a frame without a sun, lights or DDGI lights cards with
@@ -33,8 +38,10 @@ namespace PlutoGE::render
         bool sun = false;
         glm::vec3 sunDirection{0.0f, -1.0f, 0.0f};
         glm::vec3 sunRadiance{0.0f};
-        // Optional sun shadow: a depth map the light's `matrix` projects world positions into (clip space, as the
-        // voxel lighting's shadow map). Positions outside it are lit.
+        // The sun's virtual shadow maps where they cover a texel with resident pages (the camera's surroundings).
+        VirtualShadowReceivers virtualShadows;
+        // Elsewhere, an optional shadow map the light's `matrix` projects world positions into (clip space, as the voxel
+        // lighting's shadow map). Positions outside both are lit.
         struct Shadow
         {
             rhi::TextureHandle depth;
@@ -50,10 +57,17 @@ namespace PlutoGE::render
         } sunShadow;
         // At most MaxLocalLights are used, in order.
         std::vector<SurfaceCacheLocalLight> localLights;
-        // The bounce: DDGI's irradiance times albedo (the previous frame's probes, so bounce feeds on itself).
+        // The profile atlas the lights' profile layers index (LightProfileAtlas); needed only by profiled lights.
+        rhi::TextureHandle profiles;
+        // Occlusion of local light: segments from texels to their lights march the voxel scene, so walls stop light.
+        // Without it local lights reach every texel in range.
+        DdgiVoxelScene voxelScene;
+        // The bounce: DDGI's irradiance times albedo (the previous frame's probes, so bounce feeds on itself). Ignored
+        // when Settings::bounce is off.
         DdgiForwardResources ddgi;
-        // Any change relights every card (SurfaceCacheRelightSchedule's catch-up); equal values mean the light the
-        // cards see is unchanged. 0 is a signature like any other.
+        // A change relights every card (SurfaceCacheRelightSchedule's catch-up): the sun, its shadows, the bounce. Equal
+        // values mean that light is unchanged. Local lights are compared one by one instead: a changed light relights
+        // only the cards its range reaches.
         std::uint64_t signature = 0;
     };
 
@@ -63,6 +77,9 @@ namespace PlutoGE::render
     // albedo layer's alpha says a surface was captured.
     //
     //   Radiance  RGBA16F  rgb outgoing diffuse radiance, a 1 where a surface was captured and lit
+    //
+    // Sun shadows come from the virtual shadow maps where they hold a texel, else the given shadow map. Local lights are
+    // occluded through the voxel scene when one is given, and shaped by their photometric profiles.
     class SurfaceCacheLighting
     {
     public:
@@ -76,6 +93,9 @@ namespace PlutoGE::render
         struct Settings
         {
             SurfaceCacheRelightSchedule::Settings schedule;
+            // Adds DDGI's bounce. Consumers that add their own bounce (VCT's secondary bounce) turn it off, so the
+            // radiance holds direct light and emission only.
+            bool bounce = true;
             bool operator==(const Settings &) const = default;
         };
 
@@ -112,8 +132,13 @@ namespace PlutoGE::render
         rhi::Buffer m_cards, m_tiles;
         std::size_t m_cardCapacity = 0, m_tileCapacity = 0;
         rhi::Sampler m_pointSampler;
-        rhi::Texture m_placeholder, m_shadowPlaceholder;
-        rhi::Buffer m_ddgiPlaceholder;
+        rhi::Texture m_placeholder, m_shadowPlaceholder, m_volumePlaceholder;
+        rhi::Buffer m_ddgiPlaceholder, m_virtualShadowPlaceholder;
+        ScreenSpaceUniforms m_voxelUniforms;
+        rhi::Sampler m_linearSampler;
+        // Last frame's local lights, to find the ones that changed.
+        std::vector<SurfaceCacheLocalLight> m_lights;
+        std::vector<SurfaceCacheCardRef> m_priority;
         ScreenSpaceUniforms m_uniforms;
         std::vector<SurfaceCacheRelightSchedule::Card> m_resident;
         std::vector<glm::uvec2> m_residentPlaces; // object index, face of each resident card

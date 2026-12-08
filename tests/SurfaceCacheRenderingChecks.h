@@ -288,5 +288,18 @@ inline void CheckSurfaceCacheLighting(PlutoGE::render::BasicRenderer &renderer, 
     // Unchanged light: only the sweep relights (a thirtieth of the texels, so one card a frame here).
     stats = frame(shadowed);
     require(stats.schedule.captured == 0 && stats.litCards == 1, "a static frame relights one card, lit " + std::to_string(stats.litCards));
-    std::cout << "Surface cache lighting: sun, point light falloff, shadow map, emission and the relight sweep passed\n";
+
+    // A local light that changes relights the cards its range reaches, and no others: one far from both quads none,
+    // one over the emissive quad (replacing the far one) that quad's two cards.
+    SurfaceCacheLightingInputs far = shadowed;
+    far.localLights.push_back({{100.0f, 1.0f, 0.0f, 2.0f}, glm::vec4(1.0f), glm::vec4(0.0f), glm::vec4(0.0f)});
+    stats = frame(far);
+    require(stats.schedule.captured == 0, "a light out of reach relights no card, relit " + std::to_string(stats.schedule.captured));
+    SurfaceCacheLightingInputs over = shadowed;
+    over.localLights.push_back({{6.0f, 1.0f, 0.0f, 2.0f}, glm::vec4(1.0f), glm::vec4(0.0f), glm::vec4(0.0f)});
+    stats = frame(over);
+    require(stats.schedule.captured == 2, "a light over the quad relights its two cards, relit " + std::to_string(stats.schedule.captured));
+    stats = frame(over);
+    require(stats.schedule.captured == 0, "an unchanged light relights nothing more");
+    std::cout << "Surface cache lighting: sun, point light falloff, shadow map, emission, the relight sweep and changed lights passed\n";
 }

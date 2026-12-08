@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CardResidency.h"
+#include "SurfaceCacheRelight.h"
 #include "SurfaceCacheObjects.h"
 
 #include "PlutoGE/render/BasicRenderer.h"
@@ -15,7 +16,7 @@ namespace PlutoGE::render
     // The surface cache's atlas and its cards' material layers (docs/dev/surface-cache-plan.md, step 2). Each frame,
     // Update picks the objects worth caching (CollectSurfaceCacheObjects), lets CardResidency place their cards, and
     // captures the cards that are new, refitted, moved or whose object changed, nearest first, up to a budget
-    // (SurfaceCacheCapture.slang). Lighting the cards (step 3) and looking them up (steps 4-5) build on these layers.
+    // (SurfaceCacheCapture.slang). SurfaceCacheLighting lights the cards (step 3); lookups (steps 4-5) read its radiance.
     //
     // Layers, all `atlasSize` square (SurfaceCacheLayers.slang decodes them):
     //   Albedo    RGBA8 sRGB   diffuse reflectance, a 1 where a surface was captured
@@ -58,6 +59,10 @@ namespace PlutoGE::render
         [[nodiscard]] const CardResidency &Residency() const noexcept { return m_residency; }
         // This frame's objects, nearest first (the order Update captured in).
         [[nodiscard]] std::span<const SurfaceCacheObject> Objects() const noexcept { return m_objects; }
+        // The cards this frame's Update captured: their lighting is out of date.
+        [[nodiscard]] std::span<const SurfaceCacheCardRef> Captured() const noexcept { return m_captured; }
+        // Changes whenever the atlas starts over (a new size), when every card's contents are gone.
+        [[nodiscard]] std::uint32_t AtlasGeneration() const noexcept { return m_atlasGeneration; }
 
         struct Stats
         {
@@ -80,6 +85,8 @@ namespace PlutoGE::render
         rhi::Sampler m_sampler;
         ScreenSpaceUniforms m_uniforms;
         std::vector<SurfaceCacheObject> m_objects;
+        std::vector<SurfaceCacheCardRef> m_captured;
+        std::uint32_t m_atlasGeneration = 0;
         Stats m_stats;
     };
 }

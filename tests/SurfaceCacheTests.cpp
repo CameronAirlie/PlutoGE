@@ -4,6 +4,7 @@
 #include "surfacecache/CardLayout.h"
 #include "surfacecache/CardResidency.h"
 #include "surfacecache/SurfaceCacheObjects.h"
+#include "surfacecache/SurfaceCacheRelight.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -292,6 +293,70 @@ namespace
     }
 }
 
+namespace
+{
+    void CheckCardToWorld()
+    {
+        SurfaceCacheObject object;
+        object.model = glm::scale(glm::translate(glm::mat4(1.0f), {1.0f, 2.0f, 3.0f}), glm::vec3(2.0f));
+        object.boxMin = glm::vec3(-0.5f);
+        object.boxSize = glm::vec3(1.0f);
+        const auto at = [&](int face, glm::vec3 uvDepth) { return glm::vec3(SurfaceCacheCardToWorld(object, face) * glm::vec4(uvDepth, 1.0f)); };
+        const auto near = [](glm::vec3 a, glm::vec3 b) { return glm::length(a - b) < 1e-5f; };
+        // +X: u along y, v along z, depth inwards from x = +0.5.
+        Require(near(at(0, {0, 0, 0}), {2, 1, 2}) && near(at(0, {1, 1, 1}), {0, 3, 4}), "the +X card's corners");
+        // -X: depth inwards from x = -0.5.
+        Require(near(at(1, {0, 0, 0}), {0, 1, 2}) && near(at(1, {0, 0, 1}), {2, 1, 2}), "the -X card's corners");
+        // +Y: u along z, v along x.
+        Require(near(at(2, {1, 0, 0}), {0, 3, 4}) && near(at(2, {0, 1, 0.5f}), {2, 2, 2}), "the +Y card's corners");
+        std::cout << "PASS card to world\n";
+    }
+
+    void CheckRelightSchedule()
+    {
+        using Schedule = SurfaceCacheRelightSchedule;
+        std::vector<Schedule::Card> cards;
+        for (std::uint64_t key = 0; key < 10; ++key)
+            cards.push_back({{key, 0}, 100});
+        Schedule schedule;
+        schedule.SetSettings({.texelsPerFrame = 1000000, .sweepFrames = 5});
+        std::vector<std::uint32_t> lit;
+        // A lighting change relights everything as fast as the budget allows: here, at once.
+        schedule.Plan(cards, {}, true, lit);
+        Require(lit.size() == 10 && schedule.FrameStats().catchUp == 0, "a lighting change relights every card");
+        // Then a sweep of a fifth of the texels each frame, continuing where it stopped.
+        schedule.Plan(cards, {}, false, lit);
+        Require(lit == std::vector<std::uint32_t>{0, 1}, "the sweep relights a fifth");
+        schedule.Plan(cards, {}, false, lit);
+        Require(lit == std::vector<std::uint32_t>{2, 3}, "the sweep continues");
+        // Captured cards come first, whatever the budget, and take their texels from the sweep's share.
+        const std::array<SurfaceCacheCardRef, 1> captured{{{7, 0}}};
+        schedule.Plan(cards, captured, false, lit);
+        Require(lit == std::vector<std::uint32_t>{7, 4} && schedule.FrameStats().captured == 1, "captured cards first");
+        // A sweep skips cards already lit as captured.
+        schedule.Plan(cards, {}, false, lit);
+        schedule.Plan(cards, captured, false, lit);
+        Require(std::find(lit.begin(), lit.end(), 7u) == lit.begin() && std::count(lit.begin(), lit.end(), 7u) == 1,
+                "a captured card is lit once");
+
+        // A small budget spreads the catch-up over frames.
+        schedule.Reset();
+        schedule.SetSettings({.texelsPerFrame = 150, .sweepFrames = 5});
+        schedule.Plan(cards, {}, true, lit);
+        Require(lit.size() == 2 && schedule.FrameStats().catchUp == 8, "the catch-up spends the budget");
+        std::size_t frames = 1;
+        while (schedule.FrameStats().catchUp > 0 && frames < 20)
+        {
+            schedule.Plan(cards, {}, false, lit);
+            ++frames;
+        }
+        Require(frames == 5, "the catch-up takes five frames, took " + std::to_string(frames));
+        schedule.Plan({}, {}, false, lit);
+        Require(lit.empty(), "no cards, nothing lit");
+        std::cout << "PASS relight schedule\n";
+    }
+}
+
 int main()
 {
     try
@@ -301,6 +366,8 @@ int main()
         CheckResidency();
         CheckRepackMoves();
         CheckObjectBoxes();
+        CheckCardToWorld();
+        CheckRelightSchedule();
         std::cout << "PASS surface cache\n";
         return 0;
     }

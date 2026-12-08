@@ -40,6 +40,12 @@ namespace PlutoGE::render
     // around its local bounding sphere, widened where flat. None without either.
     [[nodiscard]] std::optional<std::pair<glm::vec3, glm::vec3>> SurfaceCacheBox(const BasicDraw &draw) noexcept;
 
+    // Where a card's texels lie: maps (u, v, depth) of `object`'s card for `face` to world space, as
+    // SurfaceCacheCapture.slang lays the card out. u and v run 0-1 across the card's usable texels, u along the face's u
+    // axis and v along its v axis (v = 1 is the card's first row, as the capture viewport is flipped); depth is the
+    // capture's, 0 at the face and 1 at the far side of the box.
+    [[nodiscard]] glm::mat4 SurfaceCacheCardToWorld(const SurfaceCacheObject &object, int face) noexcept;
+
     // The objects of `draws` the surface cache holds, nearest first: static traceable geometry (RayTracingScene::
     // Traceable) that did not move this frame (previousModel), large enough and in range. Replaces `objects`.
     void CollectSurfaceCacheObjects(std::span<const BasicDraw> draws, const SurfaceCacheSelection &selection,

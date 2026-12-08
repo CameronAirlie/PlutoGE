@@ -6,7 +6,7 @@ Status: plan, 2026-12-08. Follows the [lighting parity programme](lighting-parit
 | --- | --- |
 | 1 Card layout, allocator, residency | Done (`surfacecache/`, `PlutoGESurfaceCacheTests`) |
 | 2 Scene and capture | Done without the debug view (`SurfaceCacheScene`, `PlutoGEVulkanSurfaceCacheTests`) |
-| 3 Lighting | |
+| 3 Lighting | Done in part: sun, shadow map, local lights, DDGI bounce, emission, schedule (`SurfaceCacheLighting`); not in the frame yet |
 | 4 Voxel consumer | |
 | 5 Hardware-hit consumer | |
 | 6 Reflections | |
@@ -234,6 +234,31 @@ starts. Only the hardware-hit consumer (step 5) needs RT hardware to verify.
      - a wall's cache radiance against the analytic sun term;
      - a lamp behind a wall leaves the far side's cache dark, which the hit shading today does not;
      - a light change relights only the cards within its bounds.
+   - *As built:*
+     - `SurfaceCacheLighting` writes an RGBA16F radiance layer with a compute pass over 8 x 8 tiles of the scheduled
+       cards. Each texel's world position comes from its card (`SurfaceCacheCardToWorld`) and its depth.
+     - Its radiance is albedo x (direct / pi + DDGI irradiance) + emission:
+       - the sun is shadowed by an optional shadow map (`SurfaceCacheLightingInputs::Shadow`, the form of VCT's
+         voxel shadow map);
+       - up to 16 local lights use VCT injection's attenuation;
+       - the bounce comes from `DdgiForwardResources` (`DDGIForward.slang`).
+     - `SurfaceCacheRelightSchedule` (CPU-tested) relights the cards captured this frame, then sweeps the rest so each
+       card is relit about every 30 frames. After any change of `SurfaceCacheLightingInputs::signature`, the sweep runs
+       at the full budget (65k texels a frame) until every card is relit.
+     - Not yet built:
+       - local-light occlusion through the voxel scene or another occlusion source, so the lamp-behind-a-wall test is
+         still to do;
+       - light profiles;
+       - VSM or distant-shadow lanes for the sun;
+       - relighting only the cards a changed light's bounds touch: any change relights everything.
+     - The scene and the lighting do not run in the frame yet; step 4 wires them into `BasicRenderer`.
+     - *Tests:* `PlutoGEVulkanSurfaceCacheTests` checks:
+       - the analytic sun on a white floor;
+       - a point light's inverse-square falloff at three reconstructed texel positions;
+       - a shadow map's shadow, emission and dark padding;
+       - that a static frame relights one card.
+
+       `PlutoGESurfaceCacheTests` checks the card-to-world mapping and the schedule.
 4. **Voxel consumer.** `VCTRelight` takes voxel radiance from the surface cache where coverage is high, and keeps
    voxel-centre lighting elsewhere. This is the change that improves every GPU.
    - *Tests:* the existing VCT and DDGI image regressions stay within tolerance with the cache off. With the cache on,

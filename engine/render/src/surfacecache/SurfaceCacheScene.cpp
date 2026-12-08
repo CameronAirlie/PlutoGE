@@ -120,6 +120,7 @@ namespace PlutoGE::render
         m_sampler.Reset();
         m_uniforms.Reset();
         m_objects.clear();
+        m_captured.clear();
         m_residency.Reset(m_settings.residency);
         m_stats = {};
         m_device = nullptr;
@@ -138,6 +139,7 @@ namespace PlutoGE::render
         m_normal = layer(rhi::Format::R8G8B8A8Unorm, rhi::TextureUsage::ColorAttachment, "Surface cache normal");
         m_emission = layer(rhi::Format::R8G8B8A8Unorm, rhi::TextureUsage::ColorAttachment, "Surface cache emission");
         m_depth = layer(rhi::Format::D32Float, rhi::TextureUsage::DepthStencilAttachment, "Surface cache depth");
+        ++m_atlasGeneration;
         return m_albedo && m_normal && m_emission && m_depth;
     }
 
@@ -183,6 +185,7 @@ namespace PlutoGE::render
             rhi::BufferHandle uniforms;
         };
         std::vector<Job> jobs;
+        m_captured.clear();
         m_uniforms.BeginFrame();
         for (const auto &object : m_objects)
         {
@@ -236,6 +239,7 @@ namespace PlutoGE::render
             const auto [firstIndex, indexCount] = RayTracingScene::TracedRange(draw, RayTracedGeometryDetail::AsDrawn);
             commands.DrawIndexed(indexCount - indexCount % 3, firstIndex);
             m_residency.MarkCaptured(job.object->key, static_cast<CardResidency::FaceMask>(1u << job.face));
+            m_captured.push_back({job.object->key, static_cast<std::uint8_t>(job.face)});
             ++m_stats.capturedCards;
         }
         commands.EndRendering();

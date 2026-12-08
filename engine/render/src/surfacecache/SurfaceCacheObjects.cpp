@@ -1,5 +1,7 @@
 #include "SurfaceCacheObjects.h"
 
+#include "CardLayout.h"
+
 #include "../raytracing/RayTracedSurface.h"
 #include "../raytracing/RayTracingScene.h"
 
@@ -62,6 +64,28 @@ namespace PlutoGE::render
         const glm::vec3 widened = glm::max(size, glm::vec3(std::max(largest * 0.01f, 1.0e-4f)));
         minimum -= (widened - size) * 0.5f;
         return std::pair{minimum, widened};
+    }
+
+    glm::mat4 SurfaceCacheCardToWorld(const SurfaceCacheObject &object, int face) noexcept
+    {
+        const auto axes = FaceAxes(face);
+        const auto axis = [&](int index) {
+            glm::vec3 direction(0.0f);
+            direction[index] = object.boxSize[index];
+            return direction;
+        };
+        // Local box point = boxMin + u * U + v * V + across * N, where across is depth from the - face, 1 - depth from
+        // the + face.
+        glm::vec3 origin = object.boxMin;
+        glm::vec3 across = axis(axes.normal);
+        if (axes.sign > 0.0f)
+        {
+            origin += across;
+            across = -across;
+        }
+        const glm::mat4 local(glm::vec4(axis(axes.u), 0.0f), glm::vec4(axis(axes.v), 0.0f), glm::vec4(across, 0.0f),
+                              glm::vec4(origin, 1.0f));
+        return object.model * local;
     }
 
     void CollectSurfaceCacheObjects(std::span<const BasicDraw> draws, const SurfaceCacheSelection &selection,

@@ -4,6 +4,7 @@
 // its texture, a static scene captures nothing more, and a material change captures again.
 #include "GlobalIlluminationRenderingChecks.h"
 #include "PlutoGE/render/SurfaceCacheConfig.h"
+#include "surfacecache/SurfaceCacheLighting.h"
 #include "surfacecache/SurfaceCacheScene.h"
 
 #include <algorithm>
@@ -150,4 +151,142 @@ inline void CheckSurfaceCacheCapture(PlutoGE::render::BasicRenderer &renderer, P
     const auto recaptured = texel(readRgba8(scene.Albedo()), cubeCards->cards[0], 0.5f, 0.5f);
     require(recaptured.z > 200 && recaptured.x < 120, "the recapture shows the new colour");
     std::cout << "Surface cache capture: 10 cards, albedo, normals, RGBM emission, textures, 100 static frames and recapture passed\n";
+}
+
+// Surface cache card lighting on the device (step 3; surfacecache/SurfaceCacheLighting): a white floor's top card holds
+// the analytic sun term, a point light's falloff at each texel's reconstructed position, a shadow map's shadow, an
+// emissive quad's emission, and a static scene relights only its sweep.
+inline void CheckSurfaceCacheLighting(PlutoGE::render::BasicRenderer &renderer, PlutoGE::render::rhi::IRenderDevice &device,
+                                      const PlutoGE::render::SurfaceCacheScene::Shaders &sceneShaders,
+                                      const PlutoGE::render::SurfaceCacheLighting::Shaders &lightingShaders,
+                                      const std::function<std::vector<float>(PlutoGE::render::rhi::TextureHandle)> &readFloat)
+{
+    using namespace PlutoGE::render;
+    using GlobalIlluminationChecks::MakeQuad;
+    const auto require = [](bool condition, const std::string &message) {
+        if (!condition) throw std::runtime_error("Surface cache lighting: " + message);
+    };
+    constexpr float pi = 3.14159265f;
+
+    SurfaceCacheScene::Settings settings;
+    settings.residency.atlasSize = 256;
+    settings.minimumRadius = 0.0f;
+    SurfaceCacheScene scene;
+    require(scene.Initialize(device, sceneShaders, settings), "the scene could not be created");
+    SurfaceCacheLighting lighting;
+    require(lighting.Initialize(device, lightingShaders), "the lighting could not be created");
+
+    // A white floor spanning -1..1 in x and z (its normal up), and an emissive black quad to the side.
+    auto quadMesh = MakeQuad(renderer, {0, 0, 0}, {1, 0, 0}, {0, 0, -1});
+    BasicDraw floor{.mesh = &quadMesh};
+    floor.localBoundsMin = {-1.0f, 0.0f, -1.0f};
+    floor.localBoundsMax = {1.0f, 0.0f, 1.0f};
+    floor.baseColor = glm::vec4(1.0f);
+    BasicDraw glow = floor;
+    glow.model = glm::translate(glm::mat4(1.0f), {6.0f, 0.0f, 0.0f});
+    glow.baseColor = {0.0f, 0.0f, 0.0f, 1.0f};
+    glow.emission = {2.0f, 0.0f, 0.0f};
+    const std::array draws{floor, glow};
+
+    auto &commands = device.GetImmediateContext();
+    const auto frame = [&](const SurfaceCacheLightingInputs &inputs)
+    {
+        commands.BeginFrame();
+        scene.Update(commands, draws, glm::vec3(0.0f, 2.0f, 4.0f));
+        lighting.Update(commands, scene, inputs);
+        commands.Submit();
+        return lighting.FrameStats();
+    };
+    const auto cardOf = [&](std::size_t draw, int face) -> std::pair<const SurfaceCacheObject *, AtlasRect>
+    {
+        for (const auto &object : scene.Objects())
+            if (object.draw == draw)
+                return {&object, scene.Residency().Find(object.key)->cards[face]};
+        throw std::runtime_error("Surface cache lighting: object missing");
+    };
+    // The radiance at the texel nearest (u, v) of a card, and that texel's world position.
+    const auto sample = [&](const std::vector<float> &radiance, std::size_t draw, int face, float u, float v)
+    {
+        const auto [object, card] = cardOf(draw, face);
+        const auto width = card.width - PLUTO_SURFACE_CACHE_CARD_PADDING, height = card.height - PLUTO_SURFACE_CACHE_CARD_PADDING;
+        const auto column = std::min<std::uint32_t>(std::uint32_t(u * float(width)), width - 1);
+        const auto row = std::min<std::uint32_t>(std::uint32_t((1.0f - v) * float(height)), height - 1);
+        const std::size_t offset = (std::size_t(card.y + row) * settings.residency.atlasSize + card.x + column) * 4;
+        const glm::vec3 world = SurfaceCacheCardToWorld(*object, face) *
+                                glm::vec4((float(column) + 0.5f) / float(width), 1.0f - (float(row) + 0.5f) / float(height), 0.5f, 1.0f);
+        return std::pair{glm::vec4(radiance[offset], radiance[offset + 1], radiance[offset + 2], radiance[offset + 3]), world};
+    };
+    const auto show = [](glm::vec4 value) {
+        return "(" + std::to_string(value.x) + ", " + std::to_string(value.y) + ", " + std::to_string(value.z) + ", " +
+               std::to_string(value.w) + ")";
+    };
+    constexpr int top = 2; // +Y
+
+    // The sun straight down, with pi of radiance: a white floor reflects exactly 1.
+    SurfaceCacheLightingInputs sun;
+    sun.sun = true;
+    sun.sunDirection = {0.0f, -1.0f, 0.0f};
+    sun.sunRadiance = glm::vec3(pi);
+    sun.signature = 1;
+    auto stats = frame(sun);
+    require(stats.schedule.captured == 4 && stats.litCards == 4, "the four captured cards are lit in their frame, lit " +
+                                                                     std::to_string(stats.litCards));
+    auto radiance = readFloat(lighting.Radiance());
+    require(radiance.size() == std::size_t(settings.residency.atlasSize) * settings.residency.atlasSize * 4, "radiance readback");
+    const auto [lit, litAt] = sample(radiance, 0, top, 0.5f, 0.5f);
+    require(std::abs(lit.r - 1.0f) < 0.02f && std::abs(lit.b - 1.0f) < 0.02f && lit.a == 1.0f, "the sunlit floor reflects 1, got " + show(lit));
+    require(std::abs(litAt.y) < 1e-3f && std::abs(litAt.x) < 0.1f && std::abs(litAt.z) < 0.1f, "the card centre lies at the floor's centre");
+    // Emission alone on the black quad (RGBM: within a step).
+    const auto [glowing, glowAt] = sample(radiance, 1, top, 0.5f, 0.5f);
+    require(std::abs(glowing.r - 2.0f) < 0.05f && glowing.g < 0.01f, "the emissive quad radiates 2, got " + show(glowing));
+    // The padding stays dark.
+    {
+        const auto [object, card] = cardOf(0, top);
+        const std::size_t offset = (std::size_t(card.y) * settings.residency.atlasSize + card.x + card.width - 1) * 4;
+        require(radiance[offset] == 0.0f && radiance[offset + 3] == 0.0f, "the padding stays dark");
+    }
+
+    // A point light a unit above the centre: each texel follows the inverse square law at its reconstructed position.
+    SurfaceCacheLightingInputs lamp;
+    lamp.localLights.push_back({{0.0f, 1.0f, 0.0f, 10.0f}, {1.0f, 1.0f, 1.0f, 1.0f}, glm::vec4(0.0f), glm::vec4(0.0f)});
+    lamp.signature = 2;
+    stats = frame(lamp);
+    require(stats.litCards == 4, "a lighting change relights every card, lit " + std::to_string(stats.litCards));
+    radiance = readFloat(lighting.Radiance());
+    for (const auto [u, v] : {std::pair{0.5f, 0.5f}, std::pair{0.1f, 0.1f}, std::pair{0.9f, 0.3f}})
+    {
+        const auto [value, world] = sample(radiance, 0, top, u, v);
+        const glm::vec3 toLight = glm::vec3(0.0f, 1.0f, 0.0f) - world;
+        const float distance = glm::length(toLight);
+        const float expected = toLight.y / distance / (distance * distance) / pi;
+        require(std::abs(value.r - expected) < 0.01f + expected * 0.02f,
+                "the lamp at (" + std::to_string(u) + ", " + std::to_string(v) + ") gives " + std::to_string(value.r) +
+                    ", expected " + std::to_string(expected));
+    }
+
+    // The sun again, with a shadow map whose left half (x < 0) holds an occluder.
+    std::array<float, 16> depths{};
+    for (std::size_t texel = 8; texel < depths.size(); ++texel)
+        depths[texel] = 1.0f;
+    rhi::TextureDescriptor shadowDescriptor{16, 1, rhi::Format::R32Float, rhi::TextureUsage::Sampled, "Surface cache test shadow"};
+    shadowDescriptor.mipLevels = 1;
+    rhi::Texture shadowMap(device, device.CreateTexture(shadowDescriptor, std::as_bytes(std::span(depths))));
+    SurfaceCacheLightingInputs shadowed = sun;
+    shadowed.sunShadow.depth = shadowMap.Get();
+    shadowed.sunShadow.resolution = 16;
+    // Clip x = world x, clip y = world z, clip z = 0.5.
+    shadowed.sunShadow.matrix = glm::mat4(glm::vec4(1, 0, 0, 0), glm::vec4(0, 0, 0, 0), glm::vec4(0, 1, 0, 0), glm::vec4(0, 0, 0.5f, 1));
+    shadowed.signature = 3;
+    frame(shadowed);
+    radiance = readFloat(lighting.Radiance());
+    // The +Y card's v runs along x.
+    const auto [shade, shadeAt] = sample(radiance, 0, top, 0.5f, 0.2f);
+    const auto [light, lightAt] = sample(radiance, 0, top, 0.5f, 0.8f);
+    require(shadeAt.x < -0.4f && lightAt.x > 0.4f, "v runs along x");
+    require(shade.r < 0.02f && std::abs(light.r - 1.0f) < 0.02f, "the shadow map shades x < 0: " + show(shade) + " and " + show(light));
+
+    // Unchanged light: only the sweep relights (a thirtieth of the texels, so one card a frame here).
+    stats = frame(shadowed);
+    require(stats.schedule.captured == 0 && stats.litCards == 1, "a static frame relights one card, lit " + std::to_string(stats.litCards));
+    std::cout << "Surface cache lighting: sun, point light falloff, shadow map, emission and the relight sweep passed\n";
 }

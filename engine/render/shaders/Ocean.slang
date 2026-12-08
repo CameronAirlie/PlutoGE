@@ -101,7 +101,11 @@ float4 fragmentMain(FullscreenVertexOutput input) : SV_Target
         float3 tint = lerp(shallowOpacity.xyz, deepSmoothness.xyz, saturate(max(ratio, 1.0 - available))) * available * illumination;
         return float4(original.rgb * transmission + tint * (1.0-transmission), original.a);
     }
-    if (ray.y >= -0.0000001) return original;
+    // Pixels that miss the water keep running, with a flat normal, until the normal's screen derivatives below: ddx and
+    // ddy are undefined in a quad whose neighbours have returned, which made shorelines and the horizon flicker. A
+    // wave whose pixels all miss leaves at once.
+    bool miss = ray.y >= -0.0000001;
+    if (WaveActiveAllTrue(miss)) return original;
     // Bracket the height field inside its conservative wave envelope. Safeguarded Newton
     // steps avoid the old flat-plane division instability on steep waves and near the horizon.
     float bound = max(crestFoam.w, .0001);
@@ -109,7 +113,8 @@ float4 fragmentMain(FullscreenVertexOutput input) : SV_Target
     float upper = min(sceneDistance, (-bound-origin.y)/ray.y);
     // A flat sea's tiny wave envelope can collapse to one representable distance
     // at high altitude. That is a valid plane hit, not missing water coverage.
-    if (upper < lower) return original;
+    miss = miss || upper < lower;
+    if (WaveActiveAllTrue(miss)) return original;
     float distance = clamp(-origin.y/ray.y, lower, upper);
     float3 flatWorld = pass.cameraPosition.xyz+worldRay*distance;
     float wallContact = oceanWallContact(flatWorld);
@@ -127,7 +132,8 @@ float4 fragmentMain(FullscreenVertexOutput input) : SV_Target
         float candidate = distance-residual/(abs(derivative)>.00001 ? derivative : -.00001);
         distance = candidate > lower && candidate < upper ? candidate : (lower+upper)*.5;
     }
-    if (distance <= 0 || distance >= sceneDistance) return original;
+    miss = miss || distance <= 0 || distance >= sceneDistance;
+    if (WaveActiveAllTrue(miss)) return original;
     float3 localHit = origin + ray * distance;
     // The pixel's footprint on the water, in local units: one pixel's width across the view, stretched
     // along it by the grazing angle. Shading normals keep only the waves this footprint can resolve;
@@ -138,8 +144,10 @@ float4 fragmentMain(FullscreenVertexOutput input) : SV_Target
     float2 viewHorizontal = dot(ray.xz, ray.xz) > .0000001 ? normalize(ray.xz) : float2(1, 0);
     float4 footprint = float4(float2(-viewHorizontal.y, viewHorizontal.x) * across, viewHorizontal * along);
     wave = sampleWaves(localHit.xz, footprint);
-    if (abs(localHit.y-wave.height*oceanDisplacementLod(distance)*damping) > .02 || !waterAt(localHit.xz)) return original;
-    if (fogDepthPass) return float4(max(original.r, 1.0/(1.0+distance)), 0, 0, 1);
+    miss = miss || abs(localHit.y-wave.height*oceanDisplacementLod(distance)*damping) > .02 || !waterAt(localHit.xz);
+    if (WaveActiveAllTrue(miss)) return original;
+    // The fog distance pass is uniform and takes no derivatives.
+    if (fogDepthPass) return miss ? original : float4(max(original.r, 1.0/(1.0+distance)), 0, 0, 1);
     float dx = wave.gradient.x*damping, dz = wave.gradient.y*damping;
     float slopeVariance = wave.slopeVariance*damping*damping;
     // Small wind ripples enrich close reflections; like the waves they fade once a pixel cannot resolve them.
@@ -183,7 +191,9 @@ float4 fragmentMain(FullscreenVertexOutput input) : SV_Target
     // normal shifted the image by a constant 2% of the screen, which drew a copy of the shore inside the water.
     float2 refractionBend = mul((float3x3)pass.view, normal).xy - mul((float3x3)pass.view, up).xy;
     float2 refractedUv = saturate(uv + refractionBend * surface.x * saturate(thickness));
-    float refractedDepth = depthTexture.Sample(refractedUv).r;
+    // Explicit level 0: this runs after early returns, so neighbouring pixels may have left and the implicit
+    // derivatives of refractedUv are undefined along silhouettes such as the shoreline.
+    float refractedDepth = depthTexture.SampleLevel(refractedUv, 0.0).r;
     float3 refractedPosition = reconstructWorldPosition(refractedUv, max(refractedDepth, .0000001), pass.inverseViewProjection, pass.flipY, pass.zeroToOneDepth);
     // Only what lies under this water can be seen through it: not foreground geometry, nor the bank or the
     // sky beyond the shoreline.
@@ -200,12 +210,13 @@ float4 fragmentMain(FullscreenVertexOutput input) : SV_Target
     float3 bottomLocal = mul(pass.worldToLocal, float4(scenePosition,1)).xyz;
     float caustics = depth > .0000001 && bottomLocal.y < wave.height
         ? waterCaustics(bottomLocal, sunDirectionTime.w) : 0.0;
-    float3 bottomLighting = sceneTexture.Sample(refractedUv).rgb * (1.0 + sunlight * caustics);
+    float3 bottomLighting = sceneTexture.SampleLevel(refractedUv, 0.0).rgb * (1.0 + sunlight * caustics);
     float3 refracted = bottomLighting * transmission + tint * (1.0-transmission);
     // Slope variance the footprint filtered out widens the GGX lobe (alpha^2 grows by the variance),
     // so distant water becomes a soft sky reflection with a broad glitter path instead of speckle.
     // Remaining screen-space normal variance still broadens what the filter kept.
-    float variance = dot(ddx(normal), ddx(normal)) + dot(ddy(normal), ddy(normal));
+    float3 quadNormal = miss ? up : normal;
+    float variance = dot(ddx(quadNormal), ddx(quadNormal)) + dot(ddy(quadNormal), ddy(quadNormal));
     float baseAlpha = pow(1.0-saturate(deepSmoothness.w), 2.0);
     float roughness = clamp(sqrt(sqrt(baseAlpha*baseAlpha + slopeVariance) + variance), .06, 1.0);
     // Rough water reflects less at grazing angles than a mirror would.
@@ -229,5 +240,5 @@ float4 fragmentMain(FullscreenVertexOutput input) : SV_Target
                           interaction.foam*interactionFade*(.4+.6*pattern));
     color *= 1.0-wallContact*contact.z;
     color = lerp(color,foamVisibility.xyz * irradiance,saturate(foam));
-    return float4(lerp(refracted,color,saturate(shallowOpacity.w)),original.a);
+    return miss ? original : float4(lerp(refracted,color,saturate(shallowOpacity.w)),original.a);
 }

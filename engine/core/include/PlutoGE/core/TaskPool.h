@@ -15,8 +15,12 @@ namespace PlutoGE::core
     class TaskPool
     {
     public:
+        // Background workers run below normal priority, so frame-critical threads (the game and render threads) take
+        // a core from them whenever they need one. For long work that no frame waits on, such as terrain generation.
+        enum class WorkerPriority { Normal, Background };
+
         // workerCount 0 makes every batch run on the caller (useful for tests and single-core machines).
-        explicit TaskPool(unsigned workerCount = DefaultWorkerCount());
+        explicit TaskPool(unsigned workerCount = DefaultWorkerCount(), WorkerPriority priority = WorkerPriority::Normal);
         ~TaskPool();
         TaskPool(const TaskPool &) = delete;
         TaskPool &operator=(const TaskPool &) = delete;
@@ -45,6 +49,10 @@ namespace PlutoGE::core
 
         // The process-wide pool engine systems share (created on first use).
         [[nodiscard]] static TaskPool &Shared();
+        // The process-wide pool for background work (created on first use): one background-priority worker per
+        // hardware thread but the caller's. Its workers persist; starting threads per batch stalls the process (and
+        // with a debugger attached every thread start and exit pauses all of it).
+        [[nodiscard]] static TaskPool &Background();
 
     private:
         struct Impl;

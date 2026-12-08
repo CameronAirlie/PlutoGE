@@ -73,6 +73,8 @@ namespace PlutoGE::render::rhi::vulkan
         [[nodiscard]] BufferHandle CreateBuffer(const BufferDescriptor &, std::span<const std::byte> = {}) override;
         [[nodiscard]] TextureHandle CreateTexture(const TextureDescriptor &, std::span<const std::byte> = {}) override;
         bool UpdateTexture(TextureHandle texture, const TextureRegion &region, std::span<const std::byte> data) override;
+        bool WriteTextureRows(TextureHandle texture, std::uint32_t firstRow, std::uint32_t rowCount,
+                              std::span<const std::byte> rows) override;
         [[nodiscard]] SamplerHandle CreateSampler(const SamplerDescriptor &) override;
         [[nodiscard]] PipelineHandle CreateGraphicsPipeline(const GraphicsPipelineDescriptor &) override;
         [[nodiscard]] PipelineHandle CreateComputePipeline(const ComputePipelineDescriptor &) override;

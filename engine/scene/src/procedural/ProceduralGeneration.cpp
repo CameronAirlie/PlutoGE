@@ -1,5 +1,7 @@
 #include "PlutoGE/scene/procedural/ProceduralGeneration.h"
 
+#include "PlutoGE/core/TaskPool.h"
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -169,31 +171,18 @@ namespace PlutoGE::scene::procedural
     {
         if (count <= 0)
             return;
-        // Set on the threads running a ParallelFor's body: a nested call (a tile of a batch generating its biomes) runs
-        // inline rather than starting threads of its own for every outer index.
-        static thread_local bool insideParallelFor = false;
-        const int workers = std::clamp(static_cast<int>(std::thread::hardware_concurrency()), 1, std::min(count, 32));
-        if (workers == 1 || count < 4 || insideParallelFor)
+        if (count < 4)
         {
             for (int index = 0; index < count; ++index)
                 body(index);
             return;
         }
-        std::atomic<int> next{0};
-        const auto work = [&] {
-            const bool outer = insideParallelFor;
-            insideParallelFor = true;
-            for (int index = next++; index < count; index = next++)
-                body(index);
-            insideParallelFor = outer;
-        };
-        std::vector<std::thread> threads;
-        threads.reserve(static_cast<std::size_t>(workers - 1));
-        for (int worker = 1; worker < workers; ++worker)
-            threads.emplace_back(work);
-        work();
-        for (auto &thread : threads)
-            thread.join();
+        // The persistent background pool rather than threads started per call: streamed terrain tiles generate while
+        // the game runs, a few calls each, and starting and joining a thread per core every call cost frames (all of
+        // them under a debugger). Its workers yield to the game and render threads. A nested call (a tile of a batch
+        // generating its biomes) runs inline.
+        core::TaskPool::Background().Run(static_cast<std::size_t>(count),
+                                         [&](std::size_t index) { body(static_cast<int>(index)); });
     }
 
     float BiomeWeights::Sample(std::size_t biome, glm::vec2 uv) const

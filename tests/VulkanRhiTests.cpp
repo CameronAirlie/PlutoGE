@@ -605,6 +605,7 @@ int main(int argc, char **argv)
         {
             CheckLargeBufferUploads(device);
             CheckBatchedBufferUploads(device);
+            CheckTextureRowWrites(device);
             return 0;
         }
         if (argc > 1 && std::string_view(argv[1]) == "--see-through-only")

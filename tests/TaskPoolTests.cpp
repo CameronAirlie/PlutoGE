@@ -1,4 +1,5 @@
 #include "PlutoGE/core/TaskPool.h"
+#include <algorithm>
 
 #include <atomic>
 #include <chrono>
@@ -146,6 +147,23 @@ namespace
         Require(inner.load() == 12, "nested batches did not all run");
         Require(!TaskPool::InsideTask(), "InsideTask stayed true after the batch");
     }
+
+    // Background workers run below normal priority; they still finish every batch, and the shared background pool
+    // keeps one worker per hardware thread but the caller's.
+    void BackgroundPoolsRunEveryTask()
+    {
+        TaskPool pool(3, TaskPool::WorkerPriority::Background);
+        std::vector<std::atomic<int>> counts(257);
+        pool.Run(counts.size(), [&](std::size_t index) { counts[index].fetch_add(1); });
+        for (const auto &count : counts)
+            Require(count.load() == 1, "a background pool did not run every task exactly once");
+
+        const unsigned hardware = std::max(std::thread::hardware_concurrency(), 1u);
+        Require(TaskPool::Background().WorkerCount() == hardware - 1, "background pool size");
+        std::atomic<int> ran{0};
+        TaskPool::Background().Run(64, [&](std::size_t) { ran.fetch_add(1); });
+        Require(ran.load() == 64, "the shared background pool did not run every task");
+    }
 }
 
 int main()
@@ -160,6 +178,7 @@ int main()
         RangesCoverItemsInOrder();
         BatchesFromThreadsOverlap();
         Require(TaskPool::Shared().WorkerCount() == TaskPool::DefaultWorkerCount(), "shared pool size");
+        BackgroundPoolsRunEveryTask();
         std::cout << "Task pool tests passed\n";
         return 0;
     }

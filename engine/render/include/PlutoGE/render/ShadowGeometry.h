@@ -49,29 +49,44 @@ namespace PlutoGE::render
         return result;
     }
 
+    inline constexpr std::uint32_t ShadowClusterIndexCount = ShadowClusterTriangleCount * 3;
+
+    [[nodiscard]] inline std::size_t ShadowGeometryClusterCount(std::size_t indexCount) noexcept
+    {
+        return (indexCount + ShadowClusterIndexCount - 1) / ShadowClusterIndexCount;
+    }
+
+    // The cluster'th cluster of BuildShadowGeometryClusters. Clusters are independent, so callers may build them in
+    // parallel.
+    template<class Vertex>
+    ShadowGeometryCluster BuildShadowGeometryCluster(
+        std::span<const Vertex> vertices, std::span<const std::uint32_t> indices, std::size_t cluster)
+    {
+        const std::size_t first = cluster * ShadowClusterIndexCount;
+        const auto count = std::min<std::size_t>(ShadowClusterIndexCount, indices.size() - first);
+        glm::vec3 lo(std::numeric_limits<float>::max()), hi(-std::numeric_limits<float>::max());
+        bool valid = true;
+        for (std::size_t i = first; i < first + count; ++i)
+        {
+            if (indices[i] >= vertices.size()) { valid = false; break; }
+            const auto &position = vertices[indices[i]].position;
+            const glm::vec3 p(position[0], position[1], position[2]);
+            if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) { valid = false; break; }
+            lo = glm::min(lo, p); hi = glm::max(hi, p);
+        }
+        return {static_cast<std::uint32_t>(first), static_cast<std::uint32_t>(count),
+            valid ? (lo + hi) * 0.5f : glm::vec3(0), valid ? (hi - lo) * 0.5f : glm::vec3(-1)};
+    }
+
     template<class Vertex>
     std::vector<ShadowGeometryCluster> BuildShadowGeometryClusters(
         std::span<const Vertex> vertices, std::span<const std::uint32_t> indices)
     {
-        constexpr std::uint32_t IndicesPerCluster = ShadowClusterTriangleCount * 3;
+        const auto count = ShadowGeometryClusterCount(indices.size());
         std::vector<ShadowGeometryCluster> result;
-        result.reserve((indices.size() + IndicesPerCluster - 1) / IndicesPerCluster);
-        for (std::size_t first = 0; first < indices.size(); first += IndicesPerCluster)
-        {
-            const auto count = std::min<std::size_t>(IndicesPerCluster, indices.size() - first);
-            glm::vec3 lo(std::numeric_limits<float>::max()), hi(-std::numeric_limits<float>::max());
-            bool valid = true;
-            for (std::size_t i = first; i < first + count; ++i)
-            {
-                if (indices[i] >= vertices.size()) { valid = false; break; }
-                const auto &position = vertices[indices[i]].position;
-                const glm::vec3 p(position[0], position[1], position[2]);
-                if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) { valid = false; break; }
-                lo = glm::min(lo, p); hi = glm::max(hi, p);
-            }
-            result.push_back({static_cast<std::uint32_t>(first), static_cast<std::uint32_t>(count),
-                valid ? (lo + hi) * 0.5f : glm::vec3(0), valid ? (hi - lo) * 0.5f : glm::vec3(-1)});
-        }
+        result.reserve(count);
+        for (std::size_t cluster = 0; cluster < count; ++cluster)
+            result.push_back(BuildShadowGeometryCluster(vertices, indices, cluster));
         return result;
     }
 

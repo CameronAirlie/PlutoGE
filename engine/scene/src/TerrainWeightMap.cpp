@@ -199,6 +199,22 @@ namespace PlutoGE::scene
         if (resolution == m_resolution)
             return;
         TerrainWeightMap resized(resolution);
+        // A uniform map (every new terrain's: all layer 0) stays that texel everywhere. Resampling it costs tens of
+        // milliseconds at 512, and streamed terrain worlds resize each tile as it is created.
+        const auto first = m_weights.begin();
+        bool uniform = true;
+        for (auto texel = first + kLayers; uniform && texel != m_weights.end(); texel += kLayers)
+            uniform = std::equal(first, first + kLayers, texel);
+        if (uniform)
+        {
+            std::array<std::uint8_t, kLayers> value{};
+            std::copy(first, first + kLayers, value.begin());
+            Normalize(value.data()); // as the resampling would
+            for (auto texel = resized.m_weights.begin(); texel != resized.m_weights.end(); texel += kLayers)
+                std::copy(value.begin(), value.end(), texel);
+            *this = std::move(resized);
+            return;
+        }
         for (int y = 0; y < resolution; ++y)
             for (int x = 0; x < resolution; ++x)
             {

@@ -1,5 +1,6 @@
 #include "PlutoGE/core/Engine.h"
 #include "PlutoGE/core/CpuTrace.h"
+#include "PlutoGE/core/ThreadPriority.h"
 #include "PlutoGE/assets/AssetManager.h"
 #include "PlutoGE/audio/AudioSystem.h"
 #include "PlutoGE/import/MeshImporter.h"
@@ -225,6 +226,8 @@ namespace PlutoGE::core
     bool Engine::Initialize(const EngineConfig &config)
     {
         m_config = config;
+        // The thread that initializes the engine runs its frames (the game thread).
+        SetCurrentThreadPriority(ThreadPriority::Frame);
         m_framePacer.Configure(m_config.framePacing);
         m_config.framePacing = m_framePacer.Settings();
         if (m_config.headless)

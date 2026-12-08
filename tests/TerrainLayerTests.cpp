@@ -97,6 +97,13 @@ namespace
                 "Resizing lost the painting");
         Require(weights.DominantLayer({0.75f, 0.5f}) == 2 && weights.DominantLayer({0.0f, 0.0f}) == 0,
                 "Dominant layer query is wrong");
+        // A uniform map (each streamed tile's new one) resizes without resampling, to the same texel everywhere.
+        scene::TerrainWeightMap uniform(16);
+        uniform.Fill(3);
+        uniform.Resize(512);
+        scene::TerrainWeightMap expected(512);
+        expected.Fill(3);
+        Require(uniform == expected, "Resizing a uniform map changed its texels");
 
         // Undo regions restore exactly the painted rectangle.
         const auto before = weights;

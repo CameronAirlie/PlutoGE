@@ -1,4 +1,5 @@
 #include "PlutoGE/core/FrameWorker.h"
+#include "PlutoGE/core/ThreadPriority.h"
 
 #include <chrono>
 #include <condition_variable>
@@ -65,6 +66,8 @@ namespace PlutoGE::core
 #else
             (void)name;
 #endif
+            // The caller waits on every job, so it must not be time-sliced behind streaming workers.
+            SetCurrentThreadPriority(ThreadPriority::Frame);
             impl->Loop();
         });
     }

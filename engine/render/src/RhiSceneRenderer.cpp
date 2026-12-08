@@ -1669,10 +1669,17 @@ namespace PlutoGE::render
                             continue;
                         const auto meshStart = std::chrono::steady_clock::now();
                         ++m_timingStats.meshUploadCount;
-                        std::vector<BasicVertex> vertices;
-                        vertices.reserve(source.vertices.size());
-                        for (const auto &vertex : source.vertices)
-                            vertices.push_back({vertex.position, vertex.normal, vertex.uv, vertex.tangent, {}, vertex.uv2});
+                        // Split across the pool: a streamed terrain tile is large enough for this to cost a frame.
+                        std::vector<BasicVertex> vertices(source.vertices.size());
+                        core::TaskPool::Shared().RunRanges(vertices.size(), 16384,
+                            [&](std::size_t, std::size_t begin, std::size_t end)
+                            {
+                                for (std::size_t v = begin; v < end; ++v)
+                                {
+                                    const auto &vertex = source.vertices[v];
+                                    vertices[v] = {vertex.position, vertex.normal, vertex.uv, vertex.tangent, {}, vertex.uv2};
+                                }
+                            });
                         std::vector<GeometryRange> ranges;
                         for (size_t submesh = 0; submesh < command.mesh->GetSubmeshCount(); ++submesh)
                             for (size_t lod = 0; lod < command.mesh->GetSubmeshLodCount(submesh); ++lod)

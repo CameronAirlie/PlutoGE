@@ -5294,10 +5294,17 @@ namespace PlutoGE::render::rhi::vulkan
                 (descriptor.format == Format::R8G8B8A8Srgb || descriptor.format == Format::R8G8B8A8Unorm ||
                  descriptor.format == Format::R16G16B16A16Float || descriptor.format == Format::R32G32B32A32Float) &&
                 (formatProperties.optimalTilingFeatures & blitFeatures) == blitFeatures;
+            // Only CPU-built levels need a copy of the data: normal maps' (built here) and the box-filtered ones the loop
+            // below appends. Otherwise the data is staged as given; copying it first cost a large texture (a 32 MB sun
+            // occlusion layer) several milliseconds.
+            const bool cpuNormalMips = descriptor.normalMap && !descriptor.normalMipmapsProvided;
+            const bool cpuBoxMips = !descriptor.normalMap && !gpuMips && descriptor.depth == 1 && stored->mipLevels > 1;
             core::CpuScope mipScope("CPU normal mipmaps", core::CpuCategory::Rendering);
-            auto mipData = descriptor.normalMap && !descriptor.normalMipmapsProvided
-                ? BuildNormalMipmaps(data, descriptor.width, descriptor.height, stored->mipLevels)
-                : std::vector<std::byte>(data.begin(), data.end());
+            std::vector<std::byte> mipData;
+            if (cpuNormalMips)
+                mipData = BuildNormalMipmaps(data, descriptor.width, descriptor.height, stored->mipLevels);
+            else if (cpuBoxMips)
+                mipData.assign(data.begin(), data.end());
             mipScope.End();
             std::vector<VkBufferImageCopy> copies;
             copies.reserve(stored->mipLevels);
@@ -5382,7 +5389,8 @@ namespace PlutoGE::render::rhi::vulkan
                 mipWidth = nextWidth;
                 mipHeight = nextHeight;
             }
-            const BufferHandle stagingHandle = CreateBuffer({mipData.size(), BufferUsage::Vertex, "Texture staging"}, mipData);
+            const std::span<const std::byte> staged = cpuNormalMips || cpuBoxMips ? std::span<const std::byte>(mipData) : data;
+            const BufferHandle stagingHandle = CreateBuffer({staged.size(), BufferUsage::Vertex, "Texture staging"}, staged);
             // The upload owns the staging from here, even while an unrelated scene frame is still being recorded.
             auto staging = std::move(*m_impl->buffers.Remove(stagingHandle));
             const VkBuffer source = staging.buffer;
@@ -5439,6 +5447,51 @@ namespace PlutoGE::render::rhi::vulkan
             m_impl->GenerateMipmaps(command, *texture, region.layer, 1);
             m_impl->Transition(command, *texture, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                 VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+        });
+        return true;
+    }
+
+    bool VulkanDevice::WriteTextureRows(TextureHandle handle, std::uint32_t firstRow, std::uint32_t rowCount,
+                                        std::span<const std::byte> rows)
+    {
+        const auto valid = [&](const TextureResource &texture)
+        {
+            const auto &descriptor = texture.descriptor;
+            const bool sampled = descriptor.usage == TextureUsage::Sampled || descriptor.sampled;
+            const bool uncompressed = descriptor.format == Format::R8G8B8A8Unorm || descriptor.format == Format::R8G8B8A8Srgb ||
+                descriptor.format == Format::R32Float || descriptor.format == Format::R32G32Float ||
+                descriptor.format == Format::R16G16B16A16Float || descriptor.format == Format::R32G32B32A32Float;
+            return sampled && uncompressed && texture.mipLevels == 1 && descriptor.depth == 1 && texture.arrayLayers <= 1 &&
+                   !descriptor.storage && rowCount > 0 && firstRow < descriptor.height && rowCount <= descriptor.height - firstRow &&
+                   rows.size() == std::size_t(descriptor.width) * rowCount * BytesPerPixel(descriptor.format);
+        };
+        if (DefersToRecordingThread())
+        {
+            const auto *texture = m_impl->textures.Get(handle);
+            if (!texture || !valid(*texture))
+                return false;
+            Defer([this, handle, firstRow, rowCount, bytes = std::vector<std::byte>(rows.begin(), rows.end())]
+                  { WriteTextureRows(handle, firstRow, rowCount, bytes); });
+            return true;
+        }
+        std::lock_guard lock(m_impl->sharedMutex);
+        auto *texture = m_impl->textures.Get(handle);
+        if (!texture || !valid(*texture))
+            return false;
+        const BufferHandle stagingHandle = CreateBuffer({rows.size(), BufferUsage::Vertex, "Texture rows staging"}, rows);
+        auto staging = std::move(*m_impl->buffers.Remove(stagingHandle));
+        const VkBuffer source = staging.buffer;
+        // Not waited for, as a new texture's upload (Upload): the copy runs after every frame submitted so far, its
+        // first barrier waits for their reads, and every later frame sees the rows.
+        m_impl->Upload(std::move(staging), [&](VkCommandBuffer command)
+        {
+            m_impl->Transition(command, *texture, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+            const VkBufferImageCopy copy{0, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                {0, static_cast<std::int32_t>(firstRow), 0}, {texture->descriptor.width, rowCount, 1}};
+            vkCmdCopyBufferToImage(command, source, texture->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+            m_impl->Transition(command, *texture, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_SHADER_READ_BIT);
         });
         return true;
     }

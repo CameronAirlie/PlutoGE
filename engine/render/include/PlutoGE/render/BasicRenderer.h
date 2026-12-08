@@ -1774,6 +1774,18 @@ namespace PlutoGE::render
         };
         SunOcclusionLayers m_sunOcclusion;
         SunOcclusionTexture m_terrainOcclusionTexture, m_canopyOcclusionTexture;
+        // A new revision of the terrain layer, written into a back texture a band of rows per frame and swapped in once
+        // complete (UploadTerrainOcclusion). Idle without a layer; the back texture stays for the next revision.
+        struct SunOcclusionRefresh
+        {
+            std::shared_ptr<const TerrainSunOcclusion> layer;
+            rhi::Texture texture;
+            std::uint32_t nextRow = 0;
+            std::vector<glm::vec4> scratch;
+        };
+        SunOcclusionRefresh m_terrainOcclusionRefresh;
+        // Keeps the terrain layer's texture current (UploadSunOcclusion).
+        void UploadTerrainOcclusion();
         BasicDetailGrassShaderPackage m_detailGrassShaders;
         bool m_gpuInstanceCullingEnabled = false;
         bool m_gpuInstanceBatchingEnabled = true;

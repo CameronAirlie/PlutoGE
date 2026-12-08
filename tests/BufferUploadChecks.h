@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <chrono>
 #include <iostream>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -90,5 +91,56 @@ void CheckBatchedBufferUploads(Device &device)
         throw std::runtime_error("Recorded buffer uploads were not batched (" + std::to_string(stats.bufferUploads) +
                                  " uploads in " + std::to_string(stats.bufferUploadBatches) + " batches)");
     std::cout << "PASS: 5 buffer uploads recorded in 2 batches, overlapping writes ordered\n";
+}
+
+// WriteTextureRows refreshes a float texture a band of rows per frame (how the terrain sun occlusion layer is refreshed):
+// the named rows take the new texels, the others keep theirs, and requests the texture cannot take are refused.
+template<class Device>
+void CheckTextureRowWrites(Device &device)
+{
+    using namespace PlutoGE::render::rhi;
+    constexpr std::uint32_t width = 8, height = 6;
+    TextureDescriptor descriptor;
+    descriptor.width = width;
+    descriptor.height = height;
+    descriptor.format = Format::R32G32B32A32Float;
+    descriptor.usage = TextureUsage::Sampled;
+    descriptor.debugName = "Row writes";
+    descriptor.mipLevels = 1;
+    const std::vector<float> initial(std::size_t(width) * height * 4, 1.0f);
+    Texture texture(device, device.CreateTexture(descriptor, std::as_bytes(std::span(initial))));
+    const auto rowsOf = [&](std::uint32_t count, float value) { return std::vector<float>(std::size_t(width) * count * 4, value); };
+    auto &context = device.GetImmediateContext();
+    const auto band = [&](std::uint32_t first, std::uint32_t count, float value)
+    {
+        context.BeginFrame();
+        const auto rows = rowsOf(count, value);
+        if (!device.WriteTextureRows(texture.Get(), first, count, std::as_bytes(std::span(rows))))
+            throw std::runtime_error("WriteTextureRows refused a valid band");
+        context.Submit();
+    };
+    band(1, 2, 2.0f);
+    band(4, 2, 3.0f);
+    band(2, 1, 4.0f); // a later band over an earlier one wins
+    for (int frame = 0; frame < 3; ++frame) { context.BeginFrame(); context.Submit(); }
+    const auto pixels = device.ReadTextureRgbaFloat(texture.Get());
+    const float expected[height] = {1.0f, 2.0f, 4.0f, 1.0f, 3.0f, 3.0f};
+    for (std::uint32_t y = 0; y < height; ++y)
+        for (std::uint32_t x = 0; x < width * 4; ++x)
+            if (pixels.at(std::size_t(y) * width * 4 + x) != expected[y])
+                throw std::runtime_error("WriteTextureRows row " + std::to_string(y) + " holds " +
+                                         std::to_string(pixels[std::size_t(y) * width * 4 + x]));
+
+    const auto oneRow = rowsOf(1, 5.0f);
+    const auto twoRows = rowsOf(2, 5.0f);
+    if (device.WriteTextureRows(texture.Get(), height, 1, std::as_bytes(std::span(oneRow))) ||
+        device.WriteTextureRows(texture.Get(), height - 1, 2, std::as_bytes(std::span(twoRows))) ||
+        device.WriteTextureRows(texture.Get(), 0, 2, std::as_bytes(std::span(oneRow))))
+        throw std::runtime_error("WriteTextureRows accepted rows outside the texture or the wrong amount of data");
+    descriptor.mipLevels = 0; // a mip chain would go stale
+    Texture mipped(device, device.CreateTexture(descriptor, std::as_bytes(std::span(initial))));
+    if (device.WriteTextureRows(mipped.Get(), 0, 1, std::as_bytes(std::span(oneRow))))
+        throw std::runtime_error("WriteTextureRows accepted a texture with mips");
+    std::cout << "PASS: texture row bands written across frames without waiting; other rows kept; bad requests refused\n";
 }
 

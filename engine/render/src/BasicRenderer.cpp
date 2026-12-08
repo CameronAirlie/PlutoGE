@@ -2228,7 +2228,15 @@ namespace PlutoGE::render
         mesh.m_indexCount = static_cast<std::uint32_t>(data.indices.size());
         mesh.m_vertexCount = data.vertices.size();
         mesh.m_shadowIndices.assign(data.indices.begin(), data.indices.end());
-        mesh.m_shadowClusters = BuildShadowGeometryClusters(data.vertices, data.indices);
+        // A streamed terrain tile has around a thousand clusters: built serially they cost the frame several
+        // milliseconds. Each cluster is independent.
+        mesh.m_shadowClusters.resize(ShadowGeometryClusterCount(data.indices.size()));
+        core::TaskPool::Shared().RunRanges(mesh.m_shadowClusters.size(), 64,
+            [&](std::size_t, std::size_t begin, std::size_t end)
+            {
+                for (std::size_t cluster = begin; cluster < end; ++cluster)
+                    mesh.m_shadowClusters[cluster] = BuildShadowGeometryCluster(data.vertices, data.indices, cluster);
+            });
         return mesh;
     }
 
@@ -2585,42 +2593,108 @@ namespace PlutoGE::render
             target.grid = layer->grid;
             target.revision = layer->revision;
         };
-        // The terrain layer's sky horizons, when present, are the right half of a texture twice as wide
-        // (SunOcclusion.slang terrainSkyHorizonTexel): one binding serves both.
-        const auto *terrain = m_sunOcclusion.terrain.get();
-        if (!terrain || !terrain->Valid())
-            m_terrainOcclusionTexture = {};
-        else if (!m_terrainOcclusionTexture.Present() || m_terrainOcclusionTexture.revision != terrain->revision ||
-                 !(m_terrainOcclusionTexture.grid == terrain->grid))
-        {
-            const bool horizons = terrain->HasHorizons();
-            const auto size = static_cast<std::size_t>(terrain->grid.resolution);
-            std::vector<glm::vec4> texels;
-            if (horizons)
-            {
-                texels.resize(2 * size * size);
-                for (std::size_t z = 0; z < size; ++z)
-                {
-                    std::copy_n(terrain->texels.begin() + static_cast<std::ptrdiff_t>(z * size), size,
-                                texels.begin() + static_cast<std::ptrdiff_t>(2 * z * size));
-                    std::copy_n(terrain->horizons->begin() + static_cast<std::ptrdiff_t>(z * size), size,
-                                texels.begin() + static_cast<std::ptrdiff_t>((2 * z + 1) * size));
-                }
-            }
-            rhi::TextureDescriptor descriptor;
-            descriptor.width = static_cast<std::uint32_t>((horizons ? 2 : 1) * size);
-            descriptor.height = static_cast<std::uint32_t>(size);
-            descriptor.format = rhi::Format::R32G32B32A32Float;
-            descriptor.usage = rhi::TextureUsage::Sampled;
-            descriptor.debugName = "Terrain sun occlusion";
-            descriptor.mipLevels = 1;
-            m_terrainOcclusionTexture.texture = rhi::Texture(*m_device, m_device->CreateTexture(descriptor,
-                Bytes(std::span(horizons ? texels : terrain->texels))));
-            m_terrainOcclusionTexture.grid = terrain->grid;
-            m_terrainOcclusionTexture.revision = terrain->revision;
-            m_terrainOcclusionTexture.horizons = horizons;
-        }
+        UploadTerrainOcclusion();
         upload(m_canopyOcclusionTexture, m_sunOcclusion.canopy.get(), rhi::Format::R32G32Float, "Canopy sun occlusion");
+    }
+
+    namespace
+    {
+        // Rows [first, first + count) of the terrain layer's texture. Its sky horizons, when present, are the right half
+        // of a texture twice as wide (SunOcclusion.slang terrainSkyHorizonTexel): one binding serves both.
+        std::span<const glm::vec4> TerrainOcclusionRows(const TerrainSunOcclusion &layer, std::size_t first, std::size_t count,
+                                                        std::vector<glm::vec4> &scratch)
+        {
+            const auto size = static_cast<std::size_t>(layer.grid.resolution);
+            if (!layer.HasHorizons())
+                return std::span(layer.texels).subspan(first * size, count * size);
+            scratch.resize(2 * size * count);
+            for (std::size_t row = 0; row < count; ++row)
+            {
+                const auto source = static_cast<std::ptrdiff_t>((first + row) * size);
+                std::copy_n(layer.texels.begin() + source, size, scratch.begin() + static_cast<std::ptrdiff_t>(2 * row * size));
+                std::copy_n(layer.horizons->begin() + source, size, scratch.begin() + static_cast<std::ptrdiff_t>((2 * row + 1) * size));
+            }
+            return scratch;
+        }
+    }
+
+    void BasicRenderer::UploadTerrainOcclusion()
+    {
+        auto &front = m_terrainOcclusionTexture;
+        auto &refresh = m_terrainOcclusionRefresh;
+        const auto &terrain = m_sunOcclusion.terrain;
+        if (!terrain || !terrain->Valid())
+        {
+            front = {};
+            refresh = {};
+            return;
+        }
+        const auto size = static_cast<std::uint32_t>(terrain->grid.resolution);
+        const bool horizons = terrain->HasHorizons();
+        rhi::TextureDescriptor descriptor;
+        descriptor.width = (horizons ? 2u : 1u) * size;
+        descriptor.height = size;
+        descriptor.format = rhi::Format::R32G32B32A32Float;
+        descriptor.usage = rhi::TextureUsage::Sampled;
+        descriptor.debugName = "Terrain sun occlusion";
+        descriptor.mipLevels = 1;
+        const auto replaceFront = [&](const std::shared_ptr<const TerrainSunOcclusion> &layer)
+        {
+            std::vector<glm::vec4> scratch;
+            front.texture = rhi::Texture(*m_device, m_device->CreateTexture(descriptor,
+                Bytes(TerrainOcclusionRows(*layer, 0, size, scratch))));
+            front.grid = layer->grid;
+            front.revision = layer->revision;
+            front.horizons = layer->HasHorizons();
+        };
+
+        // A refresh in progress finishes the revision it started with; a newer one follows once it is shown.
+        const bool sameShape = front.Present() && front.grid == terrain->grid && front.horizons == horizons;
+        if (!refresh.layer)
+        {
+            if (front.Present() && front.revision == terrain->revision && sameShape)
+                return;
+            if (!sameShape)
+            {
+                // The first layer, or a new grid: nothing older can stand in, so it is created whole at once.
+                refresh = {};
+                replaceFront(terrain);
+                return;
+            }
+            refresh.layer = terrain;
+            refresh.nextRow = 0;
+            // The back texture is the front before last, kept for this; a 32 MB layer is not allocated per revision.
+            if (!refresh.texture)
+                refresh.texture = rhi::Texture(*m_device, m_device->CreateTexture(descriptor));
+        }
+        else if (!sameShape)
+        {
+            refresh = {};
+            replaceFront(terrain);
+            return;
+        }
+
+        // A layer changes a few times a second while a world streams in (SunOcclusionBuilder kSweepInterval): written in
+        // bands of about 4 MB, a refresh takes a handful of frames, where re-creating the texture took one frame tens of
+        // milliseconds.
+        constexpr std::size_t BandBytes = std::size_t(4) << 20;
+        const std::uint32_t rowBytes = descriptor.width * static_cast<std::uint32_t>(sizeof(glm::vec4));
+        const std::uint32_t count = std::min(size - refresh.nextRow, std::max(1u, static_cast<std::uint32_t>(BandBytes / rowBytes)));
+        if (!m_device->WriteTextureRows(refresh.texture.Get(), refresh.nextRow, count,
+                                        Bytes(TerrainOcclusionRows(*refresh.layer, refresh.nextRow, count, refresh.scratch))))
+        {
+            // The backend cannot write rows: the revision is created whole, as before.
+            const auto layer = std::move(refresh.layer);
+            refresh = {};
+            replaceFront(layer);
+            return;
+        }
+        refresh.nextRow += count;
+        if (refresh.nextRow < size)
+            return;
+        std::swap(front.texture, refresh.texture);
+        front.revision = refresh.layer->revision;
+        refresh.layer.reset();
     }
 
     void BasicRenderer::Render(const glm::mat4 &viewProjection, std::span<const BasicDraw> draws)

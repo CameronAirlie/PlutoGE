@@ -1,4 +1,5 @@
 #include "PlutoGE/core/TaskPool.h"
+#include "PlutoGE/core/ThreadPriority.h"
 
 #include <algorithm>
 #include <atomic>
@@ -23,12 +24,16 @@ namespace PlutoGE::core
     {
         thread_local bool t_insideTask = false;
 
-        void NameCurrentThread([[maybe_unused]] unsigned index)
+        // Names the worker and, for a background pool, lowers its priority.
+        void PrepareWorkerThread([[maybe_unused]] unsigned index, TaskPool::WorkerPriority priority)
         {
+            const bool background = priority == TaskPool::WorkerPriority::Background;
 #ifdef _WIN32
-            const auto name = L"PlutoGE task worker " + std::to_wstring(index);
+            const auto name = (background ? L"PlutoGE background worker " : L"PlutoGE task worker ") + std::to_wstring(index);
             SetThreadDescription(GetCurrentThread(), name.c_str());
 #endif
+            if (background)
+                SetCurrentThreadPriority(ThreadPriority::Background);
         }
     }
 
@@ -88,9 +93,9 @@ namespace PlutoGE::core
             return nullptr;
         }
 
-        void WorkerLoop(unsigned index)
+        void WorkerLoop(unsigned index, TaskPool::WorkerPriority priority)
         {
-            NameCurrentThread(index);
+            PrepareWorkerThread(index, priority);
             std::unique_lock lock(mutex);
             for (;;)
             {
@@ -117,12 +122,12 @@ namespace PlutoGE::core
         }
     };
 
-    TaskPool::TaskPool(unsigned workerCount) : m_impl(std::make_unique<Impl>())
+    TaskPool::TaskPool(unsigned workerCount, WorkerPriority priority) : m_impl(std::make_unique<Impl>())
     {
         try
         {
             for (unsigned index = 0; index < workerCount; ++index)
-                m_impl->workers.emplace_back([impl = m_impl.get(), index] { impl->WorkerLoop(index + 1); });
+                m_impl->workers.emplace_back([impl = m_impl.get(), index, priority] { impl->WorkerLoop(index + 1, priority); });
         }
         catch (...)
         {
@@ -207,6 +212,12 @@ namespace PlutoGE::core
     TaskPool &TaskPool::Shared()
     {
         static TaskPool pool;
+        return pool;
+    }
+
+    TaskPool &TaskPool::Background()
+    {
+        static TaskPool pool(std::max(std::thread::hardware_concurrency(), 1u) - 1, WorkerPriority::Background);
         return pool;
     }
 }

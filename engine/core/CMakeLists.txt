@@ -6,6 +6,7 @@ add_library(PlutoGECore
     src/LoadingScreenRequest.cpp
     src/TaskPool.cpp
     src/FrameWorker.cpp
+    src/ThreadPriority.cpp
     src/FramePacer.cpp
     src/PreciseWait.cpp
     src/CrashReporter.cpp

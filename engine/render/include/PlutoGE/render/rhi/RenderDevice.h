@@ -266,6 +266,12 @@ namespace PlutoGE::render::rhi
         // Replaces a rectangle of a sampled RGBA8 texture's base level with tightly packed texels and regenerates its
         // mips, without re-creating it. Returns false when the backend cannot (callers then re-create the texture).
         virtual bool UpdateTexture(TextureHandle, const TextureRegion &, std::span<const std::byte>) { return false; }
+        // Replaces whole rows [firstRow, firstRow + rowCount) of a sampled single-level texture (RGBA8, R32, RG32 or
+        // RGBA16/32 float) with tightly packed texels, without waiting for the GPU: frames already submitted read the
+        // old rows, later ones the new. Lets a large texture be refreshed a band of rows per frame (a back texture,
+        // swapped in once complete) instead of re-created in one frame. Returns false when the backend cannot.
+        virtual bool WriteTextureRows(TextureHandle, std::uint32_t /*firstRow*/, std::uint32_t /*rowCount*/,
+                                      std::span<const std::byte> /*rows*/) { return false; }
         virtual void DestroyBuffer(BufferHandle buffer) = 0;
         virtual void DestroyTexture(TextureHandle texture) = 0;
         // Synchronous offline HDR capture. Returns linear RGBA, preserving values above one.

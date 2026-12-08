@@ -90,6 +90,9 @@ cbuffer CameraParameters : register(b0, space0)
     // More lightmap layers (LightmapSampling.slang): x the directionality layer (render::LightmapEncoding::
     // Directionality; -1 none); yzw reserved for further encodings.
     float4 lightmapLayersExtra;
+    // Contact-hardening shadows (ShadowPenumbra.slang): x tan of the directional light's angular radius (0: the fixed
+    // softness tent); yzw reserved for local lights' penumbrae.
+    float4 shadowPenumbra;
 };
 
 // Local light types, as BasicRenderer packs them into pointDirectionSpot.w: points, then spots, then rectangles.

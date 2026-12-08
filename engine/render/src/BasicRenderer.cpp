@@ -326,9 +326,12 @@ namespace PlutoGE::render
             // More lightmap layers (LightmapSampling.slang): x the directionality layer (-1 none); yzw reserved for
             // further encodings.
             glm::vec4 lightmapLayersExtra{-1.0f, -1.0f, -1.0f, -1.0f};
+            // Contact-hardening shadows (ShadowPenumbra.slang): x tan of the directional light's angular radius (0: the
+            // fixed softness tent); yzw reserved for local lights.
+            glm::vec4 shadowPenumbra{0.0f};
         };
         static_assert(sizeof(BasicFrameParameters) ==
-                      6896 + 16 * PLUTO_LIGHT_VISIBILITY_ID_ROWS + 16 * PLUTO_SKY_LANE_COUNT + sizeof(CloudOcclusionParameters));
+                      6912 + 16 * PLUTO_LIGHT_VISIBILITY_ID_ROWS + 16 * PLUTO_SKY_LANE_COUNT + sizeof(CloudOcclusionParameters));
         static_assert(PLUTO_MAX_LOCAL_LIGHTS == 32, "Frame parameters carry 32 local lights");
 
         // The SurfaceFeature bits whose BasicLit paths this frame's parameters can reach (SurfaceFeatures.slang states
@@ -344,6 +347,7 @@ namespace PlutoGE::render
             if (frame.distantTerrainShadow.z > 0.0f || frame.distantCanopyShadow.z > 0.0f) features |= SurfaceDistantShadows;
             if (frame.shadowsEnabled != 0)
                 features |= frame.shadowCascadeParameters.w > 0.5f ? SurfaceVirtualShadows : SurfaceCascadedShadows;
+            if (frame.shadowsEnabled != 0 && frame.shadowPenumbra.x > 0.0f) features |= SurfaceContactHardening;
             return features;
         }
 
@@ -2951,6 +2955,9 @@ namespace PlutoGE::render
             frameParameters.skyIrradiance[0].w = 1.0f;
         }
         frameParameters.surfaceWeather = glm::vec4(std::clamp(lighting.weather.wetness, 0.0f, 1.0f), 0.0f, 0.0f, 0.0f);
+        // The angle is the light's angular diameter; the penumbra grows with the tangent of its radius.
+        if (const float angle = std::clamp(lighting.shadowSourceAngle, 0.0f, MaxShadowSourceAngle); angle > 0.0f)
+            frameParameters.shadowPenumbra.x = std::tan(glm::radians(angle) * 0.5f);
         {
             const auto lanes = PackDistantShadowLanes(lighting,
                 m_terrainOcclusionTexture.Present() ? &m_terrainOcclusionTexture.grid : nullptr,

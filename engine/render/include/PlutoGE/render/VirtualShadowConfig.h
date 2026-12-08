@@ -27,6 +27,11 @@
 #define PLUTO_VSM_LEVEL_GRID(level, root) ((level) >= PLUTO_VSM_SPOT_ROOT_BASE ? PLUTO_VSM_SPOT_ROOT_GRID : ((level) >= PLUTO_VSM_DIRECTIONAL_LEVELS ? PLUTO_VSM_SPOT_GRID : (((level) % PLUTO_VSM_CLIPMAP_LEVELS) == (root) ? PLUTO_VSM_ROOT_GRID : PLUTO_VSM_GRID)))
 #define PLUTO_VSM_GRID 128
 #define PLUTO_VSM_PAGE_SIZE 128
+// The widest tent (half-width in texels) a contact-hardening directional filter uses (ShadowPenumbra.slang): the
+// virtual shadow filter resolves at most two pages per axis, and receivers request pages this far around them.
+#define PLUTO_SHADOW_PENUMBRA_MAX_SUPPORT 5.0
+// How many clipmap levels coarser than its own a receiver may filter a penumbra too wide for its level's tent on.
+#define PLUTO_SHADOW_PENUMBRA_COARSER_LEVELS 2
 #define PLUTO_VSM_ATLAS_TILES 32
 #define PLUTO_VSM_DEFAULT_POOL_PAGES 256
 #define PLUTO_VSM_STATS_HISTORICAL_AGE 18

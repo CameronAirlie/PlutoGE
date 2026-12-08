@@ -224,6 +224,7 @@ namespace PlutoGE::scene
             properties.push_back({"Shadow Split Lambda", PropertyType::Float, std::to_string(m_config.directionalShadowSettings.splitLambda)});
             properties.push_back({"Shadow Cascade Blend Distance", PropertyType::Float, std::to_string(m_config.directionalShadowSettings.cascadeBlendDistance)});
             properties.push_back({"Shadow Softness (0 = Hard Shadows)", PropertyType::Float, std::to_string(m_config.directionalShadowSettings.softness)});
+            properties.push_back({"Source Angle (degrees, 0 = Fixed Softness)", PropertyType::Float, std::to_string(m_config.directionalShadowSettings.sourceAngle)});
             properties.push_back({"Shadow Min Caster Texel Radius", PropertyType::Float, std::to_string(m_config.directionalShadowSettings.minCasterTexelRadius)});
             properties.push_back({"Shadow Filter Enabled", PropertyType::Bool, m_config.directionalShadowSettings.screenSpaceFilterEnabled ? "true" : "false"});
             properties.push_back({"Shadow Filter Render Scale", PropertyType::Float, std::to_string(m_config.directionalShadowSettings.screenSpaceFilterRenderScale)});
@@ -248,6 +249,7 @@ namespace PlutoGE::scene
 
     void LightComponent::Deserialize(const std::vector<Property> &properties)
     {
+        bool sawShadowMethod = false, sawSoftness = false, sawSourceAngle = false;
         for (const auto &property : properties)
         {
             if (property.name == "Color")
@@ -323,6 +325,7 @@ namespace PlutoGE::scene
             }
             else if (property.name == "Shadow Method")
             {
+                sawShadowMethod = true;
                 m_config.directionalShadowSettings.method = property.value == "1"
                     ? render::ShadowMethod::Virtual : render::ShadowMethod::Cascaded;
             }
@@ -370,7 +373,15 @@ namespace PlutoGE::scene
             }
             else if (property.name == "Shadow Softness (0 = Hard Shadows)")
             {
+                sawSoftness = true;
                 m_config.directionalShadowSettings.softness = std::max(std::stof(property.value), 0.0f);
+            }
+            else if (property.name == "Source Angle (degrees, 0 = Fixed Softness)")
+            {
+                sawSourceAngle = true;
+                const float angle = std::stof(property.value);
+                m_config.directionalShadowSettings.sourceAngle =
+                    std::isfinite(angle) ? std::clamp(angle, 0.0f, render::MaxShadowSourceAngle) : 0.0f;
             }
             else if (property.name == "Shadow Min Caster Texel Radius")
             {
@@ -426,6 +437,10 @@ namespace PlutoGE::scene
                 SetContactShadowLength(length);
             }
         }
+        // A whole light saved before source angles (its shadow method and softness, but no angle) keeps the fixed
+        // softness it was authored with. Single-property updates (scripts, timelines) never carry both.
+        if (sawShadowMethod && sawSoftness && !sawSourceAngle)
+            m_config.directionalShadowSettings.sourceAngle = 0.0f;
         m_config.spotCone.Sanitize();
         m_config.directionalShadowSettings.distant = m_config.directionalShadowSettings.distant.Sanitized();
         // Every deserialized setting can change the light's shadows.

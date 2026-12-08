@@ -892,6 +892,11 @@ namespace PlutoGE::render
         parameters.levels.y = m_staticDepth ? m_staticGeneration : 0u;
         parameters.levels.z = static_cast<std::uint32_t>(m_capacity);
         parameters.settings = {lighting.shadowSoftness, 1, m_frame == 1 ? 1 : 0, m_resolutionPolicy.Scale()};
+        // Contact hardening: the widest tent, and two coarser levels for wider penumbrae (a quarter and a sixteenth of
+        // the receiver's own pages' area), which take penumbrae up to four times this level's tent.
+        parameters.receiverFilter = lighting.shadowSourceAngle > 0.0f
+            ? glm::vec4(PLUTO_SHADOW_PENUMBRA_MAX_SUPPORT, float(PLUTO_SHADOW_PENUMBRA_COARSER_LEVELS), 0.0f, 0.0f)
+            : glm::vec4(0.0f);
         auto inputKey = parameters;
         inputKey.limits.y = 0; inputKey.settings.z = 0;
         changed |= std::memcmp(&inputKey, &m_previousInputs, sizeof(inputKey)) != 0;

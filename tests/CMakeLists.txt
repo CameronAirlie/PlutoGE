@@ -260,6 +260,7 @@ if (PLUTO_ENABLE_FSR2)
 endif()
 add_test(NAME PlutoGEVulkanSsrTests COMMAND PlutoGEVulkanRhiTests --ssr-only)
 add_test(NAME PlutoGEVulkanVsmOnlyTests COMMAND PlutoGEVulkanRhiTests --vsm-only)
+add_test(NAME PlutoGEVulkanContactHardeningShadowTests COMMAND PlutoGEVulkanRhiTests --contact-hardening)
 add_test(NAME PlutoGEVulkanVsmMembershipTests COMMAND PlutoGEVulkanRhiTests --vsm-membership)
 add_test(NAME PlutoGEVulkanVsmReceiverReuseTests COMMAND PlutoGEVulkanRhiTests --vsm-reuse)
 add_test(NAME PlutoGEVulkanVsmStaticLayerTests COMMAND PlutoGEVulkanRhiTests --vsm-static-layer)
@@ -1529,7 +1530,7 @@ set(PLUTO_GPU_TESTS
     PlutoGEVulkanDetailGrassTests PlutoGEVulkanImpostorTests PlutoGEVulkanGpuInstanceCullingTests
     PlutoGEVulkanGpuInstanceBatchingTests PlutoGEVulkanNightSkyTests PlutoGEVulkanRenderOptimizationTests
     PlutoGEVulkanSkinningTests PlutoGEOrthographicUpscalerTests PlutoGEVulkanFsr2Tests PlutoGEVulkanSsrTests
-    PlutoGEVulkanVsmOnlyTests PlutoGEVulkanVsmMembershipTests PlutoGEVulkanVsmReceiverReuseTests
+    PlutoGEVulkanVsmOnlyTests PlutoGEVulkanContactHardeningShadowTests PlutoGEVulkanVsmMembershipTests PlutoGEVulkanVsmReceiverReuseTests
     PlutoGEVulkanVsmStaticLayerTests PlutoGEVulkanDisabledEffectTests PlutoGEVulkanVctPublicationTests
     PlutoGEVulkanVsmPerformanceTests PlutoGEVctWorldCacheRenderingTests PlutoGEVctRemovedCharacterTests
     PlutoGEVulkanPresentationTests PlutoGEVulkanNativeUIRender PlutoGEVulkanParticlePointTests

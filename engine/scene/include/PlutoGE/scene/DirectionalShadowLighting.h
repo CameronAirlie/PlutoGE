@@ -3,6 +3,7 @@
 #include "PlutoGE/render/BasicRenderer.h"
 #include "PlutoGE/scene/components/LightComponent.h"
 #include <algorithm>
+#include <cmath>
 
 namespace PlutoGE::scene
 {
@@ -31,6 +32,8 @@ namespace PlutoGE::scene
         lighting.shadowCascadeBlendDistance = std::max(
             settings.cascadeBlendDistance, 0.0f);
         lighting.shadowSoftness = std::max(settings.softness, 0.0f);
+        lighting.shadowSourceAngle = std::isfinite(settings.sourceAngle)
+            ? std::clamp(settings.sourceAngle, 0.0f, render::MaxShadowSourceAngle) : 0.0f;
         lighting.shadowFilterEnabled = settings.screenSpaceFilterEnabled;
         lighting.shadowFilterRenderScale = std::clamp(
             settings.screenSpaceFilterRenderScale, 0.25f, 1.0f);

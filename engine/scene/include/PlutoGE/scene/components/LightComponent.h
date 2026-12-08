@@ -49,6 +49,9 @@ namespace PlutoGE::scene
         float splitLambda = 0.9f;
         float cascadeBlendDistance = 4.0f;
         float softness = 1.5f;
+        // The light's angular diameter in degrees (render::BasicLighting::shadowSourceAngle): shadows harden at contacts
+        // and soften with distance. New lights take the sun's; files without it load 0, the fixed softness they had.
+        float sourceAngle = 0.53f;
         float minCasterTexelRadius = 0.0f;
         bool screenSpaceFilterEnabled = true;
         float screenSpaceFilterRenderScale = 0.5f;

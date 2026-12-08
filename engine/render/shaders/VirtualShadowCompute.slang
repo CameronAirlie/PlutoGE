@@ -86,7 +86,8 @@ groupshared uint localRequests[128];
 void requestFootprint(float3 world, int level)
 {
     float2 uv = virtualCoordinate(vsm, level, world).xy;
-    float guard = (clamp(vsm.settings.x, 0.0, 4.0) + 2.0) / virtualResolution(vsm, level);
+    // The filter's tent half-width plus a texel: the softness tent, or the widest contact-hardening tent.
+    float guard = (max(clamp(vsm.settings.x, 0.0, 4.0) + 1.0, vsm.receiverFilter.x) + 1.0) / virtualResolution(vsm, level);
     if (level >= PLUTO_VSM_DIRECTIONAL_LEVELS)
     {
         // Surface normal bias is applied before perspective projection. Narrow
@@ -132,6 +133,10 @@ void requestMain(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex)
         requestFootprint(world, level);
         if (virtualLevelBlend(vsm, level, world, footprint) > 0.0)
             requestFootprint(world, level + 1);
+        // Contact hardening filters penumbrae too wide for this level's tent on coarser levels (BasicLit.slang
+        // evaluateVirtualShadowLevels).
+        for (int coarser = 1; coarser <= int(vsm.receiverFilter.y) && level + coarser <= int(virtualRootLevel(vsm)); ++coarser)
+            requestFootprint(world, level + coarser);
     }
     // While the light turns, the incoming clipmap requests what the presented one will need once it takes over.
     const int incoming = vsm.camera.w > 0.5 && virtualIncomingActive(vsm)

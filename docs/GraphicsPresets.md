@@ -72,6 +72,7 @@ scripts that lack the new id get its tier value or "no cap".
 | Shadows | Spot light shadows (`spotShadowResolution`) | 512–2048 | 512 | 1024 | 2048 | 2048 |
 | Shadows | Point light shadows (`pointShadowResolution`) | 128–512 | 256 | 512 | 512 | 512 |
 | Shadows | Contact / traced shadows, foliage shadow sway | | Off | On | On | On |
+| Shadows | Contact-hardening shadows (`contactHardeningShadows`) | | Off | Off | On | On |
 | Shadows | Distant shadows (`distantShadows`) | | On | On | On | On |
 | Lighting | Ambient occlusion / samples (`ambientOcclusionSamples`) | 4–32 | Off / 8 | On / 16 | On / 32 | On / 32 |
 | Lighting | Global illumination / GI rays per probe (`giRays`) | 32–256 | Off / 64 | Off / 96 | On / 256 | On / 256 |
@@ -141,6 +142,10 @@ particles; the runtime policy does.
 **Foliage detail** caps `BasicLighting::foliageDetail` ([FOLIAGE.md](FOLIAGE.md)). **Grass** ceilings scale each detail
 grass layer's authored density, and its draw, full-density and LOD distances together ([DETAIL_GRASS.md](DETAIL_GRASS.md)).
 Contact shadows are skipped for the sun and every local light.
+
+**Contact-hardening shadows** (High and Epic): the sun's shadows sharpen at contact and soften with distance from
+the caster, by the directional light's Source Angle ([CONTACT_HARDENING_SHADOWS.md](CONTACT_HARDENING_SHADOWS.md)). Off,
+every light keeps its fixed softness and the blocker search is compiled out.
 
 **Distant shadows** (on at every tier): terrain and forest canopies shade surfaces past the shadow distance, and distant
 impostors tilt their shading with the ground ([DISTANT_SHADOWS.md](DISTANT_SHADOWS.md)). Off, they and the impostor

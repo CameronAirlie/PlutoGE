@@ -47,8 +47,12 @@ namespace PlutoGE::render
         // becomes the presented clipmap.
         glm::uvec4 transition{};
         std::array<glm::uvec4, (PLUTO_VSM_LEVELS + 3) / 4> membershipEpochs{};
+        // x: the widest tent half-width receivers filter with (texels), which page marking reserves around them: 0 for
+        // the softness tent, PLUTO_SHADOW_PENUMBRA_MAX_SUPPORT with contact hardening (ShadowPenumbra.slang). y: how
+        // many levels coarser than its own a receiver may filter a wide penumbra on; marking requests them too.
+        glm::vec4 receiverFilter{0.0f};
     };
-    static_assert(sizeof(VirtualShadowParameters) == 272 + 96 * PLUTO_VSM_LEVELS + 16 * ((PLUTO_VSM_LEVELS + 3) / 4));
+    static_assert(sizeof(VirtualShadowParameters) == 288 + 96 * PLUTO_VSM_LEVELS + 16 * ((PLUTO_VSM_LEVELS + 3) / 4));
 
     // Read-only receiver bindings of one recorded VSM frame. A secondary view of
     // the same scene from the same viewpoint (a camera-stack overlay) samples

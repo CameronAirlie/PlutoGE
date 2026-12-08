@@ -7,7 +7,7 @@ Status: in progress on branch `lighting-parity`, one commit per step.
 | 1 Glossy GI reflections | Done |
 | 2 Directional lightmaps | Done |
 | 3 GI outside the probes' reach | Done |
-| 4a Contact-hardening shadows | |
+| 4a Contact-hardening shadows | Done (directional; spot/point follow-up) |
 | 4b IES light profiles | |
 | 5 Textured ray-traced GI hits | |
 
@@ -109,6 +109,11 @@ Problem: shadow softness is a fixed filter width, so a pole's shadow is as soft 
   directional shadow mask pass runs the search once per pixel, outside the material shaders.
 - **Tests.** Shadow tests with a tall thin caster: penumbra width near the caster's foot must be narrower than at its
   tip with a source angle, and equal with 0.
+
+As built ([CONTACT_HARDENING_SHADOWS.md](../CONTACT_HARDENING_SHADOWS.md)): directional lights only. Spot lights are
+not done; they keep their fixed filter, as point lights do, and are a follow-up. VSM texels near the camera are too
+fine for a 5-texel search to see a sun-sized penumbra, so the clipmap path searches two levels coarser and filters on
+the finest level whose tent holds the penumbra. Page marking requests those levels.
 
 ## Step 4b: IES light profiles
 

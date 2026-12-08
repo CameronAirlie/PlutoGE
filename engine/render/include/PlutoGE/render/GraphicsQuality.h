@@ -74,6 +74,8 @@ namespace PlutoGE::render
         bool contactShadows = true;
         // Distant shadows past the shadow distance: terrain and forest canopies (BasicLighting::distantShadows).
         bool distantShadows = true;
+        // Contact-hardening sun shadows (BasicLighting::shadowSourceAngle): off, shadows keep the fixed softness.
+        bool contactHardeningShadows = true;
         // Traced shadows: local lights without a shadow map tested against the world (walls, floors, terrain) so their
         // light stops there (BasicPointLight::tracedShadows, RenderingSettings::tracedShadowLights).
         bool tracedShadows = true;
@@ -153,6 +155,7 @@ namespace PlutoGE::render
             lighting.foliageDetail = std::min(lighting.foliageDetail, foliageDetail);
             lighting.drawDistanceScale = std::min(lighting.drawDistanceScale, drawDistance);
             if (!contactShadows) lighting.contactShadowLength = 0.0f;
+            if (!contactHardeningShadows) lighting.shadowSourceAngle = 0.0f;
             if (!distantShadows)
             {
                 lighting.distantShadows.terrain = lighting.distantShadows.canopy = false;

@@ -94,8 +94,9 @@ namespace PlutoGE::render
     rhi::PipelineHandle DirectionalShadowMask::Pipeline(std::uint32_t features)
     {
         if (!m_device) return {};
-        // Only the shadow method selects code in the mask shader; the other paths are absent from it anyway.
-        constexpr std::uint32_t methods = SurfaceVirtualShadows | SurfaceCascadedShadows;
+        // Only the shadow method and its contact hardening select code in the mask shader; the other paths are absent
+        // from it anyway.
+        constexpr std::uint32_t methods = SurfaceVirtualShadows | SurfaceCascadedShadows | SurfaceContactHardening;
         const std::uint32_t key = (features & methods) | (AllSurfaceFeatures & ~methods);
         auto found = m_pipelines.find(key);
         if (found == m_pipelines.end())

@@ -265,6 +265,10 @@ namespace PlutoGE::render
                 Allow("contactShadows", "Contact shadows",
                     "Allows screen-space contact shadows from the sun and local lights.", Shadows, &Q::contactShadows,
                     {0, 1, 1, 1}),
+                Allow("contactHardeningShadows", "Contact-hardening shadows",
+                    "Allows the sun's shadows to sharpen where objects touch and soften with height, from a search "
+                    "of the shadow map around each pixel (the sun's Source Angle). About a dozen extra texel reads per "
+                    "pixel; off, shadows keep one width.", Shadows, &Q::contactHardeningShadows, {0, 0, 1, 1}),
                 Allow("distantShadows", "Distant shadows",
                     "Allows terrain and forest canopies to shadow the landscape past the shadow distance, from coarse "
                     "maps rebuilt only when the terrain, foliage or sun changes. A few texel reads per pixel.", Shadows,

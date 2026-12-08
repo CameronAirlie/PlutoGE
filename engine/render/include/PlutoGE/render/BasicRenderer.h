@@ -1190,6 +1190,10 @@ namespace PlutoGE::render
         float shadowSplitLambda = 0.9f;
         float shadowCascadeBlendDistance = 4.0f;
         float shadowSoftness = 1.5f;
+        // The directional light's angular diameter in degrees (the sun's is about 0.53), up to MaxShadowSourceAngle.
+        // Above zero, shadows harden towards contacts and soften with the occluder's distance (contact hardening,
+        // docs/CONTACT_HARDENING_SHADOWS.md); shadowSoftness stays their minimum width. Zero keeps the fixed width.
+        float shadowSourceAngle = 0.0f;
         bool shadowFilterEnabled = true;
         float shadowFilterRenderScale = 0.5f;
         std::uint32_t shadowFilterRadius = 2;

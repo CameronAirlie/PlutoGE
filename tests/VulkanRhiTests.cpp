@@ -80,6 +80,7 @@
 #include "VirtualShadowPerformanceChecks.h"
 #include "VirtualShadowStaticLayerChecks.h"
 #include "VsmOnlyRenderingChecks.h"
+#include "ContactHardeningShadowChecks.h"
 #include "DisabledEffectRenderingChecks.h"
 #include "VsmMembershipChecks.h"
 
@@ -651,6 +652,12 @@ int main(int argc, char **argv)
             if (light.GetLight().directionalShadowSettings.method != ShadowMethod::Virtual)
                 throw std::runtime_error("Directional light did not default to VSM");
             CheckVsmOnlyRendering(renderer, [&](rhi::TextureHandle texture) { return device.ReadTextureRgba8(texture); });
+            return 0;
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "--contact-hardening")
+        {
+            CheckContactHardeningSettings();
+            CheckContactHardeningShadows(renderer, [&](rhi::TextureHandle texture) { return device.ReadTextureRgba8(texture); });
             return 0;
         }
         if (argc > 1 && std::string_view(argv[1]) == "--vsm-reuse")

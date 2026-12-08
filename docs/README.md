@@ -59,7 +59,7 @@ Inspector. Other code blocks are explicitly identified as fragments.
 | Light through leaves and canopies, on voxel and hardware GI | [Foliage transmission](FOLIAGE_TRANSMISSION.md) |
 | Surface marks | [Decals](decals.md) |
 | Highlighting what the player can interact with | [Outlines](OUTLINES.md) |
-| Directional shadows | [Virtual shadow maps](virtual-shadow-maps.md), [defaults and compatibility](VSM_DEFAULT.md), [cascade caching and caster culling](cascaded-shadow-caching.md), [distant terrain and canopy shadows](DISTANT_SHADOWS.md) |
+| Directional shadows | [Virtual shadow maps](virtual-shadow-maps.md), [defaults and compatibility](VSM_DEFAULT.md), [cascade caching and caster culling](cascaded-shadow-caching.md), [distant terrain and canopy shadows](DISTANT_SHADOWS.md), [contact-hardening shadows](CONTACT_HARDENING_SHADOWS.md) |
 | Clouds and weather | [Cloud shadows, overcast light and cloud rendering](CLOUD_SHADOWS.md), [weather state and rain](WEATHER.md), [height fog, fog volumes and light glow](FOG.md) |
 | Dust motes, pollen and other specks in the air around the camera | [Airborne particles](AIRBORNE_PARTICLES.md) |
 | Local lights and shadows | [Physical lights](physical-local-lights.md), [point shadow filtering](point-shadow-filtering.md), [light occlusion: light selection, traced and contact shadows](LIGHT_OCCLUSION.md) |

@@ -553,6 +553,33 @@ float4 gatherConventionalShadowCascade(int cascade, float2 uv)
     return directionalShadowTexture3.GatherRed(uv);
 }
 
+// Contact hardening's tent half-width on a cascade (ShadowPenumbra.slang): blockers from a 3x3 grid of 2x2 gathers
+// four texels apart, which spans the widest tent. Texels off the map are not searched.
+float cascadePenumbraSupport(int cascade, float2 position, float2 shadowUv, float2 texelSize, float receiverDepth,
+                             float2 receiverPlaneGradient, float minimumSupport)
+{
+    ShadowBlockers blockers = shadowBlockersNone();
+    const float2 centre = floor(position);
+    [unroll] for (int y = -1; y <= 1; ++y)
+        [unroll] for (int x = -1; x <= 1; ++x)
+        {
+            const float2 baseTexel = centre + float2(x, y) * 4.0;
+            if (any(baseTexel < 0.0) || any((baseTexel + 1.5) * texelSize >= 1.0))
+                continue;
+            const float4 stored = gatherConventionalShadowCascade(cascade, (baseTexel + 1.0) * texelSize);
+            // Gather order: (0,1), (1,1), (1,0), (0,0).
+            const float4 tx = baseTexel.x + float4(0.5, 1.5, 1.5, 0.5);
+            const float4 ty = baseTexel.y + float4(1.5, 1.5, 0.5, 0.5);
+            const float4 receiver = receiverDepth + receiverPlaneGradient.x * (tx * texelSize.x - shadowUv.x)
+                                                  + receiverPlaneGradient.y * (ty * texelSize.y - shadowUv.y);
+            addShadowBlockers(blockers, stored, receiver, float4(1.0));
+        }
+    // Map depth is scaled by shadowDepthScale; the cascade's depth range is its world length along the light.
+    const float depthToWorld = shadowCascadeMetrics[cascade].y / max(shadowDepthScale, 0.000001);
+    return penumbraSupport(penumbraHalfWidth(blockers, receiverDepth, depthToWorld, shadowPenumbra.x),
+                           shadowCascadeMetrics[cascade].x, minimumSupport, PLUTO_SHADOW_PENUMBRA_MAX_SUPPORT);
+}
+
 // Bilinear visibility of one gathered 2x2 texel block at `uv`.
 float compareGatheredShadowTexels(float4 depths, float2 baseTexel, float2 fraction, float2 texelSize,
                                   float2 uv, float receiverDepth, float2 receiverPlaneGradient)
@@ -755,22 +782,40 @@ float evaluateSpotVirtualShadow(uint level, float3 world, float3 normal, float3 
     }
     return 1.0;
 }
+// Contact-hardening directional shadows (ShadowPenumbra.slang): the light has a size and the pipeline keeps the search.
+bool contactHardeningActive()
+{
+    return kSurfaceContactHardening && shadowPenumbra.x > 0.0;
+}
+
 float evaluateVirtualShadowLevels(float3 world, float3 normal, float3 worldDx, float3 worldDy,
                                   float slope, int firstLevel, int endLevel,
                                   out float rawVisibility, out float normalizedLevel)
 {
     rawVisibility = 1.0; normalizedLevel = 0.0;
+    // Contact hardening (ShadowPenumbra.slang). A penumbra reaches as far outside the shadow as the light's projected
+    // size, so blockers are searched for receiverFilter.y levels coarser than the first resident one (texels twice
+    // as wide each, so the widest tent covers four times the area; marking requests those levels and reserves the
+    // tent around receivers, receiverFilter.x). The blockers give the penumbra's world half-width, and the finest
+    // level from the first resident one whose tent holds it filters; wider penumbrae clamp to the search level.
+    const bool hardening = contactHardeningActive();
+    float penumbraWorld = -1.0;
+    int residentLevel = -1;
     for (int level = firstLevel; level < endLevel; ++level)
     {
+        const bool searching = hardening && penumbraWorld < 0.0;
         // Softness is defined at the requested resolution. A coarse fallback
         // must not multiply the world-space penumbra by its larger texel size.
-        const float support = 1.0 + clamp(vsm.settings.x, 0.0, 4.0) *
+        const float softSupport = 1.0 + clamp(vsm.settings.x, 0.0, 4.0) *
             min(1.0, vsm.metrics[firstLevel].x / vsm.metrics[level].x);
+        const float searchSupport = searching ? max(softSupport, PLUTO_SHADOW_PENUMBRA_MAX_SUPPORT)
+            : hardening ? penumbraSupport(penumbraWorld, vsm.metrics[level].x, softSupport, PLUTO_SHADOW_PENUMBRA_MAX_SUPPORT)
+            : softSupport;
         float3 receiver = world + normal * vsm.metrics[level].x * lerp(0.08, 0.60, slope);
         float3 coordinate = virtualCoordinate(vsm, level, receiver);
         float2 position = coordinate.xy * virtualResolution(vsm, level) - 0.5;
-        int2 first = int2(floor(position - support)) + 1;
-        int2 last = int2(ceil(position + support)) - 1;
+        int2 first = int2(floor(position - searchSupport)) + 1;
+        int2 last = int2(ceil(position + searchSupport)) - 1;
         if (any(first < 0) || any(last >= virtualResolution(vsm, level)) || coordinate.z < 0 || coordinate.z > 1) continue;
         int2 lowPage = first / PLUTO_VSM_PAGE_SIZE, highPage = last / PLUTO_VSM_PAGE_SIZE;
         // Decode each resident page once into an integer virtual-to-atlas
@@ -807,6 +852,16 @@ float evaluateVirtualShadowLevels(float3 world, float3 normal, float3 worldDx, f
         // Try a resident coarser clipmap when the requested filter footprint
         // is unavailable. The VSM path never samples conventional cascades.
         if (!complete) continue;
+        if (searching && residentLevel < 0)
+        {
+            residentLevel = level;
+            const int searchLevel = min(level + int(vsm.receiverFilter.y), endLevel - 1);
+            if (searchLevel > level)
+            {
+                level = searchLevel - 1;
+                continue;
+            }
+        }
         float3 dx = mul(vsm.matrices[level], float4(worldDx, 0)).xyz;
         float3 dy = mul(vsm.matrices[level], float4(worldDy, 0)).xyz;
         float2 gradient = computeReceiverPlaneDepthGradient(dx, dy);
@@ -817,6 +872,37 @@ float evaluateVirtualShadowLevels(float3 world, float3 normal, float3 worldDx, f
         // Page crossings and diagnostic reference mode retain scalar addressing.
         const int pageBoundaryX = (lowPage.x + 1) * PLUTO_VSM_PAGE_SIZE;
         const int pageBoundaryY = (lowPage.y + 1) * PLUTO_VSM_PAGE_SIZE;
+        float support = searchSupport;
+        if (searching)
+        {
+            // Every fourth texel pair per axis of the search footprint, page by page (as the tent below). Reference
+            // mode searches the same way, so it checks the tent alone.
+            ShadowBlockers blockers = shadowBlockersNone();
+            [ForceUnroll] for (int corner = 0; corner < 4; ++corner)
+            {
+                const bool right = (corner & 1) != 0, top = (corner & 2) != 0;
+                if ((right && lowPage.x == highPage.x) || (top && lowPage.y == highPage.y)) continue;
+                const int2 cornerFirst = int2(right ? pageBoundaryX : first.x, top ? pageBoundaryY : first.y);
+                const int2 cornerLast = int2(right || lowPage.x == highPage.x ? last.x : pageBoundaryX - 1,
+                                             top || lowPage.y == highPage.y ? last.y : pageBoundaryY - 1);
+                searchResidentVirtualBlockers(virtualShadowAtlas, vsm.pool.z, virtualResolution(vsm, level),
+                    atlasOffsets[corner], cornerFirst, cornerLast, coordinate.xy, gradient, depth, 4, blockers);
+            }
+            penumbraWorld = penumbraHalfWidth(blockers, depth, vsm.metrics[level].y, shadowPenumbra.x);
+            int penumbraLevel = level;
+            for (int finer = level - 1; finer >= residentLevel; --finer)
+                if (penumbraTexels(penumbraWorld, vsm.metrics[finer].x) <= PLUTO_SHADOW_PENUMBRA_MAX_SUPPORT)
+                    penumbraLevel = finer;
+            // Filter on the finer level; one that is not resident falls back towards this one.
+            if (penumbraLevel < level)
+            {
+                level = penumbraLevel - 1;
+                continue;
+            }
+            support = penumbraSupport(penumbraWorld, vsm.metrics[level].x, softSupport, PLUTO_SHADOW_PENUMBRA_MAX_SUPPORT);
+            first = int2(floor(position - support)) + 1;
+            last = int2(ceil(position + support)) - 1;
+        }
         normalizedLevel = float(level) / virtualRootLevel(vsm);
         if (pointParameters.w != 3.0)
         {
@@ -828,9 +914,11 @@ float evaluateVirtualShadowLevels(float3 world, float3 normal, float3 worldDx, f
             {
                 const bool right = (corner & 1) != 0, top = (corner & 2) != 0;
                 if ((right && lowPage.x == highPage.x) || (top && lowPage.y == highPage.y)) continue;
-                const int2 cornerFirst = int2(right ? pageBoundaryX : first.x, top ? pageBoundaryY : first.y);
-                const int2 cornerLast = int2(right || lowPage.x == highPage.x ? last.x : pageBoundaryX - 1,
-                                             top || lowPage.y == highPage.y ? last.y : pageBoundaryY - 1);
+                // Pages come from the search footprint; the tent's own may be narrower and leave a page empty.
+                const int2 cornerFirst = int2(right ? max(first.x, pageBoundaryX) : first.x,
+                                              top ? max(first.y, pageBoundaryY) : first.y);
+                const int2 cornerLast = int2(right || lowPage.x == highPage.x ? last.x : min(last.x, pageBoundaryX - 1),
+                                             top || lowPage.y == highPage.y ? last.y : min(last.y, pageBoundaryY - 1));
                 accumulateResidentVirtualTent(virtualShadowAtlas, vsm.pool.z, virtualResolution(vsm, level),
                     atlasOffsets[corner], cornerFirst, cornerLast, position, coordinate.xy, gradient, depth,
                     support, nearestTexel, visibility, weightSum, rawVisibility);
@@ -1008,13 +1096,16 @@ float evaluateShadowCascade(int cascade, float3 worldPosition, float3 worldDx, f
     const float2 texelSize = shadowInverseResolutions[cascade].xy;
     // Softness controls shadow-map filtering. Screen-space blur settings must
     // not spread a sparse PCF grid apart and introduce plateaus in coverage.
-    const float support = clamp(shadowCascadeParameters.z, 0.0, 4.0) + 1.0;
+    const float softSupport = clamp(shadowCascadeParameters.z, 0.0, 4.0) + 1.0;
     const float2 position = shadowUv / texelSize - 0.5;
-    const float2 firstTexel = floor(position - support) + 1.0;
     const float receiverDepth = shadowCoord.z * shadowDepthScale + shadowDepthBias - depthBias;
     float2 receiverPlaneGradient = computeReceiverPlaneDepthGradient(shadowDx, shadowDy) * shadowDepthScale;
     if (shadowFlipY != 0)
         receiverPlaneGradient.y = -receiverPlaneGradient.y;
+    const float support = contactHardeningActive()
+        ? cascadePenumbraSupport(cascade, position, shadowUv, texelSize, receiverDepth, receiverPlaneGradient, softSupport)
+        : softSupport;
+    const float2 firstTexel = floor(position - support) + 1.0;
     // Away from the map edges every tap gathers from one map. Hard shadows
     // (one tap) and wider tents keep the general loop. Keep one texel of
     // margin so rounding in a tap's texel address cannot reach the edge.

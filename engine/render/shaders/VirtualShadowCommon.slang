@@ -16,6 +16,10 @@ struct VirtualShadowParameters
     uint4 levels; // directional root level (= active fine levels), static layer generation (0 = none), unused
     uint4 transition; // incoming clipmap active, incoming clipmap promoted this frame, unused, unused
     uint4 membershipEpochs[(PLUTO_VSM_LEVELS + 3) / 4];
+    // x the widest tent half-width (texels) receivers filter with, so marking requests the pages it reaches: 0 is the
+    // softness tent (settings.x), contact hardening PLUTO_SHADOW_PENUMBRA_MAX_SUPPORT. y how many levels coarser than
+    // its own a receiver may filter a wide penumbra on (marking requests them too). zw unused.
+    float4 receiverFilter;
 };
 // The incoming clipmap (PLUTO_VSM_INCOMING_BASE): rendered for the new direction while the light turns, and presented
 // once resident. Receivers sample only the presented clipmap (levels 0..virtualRootLevel).

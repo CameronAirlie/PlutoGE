@@ -23,6 +23,9 @@
 // Distant shadows: the sun occlusion layers past the shadow distance (SunOcclusion.slang; distantTerrainShadow.z or
 // distantCanopyShadow.z set, which needs the directional light's shadows).
 [vk::constant_id(13)] const bool kSurfaceDistantShadows = true;
+// Contact-hardening directional shadows: the blocker search that widens the filter with the occluder's distance
+// (ShadowPenumbra.slang; shadowPenumbra.x set, which needs the directional light's shadows).
+[vk::constant_id(15)] const bool kSurfaceContactHardening = true;
 
 // Not a path but a source: a prepassed pipeline takes the directional shadow from the frame's mask
 // (DirectionalShadowMask.slang) instead of filtering it. Off by default, so every other pipeline filters in place.

@@ -3,10 +3,12 @@
 #include "surfacecache/AtlasAllocator.h"
 #include "surfacecache/CardLayout.h"
 #include "surfacecache/CardResidency.h"
+#include "surfacecache/SurfaceCacheObjects.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <random>
@@ -220,6 +222,7 @@ namespace
         settings.atlasSize = 128;
         settings.retainFrames = 1000;
         settings.maxNewObjectsPerFrame = 1000;
+        settings.movesKeepContents = true;
         CardResidency residency(settings);
         residency.BeginFrame();
         for (std::uint64_t key = 0; key < 40; ++key)
@@ -247,7 +250,45 @@ namespace
                     all.push_back(card);
         RequireDisjoint(all, settings.atlasSize, "cards after the repack");
         residency.EndFrame();
+
+        // Without copies (the default), moved cards are captured again instead.
+        settings.movesKeepContents = false;
+        residency.Reset(settings);
+        residency.BeginFrame();
+        for (std::uint64_t key = 0; key < 40; ++key)
+            (void)residency.RequestCards(Box(key, {0.8f, 0.8f, 0.8f}));
+        for (const auto &[key, object] : residency.Objects())
+            residency.MarkCaptured(key, CardResidency::AllFaces);
+        residency.EndFrame();
+        residency.BeginFrame();
+        for (std::uint64_t key = 0; key < 40; key += 2)
+            (void)residency.RequestCards(Box(key, {0.8f, 0.8f, 0.8f}));
+        (void)residency.RequestCards(Box(1000, {2.4f, 2.4f, 2.4f}));
+        std::size_t recapture = 0;
+        for (std::uint64_t key = 0; key < 40; key += 2)
+            recapture += residency.Find(key)->captureDirty != 0 ? 1 : 0;
+        Require(residency.FrameStats().repacks == 1 && recapture > 0, "moved cards are recaptured when not copied");
+        residency.EndFrame();
         std::cout << "PASS card repack\n";
+    }
+}
+
+namespace
+{
+    void CheckObjectBoxes()
+    {
+        PlutoGE::render::BasicDraw draw;
+        Require(!SurfaceCacheBox(draw), "no bounds, no box");
+        draw.localBoundingSphere = {1.0f, 0.0f, 0.0f, 2.0f};
+        auto box = SurfaceCacheBox(draw);
+        Require(box && box->first == glm::vec3(-1.0f, -2.0f, -2.0f) && box->second == glm::vec3(4.0f), "the sphere's cube");
+        draw.localBoundsMin = {0.0f, 0.0f, 0.0f};
+        draw.localBoundsMax = {2.0f, 0.0f, 1.0f};
+        box = SurfaceCacheBox(draw);
+        Require(box && box->second.x == 2.0f && box->second.z == 1.0f && std::abs(box->second.y - 0.02f) < 1e-6f &&
+                    std::abs(box->first.y + 0.01f) < 1e-6f,
+                "local bounds win, and a flat box gets a hundredth of its largest side, centred");
+        std::cout << "PASS object boxes\n";
     }
 }
 
@@ -259,6 +300,7 @@ int main()
         CheckAllocator();
         CheckResidency();
         CheckRepackMoves();
+        CheckObjectBoxes();
         std::cout << "PASS surface cache\n";
         return 0;
     }

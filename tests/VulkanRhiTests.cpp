@@ -8,6 +8,7 @@
 #include "SurfaceLayerRenderingChecks.h"
 #include "RectLightRenderingChecks.h"
 #include "RayTracingChecks.h"
+#include "SurfaceCacheRenderingChecks.h"
 #include "IblRenderingChecks.h"
 #include "OrthographicUpscalerChecks.h"
 #include "CameraStackRenderingChecks.h"
@@ -877,6 +878,12 @@ int main(int argc, char **argv)
             return 0;
         CheckRayTracing(device, {.spirv = ReadSpirv("RayQueryProbe.compute.spv")});
         CheckBindlessCompute(device, {.spirv = ReadSpirv("BindlessComputeProbe.compute.spv")});
+        CheckSurfaceCacheCapture(renderer, device,
+                                 {.captureVertex = {ReadSpirv("SurfaceCacheCapture.vertex.spv")},
+                                  .captureFragment = {ReadSpirv("SurfaceCacheCapture.fragment.spv")}},
+                                 [&](auto texture) { return device.ReadTextureRgba8(texture); });
+        if (argc > 1 && std::string_view(argv[1]) == "--surface-cache")
+            return 0;
         if (argc > 1 && std::string_view(argv[1]) == "--ray-tracing")
             return 0;
         CheckGpuDrivenOpaque(renderer, device, [&](auto texture) { return device.ReadTextureRgba8(texture); });

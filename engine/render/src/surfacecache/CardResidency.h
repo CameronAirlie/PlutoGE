@@ -32,6 +32,9 @@ namespace PlutoGE::render
             std::uint32_t maxNewObjectsPerFrame = 500;
             std::uint64_t retainFrames = 60;
             float repackBelowUsage = 0.9f;
+            // Whether the atlas' owner copies moved cards (Moves()). When it does not, moved cards are marked for
+            // capture instead.
+            bool movesKeepContents = false;
             bool operator==(const Settings &) const = default;
         };
 

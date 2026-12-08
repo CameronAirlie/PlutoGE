@@ -12,3 +12,5 @@
 #define PLUTO_SURFACE_CACHE_CARD_MAX 192
 // Texels at a card's edge kept free of its neighbour, so bilinear reads do not bleed between cards.
 #define PLUTO_SURFACE_CACHE_CARD_PADDING 1
+// The brightest emission a card stores (RGBM in RGBA8, SurfaceCacheLayers.slang).
+#define PLUTO_SURFACE_CACHE_EMISSION_RANGE 64.0

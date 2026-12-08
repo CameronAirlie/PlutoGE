@@ -54,22 +54,27 @@ namespace PlutoGE::render
         if (m_repackedThisFrame || m_atlas.Usage() >= m_settings.repackBelowUsage)
             return false;
         std::vector<AtlasRect> live;
-        std::vector<AtlasRect *> owners;
+        std::vector<std::pair<Object *, std::size_t>> owners;
         for (auto &[key, object] : m_objects)
-            for (auto &card : object.cards)
-                if (card.Valid())
+            for (std::size_t face = 0; face < Faces; ++face)
+                if (object.cards[face].Valid())
                 {
-                    live.push_back(card);
-                    owners.push_back(&card);
+                    live.push_back(object.cards[face]);
+                    owners.emplace_back(&object, face);
                 }
         auto placed = AtlasAllocator::Repack(m_atlas.Size(), live);
         if (!placed)
             return false;
         for (std::size_t index = 0; index < live.size(); ++index)
         {
+            auto &[object, face] = owners[index];
             if (live[index] != (*placed)[index])
+            {
                 m_moves.push_back({live[index], (*placed)[index]});
-            *owners[index] = (*placed)[index];
+                if (!m_settings.movesKeepContents)
+                    object->captureDirty = static_cast<FaceMask>(object->captureDirty | (1u << face));
+            }
+            object->cards[face] = (*placed)[index];
         }
         m_atlas.Adopt(*placed);
         m_repackedThisFrame = true;

@@ -48,13 +48,18 @@ namespace PlutoGE::render
     void OcclusionCulling::SetLocalBounds(BasicDraw &draw, glm::vec3 minimum, glm::vec3 maximum)
     {
         draw.occlusionBoundsExtents = glm::vec3(-1);
-        if (!Single(draw)) return;
-        const auto &model = draw.instanceModels ? draw.instanceModels->front() : draw.model;
+        draw.localBoundsMin = glm::vec3(1.0f);
+        draw.localBoundsMax = glm::vec3(-1.0f);
         const glm::vec3 center = (minimum + maximum) * 0.5f;
         const glm::vec3 extents = (maximum - minimum) * 0.5f;
         for (unsigned axis = 0; axis < 3; ++axis)
             if (!std::isfinite(center[axis]) || !std::isfinite(extents[axis])) return;
         if (glm::any(glm::lessThan(extents, glm::vec3(0)))) return;
+        // The local box holds for every instance; the world box only for a single one.
+        draw.localBoundsMin = minimum;
+        draw.localBoundsMax = maximum;
+        if (!Single(draw)) return;
+        const auto &model = draw.instanceModels ? draw.instanceModels->front() : draw.model;
         draw.occlusionBoundsCenter = glm::vec3(model * glm::vec4(center, 1));
         draw.occlusionBoundsExtents = glm::abs(glm::vec3(model[0])) * extents.x +
             glm::abs(glm::vec3(model[1])) * extents.y + glm::abs(glm::vec3(model[2])) * extents.z;

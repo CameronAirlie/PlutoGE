@@ -12,6 +12,8 @@ add_library(PlutoGERender
     src/surfacecache/AtlasAllocator.cpp
     src/surfacecache/CardLayout.cpp
     src/surfacecache/CardResidency.cpp
+    src/surfacecache/SurfaceCacheObjects.cpp
+    src/surfacecache/SurfaceCacheScene.cpp
     src/raytracing/RayTracingScene.cpp
     src/gi/RayQueryDdgiRaySource.cpp
     src/GpuDrivenOpaque.cpp
@@ -468,6 +470,8 @@ if (PLUTO_SLANGC_EXECUTABLE)
         "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/LightVisibilityConfig.h" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/RayTracingConfig.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/PostProcessLayout.h")
     pluto_add_slang_ray_query_shader(RayQueryProbe "${CMAKE_CURRENT_SOURCE_DIR}/shaders/RayQueryProbe.slang" main)
+    pluto_add_slang_graphics_shader(SurfaceCacheCapture "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SurfaceCacheCapture.slang" vertexMain fragmentMain
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SurfaceCacheLayers.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/SurfaceCacheConfig.h")
     pluto_add_slang_compute_shader(BindlessComputeProbe "${CMAKE_CURRENT_SOURCE_DIR}/shaders/BindlessComputeProbe.slang" main)
     pluto_add_slang_compute_shader(DDGIProbeReset "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGIProbeUpdate.slang" resetMain)
     pluto_add_slang_compute_shader(DDGIProbeState "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGIProbeUpdate.slang" stateMain)

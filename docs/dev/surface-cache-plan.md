@@ -5,7 +5,7 @@ Status: plan, 2026-12-08. Follows the [lighting parity programme](lighting-parit
 | Step | State |
 | --- | --- |
 | 1 Card layout, allocator, residency | Done (`surfacecache/`, `PlutoGESurfaceCacheTests`) |
-| 2 Scene and capture | |
+| 2 Scene and capture | Done without the debug view (`SurfaceCacheScene`, `PlutoGEVulkanSurfaceCacheTests`) |
 | 3 Lighting | |
 | 4 Voxel consumer | |
 | 5 Hardware-hit consumer | |
@@ -209,6 +209,25 @@ starts. Only the hardware-hit consumer (step 5) needs RT hardware to verify.
    missing, as in Flax.
    - *Tests:* a red quad's card reads back red albedo, its normal and its depth. Recapture after a material change.
      Nothing is recaptured for a static scene over 100 frames.
+   - *As built:*
+     - `SurfaceCacheObjects` picks the objects: traceable draws (`RayTracingScene::Traceable`), nearest first. Each has
+       a box from the mesh's local bounds (`BasicDraw::localBoundsMin/Max`, set with the occlusion bounds), or the
+       bounding sphere's cube; flat meshes are widened to 1% of their largest side.
+     - Keys hash the buffers, index range and model matrix, because draws carry no stable entity id. Non-instanced
+       draws that moved this frame are skipped, so a moving object keeps no cards. Revisions hash the mesh revision,
+       the material's `MakeRayTracedInstance` record, its texture handles and the box.
+     - `SurfaceCacheScene` drives `CardResidency` and captures up to 64 dirty cards a frame in one pass. It clears
+       each card's region, then draws the mesh with an orthographic projection along the face axis.
+     - Capture binds the base colour and emission textures to slots, not the bindless table, so it runs on every GPU.
+       Shader-graph materials are captured from their mean colours (`RayTracedSurfaceTextures` rules).
+     - The layers differ from the table above, because the RHI has no R11G11B10F or R16 formats:
+       - emission is RGBM in RGBA8, with a range of `PLUTO_SURFACE_CACHE_EMISSION_RANGE` (64);
+       - normal is `n * 0.5 + 0.5` in RGB, with a = coverage;
+       - depth is D32F and is sampled.
+     - The RHI has no texture copy either, so cards moved by a repack are captured again
+       (`CardResidency::Settings::movesKeepContents = false`).
+     - The test reads back albedo, normals, padding, RGBM emission and a textured card. Depth is not read back, since
+       the readback path is RGBA8 only. The debug view (atlas and on-screen coverage) is not built yet.
 3. **Lighting.** Sun with VSM or occlusion-source shadows, clustered local lights with occlusion and profiles, DDGI
    bounce, emission. Change-driven scheduling.
    - *Tests:*

@@ -922,6 +922,10 @@ namespace PlutoGE::render
         // existing conservative sphere fallback; never reuse for deformed meshes.
         glm::vec3 occlusionBoundsCenter{0.0f};
         glm::vec3 occlusionBoundsExtents{-1.0f};
+        // The geometry's box in the space `model` (or each of instanceModels) transforms; min above max when unknown.
+        // Set with the occlusion bounds (OcclusionCulling::SetLocalBounds). The surface cache sizes cards from it.
+        glm::vec3 localBoundsMin{1.0f};
+        glm::vec3 localBoundsMax{-1.0f};
         // Renderer-owned immutable preparation token; zero for externally
         // authored/mutable packets. Consumers must retain mesh-revision checks.
         std::uint64_t preparationRevision = 0;

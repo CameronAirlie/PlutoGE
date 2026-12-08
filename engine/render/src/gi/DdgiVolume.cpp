@@ -15,17 +15,22 @@ namespace PlutoGE::render
         constexpr rhi::Format DataFormat = rhi::Format::R16G16B16A16Float;
         // DDGIProbeUpdate.slang bindings.
         constexpr std::uint32_t VolumeSlot = 0, ProbeListSlot = 1, StateImageSlot = 2, RayTextureSlot = 3,
-                                IrradianceImageSlot = 5, DistanceImageSlot = 6;
+                                IrradianceImageSlot = 5, DistanceImageSlot = 6, RadianceImageSlot = 7;
         // DDGIApply.slang bindings.
         constexpr std::uint32_t ScreenSlot = 1, DepthSlot = 2, NormalSlot = 3, AlbedoSlot = 4, MaterialSlot = 5,
                                 SceneSlot = 6, IndirectSlot = 7, StateTextureSlot = 8, IrradianceTextureSlot = 9,
                                 DistanceTextureSlot = 10, EnvironmentSpecularSlot = 11, OcclusionSlot = 12,
-                                GatheredIrradianceSlot = 13, GatheredRadianceSlot = 14, GatheredFarSlot = 15;
+                                GatheredIrradianceSlot = 13, GatheredRadianceSlot = 14, GatheredFarSlot = 15,
+                                RadianceTextureSlot = 16;
         // Sharpness of the visibility moments' cosine lobe (RTXGI's default).
         constexpr float DistanceExponent = 50.0f;
         // Sharpness of the sky visibility lobe (half power at about 17 degrees): wide enough to hold a few rays per
         // update, narrow enough to tell a window from the wall beside it.
         constexpr float SkyVisibilityExponent = 16.0f;
+        // Sharpness of the radiance atlas' lobe (half power at about 23 degrees, a little wider than a texel): about the
+        // spread of a reflection lobe at roughness 0.4, and wide enough to hold several hit rays per update, which the
+        // noise-aware hysteresis then averages.
+        constexpr float RadianceExponent = 8.0f;
         // Reflection visibility is read at least this far above the receiver's tangent plane (sine of about 24
         // degrees), clearing the sky visibility lobe's half-power width and a texel, so probes do not see the
         // receiver's own surface as an occluder.
@@ -43,7 +48,7 @@ namespace PlutoGE::render
         }
 
         rhi::GraphicsPipeline CreateUpdatePipeline(rhi::IRenderDevice &device, const ScreenSpaceShaderCode &shader,
-                                                   const char *name)
+                                                   const char *name, bool writesRadiance = false)
         {
             rhi::ComputePipelineDescriptor descriptor;
             descriptor.computeShader = shader;
@@ -56,6 +61,8 @@ namespace PlutoGE::render
             bind(RayTextureSlot, rhi::ResourceBindingType::SampledTexture);
             bind(IrradianceImageSlot, rhi::ResourceBindingType::StorageImage);
             bind(DistanceImageSlot, rhi::ResourceBindingType::StorageImage);
+            if (writesRadiance)
+                bind(RadianceImageSlot, rhi::ResourceBindingType::StorageImage);
             return rhi::GraphicsPipeline(device, device.CreateComputePipeline(descriptor));
         }
 
@@ -80,7 +87,7 @@ namespace PlutoGE::render
                     {slot, 0, slot, rhi::ResourceBindingType::UniformBuffer, rhi::ShaderStageMask::AllGraphics});
             for (const auto slot : {DepthSlot, NormalSlot, AlbedoSlot, MaterialSlot, SceneSlot, IndirectSlot,
                                     StateTextureSlot, IrradianceTextureSlot, DistanceTextureSlot,
-                                    EnvironmentSpecularSlot})
+                                    EnvironmentSpecularSlot, RadianceTextureSlot})
                 descriptor.resourceBindings.push_back(
                     {slot, 0, slot, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::AllGraphics});
             descriptor.resourceBindings.push_back(
@@ -102,6 +109,8 @@ namespace PlutoGE::render
         m_state = CreateUpdatePipeline(device, shaders.state, "DDGI probe relocation and classification");
         m_blendIrradiance = CreateUpdatePipeline(device, shaders.blendIrradiance, "DDGI irradiance blend");
         m_blendDistance = CreateUpdatePipeline(device, shaders.blendDistance, "DDGI visibility blend");
+        if (HasShader(shaders.blendRadiance))
+            m_blendRadiance = CreateUpdatePipeline(device, shaders.blendRadiance, "DDGI radiance blend", true);
         // Scene colour, indirect term and environment reflection.
         m_apply = CreateScreenPipeline(device, shaders.apply, {DataFormat, DataFormat, DataFormat}, "DDGI apply");
         if (HasShader(shaders.probes))
@@ -128,7 +137,10 @@ namespace PlutoGE::render
     void DdgiVolume::EnsureResources(const DdgiGridSettings &grid)
     {
         if (m_hasResources && grid == m_grid)
+        {
+            EnsureRadianceAtlas();
             return;
+        }
         m_grid = grid;
         m_cascades.clear();
         m_schedulers.assign(static_cast<std::size_t>(grid.cascades), {});
@@ -155,8 +167,26 @@ namespace PlutoGE::render
         m_occlusion = rhi::Buffer(*m_device, m_device->CreateBuffer(
             {visible.size() * sizeof(std::uint32_t), rhi::BufferUsage::Storage, "DDGI probe occlusion"},
             std::as_bytes(std::span(visible))));
+        m_radiance.Reset();
         m_resetAll = true;
         m_hasResources = true;
+        EnsureRadianceAtlas();
+    }
+
+    void DdgiVolume::EnsureRadianceAtlas()
+    {
+        if (RadianceBlended() == static_cast<bool>(m_radiance))
+            return;
+        if (!RadianceBlended())
+        {
+            m_radiance.Reset();
+            return;
+        }
+        // The other atlases keep their history, but a fresh radiance atlas holds no data until every probe has blended
+        // into it once: restarting all probes keeps the fresh-probe logic (one flag for every atlas) exact.
+        m_radiance = CreateDataTexture(*m_device, DdgiAtlasTiles(m_grid.TotalProbes()) * glm::uvec2(PLUTO_DDGI_RADIANCE_TILE),
+                                       "DDGI radiance");
+        m_resetAll = true;
     }
 
     DdgiGpuParameters DdgiVolume::BuildParameters(std::uint32_t listedProbes, float resetProbes) const
@@ -196,10 +226,12 @@ namespace PlutoGE::render
         parameters.apply = {m_settings.intensity, static_cast<float>(m_settings.debugView), m_settings.probeRadius,
                             resetProbes};
         parameters.reflection = {m_settings.reflectionOcclusion, ReflectionMinimumElevation, SkyVisibilityExponent,
-                                 0.0f};
+                                 RadianceExponent};
         parameters.temporal = {std::max(m_settings.stableHysteresis, m_settings.hysteresis), NoiseChange, RealChange,
                                0.0f};
-        parameters.sampling = {m_settings.leakReduction, OcclusionTraced() ? 1.0f : 0.0f, 0.0f, 0.0f};
+        // z: reflections read the radiance atlas (its texels share the visibility atlas' size, ddgiAtlas.zw).
+        parameters.sampling = {m_settings.leakReduction, OcclusionTraced() ? 1.0f : 0.0f,
+                               m_radiance ? 1.0f : 0.0f, 0.0f};
         parameters.atlas = {tiles * glm::uvec2(PLUTO_DDGI_IRRADIANCE_TILE), tiles * glm::uvec2(PLUTO_DDGI_DISTANCE_TILE)};
         // Without the physical sky the geometry pass lights a surface with albedo * ambient: a uniform sky of
         // radiance `ambient`, whose cosine-weighted mean radiance (this volume's convention) is `ambient` too.
@@ -329,6 +361,15 @@ namespace PlutoGE::render
         commands.Dispatch(listed, 1, 1);
         const std::array irradiance{m_irradiance.Get()};
         commands.ComputeImageBarrier(irradiance);
+        // Before the visibility blend, which clears the fresh flag this blend reads too.
+        if (m_radiance)
+        {
+            bindUpdate(m_blendRadiance);
+            commands.BindStorageImage(RadianceImageSlot, m_radiance.Get());
+            commands.Dispatch(listed, 1, 1);
+            const std::array radiance{m_radiance.Get()};
+            commands.ComputeImageBarrier(radiance);
+        }
         bindUpdate(m_blendDistance);
         commands.Dispatch(listed, 1, 1);
         const std::array blended{m_distance.Get(), m_states.Get()};
@@ -378,6 +419,9 @@ namespace PlutoGE::render
             commands.BindTexture(IrradianceTextureSlot, m_irradiance.Get(), m_linearSampler.Get());
             commands.BindTexture(DistanceTextureSlot, m_distance.Get(), m_linearSampler.Get());
             commands.BindTexture(EnvironmentSpecularSlot, environmentSpecular, m_pointSampler.Get());
+            // Without the radiance atlas (ddgiSampling.z 0) the irradiance atlas stands in for the unread binding.
+            commands.BindTexture(RadianceTextureSlot, m_radiance ? m_radiance.Get() : m_irradiance.Get(),
+                                 m_linearSampler.Get());
             commands.BindStorageBuffer(OcclusionSlot, m_occlusion.Get());
         };
 
@@ -459,6 +503,7 @@ namespace PlutoGE::render
         ReleaseTargets();
         m_irradiance.Reset();
         m_distance.Reset();
+        m_radiance.Reset();
         m_states.Reset();
         m_rays.Reset();
         m_probeList.Reset();

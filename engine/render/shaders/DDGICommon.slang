@@ -43,12 +43,14 @@
     float4 ddgiApply;         // x intensity, y debug view, z debug probe radius (spacing units), w probes to reset
                               // after the listed ones (negative: every probe)
     float4 ddgiReflection;    // x reflection occlusion strength (0: off), y minimum sine of the visibility lookup's
-                              // elevation above the receiver's tangent plane, z sky visibility lobe exponent
+                              // elevation above the receiver's tangent plane, z sky visibility lobe exponent, w hit
+                              // radiance lobe exponent (blendRadianceMain)
     float4 ddgiTemporal;      // x stable hysteresis (changes within the update's ray noise), yz the change, in standard
                               // errors of that noise, below which the stable hysteresis applies fully and above which
                               // the hysteresis (ddgiBlend.x) does
     float4 ddgiSampling;      // x leak reduction: below this share of visible probe weight a lookup fades (ddgiConfidence),
-                              // y 1 while the probe occlusion volume is traced and read
+                              // y 1 while the probe occlusion volume is traced and read, z 1 while the radiance atlas
+                              // is blended and read (glossy reflections)
     uint4 ddgiAtlas;         // xy irradiance atlas size, zw distance atlas size
     float4 ddgiSky;           // x physical sky enabled, y flat ambient radiance
     float4 physicalSkyParameters[PLUTO_SKY_LANE_COUNT];
@@ -363,6 +365,20 @@ float3 ddgiProbeIrradiance(uint storage, float3 direction)
                                                    PLUTO_DDGI_IRRADIANCE_TILE, float2(ddgiAtlas.xy)), 0.0).rgb;
 }
 
+// The light a probe's surroundings send towards it from around `direction`, for reflections. With the radiance atlas
+// (glossy reflections; a shader that reads it defines PLUTO_DDGI_RADIANCE_ATLAS and declares radianceAtlas): the mean
+// radiance of the geometry its rays hit there, in a narrow lobe, without the sky. Otherwise its irradiance around
+// `direction`: a cosine lobe, which also holds whatever sky that lobe sees.
+float3 ddgiProbeReflectionRadiance(uint storage, float3 direction)
+{
+#ifdef PLUTO_DDGI_RADIANCE_ATLAS
+    if (ddgiSampling.z > 0.5)
+        return radianceAtlas.SampleLevel(ddgiAtlasUv(storage, direction, PLUTO_DDGI_RADIANCE_INTERIOR,
+                                                     PLUTO_DDGI_RADIANCE_TILE, float2(ddgiAtlas.zw)), 0.0).rgb;
+#endif
+    return ddgiProbeIrradiance(storage, direction);
+}
+
 // The share of a probe's rays around `direction` that reached the sky.
 float ddgiProbeSkyVisibility(uint storage, float3 direction)
 {
@@ -428,7 +444,8 @@ struct DdgiSample
 {
     // Cosine-weighted mean radiance arriving at the surface along its normal.
     float3 irradiance;
-    // The same quantity along the reflection lookup direction: the low-frequency light of the surroundings there.
+    // The light of the surroundings along the reflection lookup direction (ddgiProbeReflectionRadiance): the radiance of
+    // the geometry the probes' rays hit there, or their irradiance in that direction without the radiance atlas.
     float3 radiance;
     // Share of the probes' rays along the reflection lookup direction that reached the sky.
     float skyVisibility;
@@ -485,7 +502,7 @@ DdgiSample ddgiCascadeSample(uint cascade, float3 position, float3 normal, float
             continue;
         DdgiSample probe;
         probe.irradiance = ddgiProbeIrradiance(storage, normal);
-        probe.radiance = ddgiProbeIrradiance(storage, reflection);
+        probe.radiance = ddgiProbeReflectionRadiance(storage, reflection);
         probe.skyVisibility = ddgiProbeSkyVisibility(storage, reflection);
         result = ddgiAccumulate(result, probe, weight);
         weightSum += weight;

@@ -11,6 +11,12 @@
 // sky, b).
 #define PLUTO_DDGI_DISTANCE_INTERIOR 14
 #define PLUTO_DDGI_DISTANCE_TILE 16
+// Radiance (DdgiSettings::glossyReflections): 14 x 14 interior texels of the mean radiance of the rays that hit
+// geometry around each direction, in a narrow lobe (rgb). Rays that reached the sky are left out: the visibility atlas'
+// sky share measures them. Glossy reflections read it where SSR misses (DDGIReflection.slang). The tile matches the
+// visibility atlas', so both share the atlas size and addressing.
+#define PLUTO_DDGI_RADIANCE_INTERIOR PLUTO_DDGI_DISTANCE_INTERIOR
+#define PLUTO_DDGI_RADIANCE_TILE PLUTO_DDGI_DISTANCE_TILE
 
 // Nested probe cascades (DdgiProbeGrid.h), each this many times the spacing of the one inside it.
 #define PLUTO_DDGI_MAX_CASCADES 4

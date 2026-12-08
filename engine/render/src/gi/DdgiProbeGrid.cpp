@@ -96,6 +96,14 @@ namespace PlutoGE::render
                (static_cast<std::size_t>(TotalProbes()) + FrameBudget()) * sizeof(std::uint32_t);
     }
 
+    std::size_t DdgiGridSettings::RadianceAtlasBytes() const noexcept
+    {
+        constexpr std::size_t texelBytes = 8; // RGBA16F
+        const auto tiles = DdgiAtlasTiles(TotalProbes());
+        return static_cast<std::size_t>(tiles.x) * tiles.y * PLUTO_DDGI_RADIANCE_TILE * PLUTO_DDGI_RADIANCE_TILE *
+               texelBytes;
+    }
+
     DdgiProbeGrid::DdgiProbeGrid(const DdgiGridSettings &settings, int cascade)
         : m_settings(settings.Sanitized()), m_cascade(cascade), m_spacing(m_settings.CascadeSpacing(cascade))
     {

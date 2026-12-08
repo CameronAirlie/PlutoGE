@@ -358,6 +358,8 @@ namespace PlutoGE::render
     struct BasicDdgiShaderPackage
     {
         rhi::ComputePipelineDescriptor::ShaderCode trace, visibility, reset, state, blendIrradiance, blendDistance;
+        // The radiance atlas' blend (DdgiSettings::glossyReflections); optional.
+        rhi::ComputePipelineDescriptor::ShaderCode blendRadiance;
         BasicPostProcessShaderPackage apply, probes;
         // Half-resolution gather and interpolating apply (DdgiSettings::applyResolutionDivisor); optional.
         BasicPostProcessShaderPackage gather, upsampledApply;

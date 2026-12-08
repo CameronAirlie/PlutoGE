@@ -503,6 +503,38 @@ inline void CheckDdgiRendering(PlutoGE::render::BasicRenderer &renderer, PlutoGE
         if (openReflection <= 0.93) std::cerr << "DDGI open reflection ratio: " << openReflection << '\n';
         Require(openReflection > 0.93, "DDGI occluded the sky reflected by open ground");
 
+        // Glossy reflections: under a roof whose underside glows red, the sky the probes cannot see is replaced by
+        // what their rays hit along the reflection. The radiance atlas holds the red roof alone; the irradiance
+        // atlas' cosine lobe also holds the bluish sky beyond the roof's edge. Both images share every other term,
+        // so the floor must be redder with the radiance atlas.
+        {
+            auto glowingRoof = roof;
+            glowingRoof.emission = {1.5f, 0.0f, 0.0f};
+            const std::array glowingMirror{mirrorFloor, glowingRoof};
+            const auto redness = [&](bool glossy)
+            {
+                auto variant = settings;
+                variant.glossyReflections = glossy;
+                const auto packet = EncodeDdgiPacket(variant, &variant);
+                const auto image = scene.Render(glowingMirror, std::span(&packet, 1), ConvergenceFrames);
+                double red = 0.0, other = 0.0;
+                for (std::size_t i = 0; i < image.size(); i += 4)
+                {
+                    red += image[i];
+                    other += image[i + 1] + image[i + 2];
+                }
+                return red / std::max(other, 1e-6);
+            };
+            const double irradianceRedness = redness(false), radianceRedness = redness(true);
+            if (radianceRedness <= 1.05 * irradianceRedness)
+                std::cerr << "DDGI reflection redness, irradiance: " << irradianceRedness << ", radiance: "
+                          << radianceRedness << '\n';
+            Require(radianceRedness > 1.05 * irradianceRedness,
+                    "DDGI glossy reflections did not replace the occluded sky with the radiance the probes' rays hit");
+            std::cout << "DDGI reflection redness under a glowing roof: irradiance " << irradianceRedness
+                      << ", radiance " << radianceRedness << '\n';
+        }
+
         for (const int view : {PLUTO_DDGI_VIEW_SKY_VISIBILITY, PLUTO_DDGI_VIEW_REFLECTIONS})
         {
             settings.debugView = view;

@@ -55,6 +55,8 @@ namespace PlutoGE::render
         [[nodiscard]] std::uint32_t FramesPerSweep(int cascade = 0) const noexcept;
         // GPU memory of the atlases, probe states, ray buffer and update list, in bytes.
         [[nodiscard]] std::size_t MemoryBytes() const noexcept;
+        // GPU memory of the optional radiance atlas (DdgiSettings::glossyReflections), in bytes.
+        [[nodiscard]] std::size_t RadianceAtlasBytes() const noexcept;
         [[nodiscard]] glm::vec3 Extent(int cascade = 0) const noexcept
         { return glm::vec3(counts - 1) * CascadeSpacing(cascade); }
         bool operator==(const DdgiGridSettings &) const = default;

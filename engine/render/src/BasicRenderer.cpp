@@ -1762,10 +1762,14 @@ namespace PlutoGE::render
             auto ddgi = std::make_unique<DdgiVolume>();
             auto ddgiRays = std::make_unique<VoxelDdgiRaySource>();
             if (ddgiRays->Initialize(device, shaders.ddgi.trace, shaders.ddgi.visibility) &&
-                ddgi->Initialize(device, {shaders.ddgi.reset, shaders.ddgi.state, shaders.ddgi.blendIrradiance,
-                                          shaders.ddgi.blendDistance, fullscreen(shaders.ddgi.apply),
-                                          fullscreen(shaders.ddgi.probes), fullscreen(shaders.ddgi.gather),
-                                          fullscreen(shaders.ddgi.upsampledApply)}))
+                ddgi->Initialize(device, {.reset = shaders.ddgi.reset, .state = shaders.ddgi.state,
+                                          .blendIrradiance = shaders.ddgi.blendIrradiance,
+                                          .blendDistance = shaders.ddgi.blendDistance,
+                                          .apply = fullscreen(shaders.ddgi.apply),
+                                          .probes = fullscreen(shaders.ddgi.probes),
+                                          .gather = fullscreen(shaders.ddgi.gather),
+                                          .upsampledApply = fullscreen(shaders.ddgi.upsampledApply),
+                                          .blendRadiance = shaders.ddgi.blendRadiance}))
             {
                 m_ddgi = std::move(ddgi);
                 m_ddgiRays = std::move(ddgiRays);

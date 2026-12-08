@@ -81,6 +81,7 @@ namespace PlutoGE::render
             {"Multiple Bounces", PostProcessParameterType::Bool, Bool(s.multipleBounces)},
             {"Brightness Clamp", PostProcessParameterType::Float, std::to_string(s.brightnessClamp)},
             {"Reflection Occlusion", PostProcessParameterType::Float, std::to_string(s.reflectionOcclusion)},
+            {"Glossy Reflections", PostProcessParameterType::Bool, Bool(s.glossyReflections)},
             {"Voxel Resolution", PostProcessParameterType::Enum, s.voxels.resolution == 128 ? "1" : "0", {"64", "128"}},
             {"Voxel Cascades", PostProcessParameterType::Int, std::to_string(s.voxels.cascades)},
             {"Voxel Volume Size", PostProcessParameterType::Float, std::to_string(s.voxels.volumeSize)},
@@ -133,6 +134,7 @@ namespace PlutoGE::render
             else if (p.name == "Brightness Clamp") s.brightnessClamp = ParseFloat(p.value, s.brightnessClamp);
             else if (p.name == "Reflection Occlusion")
                 s.reflectionOcclusion = ParseFloat(p.value, s.reflectionOcclusion);
+            else if (p.name == "Glossy Reflections") s.glossyReflections = ParseBool(p.value);
             else if (p.name == "Voxel Resolution") s.voxels.resolution = ParseInt(p.value, 0) == 1 ? 128 : 64;
             else if (p.name == "Voxel Cascades") s.voxels.cascades = ParseInt(p.value, s.voxels.cascades);
             else if (p.name == "Voxel Volume Size") s.voxels.volumeSize = ParseFloat(p.value, s.voxels.volumeSize);
@@ -164,13 +166,18 @@ namespace PlutoGE::render
             Grouped(grid.FrameBudget()) + " probes per frame at " + std::to_string(grid.blendedRays) + " rays (+" +
                 std::to_string(PLUTO_DDGI_FIXED_RAYS) + " for classification); cascades refresh every " + refresh +
                 " frames",
-            Format("Probe data %.1f MiB on the GPU", static_cast<double>(grid.MemoryBytes()) / (1024.0 * 1024.0)),
+            Format("Probe data %.1f MiB on the GPU", static_cast<double>(grid.MemoryBytes() +
+                (m_settings.glossyReflections ? grid.RadianceAtlasBytes() : 0u)) / (1024.0 * 1024.0)),
             "Rays march the voxel scene. With Voxel Cone Traced GI on the same camera, its voxel settings apply; use one "
             "or the other for diffuse bounce, not both.",
             "Relights opaque lit surfaces; transparent and unlit ones keep their ambient light.",
-            m_settings.reflectionOcclusion > 0.0f
-                ? "Sky reflections fade where the probes see no sky, so interiors reflect their surroundings."
-                : "Reflection Occlusion is off: surfaces reflect the sky wherever SSR finds no hit.",
+            m_settings.reflectionOcclusion <= 0.0f
+                ? "Reflection Occlusion is off: surfaces reflect the sky wherever SSR finds no hit."
+                : m_settings.glossyReflections
+                ? "Sky reflections fade where the probes see no sky, replaced by the radiance of what their rays hit in "
+                  "that direction, so interiors reflect their surroundings."
+                : "Sky reflections fade where the probes see no sky, replaced by their blurred irradiance (Glossy "
+                  "Reflections is off).",
         };
     }
 }

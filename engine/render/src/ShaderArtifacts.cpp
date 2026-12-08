@@ -119,6 +119,7 @@ namespace PlutoGE::render
                        .state = Load("DDGIProbeState", "compute"),
                        .blendIrradiance = Load("DDGIBlendIrradiance", "compute"),
                        .blendDistance = Load("DDGIBlendDistance", "compute"),
+                       .blendRadiance = Load("DDGIBlendRadiance", "compute"),
                        .apply = {Load("DDGIApply", "vertex"), Load("DDGIApply", "fragment")},
                        .probes = {Load("DDGIProbes", "vertex"), Load("DDGIProbes", "fragment")},
                        .gather = {Load("DDGIGather", "vertex"), Load("DDGIGather", "fragment")},

@@ -7,8 +7,11 @@
 //   blendIrradianceMain  one group per listed probe: cosine-weighted mean radiance per octahedral texel, blended into
 //                        history more slowly while the change is within the rays' own noise. Border texels compute
 //                        the interior texel they mirror, so bilinear lookups stay within the tile without a second pass.
+//   blendRadianceMain    with glossy reflections: the mean radiance of the rays that hit geometry, per octahedral texel
+//                        of a narrow lobe, with the irradiance blend's noise-aware hysteresis. Runs before the
+//                        visibility blend, which clears the fresh flag it reads.
 //   blendDistanceMain    the same for the visibility moments (mean and mean square hit distance) and the share of rays
-//                        that reached the sky; it also clears the probe's fresh flag once both atlases hold data and
+//                        that reached the sky; it also clears the probe's fresh flag once every atlas holds data and
 //                        counts the updates blended since (PLUTO_DDGI_HISTORY_SHIFT).
 //
 // Probes skip both blends while inactive, and for the update that reactivates them (PLUTO_DDGI_PROBE_PARTIAL_RAYS).
@@ -19,6 +22,8 @@
 [[vk::binding(3, 0)]] Sampler2D rayTexture : register(t3, space0);
 [[vk::binding(5, 0)]] [format("rgba16f")] RWTexture2D<float4> irradianceAtlas : register(u5, space0);
 [[vk::binding(6, 0)]] [format("rgba16f")] RWTexture2D<float4> distanceAtlas : register(u6, space0);
+// Bound for blendRadianceMain only (DdgiVolume::RadianceBlended).
+[[vk::binding(7, 0)]] [format("rgba16f")] RWTexture2D<float4> radianceAtlas : register(u7, space0);
 
 // ddgiApply.w: probes to reset after the listed ones; a negative value resets every probe.
 [shader("compute")]
@@ -176,6 +181,32 @@ int2 borderSource(int2 texel, int tileSize)
     return texel;
 }
 
+// The share of a texel's history an update keeps, from the update's weighted ray statistics (sums of weight, of weight
+// squared and of luminance squared times weight) and the texel's current and previous estimates.
+//
+// Each update's rays are a fresh random sample, so its estimate differs from the last by noise even in a static scene.
+// The rays measure that noise themselves: the standard error of their weighted mean luminance is the spread of their
+// luminance over the square root of their effective count. A change within it is most likely noise and keeps more
+// history (ddgiTemporal.x); one well beyond it is a real change and converges at the volume's hysteresis, and a real
+// change that doubles or halves the brightness (a light switched on or off) at half of that. Size alone does not make a
+// change real: in a dim room one ray reaching a small sunlit patch doubles a texel, and treating that as a light
+// switched on flashed the texel at every such update whatever the hysteresis.
+float noiseAwareHysteresis(float3 current, float3 previous, float luminanceSquares, float weightSquares,
+                           float weightSum, float4 state)
+{
+    const float luminanceCurrent = dot(current, float3(0.2126, 0.7152, 0.0722));
+    const float luminancePrevious = dot(previous, float3(0.2126, 0.7152, 0.0722));
+    const float luminanceChange = abs(luminanceCurrent - luminancePrevious);
+    const float spread = max(luminanceSquares / weightSum - luminanceCurrent * luminanceCurrent, 0.0);
+    const float effectiveRays = weightSum * weightSum / max(weightSquares, 1e-8);
+    const float standardError = sqrt(spread / max(effectiveRays, 1.0));
+    const float noise = 1.0 - smoothstep(ddgiTemporal.y, ddgiTemporal.z, luminanceChange / max(standardError, 1e-6));
+    float hysteresis = lerp(ddgiBlend.x, ddgiTemporal.x, noise);
+    if (noise <= 0.0 && luminanceChange > max(luminancePrevious, 0.1))
+        hysteresis = ddgiBlend.x * 0.5;
+    return min(hysteresis, ddgiHistoryLimit(state));
+}
+
 [shader("compute")]
 [numthreads(PLUTO_DDGI_IRRADIANCE_TILE, PLUTO_DDGI_IRRADIANCE_TILE, 1)]
 void blendIrradianceMain(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint threadIndex : SV_GroupIndex)
@@ -215,25 +246,51 @@ void blendIrradianceMain(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadI
     if (weightSum <= 0.0001) return;
     const float3 current = radiance / weightSum;
     const float3 previous = irradianceAtlas[texel].rgb;
-    const float luminanceCurrent = dot(current, float3(0.2126, 0.7152, 0.0722));
-    const float luminancePrevious = dot(previous, float3(0.2126, 0.7152, 0.0722));
-    const float luminanceChange = abs(luminanceCurrent - luminancePrevious);
-    // Each update's rays are a fresh random sample, so its estimate differs from the last by noise even in a static
-    // scene. The rays measure that noise themselves: the standard error of their weighted mean luminance is the
-    // spread of their luminance over the square root of their effective count. A change within it is most likely
-    // noise and keeps more history (ddgiTemporal.x); one well beyond it is a real change and converges at the volume's
-    // hysteresis, and a real change that doubles or halves the brightness (a light switched on or off) at half of that.
-    // Size alone does not make a change real: in a dim room one ray reaching a small sunlit patch doubles a texel, and
-    // treating that as a light switched on flashed the texel at every such update whatever the hysteresis.
-    const float spread = max(luminanceSquares / weightSum - luminanceCurrent * luminanceCurrent, 0.0);
-    const float effectiveRays = weightSum * weightSum / max(weightSquares, 1e-8);
-    const float standardError = sqrt(spread / max(effectiveRays, 1.0));
-    const float noise = 1.0 - smoothstep(ddgiTemporal.y, ddgiTemporal.z, luminanceChange / max(standardError, 1e-6));
-    float hysteresis = lerp(ddgiBlend.x, ddgiTemporal.x, noise);
-    if (noise <= 0.0 && luminanceChange > max(luminancePrevious, 0.1))
-        hysteresis = ddgiBlend.x * 0.5;
-    hysteresis = min(hysteresis, ddgiHistoryLimit(state));
-    irradianceAtlas[texel] = float4(lerp(current, previous, hysteresis), 1.0);
+    irradianceAtlas[texel] = float4(lerp(current, previous,
+        noiseAwareHysteresis(current, previous, luminanceSquares, weightSquares, weightSum, state)), 1.0);
+}
+
+// Hit radiance around each direction, for glossy reflections (DDGIReflection.slang): only rays that hit geometry,
+// weighted by a narrow lobe (cosine to ddgiReflection.w). A texel whose lobe held no hit this update keeps its history;
+// reflections only read it in proportion to the share of rays that did not reach the sky, which is then near zero.
+[shader("compute")]
+[numthreads(PLUTO_DDGI_RADIANCE_TILE, PLUTO_DDGI_RADIANCE_TILE, 1)]
+void blendRadianceMain(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint threadIndex : SV_GroupIndex)
+{
+    const uint slot = group.x;
+    if (slot >= ddgiRays.z) return;
+    const int2 tile = ddgiTile(probeList[slot]);
+    const float4 state = probeState[tile];
+    if (ddgiHasFlag(state, PLUTO_DDGI_PROBE_INACTIVE | PLUTO_DDGI_PROBE_PARTIAL_RAYS)) return;
+    loadRays(slot, threadIndex, PLUTO_DDGI_RADIANCE_TILE * PLUTO_DDGI_RADIANCE_TILE);
+
+    const int2 source = borderSource(int2(local.xy), PLUTO_DDGI_RADIANCE_TILE);
+    const float3 direction = ddgiTexelDirection(source - 1, PLUTO_DDGI_RADIANCE_INTERIOR);
+    float3 radiance = 0.0;
+    float luminanceSquares = 0.0, weightSquares = 0.0, weightSum = 0.0;
+    for (uint ray = ddgiRays.x; ray < ddgiRays.w; ++ray)
+    {
+        const float4 sample = sharedRays[ray];
+        // Rays from inside geometry see nothing; rays that reached the sky are the visibility atlas' share.
+        if (sample.a < 0.0 || ddgiIsMiss(sample.a)) continue;
+        const float weight = pow(max(dot(direction, sharedDirections[ray]), 0.0), ddgiReflection.w);
+        const float luminance = dot(sample.rgb, float3(0.2126, 0.7152, 0.0722));
+        radiance += sample.rgb * weight;
+        luminanceSquares += luminance * luminance * weight;
+        weightSquares += weight * weight;
+        weightSum += weight;
+    }
+    const int2 texel = tile * PLUTO_DDGI_RADIANCE_TILE + int2(local.xy);
+    if (ddgiHasFlag(state, PLUTO_DDGI_PROBE_FRESH))
+    {
+        radianceAtlas[texel] = float4(weightSum > 0.0001 ? radiance / weightSum : 0.0, 1.0);
+        return;
+    }
+    if (weightSum <= 0.0001) return;
+    const float3 current = radiance / weightSum;
+    const float3 previous = radianceAtlas[texel].rgb;
+    radianceAtlas[texel] = float4(lerp(current, previous,
+        noiseAwareHysteresis(current, previous, luminanceSquares, weightSquares, weightSum, state)), 1.0);
 }
 
 [shader("compute")]
@@ -274,7 +331,7 @@ void blendDistanceMain(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID,
     const float3 current = float3(currentMoments, skyWeightSum > 1e-12 ? sky / skyWeightSum : 1.0);
     distanceAtlas[texel] = float4(ddgiHasFlag(state, PLUTO_DDGI_PROBE_FRESH)
         ? current : lerp(current, distanceAtlas[texel].rgb, min(ddgiBlend.x, ddgiHistoryLimit(state))), 1.0);
-    // Both atlases now hold this probe's data (the irradiance blend ran before this dispatch). Every thread read the
+    // Every atlas now holds this probe's data (the irradiance and radiance blends ran before this dispatch). Every thread read the
     // state before loadRays' barrier, so updating the flags here cannot race with those reads.
     if (threadIndex == 0)
     {

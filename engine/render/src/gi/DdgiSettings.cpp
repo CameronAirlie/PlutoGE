@@ -28,6 +28,27 @@ namespace PlutoGE::render
         constexpr int QualityCascades = 3;
 
         float Finite(float value, float fallback) { return std::isfinite(value) ? value : fallback; }
+
+        // The settings' switches, packed into lane 2.y as bits (small integers stay exact in a float).
+        enum DdgiPacketFlag : std::uint32_t
+        {
+            RelocationFlag = 1u << 0,
+            ClassificationFlag = 1u << 1,
+            MultipleBouncesFlag = 1u << 2,
+            RelocateFromThinSurfacesFlag = 1u << 3,
+            GlossyReflectionsFlag = 1u << 4,
+        };
+
+        float PackFlags(const DdgiSettings &settings)
+        {
+            std::uint32_t flags = 0;
+            flags |= settings.relocation ? RelocationFlag : 0u;
+            flags |= settings.classification ? ClassificationFlag : 0u;
+            flags |= settings.multipleBounces ? MultipleBouncesFlag : 0u;
+            flags |= settings.relocateFromThinSurfaces ? RelocateFromThinSurfacesFlag : 0u;
+            flags |= settings.glossyReflections ? GlossyReflectionsFlag : 0u;
+            return static_cast<float>(flags);
+        }
     }
 
     DdgiSettings DdgiSettings::Sanitized() const
@@ -80,12 +101,12 @@ namespace PlutoGE::render
     }
 
     // Lanes: 0 = probe counts, spacing; 1 = intensity, hysteresis, normal bias, view bias; 2 = probes per frame,
-    // relocation, classification, debug view; 3 = voxel resolution, cascades, volume size, update speed; 4 = inject
+    // flags (DdgiPacketFlag), unused, debug view; 3 = voxel resolution, cascades, volume size, update speed; 4 = inject
     // local lights, local light bounce, secondary bounce, voxelization command budget; 5.xy = debug probe radius,
-    // brightness clamp (5.zw carry the camera's clip planes); 6.x = minimum frontface distance, 6.y = multiple
-    // bounces, 6.z = probe cascades, 6.w = reflection occlusion, 7.x = relocate from thin surfaces, 7.y = stable
-    // hysteresis, 7.z = leak reduction, 7.w = ray source. Quality is the number of blended rays per probe. Every lane
-    // is taken, so 5.x's sign carries the apply resolution: negative for a per-pixel apply (applyResolutionDivisor 1).
+    // brightness clamp (5.zw carry the camera's clip planes); 6.x = minimum frontface distance, 6.y unused, 6.z = probe
+    // cascades, 6.w = reflection occlusion, 7.x unused, 7.y = stable hysteresis, 7.z = leak reduction, 7.w = ray source.
+    // Quality is the number of blended rays per probe. 5.x's sign carries the apply resolution: negative for a
+    // per-pixel apply (applyResolutionDivisor 1).
     BasicPostProcessEffect EncodeDdgiPacket(const DdgiSettings &input, const void *historyOwner)
     {
         const auto settings = input.Sanitized();
@@ -94,8 +115,8 @@ namespace PlutoGE::render
         packet.quality = settings.grid.blendedRays;
         packet.parameters[0] = {glm::vec3(settings.grid.counts), settings.grid.spacing};
         packet.parameters[1] = {settings.intensity, settings.hysteresis, settings.normalBias, settings.viewBias};
-        packet.parameters[2] = {static_cast<float>(settings.grid.probesPerFrame), settings.relocation ? 1.0f : 0.0f,
-                                settings.classification ? 1.0f : 0.0f, static_cast<float>(settings.debugView)};
+        packet.parameters[2] = {static_cast<float>(settings.grid.probesPerFrame), PackFlags(settings), 0.0f,
+                                static_cast<float>(settings.debugView)};
         packet.parameters[3] = {static_cast<float>(settings.voxels.resolution), static_cast<float>(settings.voxels.cascades),
                                 settings.voxels.volumeSize, settings.voxels.updateSpeed};
         packet.parameters[4] = {settings.voxels.injectLocalLights ? 1.0f : 0.0f, settings.voxels.localLightBounce,
@@ -103,10 +124,8 @@ namespace PlutoGE::render
         packet.parameters[5].x = settings.applyResolutionDivisor >= 2 ? settings.probeRadius : -settings.probeRadius;
         packet.parameters[5].y = settings.brightnessClamp;
         packet.parameters[6].x = settings.minFrontfaceDistance;
-        packet.parameters[6].y = settings.multipleBounces ? 1.0f : 0.0f;
         packet.parameters[6].z = static_cast<float>(settings.grid.cascades);
         packet.parameters[6].w = settings.reflectionOcclusion;
-        packet.parameters[7].x = settings.relocateFromThinSurfaces ? 1.0f : 0.0f;
         packet.parameters[7].y = settings.stableHysteresis;
         packet.parameters[7].z = settings.leakReduction;
         packet.parameters[7].w = static_cast<float>(settings.raySource);
@@ -125,8 +144,12 @@ namespace PlutoGE::render
         settings.hysteresis = lanes[1].y;
         settings.normalBias = lanes[1].z;
         settings.viewBias = lanes[1].w;
-        settings.relocation = lanes[2].y > 0.5f;
-        settings.classification = lanes[2].z > 0.5f;
+        const auto flags = static_cast<std::uint32_t>(std::max(std::lround(lanes[2].y), 0L));
+        settings.relocation = (flags & RelocationFlag) != 0;
+        settings.classification = (flags & ClassificationFlag) != 0;
+        settings.multipleBounces = (flags & MultipleBouncesFlag) != 0;
+        settings.relocateFromThinSurfaces = (flags & RelocateFromThinSurfacesFlag) != 0;
+        settings.glossyReflections = (flags & GlossyReflectionsFlag) != 0;
         settings.debugView = static_cast<int>(std::lround(lanes[2].w));
         settings.voxels.resolution = static_cast<int>(std::lround(lanes[3].x));
         settings.voxels.cascades = static_cast<int>(std::lround(lanes[3].y));
@@ -140,10 +163,8 @@ namespace PlutoGE::render
         settings.applyResolutionDivisor = lanes[5].x < 0.0f ? 1 : 2;
         settings.brightnessClamp = lanes[5].y;
         settings.minFrontfaceDistance = lanes[6].x;
-        settings.multipleBounces = lanes[6].y > 0.5f;
         settings.grid.cascades = static_cast<int>(std::lround(lanes[6].z));
         settings.reflectionOcclusion = lanes[6].w;
-        settings.relocateFromThinSurfaces = lanes[7].x > 0.5f;
         settings.stableHysteresis = lanes[7].y;
         settings.leakReduction = lanes[7].z;
         settings.raySource = static_cast<DdgiRaySource>(std::clamp(static_cast<int>(std::lround(lanes[7].w)), 0, 2));

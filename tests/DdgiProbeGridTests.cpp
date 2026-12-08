@@ -102,6 +102,9 @@ namespace
         const DdgiGridSettings defaults;
         Check(defaults.TracedRays() == PLUTO_DDGI_FIXED_RAYS + 96 && defaults.cascades == 3, "defaults");
         Check(defaults.MemoryBytes() > 40u << 20 && defaults.MemoryBytes() < 64u << 20, "memory estimate");
+        // The radiance atlas has the visibility atlas' tiles: Medium's 20,736 probes at 16 x 16 RGBA16F texels.
+        Check(defaults.RadianceAtlasBytes() > 40u << 20 && defaults.RadianceAtlasBytes() < 48u << 20,
+              "radiance atlas estimate");
         // Cascades triple in spacing and split the budget 4:2:1, so the finest refreshes most often.
         Check(defaults.CascadeSpacing(2) == 18.0f && defaults.Extent(2).x == 23 * 18.0f, "cascade spacing");
         Check(defaults.CascadeBudget(0) == 987 && defaults.CascadeBudget(1) == 493 && defaults.CascadeBudget(2) == 246 &&
@@ -133,6 +136,17 @@ namespace
         settings.reflectionOcclusion = 0.25f;
         const auto decoded = DecodeDdgiPacket(EncodeDdgiPacket(settings, &settings));
         Check(decoded == settings.Sanitized(), "packet round trip");
+        // Every switch travels in one flags lane: each must round-trip on its own.
+        for (int flag = 0; flag < 5; ++flag)
+        {
+            DdgiSettings single;
+            single.relocation = flag != 0;
+            single.classification = flag != 1;
+            single.multipleBounces = flag != 2;
+            single.relocateFromThinSurfaces = flag == 3;
+            single.glossyReflections = flag != 4;
+            Check(DecodeDdgiPacket(EncodeDdgiPacket(single, &single)) == single.Sanitized(), "packet flags");
+        }
         for (std::size_t level = 0; level < DdgiQualityNames.size(); ++level)
         {
             const auto quality = static_cast<DdgiQuality>(level);

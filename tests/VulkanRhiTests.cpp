@@ -225,6 +225,7 @@ int main(int argc, char **argv)
                         .state = {.spirv = ReadSpirv("DDGIProbeState.compute.spv")},
                         .blendIrradiance = {.spirv = ReadSpirv("DDGIBlendIrradiance.compute.spv")},
                         .blendDistance = {.spirv = ReadSpirv("DDGIBlendDistance.compute.spv")},
+                        .blendRadiance = {.spirv = ReadSpirv("DDGIBlendRadiance.compute.spv")},
                         .apply = fullscreen("DDGIApply"), .probes = fullscreen("DDGIProbes"),
                         .gather = fullscreen("DDGIGather"), .upsampledApply = fullscreen("DDGIUpsampledApply"),
                         .rayQueryTrace = {.spirv = ReadSpirv("DDGIRayQueryTrace.compute.spv")},

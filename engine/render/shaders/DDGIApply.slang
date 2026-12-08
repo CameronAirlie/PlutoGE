@@ -31,8 +31,11 @@
 [[vk::binding(11, 0)]] Sampler2D environmentSpecularTexture : register(t11, space0);
 // The probe occlusion volume (DDGICommon.slang).
 [[vk::binding(12, 0)]] StructuredBuffer<uint> ddgiOcclusion : register(t12, space0);
+// Hit radiance for glossy reflections (DDGICommon.slang ddgiProbeReflectionRadiance), read while ddgiSampling.z is set.
+[[vk::binding(16, 0)]] Sampler2D radianceAtlas : register(t16, space0);
 
 #define PLUTO_DDGI_SAMPLING
+#define PLUTO_DDGI_RADIANCE_ATLAS
 #include "DDGICommon.slang"
 #include "DDGIReflection.slang"
 

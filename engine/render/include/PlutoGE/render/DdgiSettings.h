@@ -62,6 +62,11 @@ namespace PlutoGE::render
         // How much of the sky reflection the probes may remove where they see no sky, replacing it with their light
         // (0 leaves environment reflections as the geometry pass wrote them, 1 follows probe visibility fully).
         float reflectionOcclusion = 1.0f;
+        // Probes also keep the radiance of the geometry their rays hit, by direction (a third atlas), and reflections
+        // that lose the sky take that light instead of the probes' cosine-blurred irradiance: glossy surfaces indoors
+        // reflect their surroundings by direction, and no sky leaks back in. Off saves the atlas
+        // (DdgiGridSettings::RadianceAtlasBytes).
+        bool glossyReflections = true;
         // 2 gathers the probes for one pixel in four and interpolates them (depth- and normal-aware) at full
         // resolution; 1 gathers every pixel. Probe light is low frequency, and the gather was most of the apply's cost.
         int applyResolutionDivisor = 2;

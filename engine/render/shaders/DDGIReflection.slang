@@ -7,9 +7,14 @@
 // environment reflection (the environment specular target's alpha) is scaled by that visibility along the
 // reflection, and what the sky no longer supplies comes from the probes' light in the same direction.
 //
+// The replacement light is the radiance of the geometry the probes' rays hit along the reflection, in a narrow lobe
+// (glossy reflections, DDGICommon.slang ddgiProbeReflectionRadiance), so the sky the probes cannot see is replaced by
+// what blocks it, by direction. Without the radiance atlas it is their irradiance along the reflection: a cosine lobe,
+// blurred, which still holds whatever sky that lobe sees.
+//
 // Approximations, and where to improve them:
-//  - The replacement light is the probes' irradiance along the reflection: low frequency, and including whatever sky
-//    the cosine lobe sees. A radiance atlas of hits only, or ray-traced radiance, would sharpen and separate it.
+//  - The lobe is the radiance atlas' (about 23 degrees to half power) whatever the surface's roughness, and its
+//    detail that of a probe's 14 x 14 texels. Mirror-sharp detail still needs SSR; ray-traced radiance would sharpen it.
 //  - Visibility is the probes', interpolated to the surface, so its detail is that of the probe spacing.
 //  - Where reflection captures blend with the sky, occlusion scales the whole reflection rather than its sky part.
 #ifndef PLUTO_DDGI_REFLECTION
@@ -33,7 +38,7 @@ float3 ddgiReflectionLookup(float3 reflection, float3 normal, float roughness)
 }
 
 // The environment reflection `environment` (rgb radiance times the split-sum response, a its sky share) with its
-// sky share occluded by the probes' visibility. `coverage` is the probes' (ddgiSample); `response` the surface's
+// sky share occluded by the probes' visibility, and the occluded share replaced by the probes' reflection radiance. `coverage` is the probes' (ddgiSample); `response` the surface's
 // split-sum specular response. `occlusion` returns the share of the reflection replaced.
 float3 ddgiOccludeEnvironmentSpecular(float4 environment, DdgiSample probes, float coverage, float3 response,
                                       out float occlusion)

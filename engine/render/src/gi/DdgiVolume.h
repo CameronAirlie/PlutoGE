@@ -78,6 +78,9 @@ namespace PlutoGE::render
             ScreenSpaceFullscreenShader probes;
             // Half-resolution gather and its interpolating apply (DdgiSettings::applyResolutionDivisor); optional.
             ScreenSpaceFullscreenShader gather, upsampledApply;
+            // The radiance atlas' blend (DdgiSettings::glossyReflections); optional; without it reflections use the
+            // irradiance atlas.
+            ScreenSpaceShaderCode blendRadiance;
         };
         struct Stats
         {
@@ -108,14 +111,21 @@ namespace PlutoGE::render
         void EnsureResources(const DdgiGridSettings &grid);
         // Leak Reduction needs exact visibility; without it the occlusion volume is neither traced nor read.
         [[nodiscard]] bool OcclusionTraced() const noexcept { return m_settings.leakReduction > 0.0f; }
+        // Glossy reflections need the radiance atlas and its blend.
+        [[nodiscard]] bool RadianceBlended() const noexcept
+        { return m_settings.glossyReflections && static_cast<bool>(m_blendRadiance); }
+        // Creates or releases the radiance atlas to match RadianceBlended(); a new atlas restarts every probe's history.
+        void EnsureRadianceAtlas();
         [[nodiscard]] DdgiGpuParameters BuildParameters(std::uint32_t listedProbes, float resetProbes) const;
 
         rhi::IRenderDevice *m_device = nullptr;
-        rhi::GraphicsPipeline m_reset, m_state, m_blendIrradiance, m_blendDistance, m_apply, m_probes;
+        rhi::GraphicsPipeline m_reset, m_state, m_blendIrradiance, m_blendDistance, m_blendRadiance, m_apply, m_probes;
         rhi::GraphicsPipeline m_gather, m_upsampledApply;
         rhi::Sampler m_pointSampler, m_linearSampler;
         ScreenSpaceUniforms m_volumeUniforms, m_screenUniforms;
         rhi::Texture m_irradiance, m_distance, m_states, m_rays;
+        // Hit radiance by direction (PLUTO_DDGI_RADIANCE_*), while RadianceBlended().
+        rhi::Texture m_radiance;
         // Probe occlusion volume (DDGICommon.slang ddgiOcclusionIndex), traced by the ray source.
         rhi::Buffer m_probeList, m_occlusion;
         ScreenSpaceTarget m_color, m_indirect, m_environmentSpecular;

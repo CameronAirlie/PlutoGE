@@ -5,7 +5,7 @@ updates continuously from the scene. Unlike [ambient probe grids](ambient-probe-
 lights, opening doors and changing emissive materials change the bounce light within a few frames. Unlike voxel cone
 traced GI, the sky is occluded too, so interiors darken without manual volumes. The probes also occlude the sky in
 reflections: where SSR finds no hit, glossy surfaces indoors reflect the probes' light instead of a sky they cannot
-see. It works on Vulkan and OpenGL.
+see.
 
 ## Using it
 
@@ -85,6 +85,12 @@ Other controls:
   along the reflection, replacing it with their own light from that direction. At 0, surfaces reflect the sky
   wherever SSR finds no hit, as without DDGI. Reflection captures are never occluded: only the sky's share of a
   surface's environment reflection changes. See [Reflection occlusion](#reflection-occlusion).
+- **Glossy Reflections** (on by default): the probes also keep the radiance of the geometry their rays hit, by
+  direction, and the sky they cannot see along a reflection is replaced by that light. Without it the replacement is
+  the probes' irradiance in that direction: a cosine lobe, blurred, and holding whatever sky the lobe sees. With it a
+  glossy floor in a room reflects the room's colours by direction where SSR misses, and less sky leaks back in. It
+  adds the radiance atlas (about 42 MiB at Medium, the inspector's figure includes it) and one blend dispatch per
+  update. Turning it on or off restarts every probe.
 - **Voxel** settings (**Resolution**, **Cascades**, **Volume Size**, **Update Speed**, **Inject Local Lights**,
   **Local Light Bounce**, **Secondary Bounce**, **Voxelization Budget**) configure the voxel scene the rays march.
   They mean what they do for [voxel cone traced GI](vct-world-cache.md). When the camera also has **Voxel Cone
@@ -135,6 +141,11 @@ The frame runs in this order: geometry pass, DDGI, SSGI, SSAO.
    about one ray per update, too few to estimate a share from.
    With **Leak Reduction**, the ray source then traces each listed probe's visibility into the probe occlusion volume
    (below), from the probe's position after relocation.
+   With **Glossy Reflections**, a third blend (`blendRadianceMain`) averages the radiance of the rays that *hit*
+   geometry into a 14 x 14 radiance tile per probe, in a narrow lobe (cosine to the 8th, half power at about 23
+   degrees). Rays that reached the sky are left out, because the visibility atlas' sky share measures them. It uses the
+   irradiance blend's noise-aware hysteresis (one shared function) and runs before the visibility blend, which clears
+   the fresh flag both read.
 5. **Apply** (`DDGIApply.slang`). Each opaque lit pixel interpolates its eight surrounding probes, weighted by
    trilinear position, a smooth backface term, exact visibility from the occlusion volume and Chebyshev visibility,
    and fades where too few of them can see it (see [Leak reduction](#leak-reduction)). The result *replaces* the
@@ -186,7 +197,8 @@ The geometry pass writes the environment reflection with its sky share in alpha 
 coverage). `DDGIApply.slang` then, per pixel (`DDGIReflection.slang`):
 
 1. Reads probe sky visibility and probe light along the reflection, with the same eight probes and weights as the
-   diffuse lookup. The lookup direction leans towards the normal for rough surfaces (GGX's dominant direction) and
+   diffuse lookup. The probe light is the radiance atlas' hit radiance with **Glossy Reflections**, otherwise
+   irradiance (`ddgiProbeReflectionRadiance`). The lookup direction leans towards the normal for rough surfaces (GGX's dominant direction) and
    stays at least about 24 degrees above the surface, since the probes see the surface itself just below its
    tangent plane and that surface cannot occlude its own reflection.
 2. Replaces `occlusion = Reflection Occlusion x sky share x coverage x (1 - visibility)` of the reflection with the
@@ -298,11 +310,11 @@ separate check holds the gather within 3% of it on the roofed floor.
 ## Limitations
 
 - Reflections only lose sky the probes cannot see; their sharp detail still comes from SSR and reflection captures.
-  What replaces the sky is the probes' irradiance along the reflection: low frequency, so a mirror floor indoors
-  shows soft room colour where SSR misses rather than a sharp image, and that irradiance includes whatever sky its
-  wide lobe sees. A radiance atlas of hits only, or ray-traced radiance, would sharpen and separate it
-  (`DDGIReflection.slang` lists the approximations). Where captures and sky blend, occlusion scales the whole
-  reflection rather than its sky part alone.
+  What replaces the sky is the hit radiance along the reflection, in a lobe of about 23 degrees whatever the
+  surface's roughness, at a probe's 14 x 14 texels of detail. A mirror floor indoors shows the room's colours by
+  direction where SSR misses, not a sharp image. Ray-traced radiance would sharpen it (`DDGIReflection.slang` lists
+  the approximations). Where captures and sky blend, occlusion scales the whole reflection rather than its sky part
+  alone.
 - With Reflection Occlusion on, interior reflections where SSR misses carry the probes' update noise at specular
   gain instead of the noise-free sky term. Under TAA it is not visible (the project stack below flickers less with
   occlusion on); without TAA it shows as grain of about half an 8-bit level.
@@ -374,11 +386,14 @@ VCT's progressive voxelization and relighting work (see [VCT world cache](vct-wo
 ## Validation
 
 - `PlutoGEDdgiProbeGridTests`: storage addressing, scrolling, scheduling, settings sanitising, quality levels,
-  packet round trips, the effect's parameter handling, and that DDGI requests the environment reflection.
+  packet round trips (each switch in the flags lane on its own), the radiance atlas' memory, the effect's parameter
+  handling, and that DDGI requests the environment reflection.
 - `PlutoGEVulkanDdgiTests`, `PlutoGEOpenGLDdgiTests`: bounce light from an emitter, open-ground brightness (0.85 to
   1.05 of flat ambient), sky occlusion under a roof (below 0.9), and every debug view. Reflection occlusion under the
   physical sky: a glossy metal floor under a roof must lose its sky reflection (below 0.85 of the image without
-  occlusion; 0.74 measured) and on open ground keep it (above 0.93; 0.99 measured). It also checks identical
+  occlusion; 0.74 measured) and on open ground keep it (above 0.93; 0.99 measured). Glossy reflections: under a roof
+  whose underside glows red, the floor must be over 5% redder with the radiance atlas than with irradiance, which
+  also holds the sky beyond the roof's edge. It also checks identical
   bounce light with the grid straddling the world origin and wholly on its positive side, with partial updates. An
   integer `%` on negative cell indices once made surfaces left of or below the origin read other probes' data.
   Switching the emitter off must fade its light as fast with Stable Hysteresis 0.99 as without it (seven frames).

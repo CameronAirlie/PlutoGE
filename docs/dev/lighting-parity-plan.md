@@ -8,7 +8,7 @@ Status: in progress on branch `lighting-parity`, one commit per step.
 | 2 Directional lightmaps | Done |
 | 3 GI outside the probes' reach | Done |
 | 4a Contact-hardening shadows | Done (directional; spot/point follow-up) |
-| 4b IES light profiles | |
+| 4b IES light profiles | Done (surfaces; GI by mean; fog follow-up) |
 | 5 Textured ray-traced GI hits | |
 
 Five steps close the gaps found when comparing PlutoGE's lighting with Flax Engine's (Flax master `ef78cc6`):
@@ -128,6 +128,13 @@ the finest level whose tent holds the penumbra. Page marking requests those leve
   lights are evaluated: BasicLit, deferred local lights, fog media, and DDGI and VCT hits.
 - **Tests.** Parser tests (symmetry kinds, malformed files), resampling, atlas slot reuse. A render check that a
   downward-only profile lights the floor under a point light and not the ceiling.
+
+As built ([LIGHT_PROFILES.md](../LIGHT_PROFILES.md)): `render/LightProfile.h` (not `IesProfile.h`), a 128 x 33 table and
+`LightProfileAtlas` with 16 layers in RGBA16F, because the RHI has no filterable single-channel half format. The frame
+arrays are `pointProfileAxis` and `pointProfileRight`. Profiles shade BasicLit's local-light loop, so forward,
+deferred and transparent surfaces. DDGI, VCT, smoke particles and bakes use the profile's solid-angle mean.
+Volumetric fog reads only a fixed prefix of the frame parameters and ignores profiles (follow-up). The render check
+uses a wall beside a point light (above versus below, and horizontal orientation) instead of floor and ceiling.
 
 ## Step 5: texture-accurate hardware-ray-traced GI hits
 

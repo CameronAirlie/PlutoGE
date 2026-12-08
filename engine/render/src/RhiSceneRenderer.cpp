@@ -1988,7 +1988,7 @@ namespace PlutoGE::render
             std::vector<LocalLightCandidate> candidates;
             for (const auto *light : sceneLights)
             {
-                if (!light || light->intensity <= 0 || light->GetRange() <= 0 || light->type == scene::LightType::Directional)
+                if (!light || light->EffectiveIntensity() <= 0 || light->GetRange() <= 0 || light->type == scene::LightType::Directional)
                     continue;
                 // Baked lights reach surfaces only through lightmaps and ambient volumes.
                 if (effectiveLighting.bakedLighting.active && light->bakeMode == LightBakeMode::Baked)
@@ -1998,7 +1998,7 @@ namespace PlutoGE::render
                                                                        : LocalLightCandidate::Type::Rect;
                 localSceneLights.push_back(light);
                 candidates.push_back({reinterpret_cast<std::uintptr_t>(light), type, light->position, light->GetRange(),
-                                      light->intensity, light->castsShadows && type != LocalLightCandidate::Type::Rect});
+                                      light->EffectiveIntensity(), light->castsShadows && type != LocalLightCandidate::Type::Rect});
             }
             const auto lightOrder = m_localLightSelector.Order(candidates, glm::vec3(glm::inverse(cameraData.view)[3]),
                                                                cameraData.projection * cameraData.view);
@@ -2006,13 +2006,16 @@ namespace PlutoGE::render
             {
                 const auto *light = localSceneLights[index];
                 BasicPointLight local{light->position, light->GetRange(), light->color,
-                                      light->intensity, light->castsShadows};
+                                      light->EffectiveIntensity(), light->castsShadows};
                 local.sourceRadius = light->sourceRadius;
                 local.sourceLength = light->type == scene::LightType::Point ? light->sourceLength : 0.0f;
                 local.sourceAxis = light->direction;
                 local.contactShadowLength = m_graphicsQuality.AllowsContactShadows() ? light->contactShadowLength : 0.0f;
                 local.tracedShadows = light->tracedShadows && m_graphicsQuality.AllowsTracedShadows();
                 local.volumetricScattering = light->volumetricScattering;
+                // Nadir along the light's forward axis (a spot's beam), horizontal 0 along its x axis.
+                if (light->type != scene::LightType::Rect)
+                    local.profile = {light->profile, light->direction, light->right};
                 if (light->type == scene::LightType::Point)
                     effectiveLighting.pointLights.push_back(local);
                 else if (light->type == scene::LightType::Spot)
@@ -2637,12 +2640,12 @@ namespace PlutoGE::render
                 std::vector<const scene::Light *> smokeLights;
                 if (system->GetLighting() == assets::ParticleLighting::Smoke)
                     for (const auto *light : sceneLights)
-                        if (light && light->type != scene::LightType::Directional && light->GetRange() > 0 && light->intensity > 0)
+                        if (light && light->type != scene::LightType::Directional && light->GetRange() > 0 && light->EffectiveIntensity() > 0)
                             smokeLights.push_back(light);
                 const auto emitterPosition = system->GetOwner()->GetWorldPosition();
                 const auto lightScore = [&](const scene::Light *light)
                 {
-                    return light->intensity * LocalLightAttenuation(glm::length(light->position - emitterPosition), light->GetRange());
+                    return light->EffectiveIntensity() * LocalLightAttenuation(glm::length(light->position - emitterPosition), light->GetRange());
                 };
                 std::stable_sort(smokeLights.begin(), smokeLights.end(), [&](const auto *a, const auto *b)
                     { return lightScore(a) > lightScore(b); });
@@ -2652,7 +2655,8 @@ namespace PlutoGE::render
                 {
                     const auto &local = *smokeLights[light];
                     v[9 + light] = {glm::vec3(cameraData.view * glm::vec4(local.position, 1)), local.GetRange()};
-                    v[13 + light] = {local.color * local.intensity, static_cast<float>(local.type)};
+                    // Smoke has no profile table: a profiled light lights it with the profile's mean.
+                    v[13 + light] = {local.color * local.UnshapedIntensity(), static_cast<float>(local.type)};
                     const auto cone = local.spotCone.Cosines();
                     v[17 + light] = {glm::mat3(cameraData.view) * local.direction, cone.x};
                     v[22][light] = cone.y;

@@ -1,5 +1,6 @@
 #include "PlutoGE/scene/components/LightComponent.h"
 #include "PlutoGE/scene/Entity.h"
+#include "PlutoGE/scene/LightProfileFile.h"
 
 #include <algorithm>
 #include <cmath>
@@ -148,6 +149,30 @@ namespace PlutoGE::scene
         m_config.volumetricScattering = std::isfinite(scattering) ? std::clamp(scattering, 0.0f, 16.0f) : 1.0f;
     }
 
+    void LightComponent::SetProfile(const std::string &reference)
+    {
+        if (reference == m_config.profileReference && (m_config.profile || reference.empty()))
+            return;
+        std::string error;
+        auto profile = LoadLightProfile(reference, &error);
+        if (!reference.empty() && !profile)
+            std::fprintf(stderr, "Light profile: %s\n", error.c_str());
+        SetProfile(reference, std::move(profile));
+    }
+
+    void LightComponent::SetProfile(std::string reference, render::LightProfileHandle profile)
+    {
+        m_config.profileReference = std::move(reference);
+        m_config.profile = std::move(profile);
+        MarkDirty();
+    }
+
+    void LightComponent::SetUseProfileIntensity(bool useProfileIntensity)
+    {
+        m_config.useProfileIntensity = useProfileIntensity;
+        MarkDirty();
+    }
+
     void LightComponent::SetDirectionalShadowSettings(const DirectionalShadowSettings &settings)
     {
         m_config.directionalShadowSettings = settings;
@@ -187,7 +212,11 @@ namespace PlutoGE::scene
             properties.push_back({"Outer Cone Angle (degrees)", PropertyType::Float, std::to_string(m_config.spotCone.outerAngle)});
         }
         if (m_config.type == LightType::Point || m_config.type == LightType::Spot)
+        {
             properties.push_back({"Source Radius", PropertyType::Float, std::to_string(m_config.sourceRadius)});
+            properties.push_back({"IES Profile", PropertyType::String, m_config.profileReference});
+            properties.push_back({"Use Profile Intensity", PropertyType::Bool, m_config.useProfileIntensity ? "true" : "false"});
+        }
         if (m_config.type == LightType::Rect)
         {
             properties.push_back({"Source Width", PropertyType::Float, std::to_string(m_config.sourceWidth)});
@@ -285,6 +314,10 @@ namespace PlutoGE::scene
             {
                 m_config.tracedShadows = (property.value == "true");
             }
+            else if (property.name == "IES Profile")
+                SetProfile(property.value);
+            else if (property.name == "Use Profile Intensity")
+                m_config.useProfileIntensity = ParseBool(property.value);
             else if (property.name == "Volumetric Scattering")
             {
                 try { SetVolumetricScattering(std::stof(property.value)); }

@@ -54,6 +54,7 @@ static_assert(PLUTO_SKY_HORIZON_SUN_X >= 14 && PLUTO_SKY_MEAN_RADIANCE_X >= 14 &
 #include "gi/DdgiVolume.h"
 #include "gi/VoxelDdgiRaySource.h"
 #include "lighting/LightVisibilityMask.h"
+#include "lighting/LightProfileAtlas.h"
 #include "lighting/LocalLightPacking.h"
 #include "lighting/WorldLightOcclusionSources.h"
 #include "PlutoGE/render/DdgiPacket.h"
@@ -329,9 +330,13 @@ namespace PlutoGE::render
             // Contact-hardening shadows (ShadowPenumbra.slang): x tan of the directional light's angular radius (0: the
             // fixed softness tent); yzw reserved for local lights.
             glm::vec4 shadowPenumbra{0.0f};
+            // Photometric light profiles (LightProfileSampling.slang) by local light id: the nadir and atlas layer (-1
+            // none), and the direction of horizontal angle 0.
+            std::array<glm::vec4, 32> pointProfileAxis{};
+            std::array<glm::vec4, 32> pointProfileRight{};
         };
         static_assert(sizeof(BasicFrameParameters) ==
-                      6912 + 16 * PLUTO_LIGHT_VISIBILITY_ID_ROWS + 16 * PLUTO_SKY_LANE_COUNT + sizeof(CloudOcclusionParameters));
+                      7936 + 16 * PLUTO_LIGHT_VISIBILITY_ID_ROWS + 16 * PLUTO_SKY_LANE_COUNT + sizeof(CloudOcclusionParameters));
         static_assert(PLUTO_MAX_LOCAL_LIGHTS == 32, "Frame parameters carry 32 local lights");
 
         // The SurfaceFeature bits whose BasicLit paths this frame's parameters can reach (SurfaceFeatures.slang states
@@ -551,8 +556,10 @@ namespace PlutoGE::render
                         origin + glm::vec3(size));
                     if (light.intensity <= 0 || light.range <= 0 ||
                         glm::length(light.position - closest) >= light.range || voxel.localLightCount.x >= 16) return;
+                    // Voxel lighting has no profile table: the profile's mean keeps the bounce's energy.
                     voxel.localLights[voxel.localLightCount.x++] = {
-                        glm::vec4(light.position, light.range), glm::vec4(light.color, light.intensity), directionSpot, glm::vec4(cone, 0, 0)};
+                        glm::vec4(light.position, light.range), glm::vec4(light.color, light.UnshapedIntensity()), directionSpot,
+                        glm::vec4(cone, 0, 0)};
                 };
                 for (const auto &light : injectionLight.pointLights) appendLight(light, glm::vec4(0));
                 for (const auto &spot : injectionLight.spotLights) appendLight(spot.light, glm::vec4(spot.direction, 1), spot.cone.Cosines());
@@ -605,7 +612,7 @@ namespace PlutoGE::render
             {
                 const auto hashLight = [&](const BasicPointLight &light) {
                     HashVctValue(hash, light.position); HashVctValue(hash, light.range);
-                    HashVctValue(hash, light.color); HashVctValue(hash, light.intensity);
+                    HashVctValue(hash, light.color); HashVctValue(hash, light.UnshapedIntensity());
                 };
                 HashVctValue(hash, lighting.pointLights.size());
                 for (const auto &light : lighting.pointLights) hashLight(light);
@@ -820,6 +827,23 @@ namespace PlutoGE::render
             return signature;
         }
 
+        // A light profile's nadir and horizontal-zero direction made orthonormal: `right` loses its part along the axis,
+        // and an axis-aligned right replaces one parallel to it.
+        std::pair<glm::vec3, glm::vec3> OrthonormalProfileBasis(glm::vec3 axis, glm::vec3 right)
+        {
+            const float axisLength = glm::length(axis);
+            axis = std::isfinite(axisLength) && axisLength > 1.e-6f ? axis / axisLength : glm::vec3(0.0f, -1.0f, 0.0f);
+            right -= axis * glm::dot(right, axis);
+            float rightLength = glm::length(right);
+            if (!std::isfinite(rightLength) || rightLength < 1.e-4f)
+            {
+                right = std::abs(axis.x) < 0.9f ? glm::vec3(1.0f, 0.0f, 0.0f) : glm::vec3(0.0f, 0.0f, 1.0f);
+                right -= axis * glm::dot(right, axis);
+                rightLength = glm::length(right);
+            }
+            return {axis, right / rightLength};
+        }
+
         template <typename T>
         std::span<const std::byte> Bytes(const T &value)
         {
@@ -932,6 +956,7 @@ namespace PlutoGE::render
                  rhi::ShaderStageMask::Fragment},
                 {LtcTableSlot, 0, 8, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment},
                 {LightmapAtlasSlot, 0, LightmapAtlasBinding, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment},
+                {LightProfileSlot, 0, LightProfileAtlasBinding, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment},
                 // Distant shadows (SurfaceSunOcclusion.slang): read per vertex only.
                 {SurfaceTerrainOcclusionSlot, 0, SurfaceTerrainOcclusionSlot, rhi::ResourceBindingType::SampledTexture,
                  rhi::ShaderStageMask::Vertex},
@@ -1815,6 +1840,7 @@ namespace PlutoGE::render
                 m_cloudTemporal = std::move(cloudTemporal);
             m_occlusion->Initialize(device, shaders.occlusion);
             m_lightClusters = std::make_unique<LightClusterGrid>();
+            m_lightProfiles = std::make_unique<LightProfileAtlas>();
             m_lightClusters->Initialize(device, shaders.lightClusterCulling);
             m_virtualShadowShaders = shaders.virtualShadows;
             // Compile VSM pipelines during renderer initialization, alongside
@@ -3017,6 +3043,20 @@ namespace PlutoGE::render
         // LightmapSampling.slang lightmapDebugColor writes these views into the albedo target.
         frameParameters.geometryParameters.y = debugView == PostProcessDebugView::Lightmap ? 1.0f
             : debugView == PostProcessDebugView::LightmapCoverage ? 2.0f : 0.0f;
+        // Photometric profiles: each profiled point or spot light's atlas layer and orientation.
+        auto &profileSlots = m_lightProfiles->Slots();
+        profileSlots.BeginFrame();
+        frameParameters.pointProfileAxis.fill(glm::vec4(0.0f, -1.0f, 0.0f, -1.0f));
+        frameParameters.pointProfileRight.fill(glm::vec4(1.0f, 0.0f, 0.0f, 0.0f));
+        const auto packProfile = [&](std::size_t index, const LightProfileBinding &binding)
+        {
+            const int layer = profileSlots.Acquire(binding.profile);
+            if (layer < 0)
+                return;
+            const auto basis = OrthonormalProfileBasis(binding.axis, binding.right);
+            frameParameters.pointProfileAxis[index] = {basis.first, float(layer)};
+            frameParameters.pointProfileRight[index] = {basis.second, 0.0f};
+        };
         std::size_t pointShadowCount = 0;
         constexpr glm::vec3 directions[] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
         constexpr glm::vec3 ups[] = {{0, -1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}, {0, -1, 0}};
@@ -3026,6 +3066,7 @@ namespace PlutoGE::render
             frameParameters.pointPositionRange[index] = {light.position, light.range};
             frameParameters.pointColorIntensity[index] = {light.color, light.intensity};
             frameParameters.pointShape[index] = PointShape(light);
+            packProfile(index, light.profile);
             // Point matrices use ZO clip depth; a device without zero-to-one
             // clip depth would map it to [.5, 1].
             frameParameters.pointSettings[index] = {-1.0f, m_device->UsesZeroToOneClipDepth() ? 1.0f : 0.5f,
@@ -3051,6 +3092,7 @@ namespace PlutoGE::render
             frameParameters.pointColorIntensity[index] = {spot.light.color, spot.light.intensity};
             frameParameters.pointShape[index] = {PointShape(spot.light).x, 0.0f, 0.0f, 0.0f};
             frameParameters.pointDirectionSpot[index] = {direction, 1};
+            packProfile(index, spot.light.profile);
             const auto cone = spot.cone.Cosines();
             frameParameters.pointSettings[index] = {-1, -1, cone.x, cone.y};
             if (virtualShadowsActive && spot.light.castsShadows && spot.light.range > 0.02f && spotShadowCount < PLUTO_VSM_SPOT_COUNT)
@@ -3069,6 +3111,8 @@ namespace PlutoGE::render
             frameParameters.pointDirectionSpot[index] = {basis.forward, 2.0f};
             frameParameters.pointSettings[index] = {-1.0f, -1.0f, 0.0f, 0.0f};
         }
+        profileSlots.EndFrame();
+        m_lightProfiles->Upload(*m_device);
         {
             std::array<LocalLightBounds, PLUTO_MAX_LOCAL_LIGHTS> localLights;
             const auto localLightCount = pointCount + spotCount + rectCount;
@@ -4178,6 +4222,7 @@ namespace PlutoGE::render
             commands.BindStorageBuffer(LightClusterGrid::MasksSlot, m_lightClusters->Masks());
             commands.BindTexture(31, lighting.diffuseProbeAtlas ? lighting.diffuseProbeAtlas : m_fallbackTexture.Get(), m_vctVolumeSampler.Get());
             commands.BindTexture(LtcTableSlot, m_ltcTable.Get(), m_screenSampler.Get());
+            commands.BindTexture(LightProfileSlot, m_lightProfiles->Texture(m_fallbackTexture.Get()), m_screenSampler.Get());
             commands.BindTexture(LightmapAtlasSlot, lighting.bakedLighting.active && lighting.bakedLighting.atlas
                 ? lighting.bakedLighting.atlas : m_fallbackTexture.Get(), m_screenSampler.Get());
             commands.BindTexture(SurfaceTerrainOcclusionSlot, m_terrainOcclusionTexture.Present()

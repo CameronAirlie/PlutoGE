@@ -261,6 +261,7 @@ endif()
 add_test(NAME PlutoGEVulkanSsrTests COMMAND PlutoGEVulkanRhiTests --ssr-only)
 add_test(NAME PlutoGEVulkanVsmOnlyTests COMMAND PlutoGEVulkanRhiTests --vsm-only)
 add_test(NAME PlutoGEVulkanContactHardeningShadowTests COMMAND PlutoGEVulkanRhiTests --contact-hardening)
+add_test(NAME PlutoGEVulkanLightProfileTests COMMAND PlutoGEVulkanRhiTests --light-profiles)
 add_test(NAME PlutoGEVulkanVsmMembershipTests COMMAND PlutoGEVulkanRhiTests --vsm-membership)
 add_test(NAME PlutoGEVulkanVsmReceiverReuseTests COMMAND PlutoGEVulkanRhiTests --vsm-reuse)
 add_test(NAME PlutoGEVulkanVsmStaticLayerTests COMMAND PlutoGEVulkanRhiTests --vsm-static-layer)
@@ -1501,6 +1502,11 @@ target_include_directories(PlutoGELightVisibilityTests PRIVATE ${CMAKE_SOURCE_DI
 target_link_libraries(PlutoGELightVisibilityTests PRIVATE PlutoGE::Render)
 add_test(NAME PlutoGELightVisibilityTests COMMAND PlutoGELightVisibilityTests)
 
+add_executable(PlutoGELightProfileTests LightProfileTests.cpp)
+target_include_directories(PlutoGELightProfileTests PRIVATE ${CMAKE_SOURCE_DIR}/engine/render/src)
+target_link_libraries(PlutoGELightProfileTests PRIVATE PlutoGE::Render)
+add_test(NAME PlutoGELightProfileTests COMMAND PlutoGELightProfileTests)
+
 add_executable(PlutoGEGraphicsQualityProjectTests GraphicsQualityProjectTests.cpp)
 pluto_link_engine(PlutoGEGraphicsQualityProjectTests)
 add_test(NAME PlutoGEGraphicsQualityProjectTests COMMAND PlutoGEGraphicsQualityProjectTests)
@@ -1530,7 +1536,7 @@ set(PLUTO_GPU_TESTS
     PlutoGEVulkanDetailGrassTests PlutoGEVulkanImpostorTests PlutoGEVulkanGpuInstanceCullingTests
     PlutoGEVulkanGpuInstanceBatchingTests PlutoGEVulkanNightSkyTests PlutoGEVulkanRenderOptimizationTests
     PlutoGEVulkanSkinningTests PlutoGEOrthographicUpscalerTests PlutoGEVulkanFsr2Tests PlutoGEVulkanSsrTests
-    PlutoGEVulkanVsmOnlyTests PlutoGEVulkanContactHardeningShadowTests PlutoGEVulkanVsmMembershipTests PlutoGEVulkanVsmReceiverReuseTests
+    PlutoGEVulkanVsmOnlyTests PlutoGEVulkanContactHardeningShadowTests PlutoGEVulkanLightProfileTests PlutoGEVulkanVsmMembershipTests PlutoGEVulkanVsmReceiverReuseTests
     PlutoGEVulkanVsmStaticLayerTests PlutoGEVulkanDisabledEffectTests PlutoGEVulkanVctPublicationTests
     PlutoGEVulkanVsmPerformanceTests PlutoGEVctWorldCacheRenderingTests PlutoGEVctRemovedCharacterTests
     PlutoGEVulkanPresentationTests PlutoGEVulkanNativeUIRender PlutoGEVulkanParticlePointTests

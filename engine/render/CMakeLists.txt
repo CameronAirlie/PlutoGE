@@ -34,6 +34,8 @@ add_library(PlutoGERender
     src/screenspace/ScreenSpaceGlobalIllumination.cpp
     src/lighting/LightVisibilityMask.cpp
     src/lighting/LightVisibilitySlots.cpp
+    src/lighting/LightProfile.cpp
+    src/lighting/LightProfileAtlas.cpp
     src/lighting/LocalLightSelection.cpp
     src/lighting/WorldLightOcclusionSources.cpp
     src/gi/DdgiProbeGrid.cpp
@@ -199,6 +201,8 @@ if (PLUTO_SLANGC_EXECUTABLE)
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/AmbientOcclusion.slang"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VirtualShadowTent.slang"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ShadowPenumbra.slang"
+                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/LightProfileSampling.slang"
+                "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/LightProfileConfig.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGIForward.slang"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGICommon.slang"
                 "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/DdgiConfig.h"

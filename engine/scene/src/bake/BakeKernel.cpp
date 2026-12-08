@@ -94,7 +94,8 @@ namespace PlutoGE::scene::bake
                     .type = light.type,
                     .position = entity->GetWorldPosition(),
                     .color = glm::max(light.color, glm::vec3(0.0f)),
-                    .intensity = std::max(light.intensity, 0.0f),
+                    // A photometric profile bakes as its mean: baking has no directional emission.
+                    .intensity = std::max(light.type == LightType::Directional ? light.intensity : light.UnshapedIntensity(), 0.0f),
                     .range = light.GetRange(),
                     .direction = directionLengthSq > 1e-10f
                                      ? direction / std::sqrt(directionLengthSq)

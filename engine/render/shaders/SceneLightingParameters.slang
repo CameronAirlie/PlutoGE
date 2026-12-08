@@ -93,6 +93,10 @@ cbuffer CameraParameters : register(b0, space0)
     // Contact-hardening shadows (ShadowPenumbra.slang): x tan of the directional light's angular radius (0: the fixed
     // softness tent); yzw reserved for local lights' penumbrae.
     float4 shadowPenumbra;
+    // Photometric light profiles (LightProfileSampling.slang) by local light id: xyz the luminaire's nadir (vertical
+    // angle 0), w its atlas layer (-1 none); xyz the direction of horizontal angle 0, w reserved.
+    float4 pointProfileAxis[32];
+    float4 pointProfileRight[32];
 };
 
 // Local light types, as BasicRenderer packs them into pointDirectionSpot.w: points, then spots, then rectangles.

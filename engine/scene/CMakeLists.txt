@@ -75,6 +75,7 @@ add_library(PlutoGEScene
     src/SceneBaker.cpp
     src/bake/BakeKernel.cpp
     src/lightmap/LightmapFile.cpp
+    src/lightmap/LightProfileFile.cpp
     src/lightmap/LightmapBake.cpp
     src/components/BakedLightingComponent.cpp
     src/MapBake.cpp

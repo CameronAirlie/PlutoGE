@@ -2,10 +2,12 @@
 
 #include "PlutoGE/scene/components/Component.h"
 #include "PlutoGE/render/BakedLighting.h"
+#include "PlutoGE/render/LightProfile.h"
 #include "PlutoGE/render/LocalLight.h"
 #include "PlutoGE/render/ShadowMethod.h"
 #include "PlutoGE/render/SunOcclusion.h"
 #include <cstdint>
+#include <string>
 #include <glm/glm.hpp>
 
 namespace PlutoGE::scene
@@ -74,7 +76,7 @@ namespace PlutoGE::scene
         glm::vec3 color{1.0f, 1.0f, 1.0f};          // Color of the light (default to white)
         render::SpotCone spotCone;
         float intensity = 1.0f; // Candela for point/spot, illuminance for directional.
-        [[nodiscard]] float GetRange() const { return render::LocalLightRange(intensity, color); }
+        [[nodiscard]] float GetRange() const { return render::LocalLightRange(EffectiveIntensity(), color); }
         glm::vec3 direction{0.0f, -1.0f, 0.0f};     // Direction of the light (for directional and spot lights)
         // Emitter shape for point and spot lights, in metres: a sphere of this radius, which softens and widens
         // highlights; for point lights optionally stretched into a tube of `sourceLength` along `direction`.
@@ -94,6 +96,23 @@ namespace PlutoGE::scene
         // Point, spot and rect lights: how much the light glows in volumetric fog, times the Height Fog's Local Light
         // Contribution (docs/FOG.md). 0 keeps the light out of the fog.
         float volumetricScattering = 1.0f;
+        // Point and spot lights: a photometric profile (docs/LIGHT_PROFILES.md) shaping the light by direction, the
+        // asset it was loaded from (an .ies file), and whether the light's peak intensity is the file's candela rather
+        // than `intensity`. Set through LightComponent::SetProfile, which loads it.
+        std::string profileReference;
+        render::LightProfileHandle profile;
+        bool useProfileIntensity = false;
+        // The light's peak intensity (candela for point and spot lights): the profile's peak under useProfileIntensity,
+        // else `intensity`. A profile only ever dims other directions, so this also sets the light's range.
+        [[nodiscard]] float EffectiveIntensity() const noexcept
+        {
+            return useProfileIntensity && profile ? profile->table.peakCandela : intensity;
+        }
+        // Its output spread evenly, for passes that ignore the profile's directions (baking): the profile's mean.
+        [[nodiscard]] float UnshapedIntensity() const noexcept
+        {
+            return EffectiveIntensity() * (profile ? profile->table.meanScale : 1.0f);
+        }
         DirectionalShadowSettings directionalShadowSettings{};
         bool castsShadows = false;   // Whether the light casts shadows
         // How the light takes part in baked lighting (render/BakedLighting.h). Saved as "Mode"; older scenes' "Static"
@@ -121,6 +140,12 @@ namespace PlutoGE::scene
         void SetContactShadowLength(float length);
         void SetTracedShadows(bool tracedShadows);
         void SetVolumetricScattering(float scattering);
+        // Loads the profile `reference` names (LoadLightProfile); empty clears it. A reference that fails to load is
+        // kept, so the scene saves it, and the light shades without a profile.
+        void SetProfile(const std::string &reference);
+        // Sets a loaded profile directly (tools and tests).
+        void SetProfile(std::string reference, render::LightProfileHandle profile);
+        void SetUseProfileIntensity(bool useProfileIntensity);
         void SetDirectionalShadowSettings(const DirectionalShadowSettings &settings);
         void MarkDirty();
         void ClearDirty();

@@ -41,7 +41,8 @@ namespace PlutoGE::render
                 if (index == PLUTO_RT_MAX_LOCAL_LIGHTS || light.intensity <= 0.0f || light.range <= 0.0f)
                     return;
                 packed.localPositionRange[index] = {light.position, light.range};
-                packed.localColorIntensity[index] = {light.color, light.intensity};
+                // Hit shading has no profile table: the profile's mean keeps the bounce's energy.
+                packed.localColorIntensity[index] = {light.color, light.UnshapedIntensity()};
                 const float length = glm::length(direction);
                 packed.localDirectionType[index] = {length > 1.e-6f ? direction / length : glm::vec3(0, -1, 0), type};
                 packed.localCone[index] = {cone, 0.0f, 0.0f};

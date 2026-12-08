@@ -15,6 +15,7 @@
 #include "PlutoGE/render/FogVolume.h"
 #include "PlutoGE/render/ForestHaze.h"
 #include "PlutoGE/render/ImpostorLayout.h"
+#include "PlutoGE/render/LightProfile.h"
 #include "PlutoGE/render/LocalLight.h"
 #include "PlutoGE/render/LodDistanceScale.h"
 #include "PlutoGE/render/Outline.h"
@@ -100,6 +101,7 @@ namespace PlutoGE::render
     class CascadedShadowLayers;
     class PointShadowLayers;
     class LightClusterGrid;
+    class LightProfileAtlas;
     class GpuDrivenOpaque;
     class GpuInstanceCulling;
     class DetailGrassRenderer;
@@ -1023,6 +1025,12 @@ namespace PlutoGE::render
         // How much this light glows in volumetric fog, times the fog's Local Light Contribution (FogMedia.slang); 0
         // keeps it out of the fog.
         float volumetricScattering = 1.0f;
+        // A photometric profile (docs/LIGHT_PROFILES.md) shaping a point or spot light's intensity by direction;
+        // `intensity` is then its peak. Rectangles ignore it.
+        LightProfileBinding profile;
+        // The intensity passes that light without the profile's directions use (global illumination): the profile's
+        // mean, so they receive the light's whole output.
+        [[nodiscard]] float UnshapedIntensity() const noexcept { return intensity * profile.UnshapedScale(); }
     };
 
     // A one-sided rectangle emitting along `direction` (Lambertian), shaded with linearly transformed cosines
@@ -1451,6 +1459,9 @@ namespace PlutoGE::render
         // lightmap atlas).
         static constexpr std::uint32_t FogScatteringSlot = 43;
         static constexpr std::uint32_t SurfaceTextureBinding = 26;
+        // The local lights' photometric profiles (BasicLit.slang lightProfileAtlas; LightProfileConfig.h).
+        static constexpr std::uint32_t LightProfileSlot = PLUTO_LIGHT_PROFILE_SLOT;
+        static constexpr std::uint32_t LightProfileAtlasBinding = PLUTO_LIGHT_PROFILE_BINDING;
 
         // Runs outside a rendering pass with command recording open. The
         // callback may append camera work, but must not begin or submit a frame.
@@ -1818,6 +1829,7 @@ namespace PlutoGE::render
         VirtualShadowReceivers m_directionalShadowReceivers, m_reusedShadowReceivers;
         std::unique_ptr<OcclusionCulling> m_occlusion;
         std::unique_ptr<LightClusterGrid> m_lightClusters;
+        std::unique_ptr<LightProfileAtlas> m_lightProfiles;
         bool m_clusteredLighting = true;
         std::unique_ptr<RhiGpuSkinning> m_gpuSkinning;
         std::unique_ptr<DeferredProbeIrradiance> m_deferredProbeIrradiance;

@@ -32,6 +32,15 @@ cbuffer VirtualShadowData : register(b1, space0) { VirtualShadowParameters vsm; 
 #include "SceneLightingParameters.slang"
 #include "LightClusters.slang"
 #include "SurfaceSunOcclusion.slang"
+#include "LightProfileSampling.slang"
+
+// Photometric profiles of the frame's local lights (LightProfileSampling.slang, render/src/lighting/LightProfileAtlas.h).
+[[vk::binding(PLUTO_LIGHT_PROFILE_BINDING, 0)]] Sampler2D lightProfileAtlas;
+// The share of local light `light`'s intensity it sends along `fromLight` (unit, from the light): 1 without a profile.
+float localLightProfile(uint light, float3 fromLight)
+{
+    return sampleLightProfile(lightProfileAtlas, pointProfileAxis[light], pointProfileRight[light].xyz, fromLight);
+}
 
 #ifndef PLUTO_GLASS
 // The light visibility mask (LightVisibilityCommon.slang): contact shadows and traced world occlusion for up to
@@ -813,10 +822,12 @@ float evaluateVirtualShadowLevels(float3 world, float3 normal, float3 worldDx, f
             : softSupport;
         float3 receiver = world + normal * vsm.metrics[level].x * lerp(0.08, 0.60, slope);
         float3 coordinate = virtualCoordinate(vsm, level, receiver);
-        float2 position = coordinate.xy * virtualResolution(vsm, level) - 0.5;
+        // Hoisted: each call re-derives the level's grid, and the loop body is inlined at every call site.
+        const float resolution = float(virtualResolution(vsm, level));
+        float2 position = coordinate.xy * resolution - 0.5;
         int2 first = int2(floor(position - searchSupport)) + 1;
         int2 last = int2(ceil(position + searchSupport)) - 1;
-        if (any(first < 0) || any(last >= virtualResolution(vsm, level)) || coordinate.z < 0 || coordinate.z > 1) continue;
+        if (any(first < 0) || any(float2(last) >= resolution) || coordinate.z < 0 || coordinate.z > 1) continue;
         int2 lowPage = first / PLUTO_VSM_PAGE_SIZE, highPage = last / PLUTO_VSM_PAGE_SIZE;
         // Decode each resident page once into an integer virtual-to-atlas
         // offset. The tent spans at most two pages per axis (support <= 5).
@@ -878,15 +889,18 @@ float evaluateVirtualShadowLevels(float3 world, float3 normal, float3 worldDx, f
             // Every fourth texel pair per axis of the search footprint, page by page (as the tent below). Reference
             // mode searches the same way, so it checks the tent alone.
             ShadowBlockers blockers = shadowBlockersNone();
-            [ForceUnroll] for (int corner = 0; corner < 4; ++corner)
+            // A rolled loop: the search runs once per receiver, so one copy of it is enough. Selecting the page offset
+            // keeps the offsets in registers, as constant indices do.
+            [loop] for (int corner = 0; corner < 4; ++corner)
             {
                 const bool right = (corner & 1) != 0, top = (corner & 2) != 0;
                 if ((right && lowPage.x == highPage.x) || (top && lowPage.y == highPage.y)) continue;
                 const int2 cornerFirst = int2(right ? pageBoundaryX : first.x, top ? pageBoundaryY : first.y);
                 const int2 cornerLast = int2(right || lowPage.x == highPage.x ? last.x : pageBoundaryX - 1,
                                              top || lowPage.y == highPage.y ? last.y : pageBoundaryY - 1);
-                searchResidentVirtualBlockers(virtualShadowAtlas, vsm.pool.z, virtualResolution(vsm, level),
-                    atlasOffsets[corner], cornerFirst, cornerLast, coordinate.xy, gradient, depth, 4, blockers);
+                const int2 offset = top ? (right ? atlasOffsets[3] : atlasOffsets[2]) : (right ? atlasOffsets[1] : atlasOffsets[0]);
+                searchResidentVirtualBlockers(virtualShadowAtlas, vsm.pool.z, resolution,
+                    offset, cornerFirst, cornerLast, coordinate.xy, gradient, depth, 4, blockers);
             }
             penumbraWorld = penumbraHalfWidth(blockers, depth, vsm.metrics[level].y, shadowPenumbra.x);
             int penumbraLevel = level;
@@ -919,7 +933,7 @@ float evaluateVirtualShadowLevels(float3 world, float3 normal, float3 worldDx, f
                                               top ? max(first.y, pageBoundaryY) : first.y);
                 const int2 cornerLast = int2(right || lowPage.x == highPage.x ? last.x : min(last.x, pageBoundaryX - 1),
                                              top || lowPage.y == highPage.y ? last.y : min(last.y, pageBoundaryY - 1));
-                accumulateResidentVirtualTent(virtualShadowAtlas, vsm.pool.z, virtualResolution(vsm, level),
+                accumulateResidentVirtualTent(virtualShadowAtlas, vsm.pool.z, resolution,
                     atlasOffsets[corner], cornerFirst, cornerLast, position, coordinate.xy, gradient, depth,
                     support, nearestTexel, visibility, weightSum, rawVisibility);
             }
@@ -940,7 +954,7 @@ float evaluateVirtualShadowLevels(float3 world, float3 normal, float3 worldDx, f
                 // Integer addressing preserves the original texel centres,
                 // including filters crossing unrelated physical atlas pages.
                 float2 atlas = (float2(texel + offset) + 0.5) / vsm.pool.z;
-                float2 tapUv = (float2(texel) + 0.5) / virtualResolution(vsm, level);
+                float2 tapUv = (float2(texel) + 0.5) / resolution;
                 float comparison = depth + dot(gradient, tapUv - coordinate.xy) <= virtualShadowAtlas.SampleLevel(atlas, 0).r ? 1.0 : 0.0;
                 float weight = max(support - abs(float(x) - position.x), 0.0) * tentY;
                 visibility += comparison * weight; weightSum += weight;
@@ -1823,6 +1837,8 @@ void accumulateLocalLights(LocalLightReceiver receiver, BrdfSurface brdf, Surfac
             visibility = evaluatePointShadow(row, pointPositionRange[light].xyz, shadowPosition, shadowReceiver, pointSettings[light].yz);
         }
         float attenuation = (1.0 - smoothstep(range * 0.9, range, distance)) / max(distance * distance, 0.0001);
+        // Its photometric profile towards the receiver, from the emitter's centre (points and spots; rectangles have none).
+        attenuation *= localLightProfile(light, -offset / max(distance, 0.0001));
         if (localLightType(light) == LocalLightSpot)
         {
             attenuation *= smoothstep(pointSettings[light].z, max(pointSettings[light].w, pointSettings[light].z + 0.000001), dot(-l, pointDirectionSpot[light].xyz));

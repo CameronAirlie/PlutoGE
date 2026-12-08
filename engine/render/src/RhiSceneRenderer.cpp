@@ -2837,7 +2837,8 @@ namespace PlutoGE::render
             SunOcclusionRequest request;
             request.directionToSun = -effectiveLighting.directionalDirection;
             request.settings = distant;
-            request.terrain = fog || (surfaces && (distant.terrain || distant.impostorGroundShading > 0.0f));
+            request.horizons = surfaces && distant.terrainSkyOcclusion > 0.0f;
+            request.terrain = fog || request.horizons || (surfaces && (distant.terrain || distant.impostorGroundShading > 0.0f));
             request.canopy = surfaces && distant.canopy;
             request.shadowDistance = effectiveLighting.shadowDistance > 0.0f ? effectiveLighting.shadowDistance
                                                                              : std::numeric_limits<float>::max();

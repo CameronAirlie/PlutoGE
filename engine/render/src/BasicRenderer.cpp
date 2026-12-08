@@ -2585,7 +2585,41 @@ namespace PlutoGE::render
             target.grid = layer->grid;
             target.revision = layer->revision;
         };
-        upload(m_terrainOcclusionTexture, m_sunOcclusion.terrain.get(), rhi::Format::R32G32B32A32Float, "Terrain sun occlusion");
+        // The terrain layer's sky horizons, when present, are the right half of a texture twice as wide
+        // (SunOcclusion.slang terrainSkyHorizonTexel): one binding serves both.
+        const auto *terrain = m_sunOcclusion.terrain.get();
+        if (!terrain || !terrain->Valid())
+            m_terrainOcclusionTexture = {};
+        else if (!m_terrainOcclusionTexture.Present() || m_terrainOcclusionTexture.revision != terrain->revision ||
+                 !(m_terrainOcclusionTexture.grid == terrain->grid))
+        {
+            const bool horizons = terrain->HasHorizons();
+            const auto size = static_cast<std::size_t>(terrain->grid.resolution);
+            std::vector<glm::vec4> texels;
+            if (horizons)
+            {
+                texels.resize(2 * size * size);
+                for (std::size_t z = 0; z < size; ++z)
+                {
+                    std::copy_n(terrain->texels.begin() + static_cast<std::ptrdiff_t>(z * size), size,
+                                texels.begin() + static_cast<std::ptrdiff_t>(2 * z * size));
+                    std::copy_n(terrain->horizons->begin() + static_cast<std::ptrdiff_t>(z * size), size,
+                                texels.begin() + static_cast<std::ptrdiff_t>((2 * z + 1) * size));
+                }
+            }
+            rhi::TextureDescriptor descriptor;
+            descriptor.width = static_cast<std::uint32_t>((horizons ? 2 : 1) * size);
+            descriptor.height = static_cast<std::uint32_t>(size);
+            descriptor.format = rhi::Format::R32G32B32A32Float;
+            descriptor.usage = rhi::TextureUsage::Sampled;
+            descriptor.debugName = "Terrain sun occlusion";
+            descriptor.mipLevels = 1;
+            m_terrainOcclusionTexture.texture = rhi::Texture(*m_device, m_device->CreateTexture(descriptor,
+                Bytes(std::span(horizons ? texels : terrain->texels))));
+            m_terrainOcclusionTexture.grid = terrain->grid;
+            m_terrainOcclusionTexture.revision = terrain->revision;
+            m_terrainOcclusionTexture.horizons = horizons;
+        }
         upload(m_canopyOcclusionTexture, m_sunOcclusion.canopy.get(), rhi::Format::R32G32Float, "Canopy sun occlusion");
     }
 
@@ -3024,7 +3058,8 @@ namespace PlutoGE::render
             const auto lanes = PackDistantShadowLanes(lighting,
                 m_terrainOcclusionTexture.Present() ? &m_terrainOcclusionTexture.grid : nullptr,
                 m_canopyOcclusionTexture.Present() ? &m_canopyOcclusionTexture.grid : nullptr,
-                m_sunOcclusion.canopyShadowReach);
+                m_sunOcclusion.canopyShadowReach,
+                m_terrainOcclusionTexture.Present() && m_terrainOcclusionTexture.horizons);
             frameParameters.distantTerrainShadow = lanes.terrain;
             frameParameters.distantCanopyShadow = lanes.canopy;
             frameParameters.distantShadowParameters = lanes.parameters;

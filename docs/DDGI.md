@@ -12,18 +12,22 @@ see.
 Add **DDGI** to a camera's post-processing stack (Inspector > Camera > Post Processing > Add Effect). Pick a
 **Quality**; the inspector shows what it costs under the parameters:
 
-| Quality | Probes per cascade (finest spacing) | Finest cascade / reach of the third | Rays per probe | Probes per frame | Voxels |
+| Quality | Probes per cascade (finest spacing) | Finest cascade / reach of the fourth | Rays per probe | Probes per frame | Voxels |
 | --- | --- | --- | --- | --- | --- |
-| Low | 16 x 8 x 16 (3.0) | 45 x 21 x 45 / 405 x 189 x 405 | 64 | 768 | 64 |
-| Medium (default) | 24 x 12 x 24 (2.0) | 46 x 22 x 46 / 414 x 198 x 414 | 96 | 1,728 | 64 |
-| High | 32 x 16 x 32 (1.5) | 47 x 23 x 47 / 419 x 203 x 419 | 128 | 3,072 | 128 |
-| Ultra | 32 x 16 x 32 (1.5) | 47 x 23 x 47 / 419 x 203 x 419 | 192 | 4,096 | 128 |
+| Low | 16 x 8 x 16 (3.0) | 45 x 21 x 45 / 1,215 x 567 x 1,215 | 64 | 768 | 64 |
+| Medium (default) | 24 x 12 x 24 (2.0) | 46 x 22 x 46 / 1,242 x 594 x 1,242 | 96 | 1,728 | 64 |
+| High | 32 x 16 x 32 (1.5) | 47 x 23 x 47 / 1,269 x 621 x 1,269 | 128 | 3,072 | 128 |
+| Ultra | 32 x 16 x 32 (1.5) | 47 x 23 x 47 / 1,269 x 621 x 1,269 | 192 | 4,096 | 128 |
 
-Every level uses three **Probe Cascades**: nested grids around the camera, each three times the spacing of the one
-inside it, so the volume reaches about 400 units with the probe count of three small grids. **Probes Per Frame** is
-split 4:2:1 between them, so the finest refreshes every seven to nine frames and the widest about four times less often.
-Editing any of those values shows **Custom**. One cascade covers only the finest grid; beyond it surfaces keep their
-unoccluded ambient light, which shows as a box of probe lighting around the camera in open levels.
+Every level uses four **Probe Cascades**: nested grids around the camera, each three times the spacing of the one
+inside it, so the volume reaches about 1,250 units with the probe count of four small grids. **Probes Per Frame** is
+split 8:4:2:1 between them, so the finest refreshes every seven to nine frames and the widest about eight times less
+often. Editing any of those values shows **Custom**, so a camera saved with three cascades (the default until
+2026-12-08) shows **Custom** until a level is picked again. With two or more cascades the volume's light fades with
+distance from the camera over the last 35% of its reach ([Reach fade](#reach-fade)), so it has no visible edge. One
+cascade covers only the finest grid and fades only over its outermost cell; beyond it surfaces keep their unoccluded
+ambient light, which shows as a box of probe lighting around the camera in open levels.
+[Terrain sky occlusion](DISTANT_SHADOWS.md#terrain-sky-occlusion) darkens valleys past the volume's reach.
 
 Other controls:
 
@@ -159,11 +163,27 @@ The frame runs in this order: geometry pass, DDGI, SSGI, SSAO.
    and fades where too few of them can see it (see [Leak reduction](#leak-reduction)). The result *replaces* the
    diffuse ambient the
    geometry pass wrote: sky, reflection-capture or baked-grid irradiance times the surface's diffuse response. It fades
-   out over the grid's outermost cell. Unlit surfaces keep their own ambient light; glass and transparent surfaces
+   out by distance from the camera ([Reach fade](#reach-fade)), or over the grid's outermost cell with one cascade. Unlit surfaces keep their own ambient light; glass and transparent surfaces
    take the probes in their own shader ([Transparent surfaces](#transparent-surfaces)).
    A pixel uses the finest cascade that contains it and blends into the next one out over that cascade's outermost
    cell; biases scale with each cascade's spacing. The same pass occludes the pixel's environment reflection (below)
    and writes the result where SSR reads its miss fallback.
+
+### Reach fade
+
+The widest cascade is a box around the camera. Fading its light over the box's outermost cell drew that box on open
+ground: past it surfaces fall back to the geometry pass's sky ambient light, which in a valley or under trees is much
+brighter than the probes' result, so the line between the two showed from the air. With two or more cascades, a
+receiver's probe coverage is scaled by `ddgiReachFade` (`DDGICommon.slang`), a smoothstep over the last
+`PLUTO_DDGI_REACH_FADE` (35%) of the horizontal distance from the camera and, separately, of the height above or below
+it. Each reach ends one cell of the widest spacing inside the box's half-extent: the camera is never more than a cell
+from a cascade's centre, so the fade always ends inside the box. At Medium the fade runs from about 370 to 570 units
+horizontally. A gradient that long reads as distance, and aerial perspective hides most of it.
+
+Only receivers fade: multiple-bounce hit lookups (`PLUTO_DDGI_HIT_LOOKUPS`) read every probe the cascades hold. A single
+cascade is treated as a local volume and keeps the box-edge fade, since a fade by distance would light only its middle.
+Past the volume, [terrain sky occlusion](DISTANT_SHADOWS.md#terrain-sky-occlusion) keeps valleys and the feet of slopes
+darker than open ground, so the transition is between two darkened results rather than between probes and open sky.
 
 ### Fallback probes
 
@@ -349,8 +369,8 @@ profiler shows **RHI DDGI / Acceleration structures** and an **RHI ray-traced GI
 
 ## Cost
 
-Memory is listed in the inspector: about 52 MiB for Medium's three cascades (atlases, probe states, ray buffer), the
-probe occlusion volume (256 bytes per probe, about 5 MiB at Medium), plus
+Memory is listed in the inspector: about 68 MiB for Medium's four cascades (atlases, probe states, ray buffer; 52 MiB
+with three), the probe occlusion volume (256 bytes per probe, about 7 MiB at Medium), plus
 the voxel scene when VCT GI does not already allocate it. Screen-sized targets come on top: Apply's three outputs and,
 when SSR does not already request it, the geometry pass's environment specular target (8 bytes per pixel each, about
 16 MiB at 1920 x 1080). The [profiler](PROFILER.md) shows the GPU stages as **RHI DDGI / Probe
@@ -399,8 +419,11 @@ separate check holds the gather within 3% of it on the roofed floor.
   still carry a few percent of outside light into them (2.4-unit rooms received 0-17%, 5% on average).
 - Leak reduction adds a little flicker where its visibility changes as probes update (Basin's indirect light: 0.031
   to 0.035 at the pipe racks).
-- Coverage is the widest cascade around the camera (about 400 units at the defaults); beyond it, surfaces keep the
-  geometry pass's ambient light. Detail drops with each cascade's spacing, so distant bounce light is coarse.
+- Coverage is the widest cascade around the camera (about 1,250 units at the defaults, fading from about 370 units
+  out); beyond it, surfaces keep the geometry pass's ambient light, darkened in valleys by terrain sky occlusion. That
+  is still lighter than the probes' result (about 0.85 of open sky on Highlands valley walls against DDGI's 0.6 to
+  0.7), so a fade remains visible on close inspection. Detail drops with each cascade's spacing, so distant bounce
+  light is coarse: the fourth cascade's probes are 54 units apart at Medium.
 - Fallback probes are stride cells apart, so open-air light is that coarse, and lookups switch between the lattice
   and ordinary cells where a cell's corner probes become active: a small step in light at the edge of covered space.
 - Transparent surfaces read neither the occlusion volume nor reflection occlusion, so thin-walled rooms can leak a
@@ -447,6 +470,10 @@ session measured Medium at 1.14 ms: 0.04 ms for probe visibility and 0.03 ms mor
 occlusion costs about 0.1 ms of
 Apply: the same session measured 0.19-0.20 ms without it, and no change to Trace. The GPU's clocks varied by about
 1.5x between sessions, so compare the rows with each other rather than with other measurements.
+
+The fourth cascade (2026-12-08) keeps Probes Per Frame, so trace cost is unchanged; the extra probes add classification
+and blend work and a larger atlas. In FlyingDemo's Highlands at Medium (RTX 4070 SUPER, 1080p) DDGI went from about
+0.70 ms with three cascades to about 0.83 ms with four.
 
 In the Testing project's Sponza arcade (`--ddgi-scene ... preset=project://Managed/main.plutopostprocess full=1`, with
 SSR, TAA and auto exposure), the mean second temporal difference of the final image was 0.32 with Reflection

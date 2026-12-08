@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <execution>
 #include <limits>
+#include <numeric>
 
 namespace PlutoGE::render
 {
@@ -14,6 +16,7 @@ namespace PlutoGE::render
         result.canopyMinHeight = std::max(finite(canopyMinHeight, 3.0f), 0.0f);
         result.canopySkyOcclusion = std::clamp(finite(canopySkyOcclusion, 0.5f), 0.0f, 1.0f);
         result.impostorGroundShading = std::clamp(finite(impostorGroundShading, 0.0f), 0.0f, 1.0f);
+        result.terrainSkyOcclusion = std::clamp(finite(terrainSkyOcclusion, 1.0f), 0.0f, 1.0f);
         result.resolution = std::clamp(resolution, MinResolution, MaxResolution);
         return result;
     }
@@ -274,5 +277,220 @@ namespace PlutoGE::render
         // Grazing light crosses about a texel of canopy: a dense wood is a wall, a few lone trees almost nothing.
         const float opacity = 1.0f - std::exp(-slab.extinction * texelSize);
         return slab.base + (slab.top - slab.base) * opacity;
+    }
+    namespace
+    {
+        constexpr float kHalfPi = 1.57079632679f;
+
+        // Direction k's unit step across the grid (x, z).
+        glm::vec2 SkyHorizonDirection(int k) noexcept
+        {
+            const float angle = static_cast<float>(k) * (0.5f * kHalfPi);
+            return {std::cos(angle), std::sin(angle)};
+        }
+
+        // Distances (texels) the horizon search samples: every texel close by, then steps doubling every two samples.
+        // A sample stands for the span since the previous one, read from the window maxima (HeightWindows) of that
+        // span, so spans are powers of two.
+        constexpr std::array<int, 16> kSkyHorizonSteps{1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192, 256};
+        static_assert(kSkyHorizonSteps.back() == kSkyHorizonReach);
+
+        // Sliding-window maxima of a square height grid: level l holds, at each texel, the highest height of the
+        // 2^l x 2^l window whose first texel it is (windows past the grid's edge are cut short).
+        struct HeightWindows
+        {
+            std::vector<std::vector<float>> levels;
+            int resolution = 0;
+
+            HeightWindows(std::span<const float> heights, int size, int levelCount) : resolution(size)
+            {
+                levels.emplace_back(heights.begin(), heights.end());
+                for (int l = 1; l < levelCount; ++l)
+                {
+                    const int half = 1 << (l - 1);
+                    const auto &source = levels.back();
+                    std::vector<float> level(source.size());
+                    for (int z = 0; z < size; ++z)
+                    {
+                        const int z1 = std::min(z + half, size - 1);
+                        for (int x = 0; x < size; ++x)
+                        {
+                            const int x1 = std::min(x + half, size - 1);
+                            const auto at = [&](int px, int pz)
+                            { return source[static_cast<std::size_t>(pz) * static_cast<std::size_t>(size) + static_cast<std::size_t>(px)]; };
+                            level[static_cast<std::size_t>(z) * static_cast<std::size_t>(size) + static_cast<std::size_t>(x)] =
+                                std::max(std::max(at(x, z), at(x1, z)), std::max(at(x, z1), at(x1, z1)));
+                        }
+                    }
+                    levels.push_back(std::move(level));
+                }
+            }
+
+            // The highest height of the level-l window starting at texel (x, z), clamped onto the grid.
+            [[nodiscard]] float At(int level, int x, int z) const noexcept
+            {
+                x = std::clamp(x, 0, resolution - 1);
+                z = std::clamp(z, 0, resolution - 1);
+                return levels[static_cast<std::size_t>(level)][static_cast<std::size_t>(z) * static_cast<std::size_t>(resolution) +
+                                                               static_cast<std::size_t>(x)];
+            }
+        };
+
+        // log2 of a span between horizon samples (every span is a power of two).
+        constexpr int SkyHorizonLevel(int span) noexcept
+        {
+            int level = 0;
+            while ((1 << level) < span)
+                ++level;
+            return level;
+        }
+
+        constexpr bool SkyHorizonSpansArePowersOfTwo() noexcept
+        {
+            int previous = 0;
+            for (int step : kSkyHorizonSteps)
+            {
+                const int span = step - previous;
+                if (span <= 0 || (span & (span - 1)) != 0)
+                    return false;
+                previous = step;
+            }
+            return true;
+        }
+        static_assert(SkyHorizonSpansArePowersOfTwo());
+    }
+
+    std::vector<glm::vec4> ComputeSkyHorizons(std::span<const float> heights, int resolution, float cellSize)
+    {
+        const std::size_t size = static_cast<std::size_t>(std::max(resolution, 0));
+        if (size == 0 || heights.size() != size * size || !(cellSize > 0.0f))
+            return {};
+        std::array<glm::vec2, kSkyHorizonDirections> directions{};
+        for (int k = 0; k < kSkyHorizonDirections; ++k)
+            directions[static_cast<std::size_t>(k)] = SkyHorizonDirection(k);
+        std::array<int, kSkyHorizonSteps.size()> levels{};
+        int levelCount = 1;
+        for (std::size_t step = 0; step < kSkyHorizonSteps.size(); ++step)
+        {
+            levels[step] = SkyHorizonLevel(kSkyHorizonSteps[step] - (step > 0 ? kSkyHorizonSteps[step - 1] : 0));
+            levelCount = std::max(levelCount, levels[step] + 1);
+        }
+        const HeightWindows windows(heights, resolution, levelCount);
+
+        std::vector<glm::vec4> result(size * size, EncodeSkyHorizon({}, cellSize));
+        std::vector<int> rows(static_cast<std::size_t>(resolution));
+        std::iota(rows.begin(), rows.end(), 0);
+        std::for_each(std::execution::par, rows.begin(), rows.end(), [&](int z)
+        {
+            for (int x = 0; x < resolution; ++x)
+            {
+                const std::size_t index = static_cast<std::size_t>(z) * size + static_cast<std::size_t>(x);
+                SkyHorizon horizon;
+                horizon.base = heights[index];
+                if (horizon.base <= kSunOcclusionNoHeight)
+                {
+                    result[index] = EncodeSkyHorizon(horizon, cellSize);
+                    continue;
+                }
+                float riseSum = 0.0f;
+                int risen = 0;
+                for (int k = 0; k < kSkyHorizonDirections; ++k)
+                {
+                    const glm::vec2 direction = directions[static_cast<std::size_t>(k)];
+                    float steepest = 0.0f, peak = 0.0f;
+                    for (std::size_t step = 0; step < kSkyHorizonSteps.size(); ++step)
+                    {
+                        // A sample stands for the texels since the previous one: the window of their span, centred
+                        // between them, measured at its centre.
+                        const float distance = static_cast<float>(kSkyHorizonSteps[step]);
+                        const int level = levels[step];
+                        const float span = static_cast<float>(1 << level);
+                        const glm::vec2 far = glm::vec2(x, z) + direction * distance;
+                        if (std::lround(far.x) < 0 || std::lround(far.y) < 0 || std::lround(far.x) >= resolution ||
+                            std::lround(far.y) >= resolution)
+                            break;
+                        const float reach = distance - 0.5f * (span - 1.0f);
+                        const glm::vec2 centre = glm::vec2(x, z) + direction * reach;
+                        const float corner = 0.5f * (span - 1.0f);
+                        const float height = windows.At(level, static_cast<int>(std::lround(centre.x - corner)),
+                                                        static_cast<int>(std::lround(centre.y - corner)));
+                        if (height <= kSunOcclusionNoHeight)
+                            continue;
+                        const float rise = height - horizon.base;
+                        const float slope = rise / (reach * cellSize);
+                        if (slope > steepest)
+                        {
+                            steepest = slope;
+                            peak = rise;
+                        }
+                    }
+                    horizon.sine[static_cast<std::size_t>(k)] = steepest / std::sqrt(1.0f + steepest * steepest);
+                    if (steepest > 0.0f)
+                    {
+                        riseSum += peak;
+                        ++risen;
+                    }
+                }
+                horizon.rise = risen > 0 ? riseSum / static_cast<float>(risen) : 0.0f;
+                result[index] = EncodeSkyHorizon(horizon, cellSize);
+            }
+        });
+        return result;
+    }
+
+    glm::vec4 EncodeSkyHorizon(const SkyHorizon &horizon, float cellSize) noexcept
+    {
+        const auto byte = [](float value) { return std::clamp(std::round(value), 0.0f, 255.0f); };
+        std::array<float, kSkyHorizonDirections> sines{};
+        for (int k = 0; k < kSkyHorizonDirections; ++k)
+            sines[static_cast<std::size_t>(k)] = byte(std::clamp(horizon.sine[static_cast<std::size_t>(k)], 0.0f, 1.0f) * 255.0f);
+        const float rise = byte(4.0f * std::sqrt(std::max(horizon.rise, 0.0f) / std::max(cellSize, 1.0e-6f)));
+        return {sines[0] + 256.0f * sines[1] + 65536.0f * sines[2], sines[3] + 256.0f * sines[4] + 65536.0f * sines[5],
+                sines[6] + 256.0f * sines[7] + 65536.0f * rise, horizon.base};
+    }
+
+    SkyHorizon DecodeSkyHorizon(const glm::vec4 &texel, float cellSize) noexcept
+    {
+        SkyHorizon horizon;
+        horizon.base = texel.w;
+        std::array<std::uint32_t, 9> bytes{};
+        for (int lane = 0; lane < 3; ++lane)
+        {
+            // Lanes hold whole numbers up to 2^24, where floats are a unit apart: round, never add a half.
+            const auto packed = static_cast<std::uint32_t>(std::lround(std::max(texel[lane], 0.0f)));
+            for (int b = 0; b < 3; ++b)
+                bytes[static_cast<std::size_t>(lane * 3 + b)] = (packed >> (8 * b)) & 255u;
+        }
+        for (int k = 0; k < kSkyHorizonDirections; ++k)
+            horizon.sine[static_cast<std::size_t>(k)] = static_cast<float>(bytes[static_cast<std::size_t>(k)]) / 255.0f;
+        const float rise = static_cast<float>(bytes[8]) / 4.0f;
+        horizon.rise = rise * rise * cellSize;
+        return horizon;
+    }
+
+    float SkyHorizonBlockedShare(const SkyHorizon &horizon, const glm::vec3 &normal, float heightAboveBase) noexcept
+    {
+        if (horizon.base <= kSunOcclusionNoHeight)
+            return 0.0f;
+        // Raised above the base by h, the horizon's elevation shrinks as if every occluder were h lower.
+        const float scale = heightAboveBase <= 0.0f ? 1.0f
+                            : horizon.rise > 0.0f ? std::clamp(1.0f - heightAboveBase / horizon.rise, 0.0f, 1.0f) : 0.0f;
+        float blocked = 0.0f;
+        for (int k = 0; k < kSkyHorizonDirections; ++k)
+        {
+            const float sine = horizon.sine[static_cast<std::size_t>(k)];
+            if (!(sine > 0.0f) || scale <= 0.0f)
+                continue;
+            const float elevation = std::atan(sine / std::sqrt(std::max(1.0f - sine * sine, 1.0e-4f)) * scale);
+            const glm::vec2 direction = SkyHorizonDirection(k);
+            // The sector's cosine-weighted solid angle from the horizon down, divided by its azimuth width: the integral
+            // of (p cos t + q sin t) cos t over elevations 0..e, toward the sector at elevation t.
+            const float along = normal.x * direction.x + normal.z * direction.y;
+            const float cosines = 0.5f * elevation + 0.25f * std::sin(2.0f * elevation);
+            const float sines = 0.5f * std::sin(elevation) * std::sin(elevation);
+            blocked += std::max(along * cosines + normal.y * sines, 0.0f);
+        }
+        // Eight sectors of pi / 4 each, over the pi a whole unoccluded hemisphere's cosine weights sum to.
+        return std::clamp(blocked * 0.25f, 0.0f, 1.0f);
     }
 }

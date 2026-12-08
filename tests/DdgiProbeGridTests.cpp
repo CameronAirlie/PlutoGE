@@ -97,19 +97,21 @@ namespace
         const auto sane = huge.Sanitized();
         Check(sane.TotalProbes() <= DdgiGridSettings::MaxProbes && sane.spacing > 0.0f, "grid limits");
         // At least one probe per cascade per frame.
-        Check(sane.blendedRays == 32 && sane.probesPerFrame == 3 && sane.FramesPerSweep() == sane.ProbeCount(),
+        Check(sane.blendedRays == 32 && sane.probesPerFrame == 4 && sane.FramesPerSweep(3) == sane.ProbeCount(),
               "ray and budget limits");
         const DdgiGridSettings defaults;
-        Check(defaults.TracedRays() == PLUTO_DDGI_FIXED_RAYS + 96 && defaults.cascades == 3, "defaults");
-        Check(defaults.MemoryBytes() > 40u << 20 && defaults.MemoryBytes() < 64u << 20, "memory estimate");
-        // The radiance atlas has the visibility atlas' tiles: Medium's 20,736 probes at 16 x 16 RGBA16F texels.
-        Check(defaults.RadianceAtlasBytes() > 40u << 20 && defaults.RadianceAtlasBytes() < 48u << 20,
+        Check(defaults.TracedRays() == PLUTO_DDGI_FIXED_RAYS + 96 && defaults.cascades == 4, "defaults");
+        Check(defaults.MemoryBytes() > 60u << 20 && defaults.MemoryBytes() < 80u << 20, "memory estimate");
+        // The radiance atlas has the visibility atlas' tiles: Medium's 27,648 probes at 16 x 16 RGBA16F texels.
+        Check(defaults.RadianceAtlasBytes() > 52u << 20 && defaults.RadianceAtlasBytes() < 60u << 20,
               "radiance atlas estimate");
-        // Cascades triple in spacing and split the budget 4:2:1, so the finest refreshes most often.
-        Check(defaults.CascadeSpacing(2) == 18.0f && defaults.Extent(2).x == 23 * 18.0f, "cascade spacing");
-        Check(defaults.CascadeBudget(0) == 987 && defaults.CascadeBudget(1) == 493 && defaults.CascadeBudget(2) == 246 &&
-                  defaults.FrameBudget() == 987 + 493 + 246, "cascade budgets");
-        Check(defaults.FramesPerSweep(0) == 8 && defaults.FramesPerSweep(2) == 29, "cascade refresh");
+        // Cascades triple in spacing and split the budget 8:4:2:1, so the finest refreshes most often.
+        Check(defaults.CascadeSpacing(2) == 18.0f && defaults.Extent(2).x == 23 * 18.0f && defaults.CascadeSpacing(3) == 54.0f,
+              "cascade spacing");
+        Check(defaults.CascadeBudget(0) == 921 && defaults.CascadeBudget(1) == 460 && defaults.CascadeBudget(2) == 230 &&
+                  defaults.CascadeBudget(3) == 115 && defaults.FrameBudget() == 921 + 460 + 230 + 115, "cascade budgets");
+        Check(defaults.FramesPerSweep(0) == 8 && defaults.FramesPerSweep(2) == 31 && defaults.FramesPerSweep(3) == 61,
+              "cascade refresh");
         DdgiGridSettings single = defaults;
         single.cascades = 1;
         Check(single.CascadeBudget(0) == 1728 && single.TotalProbes() == single.ProbeCount(), "single cascade");

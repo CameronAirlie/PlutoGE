@@ -30,6 +30,8 @@ namespace PlutoGE::render
         // canopy layer (surfaces with canopy shading).
         bool terrain = false;
         bool canopy = false;
+        // The terrain layer's sky horizons (DistantShadowSettings::terrainSkyOcclusion); needs `terrain`.
+        bool horizons = false;
         // No tree's own shadow reaches past the sun's shadow distance (SunOcclusionLayers::canopyShadowReach).
         float shadowDistance = std::numeric_limits<float>::max();
     };
@@ -69,13 +71,18 @@ namespace PlutoGE::render
     //     enabled), so a streaming world swapping a tile for its overview costs that tile's texels;
     //   - each canopy contributor's coverage is rebuilt only when its key changes, and the layer re-sums them;
     //   - the occluder sweep runs on a worker when the ground, the canopy's solid heights or the sun moved, at most every
-    //     kSweepInterval (the first one, and one after the grid changes, runs at once so the frame has a layer).
+    //     kSweepInterval (the first one, and one after the grid changes, runs at once so the frame has a layer);
+    //   - the sky horizons (ComputeSkyHorizons) run on a worker when the ground or the canopy's solid heights changed, at
+    //     most every kHorizonInterval, and attach to the terrain layer. They do not follow the sun. The first set waits
+    //     only on grids up to kHorizonWaitTexels; larger ones appear a few frames later.
     class SunOcclusionBuilder
     {
     public:
         static constexpr std::chrono::milliseconds kSweepInterval{250};
         // The sun turns this far (cosine) before the occluders are swept again: about 0.1 degree, invisible.
         static constexpr float kSunTurnCosine = 0.9999985f;
+        static constexpr std::chrono::milliseconds kHorizonInterval{1000};
+        static constexpr std::size_t kHorizonWaitTexels = 512u * 512u;
 
         SunOcclusionBuilder();
         ~SunOcclusionBuilder();
@@ -122,6 +129,12 @@ namespace PlutoGE::render
         [[nodiscard]] std::vector<float> OccluderInput() const;
         void CollectSweep();
         void LaunchSweep(const glm::vec3 &sun, bool wait);
+        // Horizons: collects a finished job, drops them when not requested or the grid changed, and launches a job when
+        // the ground or the solid canopy changed.
+        void UpdateHorizons(const SunOcclusionRequest &request, bool regrid);
+        void LaunchHorizons(bool wait);
+        // Gives the current terrain layer the current horizons, as a new revision if the renderer may have seen it.
+        void AttachHorizons(bool fresh);
 
         std::vector<std::unique_ptr<ICanopySource>> m_canopySources;
 
@@ -144,5 +157,10 @@ namespace PlutoGE::render
         std::future<SweepResult> m_sweep;
         std::shared_ptr<TerrainSunOcclusion> m_terrain;
         std::uint64_t m_revision = 0;
+
+        std::shared_ptr<const std::vector<glm::vec4>> m_horizons;
+        std::future<std::shared_ptr<const std::vector<glm::vec4>>> m_horizonJob;
+        bool m_horizonsDirty = true;
+        std::chrono::steady_clock::time_point m_lastHorizons{};
     };
 }

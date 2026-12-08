@@ -239,6 +239,9 @@ namespace PlutoGE::render
         // radiance `ambient`, whose cosine-weighted mean radiance (this volume's convention) is `ambient` too.
         parameters.sky = {m_environment.physicalSky ? 1.0f : 0.0f, std::max(m_environment.ambientIntensity, 0.0f),
                           0.0f, 0.0f};
+        // A single cascade is a local volume: fading it by distance would light only its middle, so it keeps the fade
+        // over its outermost cell (PLUTO_DDGI_REACH_FADE).
+        parameters.reach = {m_cameraPosition, grid.cascades > 1 ? 1.0f : 0.0f};
         parameters.physicalSkyParameters = m_environment.skyParameters;
         parameters.physicalSkySettings = {m_environment.physicalSky ? 1.0f : 0.0f,
                                           std::max(m_environment.skyExposure, 0.0f), 1.0f, 0.0f};
@@ -260,6 +263,7 @@ namespace PlutoGE::render
         forward.sampling = parameters.sampling;
         forward.sampling.y = 0.0f;
         forward.atlas = parameters.atlas;
+        forward.reach = parameters.reach;
         return forward;
     }
 
@@ -280,6 +284,7 @@ namespace PlutoGE::render
             return;
         m_settings = settings.Sanitized();
         m_environment = environment;
+        m_cameraPosition = cameraPosition;
         EnsureResources(m_settings.grid);
         m_volumeUniforms.BeginFrame();
         m_screenUniforms.BeginFrame();

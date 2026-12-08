@@ -29,7 +29,7 @@ namespace PlutoGE::render
         glm::ivec3 counts{24, 12, 24};
         // The finest cascade's spacing.
         float spacing = 2.0f;
-        int cascades = 3;
+        int cascades = 4;
         // Rays per probe update that are blended into irradiance and visibility (fixed classification rays excluded).
         std::uint32_t blendedRays = 96;
         // Probes traced per frame across all cascades (CascadeBudget splits it).

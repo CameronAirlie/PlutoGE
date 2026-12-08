@@ -39,6 +39,7 @@
     float4 ddgiApply;
     float4 ddgiSampling;      // y is always 0: forward lookups do not read the probe occlusion volume
     uint4 ddgiAtlas;
+    float4 ddgiReach;
 };
 #else
 // Mirrors DdgiGpuParameters (DdgiVolume.cpp). The physical-sky lanes keep the names PhysicalSkyEnvironment.slang
@@ -73,6 +74,7 @@
                               // (0 none; ddgiIsFallbackProbe)
     uint4 ddgiAtlas;         // xy irradiance atlas size, zw distance atlas size
     float4 ddgiSky;           // x physical sky enabled, y flat ambient radiance
+    float4 ddgiReach;         // xyz the camera's position (ddgiReachFade), w 1 while the volume has two or more cascades
     float4 physicalSkyParameters[PLUTO_SKY_LANE_COUNT];
     float4 physicalSkySettings;
     // The geometry pass's cloud state, so rays that reach the sky see the same overcast (CloudOcclusion.slang).
@@ -303,6 +305,25 @@ float ddgiCellEdgeDistance(DdgiCell cell)
 float ddgiCellCoverage(DdgiCell cell)
 {
     return saturate(ddgiCellEdgeDistance(cell));
+}
+
+// How much of the volume's light a receiver at `position` keeps at its far edge (1 inside, 0 beyond): a smooth fade
+// with the horizontal distance from the camera and, separately, the height above or below it, each ending one cell
+// inside the widest cascade's half-extent (PLUTO_DDGI_REACH_FADE). A box edge drawn on open ground showed where probe
+// light ended; a wide fade by distance turns that line into a gradient, which aerial perspective hides further. Only
+// receivers fade: multiple-bounce hits (PLUTO_DDGI_HIT_LOOKUPS) keep every probe the cascades hold.
+float ddgiReachFade(float3 position)
+{
+    if (ddgiReach.w <= 0.0 || ddgiCascades() == 0)
+        return 1.0;
+    const uint outer = ddgiCascades() - 1;
+    const float spacing = ddgiSpacing(outer);
+    const float3 reach = max((float3(ddgiCounts.xyz - 1) * 0.5 - 1.0) * spacing, spacing);
+    const float3 offset = abs(position - ddgiReach.xyz);
+    const float horizontal = length(offset.xz) / min(reach.x, reach.z);
+    const float vertical = offset.y / reach.y;
+    return (1.0 - smoothstep(1.0 - PLUTO_DDGI_REACH_FADE, 1.0, horizontal)) *
+           (1.0 - smoothstep(1.0 - PLUTO_DDGI_REACH_FADE, 1.0, vertical));
 }
 
 // The visibility (0-1) of each of `cell`'s corner probes from its lookup, from the probe occlusion volume: the eight
@@ -596,7 +617,11 @@ float3 ddgiIrradiance(float3 position, float3 normal, float3 viewDirection, out 
     }
 #endif
     coverage = 1.0 - remaining;
-    return coverage > 0.0 ? irradiance / coverage : 0.0;
+    irradiance = coverage > 0.0 ? irradiance / coverage : 0.0;
+#ifndef PLUTO_DDGI_HIT_LOOKUPS
+    coverage *= ddgiReachFade(position);
+#endif
+    return irradiance;
 }
 
 // ddgiCascadeIrradiance, also reading each probe along `reflection`.
@@ -658,7 +683,9 @@ DdgiSample ddgiSample(float3 position, float3 normal, float3 viewDirection, floa
         remaining *= 1.0 - fallbackCoverage;
     }
     coverage = 1.0 - remaining;
-    return coverage > 0.0 ? ddgiAccumulate(ddgiZeroSample(), result, 1.0 / coverage) : ddgiZeroSample();
+    result = coverage > 0.0 ? ddgiAccumulate(ddgiZeroSample(), result, 1.0 / coverage) : ddgiZeroSample();
+    coverage *= ddgiReachFade(position);
+    return result;
 }
 #endif
 

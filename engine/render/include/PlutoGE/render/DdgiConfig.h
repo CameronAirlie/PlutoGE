@@ -21,6 +21,14 @@
 // Nested probe cascades (DdgiProbeGrid.h), each this many times the spacing of the one inside it.
 #define PLUTO_DDGI_MAX_CASCADES 4
 
+// The volume's far edge (DDGICommon.slang ddgiReachFade). The widest cascade is a box, and fading over its outermost
+// cell alone drew that box on open ground as a line between probe light and the geometry pass's ambient light. Its
+// light instead fades with the distance from the camera, over this share of the horizontal reach and, separately, of
+// the vertical reach. Each reach ends one cell inside the box's half-extent: the camera is never more than a cell from
+// a cascade's centre (DdgiProbeGrid::Recenter), so the fade always fits inside it. Only volumes of two or more cascades
+// fade so: a single cascade is a local volume, which a fade by distance would leave lit only in its middle.
+#define PLUTO_DDGI_REACH_FADE 0.35
+
 // Rays traced in fixed (unrotated) directions, used only for probe relocation and classification. Inactive probes
 // trace just these; the blended rays follow them in the ray buffer.
 #define PLUTO_DDGI_FIXED_RAYS 16

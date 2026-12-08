@@ -2,6 +2,7 @@
 
 #include <glm/glm.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -44,14 +45,61 @@ namespace PlutoGE::render
     // The terrain layer. Per texel: x the occluder height (ComputeSunOccluderHeights; receivers below it are in shadow),
     // y the ground height (kSunOcclusionNoHeight off the terrain), z and w the ground's slope along X and Z
     // (ComputeGroundSlopes), so a vertex stage reads the ground's normal in one fetch.
+    //
+    // `horizons`, when present, holds each texel's sky horizon (EncodeSkyHorizon) for terrain sky occlusion. It changes
+    // only with the ground and the canopy, not with the sun. The renderer uploads it beside the texels, as the right
+    // half of one texture twice as wide (SunOcclusion.slang terrainSkyHorizonTexel).
     struct TerrainSunOcclusion
     {
         SunOcclusionGrid grid;
         std::vector<glm::vec4> texels;
-        std::uint64_t revision = 0; // changes whenever the texels do
+        std::shared_ptr<const std::vector<glm::vec4>> horizons;
+        std::uint64_t revision = 0; // changes whenever the texels or the horizons do
 
         [[nodiscard]] bool Valid() const noexcept { return grid.Valid() && texels.size() == grid.TexelCount(); }
+        [[nodiscard]] bool HasHorizons() const noexcept { return horizons && horizons->size() == texels.size(); }
     };
+
+    // Terrain sky occlusion (docs/DISTANT_SHADOWS.md): how much of the sky the terrain around a point hides. Inside a
+    // valley the opposite walls fill the lower sky, so the floor and the walls receive less sky light, and some light
+    // reflected by the walls instead. GI probes capture this near the camera; past their reach this horizon does.
+    //
+    // Per texel: the elevation of the horizon in kSkyHorizonDirections directions (direction k at azimuth k * 45 degrees
+    // from +X toward +Z), seen from the texel's base (its ground, raised to a wood's solid canopy as for the sun
+    // sweep: the canopy layer already dims what lies inside the wood), and how high the horizon rises above that base
+    // on average, so a receiver raised above the base sees over it.
+    inline constexpr int kSkyHorizonDirections = 8;
+    // How far the horizon search reaches, in texels.
+    inline constexpr int kSkyHorizonReach = 256;
+
+    struct SkyHorizon
+    {
+        // Sine of the horizon's elevation per direction (0 where nothing rises above the base).
+        std::array<float, kSkyHorizonDirections> sine{};
+        // Mean height of the horizon above the base over the directions where it rises, in metres.
+        float rise = 0.0f;
+        // The base's world height (kSunOcclusionNoHeight off the terrain).
+        float base = kSunOcclusionNoHeight;
+    };
+
+    // The horizons of a height grid laid out as for ComputeSunOccluderHeights (the sun sweep's input: ground raised by
+    // solid canopy), encoded with EncodeSkyHorizon. Marches each direction out to kSkyHorizonReach texels with steps
+    // that grow with distance, reading the highest height over the span since the previous step from sliding-window
+    // maxima, so that a ridge between two samples is not missed.
+    [[nodiscard]] std::vector<glm::vec4> ComputeSkyHorizons(std::span<const float> heights, int resolution, float cellSize);
+
+    // One texel of the layer's horizon half: x, y and z hold three bytes each (integers below 2^24, exact in a float):
+    // the eight sines quantised to 1/255, then the rise as 4 sqrt(rise / cellSize) (up to about 4,000 texels high);
+    // w the base height.
+    [[nodiscard]] glm::vec4 EncodeSkyHorizon(const SkyHorizon &horizon, float cellSize) noexcept;
+    [[nodiscard]] SkyHorizon DecodeSkyHorizon(const glm::vec4 &texel, float cellSize) noexcept;
+
+    // The share (0..1) of the cosine-weighted light a surface facing `normal` receives from above the horizon that the
+    // horizon hides, for a receiver `heightAboveBase` metres above the texel's base. Each direction stands for a
+    // 45-degree sector whose sky is hidden from the horizon down; flat ground under an even horizon of elevation e loses
+    // sin^2 e. The CPU mirror of SunOcclusion.slang terrainSkyBlockedShare, for tests.
+    [[nodiscard]] float SkyHorizonBlockedShare(const SkyHorizon &horizon, const glm::vec3 &normal,
+                                               float heightAboveBase) noexcept;
 
     // The canopy layer, on a window of the terrain layer's texels around the foliage. Per texel: x the canopy's top
     // world height, y its extinction per metre (0: no canopy). A receiver at height h under the top crosses
@@ -94,6 +142,10 @@ namespace PlutoGE::render
         // 0..1: distant impostors' shading tilts with the ground's slope, so woods on a slope turned from the sun
         // darken with it (BasicLitImpostor.slang). 0 keeps the trees upright.
         float impostorGroundShading = 0.5f;
+        // 0..1: how far the terrain around a surface hides its sky light (SkyHorizon), replacing the hidden sky with
+        // light the terrain reflects. GI replaces this near the camera where it covers surfaces; past its reach valleys
+        // and the feet of slopes keep the darker, bounced ambient light GI gave them. 0 leaves the sky unoccluded.
+        float terrainSkyOcclusion = 1.0f;
         // Texels per side at most; the grid otherwise follows the terrains' finest cell size.
         int resolution = 1024;
 

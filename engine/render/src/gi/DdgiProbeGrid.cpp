@@ -58,7 +58,7 @@ namespace PlutoGE::render
 
     std::uint32_t DdgiGridSettings::CascadeBudget(int cascade) const noexcept
     {
-        // Weights 2^(cascades - 1 - c): with three cascades the budget splits 4:2:1.
+        // Weights 2^(cascades - 1 - c): with four cascades the budget splits 8:4:2:1.
         const std::uint32_t total = (1u << cascades) - 1u;
         const std::uint32_t weight = 1u << (cascades - 1 - cascade);
         const auto share = static_cast<std::uint32_t>(static_cast<std::uint64_t>(probesPerFrame) * weight / total);

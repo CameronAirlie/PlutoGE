@@ -28,6 +28,19 @@ bool distantTerrainShadowActive()
     return distantShadowParameters.w > 0.5 && distantTerrainShadow.z > 0.0;
 }
 
+// Terrain sky occlusion (SunOcclusion.slang terrainSkyBlockedShare): its strength, 0 when off or without horizons.
+float terrainSkyOcclusionStrength()
+{
+    return distantTerrainShadow.z > 0.0 ? saturate(distantCanopySky.z) : 0.0;
+}
+
+// The terrain shadow band's depth in metres: a tenth of a texel (flat ground clears its own grid by the sun's rise over
+// a texel), at least half a metre.
+float distantTerrainBand()
+{
+    return max(distantTerrainShadow.z / max(distantCanopySky.y, 1.0) * 0.1, 0.5);
+}
+
 // How far the terrain occluder may rise over or sink under a vertex before it is clamped, so that a vertex with nothing
 // sunward of it does not drag its triangle's interpolated rise toward -1e6.
 static const float DistantShadowRiseRange = 64.0;
@@ -55,12 +68,13 @@ bool distantCanopyReaches(float viewDistance)
     return distantLayerReaches(distantCanopyShadow, viewDistance) || (distantCanopyShadow.z > 0.0 && distantCanopySky.x > 0.0);
 }
 
-// The distant layers at a vertex, for the fragment stage to interpolate (VertexOutput.distantSunLayers). All zeros
-// leaves a surface clear, so a vertex path that does not call this stays unshadowed:
+// The distant layers at a vertex facing `normal`, for the fragment stage to interpolate (VertexOutput.distantSunLayers).
+// All zeros leaves a surface clear, so a vertex path that does not call this stays unshadowed:
 //   x  how far the terrain occluder rises above the vertex, plus DistantShadowRiseRange (0: far below it);
 //   yz the canopy's slab moments (canopySlabMoments);
-//   w  the terrain shadow band's depth in metres (0 with no terrain layer).
-float4 distantSunLayers(float3 worldPosition)
+//   w  1 plus the share of the vertex's sky light the terrain hides (terrainSkyBlockedShare; 1 with no horizons),
+//      0 with no terrain layer there.
+float4 distantSunLayers(float3 worldPosition, float3 normal)
 {
     float4 layers = float4(0.0, 0.0, 0.0, 0.0);
     if (!kSurfaceDistantShadows)
@@ -71,12 +85,22 @@ float4 distantSunLayers(float3 worldPosition)
         sunOcclusionNearest(surfaceTerrainOcclusion, worldPosition.xz, distantTerrainShadow.xy, distantTerrainShadow.z,
                             texel))
     {
-        uint width, height;
-        surfaceTerrainOcclusion.GetDimensions(width, height);
         const float rise = clamp(texel.x - worldPosition.y, -DistantShadowRiseRange, DistantShadowRiseRange);
         layers.x = rise + DistantShadowRiseRange;
-        // A band a tenth of a texel deep: flat ground clears its own grid by the sun's rise over a texel.
-        layers.w = max(distantTerrainShadow.z / (float)max(width, 1u) * 0.1, 0.5);
+        layers.w = 1.0;
+    }
+    // The horizon is read at every distance: near the camera GI replaces the light it shapes where GI covers a surface,
+    // and without GI it is the only thing that darkens a valley's sky.
+    float4 horizon;
+    if (terrainSkyOcclusionStrength() > 0.0 &&
+        terrainSkyHorizonTexel(surfaceTerrainOcclusion, worldPosition.xz, distantTerrainShadow.xy, distantTerrainShadow.z,
+                               horizon))
+    {
+        // Without the terrain shadow there, x stays where the band leaves the vertex lit.
+        if (layers.w <= 0.0)
+            layers.x = 0.0;
+        layers.w = 1.0 + terrainSkyBlockedShare(horizon, distantTerrainShadow.z / max(distantCanopySky.y, 1.0),
+                                                worldPosition.y, normalize(normal));
     }
     // The canopy is read near the camera too when it dims the sky there.
     float2 moments;
@@ -93,7 +117,8 @@ float4 distantSunLayers(float3 worldPosition)
 // the depth at any height.
 float4 distantSunLayersForCrown(float3 worldPosition, float3 treeCentre, float crownTop)
 {
-    float4 layers = distantSunLayers(worldPosition);
+    // A crown's outside faces every way; its sky is what an upward face sees.
+    float4 layers = distantSunLayers(worldPosition, float3(0.0, 1.0, 0.0));
     layers.yz = 0.0;
     if (!kSurfaceDistantShadows)
         return layers;
@@ -104,11 +129,13 @@ float4 distantSunLayersForCrown(float3 worldPosition, float3 treeCentre, float c
     return layers;
 }
 
-// What the distant layers leave of the sun and the sky at a surface point `viewDistance` from the camera (1 clear).
+// What the distant layers leave of the sun and the sky at a surface point `viewDistance` from the camera (1 clear), and
+// the share of its sky light the terrain hides (terrainSky; applyTerrainSkyOcclusion).
 struct DistantSunOcclusion
 {
     float sun;
     float sky;
+    float terrainSky;
 };
 
 // `layers` is the interpolated distantSunLayers of the point's triangle.
@@ -117,8 +144,10 @@ DistantSunOcclusion evaluateDistantSunOcclusion(float4 layers, float3 position, 
     DistantSunOcclusion result;
     result.sun = 1.0;
     result.sky = 1.0;
+    result.terrainSky = 0.0;
     if (!kSurfaceDistantShadows)
         return result;
+    result.terrainSky = saturate(layers.w - 1.0) * terrainSkyOcclusionStrength();
     // Sky light is taken straight down through the slab, whatever the sun does.
     const float skyWeight = canopySkyWeight(viewDistance);
     const float depth = skyWeight > 0.0 ? canopyOpticalDepth(layers.yz, position.y) : 0.0;
@@ -129,7 +158,7 @@ DistantSunOcclusion evaluateDistantSunOcclusion(float4 layers, float3 position, 
         ? distantShadowWeight(distantTerrainShadow, distantShadowParameters.x, viewDistance) : 0.0;
     if (terrainWeight > 0.0 && layers.w > 0.0)
     {
-        const float visibility = saturate(0.5 - (layers.x - DistantShadowRiseRange) / layers.w);
+        const float visibility = saturate(0.5 - (layers.x - DistantShadowRiseRange) / distantTerrainBand());
         result.sun *= lerp(1.0, visibility, terrainWeight);
     }
     // Sunlight crosses the slab slanted by the sun's elevation, only past the trees' own shadows.
@@ -156,6 +185,18 @@ float3 impostorShadingUp(float3 treeCentre)
                                             distantTerrainShadow.z, ground))
         return upright;
     return normalize(lerp(upright, ground, distantShadowParameters.z * fade));
+}
+
+// Terrain sky occlusion on a surface's sky ambient light: `skyAmbient` (the sky's light times the surface's diffuse
+// response) loses the `blocked` share the terrain hides, and the terrain there reflects that sky's light instead. That
+// terrain is taken to share the receiver's albedo (walls of a grassy valley are grassy), so a green valley's floor
+// keeps a green tint. Sunlight the terrain reflects is left out: compared with DDGI in a valley (docs/DISTANT_SHADOWS.md),
+// even this much is lighter than the probes' result, and walls facing a receiver are as often shaded as lit.
+float3 applyTerrainSkyOcclusion(float3 skyAmbient, float blocked, float3 albedo)
+{
+    if (blocked <= 0.0)
+        return skyAmbient;
+    return skyAmbient * (1.0 - blocked * (1.0 - min(albedo, 0.6)));
 }
 
 #endif

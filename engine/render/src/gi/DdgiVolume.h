@@ -36,12 +36,14 @@ namespace PlutoGE::render
         glm::vec4 sampling{0.0f};
         glm::uvec4 atlas{0u};
         glm::vec4 sky{0.0f};
+        // xyz the camera's position, w 1 while the volume has two or more cascades (DDGICommon.slang ddgiReachFade).
+        glm::vec4 reach{0.0f};
         std::array<glm::vec4, PLUTO_SKY_LANE_COUNT> physicalSkyParameters{};
         glm::vec4 physicalSkySettings{0.0f};
         CloudOcclusionParameters clouds{};
     };
     static_assert(sizeof(DdgiGpuParameters) ==
-                  16 * (20 + 2 * PLUTO_DDGI_MAX_CASCADES + PLUTO_SKY_LANE_COUNT) + sizeof(CloudOcclusionParameters));
+                  16 * (21 + 2 * PLUTO_DDGI_MAX_CASCADES + PLUTO_SKY_LANE_COUNT) + sizeof(CloudOcclusionParameters));
 
     // Mirrors DdgiForwardParameters in DDGICommon.slang (PLUTO_DDGI_FORWARD): what forward-shaded surfaces' lookups read.
     // All zero is a frame without a volume.
@@ -57,8 +59,9 @@ namespace PlutoGE::render
         glm::vec4 apply{0.0f};
         glm::vec4 sampling{0.0f};
         glm::uvec4 atlas{0u};
+        glm::vec4 reach{0.0f};
     };
-    static_assert(sizeof(DdgiForwardGpuParameters) == 16 * (10 + 2 * PLUTO_DDGI_MAX_CASCADES));
+    static_assert(sizeof(DdgiForwardGpuParameters) == 16 * (11 + 2 * PLUTO_DDGI_MAX_CASCADES));
     // The forward lanes of `parameters` (the occlusion volume left out: forward lookups never read it).
     [[nodiscard]] DdgiForwardGpuParameters MakeDdgiForwardParameters(const DdgiGpuParameters &parameters) noexcept;
 
@@ -170,6 +173,7 @@ namespace PlutoGE::render
         std::vector<DdgiProbeScheduler> m_schedulers;
         DdgiSettings m_settings;
         DdgiEnvironment m_environment;
+        glm::vec3 m_cameraPosition{0.0f};
         // Global probe indices: this frame's traced probes, those it resets, and the list uploaded to the GPU.
         std::vector<std::uint32_t> m_listed, m_entered, m_upload, m_scratch;
         std::uint64_t m_updates = 0;

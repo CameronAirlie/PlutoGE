@@ -1501,7 +1501,7 @@ VertexOutput transformSurfaceVertex(VertexInput input, float4x4 objectModel, flo
     output.uv2 = input.uv2;
     output.lightmapUv = lightmapCoordinate(input.uv2, lightmapScaleOffset);
     output.worldPosition = worldPosition.xyz;
-    output.distantSunLayers = distantSunLayers(worldPosition.xyz);
+    output.distantSunLayers = distantSunLayers(worldPosition.xyz, output.worldNormal);
     output.worldTangent = float4(normalize(mul((float3x3)objectModel, localTangent)), input.tangent.w == 0.0 ? 1.0 : input.tangent.w);
     output.lodFade = 0.0;
 #ifdef PLUTO_DETAIL_GRASS
@@ -2295,6 +2295,10 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
             ambient = cloudySky((sampledColor.rgb * (1.0 - materialMetallic) * layerBaseScale +
                                  sheenEnvironmentResponse(layers, ndotv)) * cameraPositionAmbient.w,
                                 overcastIrradiance, cloudLighting);
+        // The terrain around the surface hides part of that sky and reflects light in its place (SurfaceSunOcclusion.slang
+        // applyTerrainSkyOcclusion). Lightmaps and ambient volumes already hold their surroundings.
+        if (!lightmap.present && !gridCovered)
+            ambient = applyTerrainSkyOcclusion(ambient, distantOcclusion.terrainSky, sampledColor.rgb);
         if (skyLighting)
         {
             // Inside a volume, each lobe reflects only the sky its probes see.

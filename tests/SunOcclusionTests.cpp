@@ -333,12 +333,61 @@ namespace
         foliage->ClearInstances();
         Require(!builder.Update(scene, request).canopy, "Removing the trees removes the canopy");
     }
+
+    // Sky horizons: a pit ringed by a wall 20 m high, 10 texels (40 m) out, hides sin^2(atan(0.5)) of an upward face's
+    // sky at its centre.
+    void CheckSkyHorizons()
+    {
+        constexpr int size = 128;
+        constexpr float cell = 4.0f, slope = 0.5f;
+        const glm::vec2 centre(64.0f);
+        std::vector<float> pit(size * size, 0.0f), flat(size * size, 10.0f);
+        for (int z = 0; z < size; ++z)
+            for (int x = 0; x < size; ++x)
+            {
+                const float distance = glm::distance(glm::vec2(x, z), centre);
+                if (distance >= 9.5f && distance <= 11.0f)
+                    pit[z * size + x] = 10.0f * cell * slope * (distance >= 10.0f ? 1.0f : distance / 10.0f);
+            }
+        const auto flatHorizons = ComputeSkyHorizons(flat, size, cell);
+        const SkyHorizon open = DecodeSkyHorizon(flatHorizons[64 * size + 64], cell);
+        Require(Near(open.base, 10.0f, 1e-4f) && SkyHorizonBlockedShare(open, {0.0f, 1.0f, 0.0f}, 0.0f) == 0.0f,
+                "Flat ground sees the whole sky");
+
+        const auto horizons = ComputeSkyHorizons(pit, size, cell);
+        Require(horizons.size() == pit.size(), "One horizon per texel");
+        const SkyHorizon floor = DecodeSkyHorizon(horizons[64 * size + 64], cell);
+        const float expectedSine = slope / std::sqrt(1.0f + slope * slope);
+        for (float sine : floor.sine)
+            Require(Near(sine, expectedSine, 0.03f), "The pit's horizon rises to its wall's top");
+        const float up = SkyHorizonBlockedShare(floor, {0.0f, 1.0f, 0.0f}, 0.0f);
+        Require(Near(up, expectedSine * expectedSine, 0.03f), "An upward face loses sin^2 of the horizon's elevation");
+        const float side = SkyHorizonBlockedShare(floor, {1.0f, 0.0f, 0.0f}, 0.0f);
+        Require(side > up, "A face turned to the wall loses more of its sky than the floor");
+        Require(Near(floor.rise, 20.0f, 2.0f), "The wall rises 20 m above the pit");
+        Require(SkyHorizonBlockedShare(floor, {0.0f, 1.0f, 0.0f}, floor.rise * 2.0f) == 0.0f,
+                "A receiver above the wall sees the whole sky");
+        const float halfway = SkyHorizonBlockedShare(floor, {0.0f, 1.0f, 0.0f}, floor.rise * 0.5f);
+        Require(halfway > 0.0f && halfway < up, "A receiver partway up sees over part of the horizon");
+
+        SkyHorizon packed;
+        for (int k = 0; k < kSkyHorizonDirections; ++k)
+            packed.sine[static_cast<std::size_t>(k)] = static_cast<float>(k) / 7.0f;
+        packed.rise = 81.0f;
+        packed.base = -12.5f;
+        const SkyHorizon unpacked = DecodeSkyHorizon(EncodeSkyHorizon(packed, cell), cell);
+        for (int k = 0; k < kSkyHorizonDirections; ++k)
+            Require(Near(unpacked.sine[static_cast<std::size_t>(k)], packed.sine[static_cast<std::size_t>(k)], 0.5f / 255.0f + 1e-5f),
+                    "Horizon sines survive the packing");
+        Require(Near(unpacked.rise, 81.0f, 1.0f) && unpacked.base == -12.5f, "Rise and base survive the packing");
+    }
 }
 
 int main()
 {
     try
     {
+        CheckSkyHorizons();
         CheckOccluderSweep();
         CheckGroundSlopes();
         CheckCanopy();

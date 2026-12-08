@@ -1768,6 +1768,8 @@ namespace PlutoGE::render
             rhi::Texture texture;
             SunOcclusionGrid grid;
             std::uint64_t revision = 0;
+            // The terrain layer's texture also holds its sky horizons (twice as wide).
+            bool horizons = false;
             [[nodiscard]] bool Present() const noexcept { return static_cast<bool>(texture); }
         };
         SunOcclusionLayers m_sunOcclusion;

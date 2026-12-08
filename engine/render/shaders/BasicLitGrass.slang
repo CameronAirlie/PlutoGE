@@ -60,7 +60,8 @@ VertexOutput grassClumpVertex(VertexInput input, uint instanceId)
     // Clumps do not move; only the wind and the camera do.
     output.previousClip = mul(previousViewProjection, float4(previousWorld, 1.0));
     output.worldPosition = world;
-    output.distantSunLayers = distantSunLayers(world);
+    // Blades shade as a soft canopy over the ground: their sky is the ground's.
+    output.distantSunLayers = distantSunLayers(world, float3(0.0, 1.0, 0.0));
 
     // Normals transform by the inverse scale. Blades face the viewer, then bend toward the ground's normal so the
     // field shades as a soft canopy rather than thousands of flickering cards.

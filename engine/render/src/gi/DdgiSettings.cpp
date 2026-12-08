@@ -16,16 +16,16 @@ namespace PlutoGE::render
             std::uint32_t rays, probesPerFrame;
             int voxelResolution, voxelCascades;
         };
-        // Each level roughly doubles the per-frame ray budget of the one before. All use three probe cascades (a
-        // ~48-unit finest grid reaching ~430 units at the third) refreshing the finest every seven to nine frames, and
-        // three voxel cascades of matching reach.
+        // Each level roughly doubles the per-frame ray budget of the one before. All use four probe cascades (a
+        // ~48-unit finest grid reaching ~1,250 units at the fourth, so the volume's fading edge lies far enough out for
+        // aerial perspective to soften it) refreshing the finest every seven to nine frames, and three voxel cascades.
         constexpr std::array<QualityLevel, 4> QualityLevels{{
             {{16, 8, 16}, 3.0f, 64, 768, 64, 3},
             {{24, 12, 24}, 2.0f, 96, 1728, 64, 3},
             {{32, 16, 32}, 1.5f, 128, 3072, 128, 3},
             {{32, 16, 32}, 1.5f, 192, 4096, 128, 3},
         }};
-        constexpr int QualityCascades = 3;
+        constexpr int QualityCascades = 4;
 
         float Finite(float value, float fallback) { return std::isfinite(value) ? value : fallback; }
 

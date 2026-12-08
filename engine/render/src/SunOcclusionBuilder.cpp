@@ -134,6 +134,8 @@ namespace PlutoGE::render
     {
         if (m_sweep.valid())
             m_sweep.wait();
+        if (m_horizonJob.valid())
+            m_horizonJob.wait();
     }
 
     void SunOcclusionBuilder::AddCanopySource(std::unique_ptr<ICanopySource> source)
@@ -347,7 +349,10 @@ namespace PlutoGE::render
     void SunOcclusionBuilder::CollectSweep()
     {
         if (m_sweep.valid() && m_sweep.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+        {
             m_terrain = m_sweep.get().layer;
+            AttachHorizons(true);
+        }
     }
 
     void SunOcclusionBuilder::LaunchSweep(const glm::vec3 &sun, bool wait)
@@ -373,7 +378,81 @@ namespace PlutoGE::render
         m_lastSweep = std::chrono::steady_clock::now();
         m_groundChanged = m_canopySolidChanged = false;
         if (wait)
+        {
             m_terrain = m_sweep.get().layer;
+            AttachHorizons(true);
+        }
+    }
+
+    void SunOcclusionBuilder::UpdateHorizons(const SunOcclusionRequest &request, bool regrid)
+    {
+        const auto drop = [&]
+        {
+            if (m_horizonJob.valid())
+                m_horizonJob.wait();
+            m_horizonJob = {};
+            m_horizons.reset();
+            m_horizonsDirty = true;
+        };
+        if (!request.horizons || !request.terrain)
+        {
+            drop();
+            AttachHorizons(false);
+            return;
+        }
+        if (regrid)
+            drop();
+        if (m_horizonJob.valid() && m_horizonJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+        {
+            auto horizons = m_horizonJob.get();
+            if (horizons && horizons->size() == m_grid.TexelCount())
+            {
+                m_horizons = std::move(horizons);
+                AttachHorizons(false);
+            }
+        }
+        if (m_horizonsDirty && !m_horizonJob.valid())
+        {
+            const bool first = !m_horizons;
+            if (first || std::chrono::steady_clock::now() - m_lastHorizons >= kHorizonInterval)
+                LaunchHorizons(first && m_grid.TexelCount() <= kHorizonWaitTexels);
+        }
+    }
+
+    void SunOcclusionBuilder::LaunchHorizons(bool wait)
+    {
+        m_horizonJob = std::async(std::launch::async,
+                                  [input = OccluderInput(), resolution = m_grid.resolution, cell = m_grid.TexelSize()]
+        {
+            core::CpuScope scope("Sun occlusion sky horizons", core::CpuCategory::Rendering);
+            return std::make_shared<const std::vector<glm::vec4>>(ComputeSkyHorizons(input, resolution, cell));
+        });
+        m_horizonsDirty = false;
+        m_lastHorizons = std::chrono::steady_clock::now();
+        if (wait)
+        {
+            m_horizons = m_horizonJob.get();
+            AttachHorizons(false);
+        }
+    }
+
+    void SunOcclusionBuilder::AttachHorizons(bool fresh)
+    {
+        if (!m_terrain)
+            return;
+        auto horizons = m_horizons && m_horizons->size() == m_terrain->texels.size() ? m_horizons : nullptr;
+        if (m_terrain->horizons == horizons)
+            return;
+        if (fresh)
+        {
+            // Nothing has seen this layer yet.
+            m_terrain->horizons = std::move(horizons);
+            return;
+        }
+        auto layer = std::make_shared<TerrainSunOcclusion>(*m_terrain);
+        layer->horizons = std::move(horizons);
+        layer->revision = ++m_revision;
+        m_terrain = std::move(layer);
     }
 
     SunOcclusionLayers SunOcclusionBuilder::Update(const scene::Scene &scene, const SunOcclusionRequest &input)
@@ -393,6 +472,11 @@ namespace PlutoGE::render
             m_ground.clear();
             ClearCanopy();
             m_terrain.reset();
+            if (m_horizonJob.valid())
+                m_horizonJob.wait();
+            m_horizonJob = {};
+            m_horizons.reset();
+            m_horizonsDirty = true;
             return {};
         }
         if (regrid)
@@ -404,8 +488,10 @@ namespace PlutoGE::render
             m_terrain.reset();
         }
         if (UpdateGround(scene, regrid))
-            m_groundChanged = true;
-        UpdateCanopy(scene, request, regrid);
+            m_groundChanged = m_horizonsDirty = true;
+        if (UpdateCanopy(scene, request, regrid))
+            m_horizonsDirty = true;
+        UpdateHorizons(request, regrid);
 
         if (request.terrain && !m_sweep.valid())
         {

@@ -28,7 +28,8 @@ float terrainSunVisibility(float3 position, float2 origin, float extent)
         return 1.0;
     uint width, height;
     sunOcclusionTerrain.GetDimensions(width, height);
-    return terrainOccluderVisibility(sunOcclusionTerrain, position, origin, extent, max(extent / (float)max(width, 1u), 1.0));
+    // Sized by the height: the texture may also hold the sky horizons, as its right half (SunOcclusion.slang).
+    return terrainOccluderVisibility(sunOcclusionTerrain, position, origin, extent, max(extent / (float)max(height, 1u), 1.0));
 }
 
 float sampleShadowCascade(int cascade, float2 uv)

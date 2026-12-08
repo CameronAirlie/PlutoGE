@@ -2,7 +2,8 @@
 // surfaces (SurfaceSunOcclusion.slang) and media in the air (DirectionalVolumeShadow.slang). Each layer is a 32-bit float
 // texture (terrain RGBA, canopy RG) over a square world-space grid, `origin` its world XZ corner and `extent` its size
 // (0: off). Texels are fetched and filtered by hand: 32-bit floats need no filtering support, and surfaces read them in
-// vertex stages.
+// vertex stages. The terrain layer's texture may be twice as wide as it is high: its right half then holds the sky
+// horizons (terrainSkyHorizonTexel), so every lookup sizes the grid by the texture's height.
 #ifndef PLUTO_SUN_OCCLUSION
 #define PLUTO_SUN_OCCLUSION
 
@@ -26,12 +27,12 @@ SunOcclusionTexels sunOcclusionTexels(Sampler2D layer, float2 worldXz, float2 or
         return texels;
     uint width, height;
     layer.GetDimensions(width, height);
-    const float size = (float)max(width, 1u);
+    const float size = (float)max(height, 1u);
     const float2 texel = (worldXz - origin) / extent * size - 0.5;
     texels.inside = all(texel >= -0.5) && all(texel <= size - 0.5);
     texels.base = int2(floor(texel));
     texels.weight = texel - float2(texels.base);
-    texels.last = (int)width - 1;
+    texels.last = (int)height - 1;
     texels.texelSize = extent / size;
     return texels;
 }
@@ -50,11 +51,63 @@ bool sunOcclusionNearest(Sampler2D layer, float2 worldXz, float2 origin, float e
         return false;
     uint width, height;
     layer.GetDimensions(width, height);
-    const float2 coordinate = (worldXz - origin) / extent * (float)width;
-    if (any(coordinate < 0.0) || any(coordinate >= (float)width))
+    const float2 coordinate = (worldXz - origin) / extent * (float)height;
+    if (any(coordinate < 0.0) || any(coordinate >= (float)height))
         return false;
     texel = layer.Load(int3(int2(coordinate), 0));
     return true;
+}
+
+// The terrain layer's sky horizon (render EncodeSkyHorizon) for the texel holding a world XZ position, unfiltered, from
+// the texture's right half. False off the layer or when the texture has no horizons (no wider than high).
+bool terrainSkyHorizonTexel(Sampler2D layer, float2 worldXz, float2 origin, float extent, out float4 texel)
+{
+    texel = float4(0.0, 0.0, 0.0, SunOcclusionNothing);
+    if (extent <= 0.0)
+        return false;
+    uint width, height;
+    layer.GetDimensions(width, height);
+    if (width < 2u * height)
+        return false;
+    const float2 coordinate = (worldXz - origin) / extent * (float)height;
+    if (any(coordinate < 0.0) || any(coordinate >= (float)height))
+        return false;
+    texel = layer.Load(int3(int2(coordinate) + int2((int)height, 0), 0));
+    return true;
+}
+
+// The share (0..1) of a surface's cosine-weighted sky light that the terrain's horizon hides (render
+// SkyHorizonBlockedShare, its CPU mirror): `horizon` a terrainSkyHorizonTexel, `texelSize` the layer's texel size,
+// `height` the receiver's world height and `normal` its unit normal. Each of the eight directions stands for a 45-degree
+// sector whose sky is hidden from the horizon down; a receiver above the texel's base sees over a horizon that rises
+// `rise` above it on average, as if every occluder were lower by its height.
+float terrainSkyBlockedShare(float4 horizon, float texelSize, float height, float3 normal)
+{
+    if (horizon.w <= SunOcclusionNothing)
+        return 0.0;
+    // Lanes hold whole numbers up to 2^24, where floats are a unit apart: round, never add a half.
+    const uint3 packed = uint3(round(max(horizon.xyz, 0.0)));
+    const float riseCode = (float)((packed.z >> 16) & 255u) * 0.25;
+    const float rise = riseCode * riseCode * texelSize;
+    const float above = height - horizon.w;
+    const float scale = above <= 0.0 ? 1.0 : (rise > 0.0 ? saturate(1.0 - above / rise) : 0.0);
+    if (scale <= 0.0)
+        return 0.0;
+    float blocked = 0.0;
+    [unroll] for (int k = 0; k < 8; ++k)
+    {
+        const uint lane = k < 3 ? packed.x : (k < 6 ? packed.y : packed.z);
+        const float sine = (float)((lane >> (8u * (uint)(k % 3))) & 255u) / 255.0;
+        if (sine <= 0.0)
+            continue;
+        const float elevation = atan(sine * rsqrt(max(1.0 - sine * sine, 1.0e-4)) * scale);
+        const float angle = (float)k * 0.785398163;
+        const float along = normal.x * cos(angle) + normal.z * sin(angle);
+        const float sineElevation = sin(elevation);
+        blocked += max(along * (0.5 * elevation + 0.25 * sin(2.0 * elevation)) +
+                       normal.y * 0.5 * sineElevation * sineElevation, 0.0);
+    }
+    return saturate(blocked * 0.25);
 }
 
 // The filtered occluder height (x) at a world XZ position: below it, terrain sunward hides the sun. Very low where

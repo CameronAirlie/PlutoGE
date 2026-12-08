@@ -271,7 +271,7 @@ if (PLUTO_SLANGC_EXECUTABLE)
     endfunction()
 
     # Hardware ray tracing compute shaders (RayQuery): SPIR-V 1.4. Optional DEFINES name preprocessor macros for
-    # variants; the remaining arguments are dependencies.
+    # variants and must come after the dependencies, which are the remaining arguments.
     function(pluto_add_slang_ray_query_shader MODULE SOURCE ENTRY)
         cmake_parse_arguments(PARSE_ARGV 3 RAY_QUERY "" "" "DEFINES")
         set(dependencies "${SOURCE}" ${RAY_QUERY_UNPARSED_ARGUMENTS})
@@ -467,8 +467,10 @@ if (PLUTO_SLANGC_EXECUTABLE)
     pluto_add_slang_ray_query_shader(DDGIRayQueryTrace "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGIRayQueryTrace.slang" traceMain
         ${pluto_ddgi_ray_query_dependencies})
     # Textured hits (rhi::RayTracingSupport::texturedHits): base colour and emission sampled through the bindless table.
+    # DEFINES comes last: as a multi-value keyword it would take the dependencies after it as defines, and the variant
+    # would then miss every change to the files it includes.
     pluto_add_slang_ray_query_shader(DDGIRayQueryTraceTextured "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGIRayQueryTrace.slang" traceMain
-        DEFINES PLUTO_RT_TEXTURED_HITS ${pluto_ddgi_ray_query_dependencies})
+        ${pluto_ddgi_ray_query_dependencies} DEFINES PLUTO_RT_TEXTURED_HITS)
     pluto_add_slang_ray_query_shader(DDGIRayQueryVisibility "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGIRayQueryTrace.slang" visibilityMain
         ${pluto_ddgi_ray_query_dependencies})
     pluto_add_slang_ray_query_shader(LightVisibilityRayQuery "${CMAKE_CURRENT_SOURCE_DIR}/shaders/LightVisibilityRayQuery.slang" computeMain

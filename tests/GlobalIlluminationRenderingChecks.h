@@ -303,7 +303,7 @@ inline void CheckDdgiRendering(PlutoGE::render::BasicRenderer &renderer, PlutoGE
     settings.grid.counts = {16, 6, 24};
     settings.grid.spacing = 0.75f;
     settings.grid.blendedRays = 64;
-    // Enough for the finest cascade to refresh every probe each frame (CascadeBudget splits it 4:2:1).
+    // Enough for the finest cascade to refresh every probe each frame (CascadeBudget splits it 8:4:2:1).
     settings.grid.probesPerFrame = DdgiGridSettings::MaxProbesPerFrame;
     settings.hysteresis = 0.5f;
     settings.voxels = {.resolution = 64, .cascades = 2, .volumeSize = 24.0f, .updateSpeed = 4.0f,

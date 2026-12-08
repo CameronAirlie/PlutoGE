@@ -160,6 +160,7 @@ namespace PlutoGE::render
             {
                 lighting.distantShadows.terrain = lighting.distantShadows.canopy = false;
                 lighting.distantShadows.impostorGroundShading = 0.0f;
+                lighting.distantShadows.terrainSkyOcclusion = 0.0f;
             }
             // Water keeps its scene reflections without screen-space reflections, traced coarsely.
             if (!reflections) lighting.waterReflectionSteps = std::min(lighting.waterReflectionSteps, WaterReflectionStepsWithoutReflections);

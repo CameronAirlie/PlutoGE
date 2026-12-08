@@ -288,6 +288,10 @@ TemporalOutput fragmentMain(FullscreenVertexOutput input)
             historyDepths[tap] = historyDepthTexture.Load(int3(historyTexel, 0)).r;
         }
     }
+    // The camera layers of the current 3x3 neighbourhood, one bit each: gathered once, the first time a history texel
+    // holds another layer than this pixel's (only along layer silhouettes), rather than once per such texel.
+    uint neighborhoodLayers = 0u;
+    bool neighborhoodGathered = false;
     for (int y = 0; y < 2; ++y)
     for (int x = 0; x < 2; ++x)
     {
@@ -304,12 +308,16 @@ TemporalOutput fragmentMain(FullscreenVertexOutput input)
         {
             // Jitter can exchange base/overlay samples along a silhouette.
             // Keep that coverage, but reject a layer that has moved away.
-            bool layerInNeighborhood = false;
-            for (int ny = -1; ny <= 1; ++ny)
-            for (int nx = -1; nx <= 1; ++nx)
-                layerInNeighborhood = layerInNeighborhood ||
-                    cameraLayer(saturate(currentUv + float2(nx, ny) * pass.inverseResolution)) == sampleLayer;
-            historyLayersSupported = historyLayersSupported && layerInNeighborhood;
+            if (!neighborhoodGathered)
+            {
+                neighborhoodGathered = true;
+                for (int ny = -1; ny <= 1; ++ny)
+                for (int nx = -1; nx <= 1; ++nx)
+                    neighborhoodLayers |= 1u << min(uint(max(cameraLayer(saturate(currentUv + float2(nx, ny) *
+                        pass.inverseResolution)), 0.0)), 31u);
+            }
+            historyLayersSupported = historyLayersSupported &&
+                ((neighborhoodLayers >> min(uint(max(sampleLayer, 0.0)), 31u)) & 1u) != 0u;
         }
     }
     const float depthDelta = max(max(historyMinDepth - expectedDepth, expectedDepth - historyMaxDepth), 0.0);

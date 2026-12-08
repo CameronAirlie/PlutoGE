@@ -53,6 +53,7 @@ static_assert(PLUTO_SKY_HORIZON_SUN_X >= 14 && PLUTO_SKY_MEAN_RADIANCE_X >= 14 &
 #include "screenspace/ScreenSpaceReflections.h"
 #include "gi/DdgiVolume.h"
 #include "gi/VoxelDdgiRaySource.h"
+#include "surfacecache/SurfaceCacheRenderer.h"
 #include "lighting/LightVisibilityMask.h"
 #include "lighting/LightProfileAtlas.h"
 #include "lighting/LocalLightPacking.h"
@@ -1624,6 +1625,14 @@ namespace PlutoGE::render
                     compute.resourceBindings.push_back({slot, 0, slot, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Compute});
                 compute.debugName = "VCT cached surface relighting";
                 m_vctRelightPipeline = rhi::GraphicsPipeline(device, device.CreateComputePipeline(compute));
+                // The same relight reading the surface cache, with its lookup's bindings.
+                if (!shaders.surfaceCache.vctRelight.spirv.empty())
+                {
+                    compute.computeShader = shaders.surfaceCache.vctRelight;
+                    SurfaceCacheBinding::Describe(compute.resourceBindings, rhi::ShaderStageMask::Compute);
+                    compute.debugName = "VCT surface relighting from the surface cache";
+                    m_vctRelightSurfaceCachePipeline = rhi::GraphicsPipeline(device, device.CreateComputePipeline(compute));
+                }
             }
             if (!shaders.vctCompute[3].spirv.empty())
             {
@@ -1805,6 +1814,11 @@ namespace PlutoGE::render
             if (globalIllumination->Initialize(device, {shaders.ssgiTrace, fullscreen(shaders.ssgiFilter),
                                                         fullscreen(shaders.ssgiTemporal), fullscreen(shaders.ssgiComposite)}))
                 m_globalIllumination = std::move(globalIllumination);
+            if (auto surfaceCache = std::make_unique<SurfaceCacheRenderer>();
+                surfaceCache->Initialize(device, {.scene = {shaders.surfaceCache.captureVertex, shaders.surfaceCache.captureFragment},
+                                                  .lighting = {shaders.surfaceCache.lighting},
+                                                  .debug = fullscreen(shaders.surfaceCache.debug)}))
+                m_surfaceCache = std::move(surfaceCache);
             auto ddgi = std::make_unique<DdgiVolume>();
             auto ddgiRays = std::make_unique<VoxelDdgiRaySource>();
             if (ddgiRays->Initialize(device, shaders.ddgi.trace, shaders.ddgi.visibility) &&
@@ -2043,6 +2057,8 @@ namespace PlutoGE::render
         m_lastVoxelScene.reset();
         m_lastVoxelSceneFrame = m_lastRayTracingSceneFrame = 0;
         m_ddgi.reset();
+        m_surfaceCache.reset();
+        m_surfaceCacheFrame = ~0ull;
         m_rayQueryDdgiRays.reset();
         m_rayTracingScene.reset();
         m_ddgiRays.reset();
@@ -2088,6 +2104,7 @@ namespace PlutoGE::render
             pipeline.Reset();
         m_vctProbePipeline.Reset();
         m_vctRelightPipeline.Reset();
+        m_vctRelightSurfaceCachePipeline.Reset();
         m_vctResolvePipeline.Reset();
         m_vctDirectionalMipPipeline.Reset();
         m_vctVoxelizationPipeline.Reset();
@@ -6433,6 +6450,87 @@ namespace PlutoGE::render
         m_vctHistoryValid = false; m_vctReactiveFrames = 0;
     }
 
+    bool BasicRenderer::SurfaceCacheActive() const noexcept
+    {
+        return m_surfaceCache && m_surfaceCacheFrame == m_frameIndex && m_surfaceCache->Lookup().Valid();
+    }
+
+    SurfaceCacheLightingInputs BasicRenderer::SurfaceCacheInputs(const BasicLighting &lighting,
+                                                                 const VoxelSceneSettings &settings) const
+    {
+        // The cache stands in for the voxels' own direct light (VCTRelight.slang), so it lights as their injection does
+        // (VctLightingParameters): the scene's sun unless Baked, and local lights only when injected, scaled by the
+        // local light bounce. Unlike the voxels, it shades lights by their profiles and shadows them per texel.
+        SurfaceCacheLightingInputs inputs;
+        std::uint64_t signature = 14695981039346656037ull;
+        inputs.sun = lighting.directionalIntensity > 0.0f && !lighting.bakedLighting.DirectionalBaked();
+        if (inputs.sun)
+        {
+            inputs.sunDirection = glm::normalize(lighting.directionalDirection);
+            inputs.sunRadiance = lighting.directionalColor * lighting.directionalIntensity;
+            HashVctValue(signature, inputs.sunDirection);
+            HashVctValue(signature, inputs.sunRadiance);
+        }
+        if (inputs.sun && lighting.shadowsEnabled)
+        {
+            inputs.virtualShadows = m_directionalShadowReceivers;
+            HashVctValue(signature, bool(inputs.virtualShadows));
+            // Beyond the virtual shadow maps' pages: the coarsest finished cascade's injection shadow (the voxels'
+            // own), from last frame. Its matrix moves with the cascade; the rolling relight catches up with it.
+            for (std::uint32_t index = m_vctCascadeCount; index-- > 0;)
+            {
+                const auto &cascade = m_vctCascades[index];
+                if (!cascade.valid || !cascade.shadowDepth || !cascade.shadowReady || cascade.rebuilding)
+                    continue;
+                inputs.sunShadow.depth = cascade.shadowDepth.Get();
+                inputs.sunShadow.matrix = cascade.pendingShadowMatrix;
+                inputs.sunShadow.flipY = true;
+                inputs.sunShadow.depthScale = m_device->UsesZeroToOneClipDepth() ? 1.0f : 0.5f;
+                inputs.sunShadow.depthBias = m_device->UsesZeroToOneClipDepth() ? 0.0f : 0.5f;
+                inputs.sunShadow.resolution = 1024;
+                HashVctValue(signature, cascade.pendingSize);
+                break;
+            }
+        }
+        if (settings.injectLocalLights)
+        {
+            // The lights reaching the grid around the camera, in scene order (a stable order relights only the cards
+            // of lights that change).
+            const float reach = std::max(settings.volumeSize, 4.0f) * std::pow(3.0f, float(std::max(settings.cascades, 1u)) - 1.0f);
+            auto &profileSlots = m_lightProfiles->Slots();
+            const auto append = [&](const BasicPointLight &light, glm::vec4 directionSpot, glm::vec2 cone, bool profiled)
+            {
+                if (inputs.localLights.size() >= SurfaceCacheLighting::MaxLocalLights || light.intensity <= 0.0f ||
+                    light.range <= 0.0f || glm::length(light.position - lighting.cameraPosition) >= light.range + reach)
+                    return;
+                SurfaceCacheLocalLight entry;
+                entry.positionRange = {light.position, light.range};
+                entry.directionSpot = directionSpot;
+                entry.cone = {cone, 0.0f, 0.0f};
+                const int layer = profiled ? profileSlots.Acquire(light.profile.profile) : -1;
+                if (layer >= 0)
+                {
+                    const auto basis = OrthonormalProfileBasis(light.profile.axis, light.profile.right);
+                    entry.colorIntensity = {light.color, light.intensity * settings.localLightBounce};
+                    entry.profileAxisLayer = {basis.first, float(layer)};
+                    entry.profileRight = {basis.second, 0.0f};
+                }
+                else
+                    entry.colorIntensity = {light.color, light.UnshapedIntensity() * settings.localLightBounce};
+                inputs.localLights.push_back(entry);
+            };
+            for (const auto &light : lighting.pointLights) append(light, glm::vec4(0.0f), glm::vec2(0.0f), true);
+            for (const auto &spot : lighting.spotLights) append(spot.light, glm::vec4(spot.direction, 1.0f), spot.cone.Cosines(), true);
+            // As the voxels light them: a rectangle as a spot spanning its front hemisphere.
+            for (const auto &rect : lighting.rectLights) append(rect.light, glm::vec4(rect.direction, 1.0f), glm::vec2(0.0f), false);
+            inputs.profiles = m_lightProfiles->Texture(m_fallbackTexture.Get());
+            if (m_lastVoxelScene && m_lastVoxelScene->Valid())
+                inputs.voxelScene = *m_lastVoxelScene;
+        }
+        inputs.signature = signature;
+        return inputs;
+    }
+
     void BasicRenderer::RelightVctCascade(std::uint32_t index, const BasicLighting &lighting,
         float localLightBounce, rhi::ICommandContext &commands)
     {
@@ -6451,10 +6549,20 @@ namespace PlutoGE::render
         const auto previous = VctLightingParameters(cascade.publishedLighting, cascade.publishedInjectLocalLights,
             cascade.pendingOrigin, cascade.pendingSize, resolution, cascade.pendingShadowMatrix,
             /*flipY=*/true, m_device->UsesZeroToOneClipDepth());
-        const auto region = VctChangedLightRegion(
+        const auto changedRegion = VctChangedLightRegion(
             {previous.localLights.data(), previous.localLightCount.x},
             {params.localLights.data(), params.localLightCount.x}, cascade.pendingOrigin,
             cascade.pendingSize, resolution, cascade.fullRelight);
+        // The surface cache's rolling refresh: one slab of the cascade per relight follows the cache's light.
+        constexpr std::uint32_t CacheSlabs = 8;
+        const bool fromCache = SurfaceCacheActive() && m_vctRelightSurfaceCachePipeline;
+        auto region = changedRegion;
+        if (fromCache)
+        {
+            region = VctUnionRegion(region, VctSlabRegion(cascade.cacheSlab, CacheSlabs, resolution));
+            cascade.cacheSlab = (cascade.cacheSlab + 1) % CacheSlabs;
+            cascade.lastCacheRefreshFrame = m_frameIndex;
+        }
         cascade.publicationDirty = VctUnionRegion(cascade.publicationDirty, region);
         if (region.VoxelCount() != 0)
         {
@@ -6471,7 +6579,9 @@ namespace PlutoGE::render
             const auto lightingBufferHandle = buffer.Get();
             auto &regionBuffer = AcquireVctBuffer(m_vctBufferCursor++);
             m_device->UpdateBuffer(regionBuffer.Get(), 0, Bytes(region));
-            commands.BindPipeline(m_vctRelightPipeline.Get());
+            commands.BindPipeline(fromCache ? m_vctRelightSurfaceCachePipeline.Get() : m_vctRelightPipeline.Get());
+            if (fromCache)
+                m_surfaceCache->BindLookup(commands);
             commands.BindUniformBuffer(0, lightingBufferHandle); commands.BindUniformBuffer(4, regionBuffer.Get());
             commands.BindStorageImage(1, cascade.surfaceRecord.Get());
             commands.BindStorageImage(2, cascade.accumulation[3].Get());
@@ -6576,6 +6686,7 @@ namespace PlutoGE::render
             settings.localLightBounce = voxels.localLightBounce;
             // DDGI's own bounces replace the voxel scene's secondary bounce, which would count that bounce twice.
             settings.secondaryBounce = ddgi.multipleBounces ? 0.0f : voxels.secondaryBounce;
+            settings.surfaceCache = ddgi.surfaceCache.enabled && m_surfaceCache && m_vctRelightSurfaceCachePipeline;
             return settings;
         }
         // VCT GI lanes (RhiPostProcessAdapter): 0.x volume size, 2.x resolution, 2.y cascades, 2.w refresh interval,
@@ -6733,7 +6844,13 @@ namespace PlutoGE::render
             const auto directionalSignature = VctLightingSignature(currentLighting, false);
             const bool geometryChanged = !cascade.geometryReady || cascade.size != size ||
                 glm::any(glm::notEqual(cascade.origin, desired)) || cascade.contentSignature != contentSignature;
-            const bool requiresRefresh = geometryChanged || cascade.lightingSignature != lightSignature;
+            const bool lightingChanged = cascade.lightingSignature != lightSignature;
+            // With the surface cache, valid cascades also refresh a slab of their direct light every few frames: the
+            // cache relights its cards progressively, and the voxels follow (RelightVctCascade).
+            constexpr std::uint64_t CacheRefreshInterval = 4;
+            const bool cacheRefresh = settings.surfaceCache && SurfaceCacheActive() && cascade.valid &&
+                cascade.geometryReady && m_frameIndex - cascade.lastCacheRefreshFrame >= CacheRefreshInterval;
+            const bool requiresRefresh = geometryChanged || lightingChanged || cacheRefresh;
             // Direct relighting and secondary gathering have independent
             // lifetimes. A light edit must not restart either geometry or gathering.
             if (!cascade.rebuilding && !cascade.deferredPublication && intervalElapsed && requiresRefresh)
@@ -6803,7 +6920,8 @@ namespace PlutoGE::render
                 cascade.pendingInjectLocalLights = settings.injectLocalLights;
                 cascade.pendingSecondaryBounce = secondaryBounce;
                 cascade.secondaryPass = false;
-                cascade.secondaryDirty = true;
+                // A cache refresh alone changes direct light by a slab's worth: the secondary field keeps its gather.
+                if (geometryChanged || lightingChanged) cascade.secondaryDirty = true;
                 if (geometryChanged)
                 {
                     cascade.fullPublication = true;
@@ -7442,6 +7560,30 @@ namespace PlutoGE::render
         DdgiVoxelScene scene;
         if (m_frameVoxelScene && rays == m_ddgiRays.get())
         {
+            // The surface cache first: the voxel scene's relight reads it this frame.
+            if (m_frameVoxelScene->surfaceCache)
+            {
+                const ScopedGpuTiming cacheTiming(commands, "RHI Surface Cache");
+                const auto &voxels = *m_frameVoxelScene;
+                const float largest = std::max(voxels.volumeSize, 4.0f) * std::pow(3.0f, float(std::max(voxels.cascades, 1u)) - 1.0f);
+                SurfaceCacheRenderer::Settings cacheSettings;
+                cacheSettings.scene.minimumRadius = settings.surfaceCache.minimumRadius;
+                cacheSettings.scene.range = settings.surfaceCache.distance;
+                // VCT adds its own bounce and the voxels carry emission: the cache feeds them direct light.
+                cacheSettings.lighting.bounce = false;
+                // The grid spans the voxel cascades; lookups reach a coarsest voxel outside an object's box.
+                cacheSettings.grid.extent = largest;
+                cacheSettings.grid.margin = largest / float(std::max(voxels.resolution, 1u));
+                m_surfaceCache->Update(commands, draws, lighting.cameraPosition, cacheSettings,
+                                       SurfaceCacheInputs(lighting, voxels));
+                m_surfaceCacheFrame = m_frameIndex;
+                const auto &cacheStats = m_surfaceCache->FrameStats();
+                m_frameStats.surfaceCacheObjects = cacheStats.scene.objects;
+                m_frameStats.surfaceCacheResident = cacheStats.scene.resident;
+                m_frameStats.surfaceCacheCaptured = cacheStats.scene.capturedCards;
+                m_frameStats.surfaceCacheLit = cacheStats.lighting.litCards;
+                m_frameStats.surfaceCacheGridObjects = cacheStats.gridObjects;
+            }
             scene.validCascades = UpdateVoxelScene(*m_frameVoxelScene, lighting, draws, commands);
             for (std::size_t direction = 0; direction < scene.atlases.size(); ++direction)
                 scene.atlases[direction] = m_vctRadianceAtlases[direction].Get();
@@ -7477,11 +7619,24 @@ namespace PlutoGE::render
         m_frameStats.ddgiProbesReset = stats.probesReset;
         m_frameStats.ddgiRaysScheduled = stats.raysScheduled;
         m_frameStats.ddgiFramesPerSweep = stats.framesPerSweep;
-        const auto lit = m_ddgi->Apply(commands, MakeScreenSpaceView(m_width, m_height),
-                                       {source, m_lightingIndirect, m_lightingEnvironmentSpecular});
+        const auto view = MakeScreenSpaceView(m_width, m_height);
+        const auto lit = m_ddgi->Apply(commands, view, {source, m_lightingIndirect, m_lightingEnvironmentSpecular});
         m_lightingColor = lit.color;
         m_lightingIndirect = lit.indirect;
         m_lightingEnvironmentSpecular = lit.environmentSpecular;
+        // The surface cache's debug views replace the image (DDGIApply passes it through for them).
+        if (m_surfaceCache && settings.debugView >= PLUTO_DDGI_VIEW_SURFACE_CACHE_ATLAS &&
+            settings.debugView <= PLUTO_DDGI_VIEW_SURFACE_CACHE_RADIANCE)
+        {
+            const auto mode = static_cast<SurfaceCacheRenderer::DebugView>(settings.debugView - PLUTO_DDGI_VIEW_SURFACE_CACHE_ATLAS);
+            const float threshold = m_frameVoxelScene ? std::max(m_frameVoxelScene->volumeSize, 4.0f) /
+                                                            float(std::max(m_frameVoxelScene->resolution, 1u)) : 0.25f;
+            if (!SurfaceCacheActive())
+                m_surfaceCache->Disable();
+            const auto debug = m_surfaceCache->DrawDebug(commands, view, lit.color, mode, threshold, effect.exposure);
+            m_lightingColor = debug;
+            return debug;
+        }
         return lit.color;
     }
 

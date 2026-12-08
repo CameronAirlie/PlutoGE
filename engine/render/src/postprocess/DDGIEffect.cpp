@@ -92,8 +92,12 @@ namespace PlutoGE::render
             {"Local Light Bounce", PostProcessParameterType::Float, std::to_string(s.voxels.localLightBounce)},
             {"Secondary Bounce", PostProcessParameterType::Float, std::to_string(s.voxels.secondaryBounce)},
             {"Voxelization Budget", PostProcessParameterType::Int, std::to_string(s.voxels.commandBudget)},
+            {"Surface Cache", PostProcessParameterType::Bool, Bool(s.surfaceCache.enabled)},
+            {"Surface Cache Distance", PostProcessParameterType::Float, std::to_string(s.surfaceCache.distance)},
+            {"Surface Cache Minimum Radius", PostProcessParameterType::Float, std::to_string(s.surfaceCache.minimumRadius)},
             {"Debug View", PostProcessParameterType::Enum, std::to_string(s.debugView),
-             {"None", "Irradiance", "Indirect Lighting", "Probes", "Sky Visibility", "Reflections"}},
+             {"None", "Irradiance", "Indirect Lighting", "Probes", "Sky Visibility", "Reflections", "Surface Cache Atlas",
+              "Surface Cache Coverage", "Surface Cache Radiance"}},
             {"Probe Debug Radius", PostProcessParameterType::Float, std::to_string(s.probeRadius)},
         };
     }
@@ -149,6 +153,10 @@ namespace PlutoGE::render
                 s.voxels.localLightBounce = ParseFloat(p.value, s.voxels.localLightBounce);
             else if (p.name == "Secondary Bounce") s.voxels.secondaryBounce = ParseFloat(p.value, s.voxels.secondaryBounce);
             else if (p.name == "Voxelization Budget") s.voxels.commandBudget = ParseInt(p.value, s.voxels.commandBudget);
+            else if (p.name == "Surface Cache") s.surfaceCache.enabled = ParseBool(p.value);
+            else if (p.name == "Surface Cache Distance") s.surfaceCache.distance = ParseFloat(p.value, s.surfaceCache.distance);
+            else if (p.name == "Surface Cache Minimum Radius")
+                s.surfaceCache.minimumRadius = ParseFloat(p.value, s.surfaceCache.minimumRadius);
             else if (p.name == "Debug View") s.debugView = ParseInt(p.value, 0);
             else if (p.name == "Probe Debug Radius") s.probeRadius = ParseFloat(p.value, s.probeRadius);
         }

@@ -12,9 +12,11 @@ add_library(PlutoGERender
     src/surfacecache/AtlasAllocator.cpp
     src/surfacecache/CardLayout.cpp
     src/surfacecache/CardResidency.cpp
+    src/surfacecache/SurfaceCacheGrid.cpp
     src/surfacecache/SurfaceCacheLighting.cpp
     src/surfacecache/SurfaceCacheObjects.cpp
     src/surfacecache/SurfaceCacheRelight.cpp
+    src/surfacecache/SurfaceCacheRenderer.cpp
     src/surfacecache/SurfaceCacheScene.cpp
     src/raytracing/RayTracingScene.cpp
     src/gi/RayQueryDdgiRaySource.cpp
@@ -247,8 +249,8 @@ if (PLUTO_SLANGC_EXECUTABLE)
         if (MODULE MATCHES "^LightVisibility")
             list(APPEND vct_dependencies "${CMAKE_CURRENT_SOURCE_DIR}/shaders/LightVisibilityCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/LightVisibilityPass.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VoxelSceneSampling.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ScreenSpaceCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ScreenSpaceGuideCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PostProcessParameters.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/LightVisibilityConfig.h")
         endif()
-        if (MODULE MATCHES "^SurfaceCache")
-            list(APPEND vct_dependencies "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VoxelSceneSampling.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/LightProfileSampling.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/LightProfileConfig.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SurfaceCacheLayers.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/SurfaceCacheConfig.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGIForward.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGICommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/DdgiConfig.h")
+        if (MODULE MATCHES "SurfaceCache")
+            list(APPEND vct_dependencies "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SurfaceCacheSampling.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VoxelSceneSampling.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/LightProfileSampling.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/LightProfileConfig.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VCTRelight.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SurfaceCacheLayers.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/SurfaceCacheConfig.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGIForward.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGICommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/DdgiConfig.h")
         endif()
         if (MODULE MATCHES "^DetailGrass")
             list(APPEND vct_dependencies "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DetailGrassCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/DetailGrassLayout.h")
@@ -478,6 +480,8 @@ if (PLUTO_SLANGC_EXECUTABLE)
     pluto_add_slang_graphics_shader(SurfaceCacheCapture "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SurfaceCacheCapture.slang" vertexMain fragmentMain
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SurfaceCacheLayers.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/SurfaceCacheConfig.h")
     pluto_add_slang_compute_shader(SurfaceCacheLighting "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SurfaceCacheLighting.slang" computeMain)
+    pluto_add_slang_graphics_shader(SurfaceCacheDebug "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SurfaceCacheDebug.slang" vertexMain fragmentMain
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SurfaceCacheSampling.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/SurfaceCacheConfig.h" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/DdgiConfig.h")
     pluto_add_slang_compute_shader(BindlessComputeProbe "${CMAKE_CURRENT_SOURCE_DIR}/shaders/BindlessComputeProbe.slang" main)
     pluto_add_slang_compute_shader(DDGIProbeReset "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGIProbeUpdate.slang" resetMain)
     pluto_add_slang_compute_shader(DDGIProbeState "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGIProbeUpdate.slang" stateMain)
@@ -530,6 +534,7 @@ if (PLUTO_SLANGC_EXECUTABLE)
     pluto_add_slang_graphics_shader(BloomComposite "${CMAKE_CURRENT_SOURCE_DIR}/shaders/Bloom.slang" vertexMain compositeMain)
     pluto_add_slang_compute_shader(VCTProbeUpdate "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VCTProbeUpdate.slang" computeMain rgba16f)
     pluto_add_slang_compute_shader(VCTRelight "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VCTRelight.slang" computeMain rgba16f)
+    pluto_add_slang_compute_shader(VCTRelightSurfaceCache "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VCTRelightSurfaceCache.slang" computeMain rgba16f)
     pluto_add_slang_compute_shader(VCTBounceUpdate "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VCTBounceUpdate.slang" computeMain rgba16f)
     pluto_add_slang_compute_shader(VCTResolve "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VCTResolve.slang" computeMain rgba16f)
     pluto_add_slang_compute_shader(VCTDirectionalMip "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VCTDirectionalMip.slang" computeMain rgba16f)

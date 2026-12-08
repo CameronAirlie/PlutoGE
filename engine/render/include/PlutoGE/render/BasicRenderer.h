@@ -84,6 +84,8 @@ namespace PlutoGE::render
     class OutlinePass;
     class DdgiVolume;
     class VoxelDdgiRaySource;
+    class SurfaceCacheRenderer;
+    struct SurfaceCacheLightingInputs;
     class RayQueryDdgiRaySource;
     class RayTracingScene;
     struct ScreenSpaceView;
@@ -450,6 +452,14 @@ namespace PlutoGE::render
         // Temporal reconstruction inputs/outputs: background camera motion and upscaler sharpening.
         BasicPostProcessShaderPackage backgroundMotion, upscalerSharpening;
         std::array<rhi::ComputePipelineDescriptor::ShaderCode, 5> vctCompute;
+        // The surface cache (docs/dev/surface-cache-plan.md): card capture, card lighting, VCT's relight reading the
+        // cache, and its debug views. Optional: without them DDGI's Surface Cache setting does nothing.
+        struct SurfaceCacheShaders
+        {
+            rhi::GraphicsPipelineDescriptor::ShaderCode captureVertex, captureFragment;
+            rhi::ComputePipelineDescriptor::ShaderCode lighting, vctRelight;
+            BasicPostProcessShaderPackage debug;
+        } surfaceCache;
         rhi::GraphicsPipelineDescriptor particles;
         rhi::GraphicsPipelineDescriptor::ShaderCode particleInstancedVertex;
         std::array<BasicPostProcessShaderPackage, 2> volumetricTrace; // fog, clouds
@@ -1306,6 +1316,10 @@ namespace PlutoGE::render
         // small (BasicLighting::rayTracedMinimumInstanceRadius) or beyond the probe volume's reach; whether the top
         // level was rebuilt this frame.
         bool ddgiHardwareRays = false;
+        // The surface cache DDGI's Surface Cache setting runs (docs/dev/surface-cache-plan.md): its objects, those with
+        // resident cards, the cards captured and lit this frame, and the objects its lookup grid holds. Zero when off.
+        std::size_t surfaceCacheObjects = 0, surfaceCacheResident = 0, surfaceCacheCaptured = 0, surfaceCacheLit = 0,
+                    surfaceCacheGridObjects = 0;
         std::size_t rayTracedInstances = 0, rayTracedSkippedInstances = 0, rayTracedOutOfRangeInstances = 0;
         bool rayTracedSceneRebuilt = false;
         // Traced draws whose hits sample textures, and the bindless textures they name (RayTracingScene).
@@ -1813,6 +1827,8 @@ namespace PlutoGE::render
             bool worldCache = false;
             float cacheSize = 432.0f;
             bool injectLocalLights = false;
+            // DDGI's Surface Cache: cascades take direct light from the cache, refreshing a slab at a time.
+            bool surfaceCache = false;
             const void *owner = nullptr;
         };
         [[nodiscard]] VoxelSceneSettings VoxelSceneFor(const BasicPostProcessEffect &effect) const;
@@ -2085,6 +2101,14 @@ namespace PlutoGE::render
         std::uint32_t m_vctNextCascade = 0;
         const void *m_vctHistoryOwner = nullptr;
         rhi::GraphicsPipeline m_vctRelightPipeline;
+        // The relight that takes direct light from the surface cache (VCTRelightSurfaceCache.slang).
+        rhi::GraphicsPipeline m_vctRelightSurfaceCachePipeline;
+        // The surface cache (DDGI's Surface Cache setting), and the frame it last updated: VCT reads it that frame only.
+        std::unique_ptr<SurfaceCacheRenderer> m_surfaceCache;
+        std::uint64_t m_surfaceCacheFrame = ~0ull;
+        [[nodiscard]] bool SurfaceCacheActive() const noexcept;
+        [[nodiscard]] SurfaceCacheLightingInputs SurfaceCacheInputs(const BasicLighting &lighting,
+                                                                    const VoxelSceneSettings &settings) const;
         void RelightVctCascade(std::uint32_t index, const BasicLighting &lighting, float localLightBounce, rhi::ICommandContext &commands);
         void PublishVctCascade(std::uint32_t index, float secondaryGain, rhi::ICommandContext &commands, bool staging = false);
         std::uint32_t AdvanceVctSecondary(std::uint32_t sliceBudget, float gain, rhi::ICommandContext &commands);
@@ -2131,6 +2155,9 @@ namespace PlutoGE::render
             bool shadowReady = false;
             bool valid = false;
             bool rebuilding = false;
+            // The surface cache's rolling refresh (VctSlabRegion): the next slab, and the frame of the last refresh.
+            std::uint32_t cacheSlab = 0;
+            std::uint64_t lastCacheRefreshFrame = 0;
         };
         std::array<VctCascade, 3> m_vctCascades;
         bool m_incrementalVctPublication = true;

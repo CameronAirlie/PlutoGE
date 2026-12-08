@@ -1,13 +1,13 @@
 # Surface cache plan (Flax-style Global Surface Atlas)
 
-Status: plan, 2026-12-08. Follows the [lighting parity programme](lighting-parity-plan.md), whose five steps are done.
+Status: steps 1-4 built, 2026-12-08. Follows the [lighting parity programme](lighting-parity-plan.md), whose five steps are done.
 
 | Step | State |
 | --- | --- |
 | 1 Card layout, allocator, residency | Done (`surfacecache/`, `PlutoGESurfaceCacheTests`) |
-| 2 Scene and capture | Done without the debug view (`SurfaceCacheScene`, `PlutoGEVulkanSurfaceCacheTests`) |
-| 3 Lighting | Done in part: sun, shadow map, local lights, DDGI bounce, emission, schedule (`SurfaceCacheLighting`); not in the frame yet |
-| 4 Voxel consumer | |
+| 2 Scene and capture | Done, with the debug views (`SurfaceCacheScene`, `SurfaceCacheRenderer::DrawDebug`, `PlutoGEVulkanSurfaceCacheTests`) |
+| 3 Lighting | Done (`SurfaceCacheLighting`); the lamp-behind-a-wall image test is still to do |
+| 4 Voxel consumer | Done behind DDGI's **Surface Cache** setting, off by default (`SurfaceCacheGrid`, `SurfaceCacheRenderer`, `VCTRelightSurfaceCache.slang`) |
 | 5 Hardware-hit consumer | |
 | 6 Reflections | |
 | 7 Distance-field decision | |
@@ -202,8 +202,18 @@ starts. Only the hardware-hit consumer (step 5) needs RT hardware to verify.
    - *As built:* cards are rectangular (each side from its own face extent), not Flax's squares, so walls waste less
      atlas. `AtlasAllocator` is a shelf allocator with height classes (8-192) that merges freed spans and returns empty
      shelves' rows; `Repack`/`Adopt` plan a compaction. `CardResidency` admits up to 500 new objects a frame, refits past
-     32 texels, evicts objects unused for `retainFrames`, and when full evicts unused objects oldest first, then repacks
-     once a frame below 90% use, listing the copies (`Moves`).
+     32 texels and evicts objects unused for `retainFrames`.
+   - When the atlas is full, `CardResidency` first evicts stale objects (not requested last frame or this one).
+   - New and refitted objects may then *displace* an object still in use that has not been requested yet this frame.
+     Requests come nearest first, so that object lies farther away. Displacement takes the farthest such object whose
+     card the new card fits in, and at most `maxDisplacedPerFrame` (64) a frame.
+   - An object filling in faces it lacks takes only free space and stale objects.
+   - Repacks happen below 90% use, at most once every `repackIntervalFrames` (300) after the first, and list the copies
+     (`Moves`).
+   - The first version evicted any object not yet requested this frame. In the Basin (6,044 objects, about 1,230
+     resident), a face that never fit then evicted every farther object, and those came back next frame. Each frame
+     recaptured 64 cards and repacked, costing about 4 ms. `CheckDisplacement` covers the fix: a full atlas settles,
+     and a nearer object displaces the farthest one.
 2. **Scene and capture.** `SurfaceCacheScene` with the per-frame budget, and the capture pipeline for standard
    materials. Includes a **debug view**: the atlas itself, and card coverage on screen in pink where texels are
    missing, as in Flax.
@@ -227,7 +237,14 @@ starts. Only the hardware-hit consumer (step 5) needs RT hardware to verify.
      - The RHI has no texture copy either, so cards moved by a repack are captured again
        (`CardResidency::Settings::movesKeepContents = false`).
      - The test reads back albedo, normals, padding, RGBM emission and a textured card. Depth is not read back, since
-       the readback path is RGBA8 only. The debug view (atlas and on-screen coverage) is not built yet.
+       the readback path is RGBA8 only.
+     - The debug views came with step 4, as they read the lookup. They are DDGI **Debug View** options and are drawn by
+       `SurfaceCacheRenderer::DrawDebug` (`SurfaceCacheDebug.slang`) over DDGI's output:
+       - **Surface Cache Atlas**: the radiance atlas, tone mapped;
+       - **Surface Cache Coverage**: the scene in grey where the cache holds a pixel's surface, pink where it does not;
+       - **Surface Cache Radiance**: the cache's radiance at each pixel, dark pink where it holds none.
+
+       Card Bounds is not built.
 3. **Lighting.** Sun with VSM or occlusion-source shadows, clustered local lights with occlusion and profiles, DDGI
    bounce, emission. Change-driven scheduling.
    - *Tests:*
@@ -245,24 +262,68 @@ starts. Only the hardware-hit consumer (step 5) needs RT hardware to verify.
      - `SurfaceCacheRelightSchedule` (CPU-tested) relights the cards captured this frame, then sweeps the rest so each
        card is relit about every 30 frames. After any change of `SurfaceCacheLightingInputs::signature`, the sweep runs
        at the full budget (65k texels a frame) until every card is relit.
-     - Not yet built:
-       - local-light occlusion through the voxel scene or another occlusion source, so the lamp-behind-a-wall test is
-         still to do;
-       - light profiles;
-       - VSM or distant-shadow lanes for the sun;
-       - relighting only the cards a changed light's bounds touch: any change relights everything.
-     - The scene and the lighting do not run in the frame yet; step 4 wires them into `BasicRenderer`.
+     - The sun takes its shadow from the virtual shadow maps where they hold a resident page for the texel
+       (`SurfaceCacheLightingInputs::virtualShadows`), else from the shadow map. Distant-shadow lanes are not used.
+     - Local lights are shaped by their photometric profiles (`profileAxisLayer`, `profileRight`, the profile atlas).
+       When a voxel scene is given, segments from texels to lights farther than two voxels march it
+       (`VoxelSceneSampling.slang segmentVisibility`), so walls stop light.
+     - `signature` covers only global light (sun, shadows, bounce). Local lights are compared one by one with last
+       frame's: a changed, added or removed light makes the cards of every object its range sphere reaches priority
+       cards, relit that frame (old and new positions both).
+     - `Settings::bounce` turns DDGI's bounce off; consumers that add their own bounce (VCT) use the cache without it.
      - *Tests:* `PlutoGEVulkanSurfaceCacheTests` checks:
        - the analytic sun on a white floor;
        - a point light's inverse-square falloff at three reconstructed texel positions;
        - a shadow map's shadow, emission and dark padding;
-       - that a static frame relights one card.
+       - that a static frame relights one card;
+       - that a light out of reach relights no card, and one over a quad relights its two.
 
-       `PlutoGESurfaceCacheTests` checks the card-to-world mapping and the schedule.
+       `PlutoGESurfaceCacheTests` checks the card-to-world mapping and the schedule. Profiles, VSM shadows and voxel
+       occlusion are not checked on the device. The lamp-behind-a-wall image test is still to do.
 4. **Voxel consumer.** `VCTRelight` takes voxel radiance from the surface cache where coverage is high, and keeps
    voxel-centre lighting elsewhere. This is the change that improves every GPU.
    - *Tests:* the existing VCT and DDGI image regressions stay within tolerance with the cache off. With the cache on,
      the red-emitter bounce and the shadowed-lamp case improve. Measure the Vega 8 cost at Low and Medium.
+   - *As built:*
+     - **Lookup grid.** `SurfaceCacheGrid` rebuilds each frame on the CPU: a camera-centred grid of 16³ chunks, spanning
+       the largest voxel cascade. Each chunk lists the resident objects whose world box, widened by the coarsest
+       voxel, overlaps it. Each object has a 128-byte `SurfaceCacheObjectRecord` (world-to-local rows, box, six packed
+       cards).
+     - **Binding.** `SurfaceCacheBinding` binds the grid and the radiance, depth and emission layers at bindings 56-61,
+       through command slots 34-39 (the RHI's slots stop at 48).
+     - **Sampling.** `SurfaceCacheSampling.slang surfaceCacheRadiance(world, normal, threshold, directOnly, coverage)`
+       walks the chunk's objects (32 at most). For each object whose box holds the position, it projects the position
+       into up to three cards facing the normal, weighted by facing². It keeps texels whose captured depth lies within
+       the threshold and that were lit, and returns their blend with its coverage.
+     - **VCT consumer.** `VCTRelightSurfaceCache.slang` is `VCTRelight` with `PLUTO_VCT_SURFACE_CACHE` defined. For
+       non-foliage voxels it blends the voxel-centre direct light towards the cache's by coverage. The cache feeds VCT
+       direct light only: its bounce is off and `directOnly` drops emission, because VCT carries emission and its own
+       bounce.
+     - **In the frame.** `SurfaceCacheRenderer` runs scene, lighting and grid, and draws the debug views.
+       `BasicRenderer::RenderDdgi` updates it before the voxel scene when DDGI's **Surface Cache** is on and the voxel
+       source is used. `SurfaceCacheInputs` lights it as voxel injection does: the sun unless Baked, and local lights
+       only when injected, scaled by the local light bounce. It adds:
+       - profiles;
+       - the VSM receivers;
+       - the coarsest finished cascade's injection shadow;
+       - last frame's voxel scene for occlusion.
+     - **Rolling refresh.** While the cache runs, each valid cascade relights one z-slab in eight every fourth frame
+       (`VctSlabRegion`), so the voxels follow the cache as it relights. That publishes only the slab; the secondary
+       field keeps its gather.
+     - **Settings:** DDGI's **Surface Cache** (off by default), **Surface Cache Distance** (0: unlimited) and
+       **Surface Cache Minimum Radius** (0.2). They travel in the packet's flags lane and lanes 6.y and 7.x.
+     - **Profiler:** RHI Surface Cache, with Capture and Lighting below it. **Frame stats:** `surfaceCache*`.
+     - *Measured on the Vega 8* (Basin, DDGI preset, 640 x 360, `--ddgi-scene ... "Surface Cache=1" timeonly=1`): once
+       settled, about 0.5 ms for lighting, about 0 for capture, 0.05 ms for the VCT relight and 0.26 ms for voxel
+       publication. The image changes by 0.5 levels on average (at most 12), darkening the far hall's ceiling where
+       voxel light leaked. The red-emitter and shadowed-lamp image cases and Low/Medium SurvivalGame costs are not
+       measured yet.
+     - *Tests:*
+       - `PlutoGESurfaceCacheTests`: object records, the grid (chunk lists, boundaries, margin, residency) and slab
+         regions;
+       - `PlutoGEDdgiProbeGridTests`: the settings and debug views round-trip the packet;
+       - `PlutoGEVulkanSurfaceCacheTests`: lookups through the debug views (cached radiance, emission, coverage, pink
+         where uncached, nothing when disabled).
 5. **Hardware-hit consumer.** `DDGIRayQueryTrace.slang` replaces `directLight` and textured sampling with
    `surfaceCacheRadianceOf` where coverage is high, behind `DdgiHitLighting::SurfaceCache`.
    - *Tests:* the CPU tests cover record wiring. Mark the step **unverified until run on RT hardware**, as step 5 of the

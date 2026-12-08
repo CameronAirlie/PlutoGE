@@ -8,6 +8,20 @@
 
 namespace PlutoGE::render
 {
+    // The surface cache (docs/dev/surface-cache-plan.md): cards of the static traceable geometry, lit in texture space.
+    // While on, the voxel scene's direct light comes from the cards where they hold a voxel's surface, so walls stop
+    // local light and shadows are per texel, not per voxel.
+    struct DdgiSurfaceCacheSettings
+    {
+        bool enabled = false;
+        // Objects farther than this from the camera get no cards (world units); 0 keeps every distance the voxel scene
+        // reaches.
+        float distance = 0.0f;
+        // Objects whose box's half diagonal is under this get no cards.
+        float minimumRadius = 0.2f;
+        bool operator==(const DdgiSurfaceCacheSettings &) const = default;
+    };
+
     // The voxel scene DDGI's rays march (the VCT cascades). When the camera also runs voxel cone traced GI, both
     // share VCT's voxel scene and these values are unused.
     struct DdgiVoxelSettings
@@ -84,6 +98,7 @@ namespace PlutoGE::render
         float probeRadius = 0.15f;
         DdgiRaySource raySource = DdgiRaySource::Auto;
         DdgiVoxelSettings voxels;
+        DdgiSurfaceCacheSettings surfaceCache;
 
         [[nodiscard]] DdgiSettings Sanitized() const;
         bool operator==(const DdgiSettings &) const = default;

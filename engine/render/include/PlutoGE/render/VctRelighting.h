@@ -40,6 +40,17 @@ namespace PlutoGE::render
         return {glm::uvec4(low, 0), glm::uvec4(high - glm::uvec3(low), 0)};
     }
 
+    // The `slab`th of `slabs` z-slabs of a cascade, wrapping: the surface cache's rolling refresh relights one per pass,
+    // so every voxel follows the cache's light within `slabs` passes.
+    inline VctRelightRegion VctSlabRegion(std::uint32_t slab, std::uint32_t slabs, std::uint32_t resolution)
+    {
+        if (resolution == 0) return {};
+        slabs = std::clamp(slabs, 1u, resolution);
+        slab %= slabs;
+        const std::uint32_t begin = resolution * slab / slabs, end = resolution * (slab + 1) / slabs;
+        return {{0, 0, begin, 0}, {resolution, resolution, end - begin, 0}};
+    }
+
     inline VctRelightRegion VctNextMipRegion(VctRelightRegion region)
     {
         if (!region.VoxelCount()) return {};

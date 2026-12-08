@@ -887,6 +887,12 @@ int main(int argc, char **argv)
                                    .captureFragment = {ReadSpirv("SurfaceCacheCapture.fragment.spv")}},
                                   {.lighting = {ReadSpirv("SurfaceCacheLighting.compute.spv")}},
                                   [&](auto texture) { return device.ReadTextureRgbaFloat(texture); });
+        CheckSurfaceCacheLookup(renderer, device,
+                                {.scene = {.captureVertex = {ReadSpirv("SurfaceCacheCapture.vertex.spv")},
+                                           .captureFragment = {ReadSpirv("SurfaceCacheCapture.fragment.spv")}},
+                                 .lighting = {.lighting = {ReadSpirv("SurfaceCacheLighting.compute.spv")}},
+                                 .debug = {{ReadSpirv("SurfaceCacheDebug.vertex.spv")}, {ReadSpirv("SurfaceCacheDebug.fragment.spv")}}},
+                                [&](auto texture) { return device.ReadTextureRgbaFloat(texture); });
         if (argc > 1 && std::string_view(argv[1]) == "--surface-cache")
             return 0;
         if (argc > 1 && std::string_view(argv[1]) == "--ray-tracing")

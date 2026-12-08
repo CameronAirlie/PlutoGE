@@ -38,6 +38,7 @@ namespace PlutoGE::render
             RelocateFromThinSurfacesFlag = 1u << 3,
             GlossyReflectionsFlag = 1u << 4,
             TransparentSurfacesFlag = 1u << 5,
+            SurfaceCacheFlag = 1u << 6,
         };
 
         float PackFlags(const DdgiSettings &settings)
@@ -49,6 +50,7 @@ namespace PlutoGE::render
             flags |= settings.relocateFromThinSurfaces ? RelocateFromThinSurfacesFlag : 0u;
             flags |= settings.glossyReflections ? GlossyReflectionsFlag : 0u;
             flags |= settings.transparentSurfaces ? TransparentSurfacesFlag : 0u;
+            flags |= settings.surfaceCache.enabled ? SurfaceCacheFlag : 0u;
             return static_cast<float>(flags);
         }
     }
@@ -68,7 +70,9 @@ namespace PlutoGE::render
         result.reflectionOcclusion = std::clamp(Finite(reflectionOcclusion, 1.0f), 0.0f, 1.0f);
         result.applyResolutionDivisor = applyResolutionDivisor >= 2 ? 2 : 1;
         result.fallbackProbeStride = std::clamp(fallbackProbeStride, 0, 16);
-        result.debugView = std::clamp(debugView, PLUTO_DDGI_VIEW_NONE, PLUTO_DDGI_VIEW_REFLECTIONS);
+        result.surfaceCache.distance = std::clamp(Finite(surfaceCache.distance, 0.0f), 0.0f, 100000.0f);
+        result.surfaceCache.minimumRadius = std::clamp(Finite(surfaceCache.minimumRadius, 0.2f), 0.0f, 100.0f);
+        result.debugView = std::clamp(debugView, PLUTO_DDGI_VIEW_NONE, PLUTO_DDGI_VIEW_SURFACE_CACHE_RADIANCE);
         result.probeRadius = std::clamp(Finite(probeRadius, 0.15f), 0.02f, 0.45f);
         result.voxels.resolution = voxels.resolution > 64 ? 128 : 64;
         result.voxels.cascades = std::clamp(voxels.cascades, 1, 3);
@@ -106,8 +110,8 @@ namespace PlutoGE::render
     // Lanes: 0 = probe counts, spacing; 1 = intensity, hysteresis, normal bias, view bias; 2 = probes per frame,
     // flags (DdgiPacketFlag), fallback probe stride, debug view; 3 = voxel resolution, cascades, volume size, update speed; 4 = inject
     // local lights, local light bounce, secondary bounce, voxelization command budget; 5.xy = debug probe radius,
-    // brightness clamp (5.zw carry the camera's clip planes); 6.x = minimum frontface distance, 6.y unused, 6.z = probe
-    // cascades, 6.w = reflection occlusion, 7.x unused, 7.y = stable hysteresis, 7.z = leak reduction, 7.w = ray source.
+    // brightness clamp (5.zw carry the camera's clip planes); 6.x = minimum frontface distance, 6.y = surface cache
+    // distance, 6.z = probe cascades, 6.w = reflection occlusion, 7.x = surface cache minimum radius, 7.y = stable hysteresis, 7.z = leak reduction, 7.w = ray source.
     // Quality is the number of blended rays per probe. 5.x's sign carries the apply resolution: negative for a
     // per-pixel apply (applyResolutionDivisor 1).
     BasicPostProcessEffect EncodeDdgiPacket(const DdgiSettings &input, const void *historyOwner)
@@ -127,6 +131,8 @@ namespace PlutoGE::render
         packet.parameters[5].x = settings.applyResolutionDivisor >= 2 ? settings.probeRadius : -settings.probeRadius;
         packet.parameters[5].y = settings.brightnessClamp;
         packet.parameters[6].x = settings.minFrontfaceDistance;
+        packet.parameters[6].y = settings.surfaceCache.distance;
+        packet.parameters[7].x = settings.surfaceCache.minimumRadius;
         packet.parameters[6].z = static_cast<float>(settings.grid.cascades);
         packet.parameters[6].w = settings.reflectionOcclusion;
         packet.parameters[7].y = settings.stableHysteresis;
@@ -154,6 +160,9 @@ namespace PlutoGE::render
         settings.relocateFromThinSurfaces = (flags & RelocateFromThinSurfacesFlag) != 0;
         settings.glossyReflections = (flags & GlossyReflectionsFlag) != 0;
         settings.transparentSurfaces = (flags & TransparentSurfacesFlag) != 0;
+        settings.surfaceCache.enabled = (flags & SurfaceCacheFlag) != 0;
+        settings.surfaceCache.distance = lanes[6].y;
+        settings.surfaceCache.minimumRadius = lanes[7].x;
         settings.fallbackProbeStride = static_cast<int>(std::lround(lanes[2].z));
         settings.debugView = static_cast<int>(std::lround(lanes[2].w));
         settings.voxels.resolution = static_cast<int>(std::lround(lanes[3].x));

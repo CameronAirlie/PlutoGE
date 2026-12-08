@@ -82,3 +82,8 @@
 // Probe sky visibility along each pixel's reflection, and the environment reflection after occlusion.
 #define PLUTO_DDGI_VIEW_SKY_VISIBILITY 4
 #define PLUTO_DDGI_VIEW_REFLECTIONS 5
+// The surface cache (DdgiSurfaceCacheSettings): its radiance atlas; where on screen the cache holds the surface (pink
+// where it does not); and the cache's radiance at each pixel's surface.
+#define PLUTO_DDGI_VIEW_SURFACE_CACHE_ATLAS 6
+#define PLUTO_DDGI_VIEW_SURFACE_CACHE_COVERAGE 7
+#define PLUTO_DDGI_VIEW_SURFACE_CACHE_RADIANCE 8

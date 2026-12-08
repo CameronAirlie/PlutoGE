@@ -10,6 +10,14 @@
 [[vk::binding(13, 0)]] Sampler2D shadowTexture3 : register(t13, space0);
 #include "VCTLighting.slang"
 #include "VCTVoxelOpacity.slang"
+#ifdef PLUTO_VCT_SURFACE_CACHE
+// The surface cache variant (VCTRelightSurfaceCache.slang, docs/dev/surface-cache-plan.md step 4): where the cache holds
+// the voxel's surface, its direct light comes from the cache's lit cards (shadowed per texel, local lights occluded by
+// walls) rather than from the voxel's centre. The cache holds direct light and emission only (VCT adds its own bounce),
+// and emission is left out here, as the voxel's raster record carries it.
+#include "../include/PlutoGE/render/SurfaceCacheConfig.h"
+#include "SurfaceCacheSampling.slang"
+#endif
 
 [shader("compute")]
 [numthreads(4, 4, 4)]
@@ -28,7 +36,19 @@ void computeMain(uint3 thread : SV_DispatchThreadID)
         // Foliage records hold what both sides pass on (VCTVoxelize.slang): half of it for each side's light.
         if (vctRecordIsFoliage(packed))
             direct = (direct + evaluateDirectLighting(world, -normal)) * 0.5;
-        radiance = clamp(diffuse * direct / 3.14159265, 0.0, 16.0) * vctVoxelOpacity(accumulationWeight[cell], packed);
+        float3 lit = diffuse * direct / 3.14159265;
+#ifdef PLUTO_VCT_SURFACE_CACHE
+        // Foliage records stand for both sides of thin leaves, which cards do not resolve: they keep the voxel's light.
+        if (!vctRecordIsFoliage(packed))
+        {
+            // A voxel's centre lies within about a voxel of its surface.
+            const float voxelSize = voxel.volumeSize / voxel.resolution;
+            float coverage;
+            const float3 cached = surfaceCacheRadiance(world, normal, voxelSize, true, coverage);
+            lit = lerp(lit, cached, coverage);
+        }
+#endif
+        radiance = clamp(lit, 0.0, 16.0) * vctVoxelOpacity(accumulationWeight[cell], packed);
     }
     directVolume[cell] = float4(radiance, 0);
 }

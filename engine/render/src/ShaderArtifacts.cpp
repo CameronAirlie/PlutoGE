@@ -218,6 +218,11 @@ namespace PlutoGE::render
         result.vctCompute[2] = Load("VCTProbeUpdate", "compute");
         result.vctCompute[4] = Load("VCTRelight", "compute");
         result.vctCompute[3] = Load("VCTBounceUpdate", "compute");
+        result.surfaceCache = {.captureVertex = Load("SurfaceCacheCapture", "vertex"),
+                               .captureFragment = Load("SurfaceCacheCapture", "fragment"),
+                               .lighting = Load("SurfaceCacheLighting", "compute"),
+                               .vctRelight = Load("VCTRelightSurfaceCache", "compute"),
+                               .debug = {Load("SurfaceCacheDebug", "vertex"), Load("SurfaceCacheDebug", "fragment")}};
         result.vctVoxelization.vertexShader = Load("VCTVoxelize", "vertex");
         result.vctVoxelization.geometryShader = Load("VCTVoxelize", "geometry");
         result.vctVoxelization.fragmentShader = Load("VCTVoxelize", "fragment");

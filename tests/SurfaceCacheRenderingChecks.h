@@ -5,6 +5,7 @@
 #include "GlobalIlluminationRenderingChecks.h"
 #include "PlutoGE/render/SurfaceCacheConfig.h"
 #include "surfacecache/SurfaceCacheLighting.h"
+#include "surfacecache/SurfaceCacheRenderer.h"
 #include "surfacecache/SurfaceCacheScene.h"
 
 #include <algorithm>
@@ -302,4 +303,118 @@ inline void CheckSurfaceCacheLighting(PlutoGE::render::BasicRenderer &renderer, 
     stats = frame(over);
     require(stats.schedule.captured == 0, "an unchanged light relights nothing more");
     std::cout << "Surface cache lighting: sun, point light falloff, shadow map, emission, the relight sweep and changed lights passed\n";
+}
+
+// Surface cache lookups on the device (step 4; surfacecache/SurfaceCacheRenderer, SurfaceCacheSampling.slang), through
+// the debug views: a row of four pixels looks down on empty ground, a sunlit floor, empty ground and an emissive quad.
+// The radiance view shows each surface's cached radiance where the cache holds it and pink elsewhere; the coverage view
+// shows the scene in grey where it holds it.
+inline void CheckSurfaceCacheLookup(PlutoGE::render::BasicRenderer &renderer, PlutoGE::render::rhi::IRenderDevice &device,
+                                    const PlutoGE::render::SurfaceCacheRenderer::Shaders &shaders,
+                                    const std::function<std::vector<float>(PlutoGE::render::rhi::TextureHandle)> &readFloat)
+{
+    using namespace PlutoGE::render;
+    using GlobalIlluminationChecks::MakeQuad;
+    const auto require = [](bool condition, const std::string &message) {
+        if (!condition) throw std::runtime_error("Surface cache lookup: " + message);
+    };
+    constexpr float pi = 3.14159265f;
+
+    SurfaceCacheRenderer cache;
+    require(cache.Initialize(device, shaders), "the cache could not be created");
+    SurfaceCacheRenderer::Settings settings;
+    settings.scene.residency.atlasSize = 256;
+    settings.scene.minimumRadius = 0.0f;
+    settings.lighting.bounce = false;
+    settings.grid.extent = 32.0f;
+    settings.grid.chunksPerAxis = 8;
+
+    // A white floor at x = -2 and an emissive black quad at x = 6, both spanning two units and facing up.
+    auto quadMesh = MakeQuad(renderer, {0, 0, 0}, {1, 0, 0}, {0, 0, -1});
+    BasicDraw floor{.mesh = &quadMesh};
+    floor.model = glm::translate(glm::mat4(1.0f), {-2.0f, 0.0f, 0.0f});
+    floor.localBoundsMin = {-1.0f, 0.0f, -1.0f};
+    floor.localBoundsMax = {1.0f, 0.0f, 1.0f};
+    floor.baseColor = glm::vec4(1.0f);
+    BasicDraw glow = floor;
+    glow.model = glm::translate(glm::mat4(1.0f), {6.0f, 0.0f, 0.0f});
+    glow.baseColor = {0.0f, 0.0f, 0.0f, 1.0f};
+    glow.emission = {2.0f, 0.0f, 0.0f};
+    const std::array draws{floor, glow};
+    SurfaceCacheLightingInputs sun;
+    sun.sun = true;
+    sun.sunDirection = {0.0f, -1.0f, 0.0f};
+    sun.sunRadiance = glm::vec3(pi);
+    sun.signature = 1;
+
+    // The view: four pixels whose surfaces lie at x = -6, -2, 2 and 6 on the ground plane, facing up.
+    const std::array<float, 4> depths{0.5f, 0.5f, 0.5f, 0.5f};
+    rhi::TextureDescriptor depthDescriptor{4, 1, rhi::Format::R32Float, rhi::TextureUsage::Sampled, "Surface cache lookup depth"};
+    depthDescriptor.mipLevels = 1;
+    rhi::Texture depth(device, device.CreateTexture(depthDescriptor, std::as_bytes(std::span(depths))));
+    std::array<std::uint8_t, 16> normals{};
+    std::array<std::uint8_t, 16> greys{};
+    for (std::size_t pixel = 0; pixel < 4; ++pixel)
+    {
+        normals[pixel * 4] = 128; normals[pixel * 4 + 1] = 255; normals[pixel * 4 + 2] = 128; normals[pixel * 4 + 3] = 255;
+        greys[pixel * 4] = greys[pixel * 4 + 1] = greys[pixel * 4 + 2] = 128; greys[pixel * 4 + 3] = 255;
+    }
+    rhi::TextureDescriptor colourDescriptor{4, 1, rhi::Format::R8G8B8A8Unorm, rhi::TextureUsage::Sampled, "Surface cache lookup normals"};
+    colourDescriptor.mipLevels = 1;
+    rhi::Texture normal(device, device.CreateTexture(colourDescriptor, std::as_bytes(std::span(normals))));
+    rhi::Texture scene(device, device.CreateTexture(colourDescriptor, std::as_bytes(std::span(greys))));
+    rhi::SamplerDescriptor pointDescriptor;
+    pointDescriptor.linearFiltering = false;
+    pointDescriptor.repeat = false;
+    rhi::Sampler point(device, device.CreateSampler(pointDescriptor));
+    ScreenSpaceView view;
+    view.depth = depth.Get();
+    view.normal = normal.Get();
+    view.pointSampler = view.linearSampler = point.Get();
+    view.width = 4;
+    view.height = 1;
+    view.zeroToOneDepth = true;
+    // World x = 8 * NDC x; y and z 0.
+    view.inverseViewProjection = glm::mat4(glm::vec4(8, 0, 0, 0), glm::vec4(0.0f), glm::vec4(0.0f), glm::vec4(0, 0, 0, 1));
+
+    auto &commands = device.GetImmediateContext();
+    const auto draw = [&](SurfaceCacheRenderer::DebugView mode)
+    {
+        commands.BeginFrame();
+        cache.Update(commands, draws, glm::vec3(0.0f, 2.0f, 4.0f), settings, sun);
+        const auto target = cache.DrawDebug(commands, view, scene.Get(), mode, 0.25f);
+        commands.Submit();
+        require(target != scene.Get(), "the debug view drew");
+        return readFloat(target);
+    };
+    const auto pixel = [](const std::vector<float> &image, std::size_t x) {
+        return glm::vec4(image[x * 4], image[x * 4 + 1], image[x * 4 + 2], image[x * 4 + 3]);
+    };
+    const auto show = [](glm::vec4 value) {
+        return "(" + std::to_string(value.x) + ", " + std::to_string(value.y) + ", " + std::to_string(value.z) + ")";
+    };
+    const auto near = [](glm::vec4 value, glm::vec3 expected) { return glm::length(glm::vec3(value) - expected) < 0.02f; };
+
+    auto image = draw(SurfaceCacheRenderer::DebugView::Radiance);
+    require(cache.Lookup().Valid() && cache.FrameStats().gridObjects == 2, "both quads are in the lookup grid");
+    // Tone mapped x / (1 + x): the floor's 1 shows as 0.5, the quad's emission of 2 as two thirds.
+    require(near(pixel(image, 1), glm::vec3(0.5f)), "the floor's cached radiance, got " + show(pixel(image, 1)));
+    require(near(pixel(image, 3), {2.0f / 3.0f, 0.0f, 0.0f}), "the quad's cached emission, got " + show(pixel(image, 3)));
+    for (const std::size_t empty : {0u, 2u})
+        require(near(pixel(image, empty), {0.5f, 0.0f, 0.5f}), "uncached ground is dark pink, got " + show(pixel(image, empty)));
+
+    image = draw(SurfaceCacheRenderer::DebugView::Coverage);
+    // The scene's grey 128 (linear in an UNORM texture: 0.502) tone mapped: 0.334.
+    const float grey = (128.0f / 255.0f) / (1.0f + 128.0f / 255.0f);
+    require(near(pixel(image, 1), glm::vec3(grey)) && near(pixel(image, 3), glm::vec3(grey)),
+            "covered pixels show the scene in grey, got " + show(pixel(image, 1)));
+    require(near(pixel(image, 0), {1.0f, 0.0f, 1.0f}), "uncovered pixels are pink, got " + show(pixel(image, 0)));
+
+    // Without the cache the lookups find nothing.
+    cache.Disable();
+    commands.BeginFrame();
+    const auto off = cache.DrawDebug(commands, view, scene.Get(), SurfaceCacheRenderer::DebugView::Radiance, 0.25f);
+    commands.Submit();
+    require(near(pixel(readFloat(off), 1), {0.5f, 0.0f, 0.5f}), "a disabled cache covers nothing");
+    std::cout << "Surface cache lookup: cached radiance, emission, coverage and a disabled cache passed\n";
 }

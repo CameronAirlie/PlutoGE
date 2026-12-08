@@ -134,10 +134,11 @@ namespace
         settings.leakReduction = 0.6f;
         settings.intensity = 1.5f;
         settings.reflectionOcclusion = 0.25f;
+        settings.surfaceCache = {.enabled = true, .distance = 80.0f, .minimumRadius = 0.5f};
         const auto decoded = DecodeDdgiPacket(EncodeDdgiPacket(settings, &settings));
         Check(decoded == settings.Sanitized(), "packet round trip");
         // Every switch travels in one flags lane: each must round-trip on its own.
-        for (int flag = 0; flag < 6; ++flag)
+        for (int flag = 0; flag < 7; ++flag)
         {
             DdgiSettings single;
             single.relocation = flag != 0;
@@ -146,9 +147,15 @@ namespace
             single.relocateFromThinSurfaces = flag == 3;
             single.glossyReflections = flag != 4;
             single.transparentSurfaces = flag != 5;
+            single.surfaceCache.enabled = flag == 6;
             single.fallbackProbeStride = flag;
             Check(DecodeDdgiPacket(EncodeDdgiPacket(single, &single)) == single.Sanitized(), "packet flags");
         }
+        // The surface cache's debug views travel too.
+        DdgiSettings view;
+        view.debugView = PLUTO_DDGI_VIEW_SURFACE_CACHE_RADIANCE;
+        Check(DecodeDdgiPacket(EncodeDdgiPacket(view, &view)).debugView == PLUTO_DDGI_VIEW_SURFACE_CACHE_RADIANCE,
+              "surface cache debug view");
         for (std::size_t level = 0; level < DdgiQualityNames.size(); ++level)
         {
             const auto quality = static_cast<DdgiQuality>(level);

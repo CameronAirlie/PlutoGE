@@ -3,8 +3,10 @@
 #include "surfacecache/AtlasAllocator.h"
 #include "surfacecache/CardLayout.h"
 #include "surfacecache/CardResidency.h"
+#include "surfacecache/SurfaceCacheGrid.h"
 #include "surfacecache/SurfaceCacheObjects.h"
 #include "surfacecache/SurfaceCacheRelight.h"
+#include "PlutoGE/render/VctRelighting.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -420,6 +422,95 @@ namespace
     }
 }
 
+namespace
+{
+    void CheckObjectRecord()
+    {
+        SurfaceCacheObject object;
+        object.model = glm::scale(glm::translate(glm::mat4(1.0f), {1.0f, 2.0f, 3.0f}), glm::vec3(2.0f));
+        object.boxMin = glm::vec3(-0.5f);
+        object.boxSize = glm::vec3(1.0f);
+        CardResidency::Object cards;
+        cards.cards[0] = {16, 32, 8, 4};
+        cards.cards[3] = {300, 2, 5, 6};
+        const auto record = MakeSurfaceCacheObjectRecord(object, cards);
+        // World (3, 2, 3) is local (1, 0, 0): the rows are the inverse transform.
+        const glm::vec4 world(3.0f, 2.0f, 3.0f, 1.0f);
+        const glm::vec3 local(glm::dot(record.worldToLocal[0], world), glm::dot(record.worldToLocal[1], world),
+                              glm::dot(record.worldToLocal[2], world));
+        Require(glm::length(local - glm::vec3(1.0f, 0.0f, 0.0f)) < 1e-5f, "the record maps world to local");
+        Require(std::abs(record.boxMin.w - 0.5f) < 1e-6f, "w holds local units per world unit");
+        Require(record.cards[0].x == (16u | (32u << 16)) && record.cards[0].y == (8u | (4u << 16)), "face 0 in xy");
+        Require(record.cards[1].z == (300u | (2u << 16)) && record.cards[1].w == (5u | (6u << 16)), "face 3 in zw");
+        Require(record.cards[0].z == 0 && record.cards[2] == glm::uvec4(0u), "faces without cards are zero");
+        std::cout << "PASS object record\n";
+    }
+
+    void CheckGrid()
+    {
+        CardResidency::Settings settings;
+        settings.atlasSize = 512;
+        settings.maxNewObjectsPerFrame = 8;
+        CardResidency residency(settings);
+        residency.BeginFrame();
+        Require(residency.RequestCards(Box(1, {2, 2, 2})) && residency.RequestCards(Box(2, {2, 2, 2})) &&
+                    residency.RequestCards(Box(3, {2, 2, 2})),
+                "three resident objects");
+        residency.EndFrame();
+        const auto at = [](std::uint64_t key, glm::vec3 position)
+        {
+            SurfaceCacheObject object;
+            object.key = key;
+            object.model = glm::translate(glm::mat4(1.0f), position);
+            object.boxMin = glm::vec3(-1.0f);
+            object.boxSize = glm::vec3(2.0f);
+            return object;
+        };
+        // An object in one chunk, one straddling a chunk boundary, one outside the grid, one not resident.
+        const std::vector<SurfaceCacheObject> objects{at(1, {-3.0f, 0.5f, 0.5f}), at(2, {4.0f, 1.0f, 1.0f}),
+                                                      at(3, {100.0f, 0.0f, 0.0f}), at(9, {0.0f, 0.0f, 0.0f})};
+        SurfaceCacheGridContents contents;
+        BuildSurfaceCacheGrid(objects, residency, glm::vec3(0.0f), 16.0f, 4, 0.0f, contents);
+        Require(contents.layout.chunksPerAxis == 4 && contents.layout.chunkSize == 4.0f &&
+                    contents.layout.origin == glm::vec3(-8.0f),
+                "a 4^3 grid of 4 m chunks centred on the camera");
+        Require(contents.objects.size() == 2, "only resident objects inside the grid are recorded");
+        const auto list = [&](glm::ivec3 chunk)
+        {
+            const std::size_t cell = (std::size_t(chunk.z) * 4 + chunk.y) * 4 + chunk.x;
+            const auto offset = contents.data[cell * 2], count = contents.data[cell * 2 + 1];
+            return std::vector<std::uint32_t>(contents.data.begin() + offset, contents.data.begin() + offset + count);
+        };
+        // Object 1 spans x -4..-2, y and z -0.5..1.5: chunk x 1, y and z 1..2.
+        Require(list({1, 1, 1}) == std::vector<std::uint32_t>{0} && list({1, 2, 2}) == std::vector<std::uint32_t>{0},
+                "an object lists in every chunk it overlaps");
+        Require(list({0, 1, 1}).empty(), "and in no other");
+        // Object 2 spans x 3..5: chunks x 2 and 3.
+        Require(list({2, 2, 2}) == std::vector<std::uint32_t>{1} && list({3, 2, 2}) == std::vector<std::uint32_t>{1},
+                "a box across a chunk boundary lists in both");
+        Require(contents.busiestChunk == 1, "no chunk holds two objects");
+        // A margin widens boxes: object 1 then reaches chunk x 0.
+        BuildSurfaceCacheGrid(objects, residency, glm::vec3(0.0f), 16.0f, 4, 0.5f, contents);
+        Require(list({0, 1, 1}) == std::vector<std::uint32_t>{0}, "the margin widens the box");
+        std::cout << "PASS lookup grid\n";
+    }
+
+    void CheckSlabRegion()
+    {
+        std::uint64_t voxels = 0;
+        for (std::uint32_t slab = 0; slab < 3; ++slab)
+        {
+            const auto region = VctSlabRegion(slab, 3, 64);
+            Require(region.origin.z == 64u * slab / 3 && region.extent.x == 64 && region.extent.y == 64, "slabs tile z");
+            voxels += region.VoxelCount();
+        }
+        Require(voxels == 64ull * 64 * 64, "the slabs cover the cascade once");
+        Require(VctSlabRegion(4, 3, 64).origin.z == VctSlabRegion(1, 3, 64).origin.z, "slabs wrap");
+        Require(VctSlabRegion(0, 100, 8).extent.z == 1 && VctSlabRegion(0, 1, 0).VoxelCount() == 0, "slab limits");
+        std::cout << "PASS slab region\n";
+    }
+}
+
 int main()
 {
     try
@@ -432,6 +523,9 @@ int main()
         CheckObjectBoxes();
         CheckCardToWorld();
         CheckRelightSchedule();
+        CheckObjectRecord();
+        CheckGrid();
+        CheckSlabRegion();
         std::cout << "PASS surface cache\n";
         return 0;
     }

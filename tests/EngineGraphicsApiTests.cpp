@@ -264,9 +264,10 @@ int main(int argc, char **argv)
             // of the probe view, Effect:Name=Value overrides a preset effect parameter (after preset=),
             // Effect:Enabled=0/1 disables/enables it, and Name=Value overrides one DDGI parameter.
             // ablations=1 measures the full stack without each other indirect/atmospheric effect, then stops.
+            // cacheviews=1 also saves the surface cache's debug views (with "Surface Cache=1").
             float move = 0.0f;
             int probeFrames = 0;
-            bool full = false, timeOnly = false, ablations = false;
+            bool full = false, timeOnly = false, ablations = false, cacheViews = false;
             std::vector<std::unique_ptr<render::IPostProcessEffect>> presetEffects;
             std::vector<render::IPostProcessEffect *> fullStack;
             for (int argument = 12; argument < argc; ++argument)
@@ -312,6 +313,8 @@ int main(int argc, char **argv)
                     ablations = value == "1";
                 else if (name == "timeonly")
                     timeOnly = value == "1";
+                else if (name == "cacheviews")
+                    cacheViews = value == "1";
                 else if (name == "probeframes")
                     probeFrames = std::stoi(value);
                 else if (name == "move")
@@ -323,6 +326,16 @@ int main(int argc, char **argv)
             const int frames = std::stoi(argv[5]);
             if (!run({&tone, &gamma}, 4, "off")) return 32;
             if (!run({&ddgi, &tone, &gamma}, frames, "ddgi")) return 32;
+            if (cacheViews)
+            {
+                for (const auto &[view, label] : {std::pair{"6", "cache-atlas"}, std::pair{"7", "cache-coverage"},
+                                                  std::pair{"8", "cache-radiance"}})
+                {
+                    ddgi.ApplyParameters({{"Debug View", render::PostProcessParameterType::Enum, view}});
+                    if (!run({&ddgi, &tone, &gamma}, 2, label)) return 32;
+                }
+                ddgi.ApplyParameters({{"Debug View", render::PostProcessParameterType::Enum, "0"}});
+            }
             // GPU cost of each DDGI stage, averaged over frames after the volume settled (timeonly=1 stops here).
             {
                 std::vector<std::pair<std::string, double>> stages;
@@ -336,7 +349,8 @@ int main(int argc, char **argv)
                     if (!timing.hasGpuResult) continue;
                     for (const auto &gpuScope : timing.gpuScopes)
                     {
-                        if (!gpuScope.name.starts_with("RHI DDGI") && gpuScope.name != "RHI Voxel Scene") continue;
+                        if (!gpuScope.name.starts_with("RHI DDGI") && gpuScope.name != "RHI Voxel Scene" &&
+                            !gpuScope.name.starts_with("RHI Surface Cache") && gpuScope.name != "RHI VCT Surface Relight") continue;
                         const auto stage = std::ranges::find(stages, gpuScope.name, &std::pair<std::string, double>::first);
                         if (stage == stages.end()) stages.emplace_back(gpuScope.name, gpuScope.milliseconds);
                         else stage->second += gpuScope.milliseconds;

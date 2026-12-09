@@ -36,7 +36,8 @@ namespace PlutoGE::render
             // the boundary trading places, and recapturing, every frame.
             std::uint32_t maxDisplacedPerFrame = 64;
             float repackBelowUsage = 0.9f;
-            // Frames between repacks after the first: a repack moves cards, which their owners must then recapture.
+            // Frames between repack attempts after the first, whether or not they succeed: a repack moves cards, which
+            // their owners must then recapture, and a failed one costs as much as a successful one.
             std::uint64_t repackIntervalFrames = 300;
             // Whether the atlas' owner copies moved cards (Moves()). When it does not, moved cards are marked for
             // capture instead.
@@ -91,7 +92,8 @@ namespace PlutoGE::render
 
         struct Stats
         {
-            std::size_t admitted = 0, deferred = 0, refitted = 0, evicted = 0, unplaced = 0, repacks = 0;
+            // repackAttempts counts repacks tried, including those that could not place the live cards.
+            std::size_t admitted = 0, deferred = 0, refitted = 0, evicted = 0, unplaced = 0, repacks = 0, repackAttempts = 0;
         };
         // This frame's counts so far.
         [[nodiscard]] const Stats &FrameStats() const noexcept { return m_stats; }

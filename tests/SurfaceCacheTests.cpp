@@ -284,6 +284,54 @@ namespace
         std::cout << "PASS card repack\n";
     }
 
+    void CheckFailedRepackBackoff()
+    {
+        // A repack can fail to place cards the atlas holds: it packs tallest first and opens a shelf for each height
+        // class before using room left in taller shelves, so a set packed as it came and went may not pack again.
+        const std::vector<AtlasRect> held{{0, 0, 30, 14}, {0, 24, 11, 27}, {11, 24, 31, 19}, {30, 0, 29, 15}, {42, 24, 18, 23}};
+        Require(!AtlasAllocator::Repack(64, held), "a held set can fail to repack");
+
+        // Objects of mixed sizes come and go in a full atlas. A failed repack is an attempt like any other: at most one
+        // a frame and an interval apart, not one for every card that does not fit (Basin had 662 a frame, 200 ms).
+        CardResidency::Settings settings;
+        settings.atlasSize = 128;
+        settings.maxNewObjectsPerFrame = 1000;
+        settings.retainFrames = 2;
+        settings.repackIntervalFrames = 8;
+        CardResidency residency(settings);
+        std::mt19937 random(7);
+        std::uniform_real_distribution<float> side(0.3f, 4.0f), distance(0.0f, 50.0f);
+        std::vector<CardResidency::Request> objects;
+        for (std::uint64_t key = 0; key < 400; ++key)
+            objects.push_back(Box(key, {side(random), side(random), side(random)}, distance(random)));
+        std::size_t attempts = 0, failed = 0;
+        std::uint64_t lastAttempt = 0;
+        for (std::uint64_t frame = 1; frame <= 400; ++frame)
+        {
+            std::vector<CardResidency::Request> requests;
+            for (const auto &object : objects)
+                if (std::uniform_int_distribution<int>(0, 2)(random) != 0)
+                    requests.push_back(object);
+            std::ranges::stable_sort(requests, {}, &CardResidency::Request::distance);
+            residency.BeginFrame();
+            for (const auto &request : requests)
+                if (residency.RequestCards(request))
+                    residency.MarkCaptured(request.key, CardResidency::AllFaces);
+            const auto &stats = residency.FrameStats();
+            Require(stats.repackAttempts <= 1, "at most one repack attempt a frame, made " + std::to_string(stats.repackAttempts));
+            if (stats.repackAttempts)
+            {
+                Require(attempts == 0 || frame - lastAttempt >= settings.repackIntervalFrames, "repack attempts an interval apart");
+                lastAttempt = frame;
+                ++attempts;
+                failed += stats.repacks == 0 ? 1 : 0;
+            }
+            residency.EndFrame();
+        }
+        Require(failed > 0, "the workload makes repacks fail, failed " + std::to_string(failed) + " of " + std::to_string(attempts));
+        std::cout << "PASS failed repack backoff (" << failed << " of " << attempts << " attempts failed)\n";
+    }
+
     void CheckDisplacement()
     {
         // 60 small objects near the camera want cards in an atlas that holds 40, requested nearest first every frame. The
@@ -519,6 +567,7 @@ int main()
         CheckAllocator();
         CheckResidency();
         CheckRepackMoves();
+        CheckFailedRepackBackoff();
         CheckDisplacement();
         CheckObjectBoxes();
         CheckCardToWorld();

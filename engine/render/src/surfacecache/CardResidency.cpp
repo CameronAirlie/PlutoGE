@@ -110,6 +110,11 @@ namespace PlutoGE::render
                     live.push_back(object.cards[face]);
                     owners.emplace_back(&object, face);
                 }
+        // A repack that cannot place the live cards counts as an attempt too: it would fail again for every placement
+        // that follows (each one gathering and packing every card) until the live set changes.
+        m_repackedThisFrame = m_repacked = true;
+        m_lastRepackFrame = m_frame;
+        ++m_stats.repackAttempts;
         auto placed = AtlasAllocator::Repack(m_atlas.Size(), live);
         if (!placed)
             return false;
@@ -125,8 +130,6 @@ namespace PlutoGE::render
             object->cards[face] = (*placed)[index];
         }
         m_atlas.Adopt(*placed);
-        m_repackedThisFrame = m_repacked = true;
-        m_lastRepackFrame = m_frame;
         ++m_stats.repacks;
         return true;
     }

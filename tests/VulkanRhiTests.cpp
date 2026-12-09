@@ -430,6 +430,11 @@ int main(int argc, char **argv)
             CheckRayTracedSceneReuse(renderer, device);
             return 0;
         }
+        if (argc > 1 && std::string_view(argv[1]) == "--ddgi-cloud-bounce")
+        {
+            CheckDdgiCloudShadedBounce(renderer, device);
+            return 0;
+        }
         if (argc > 1 && std::string_view(argv[1]) == "--traced-shadows")
         {
             // Hardware rays where the device has them, and voxels everywhere.

@@ -11,7 +11,8 @@ namespace PlutoGE::render
     {
         // DDGIRayQueryTrace.slang bindings; the traced scene's are RayTracedSceneBinding's (5 and 6).
         constexpr std::uint32_t VolumeParametersSlot = 0, ProbeListSlot = 1, RaySlot = 2, ProbeStateSlot = 3,
-                                LightingSlot = 4, IrradianceSlot = 14, DistanceSlot = 15, OcclusionSlot = 16;
+                                LightingSlot = 4, IrradianceSlot = 14, DistanceSlot = 15, OcclusionSlot = 16,
+                                CloudShadowSlot = 17;
 
         // Mirrors RayTracedLighting in DDGIRayQueryTrace.slang.
         struct alignas(16) RayTracedLighting
@@ -82,7 +83,8 @@ namespace PlutoGE::render
                                              std::pair{LightingSlot, rhi::ResourceBindingType::UniformBuffer},
                                              std::pair{RayTracedSceneBinding::InstancesSlot, rhi::ResourceBindingType::StorageBuffer},
                                              std::pair{IrradianceSlot, rhi::ResourceBindingType::SampledTexture},
-                                             std::pair{DistanceSlot, rhi::ResourceBindingType::SampledTexture}})
+                                             std::pair{DistanceSlot, rhi::ResourceBindingType::SampledTexture},
+                                             std::pair{CloudShadowSlot, rhi::ResourceBindingType::SampledTexture}})
                 descriptor.resourceBindings.push_back({slot, 0, slot, type, rhi::ShaderStageMask::Compute});
             return descriptor;
         };
@@ -103,9 +105,12 @@ namespace PlutoGE::render
         return Available();
     }
 
-    void RayQueryDdgiRaySource::SetScene(const RayTracingScene &scene, const BasicLighting &lighting)
+    void RayQueryDdgiRaySource::SetScene(const RayTracingScene &scene, const BasicLighting &lighting,
+                                         rhi::TextureHandle cloudShadowAtlas, rhi::SamplerHandle cloudShadowSampler)
     {
         m_scene = &scene;
+        m_cloudShadowAtlas = cloudShadowAtlas;
+        m_cloudShadowSampler = cloudShadowSampler;
         m_uniforms.BeginFrame();
         m_lighting = m_uniforms.Push(PackLighting(lighting));
     }
@@ -130,6 +135,7 @@ namespace PlutoGE::render
         commands.BindTexture(ProbeStateSlot, inputs.probeStates, inputs.pointSampler);
         commands.BindTexture(IrradianceSlot, inputs.irradiance, inputs.linearSampler);
         commands.BindTexture(DistanceSlot, inputs.distance, inputs.linearSampler);
+        commands.BindTexture(CloudShadowSlot, m_cloudShadowAtlas, m_cloudShadowSampler);
         commands.BindStorageBuffer(OcclusionSlot, inputs.occlusion);
         commands.Dispatch((inputs.tracedRays + PLUTO_DDGI_TRACE_GROUP - 1) / PLUTO_DDGI_TRACE_GROUP, inputs.probes, 1);
     }

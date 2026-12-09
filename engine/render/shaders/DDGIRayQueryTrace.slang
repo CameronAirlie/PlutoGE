@@ -6,7 +6,7 @@
 //        distance to a back face when the probe starts inside geometry.
 //
 // A hit is shaded from its instance's record (RayTracingScene: diffuse albedo, emission, transmittance): the directional
-// light with a shadow ray, the local lights unshadowed, and with multiple bounces (ddgiState.w) the volume's own
+// light with a shadow ray and the cloud shadow map at the hit, the local lights unshadowed, and with multiple bounces (ddgiState.w) the volume's own
 // irradiance. Normals come from the hit triangle's positions (VK_KHR_ray_tracing_position_fetch).
 //
 // Built with PLUTO_RT_TEXTURED_HITS (DDGIRayQueryTraceTextured), a hit whose record names textures samples its base
@@ -26,6 +26,10 @@
 [[vk::binding(14, 0)]] Sampler2D irradianceAtlas : register(t14, space0);
 [[vk::binding(15, 0)]] Sampler2D distanceAtlas : register(t15, space0);
 [[vk::binding(16, 0)]] RWStructuredBuffer<uint> ddgiOcclusion : register(u16, space0);
+// The sky lighting atlas, for its cloud shadow map: hits take the sun the clouds over them let through, as the geometry
+// pass's surfaces do, rather than one deck estimate for the whole scene (CloudOcclusion.slang). Bound by the trace only.
+[[vk::binding(17, 0)]] Sampler2D cloudShadowAtlas : register(t17, space0);
+#define PLUTO_CLOUD_SHADOW_ATLAS cloudShadowAtlas
 
 #define PLUTO_DDGI_SAMPLING
 // Hits lie on ray-source geometry, which ordinary probes always cover: the fallback lattice is not for them.
@@ -125,9 +129,14 @@ float3 directLight(float3 position, float3 normal)
     float3 light = 0.0;
     const float3 towardsSun = sunDirectionIntensity.xyz;
     const float sunCosine = dot(normal, towardsSun);
-    if (sunDirectionIntensity.w > 0.0 && sunCosine > 0.0 &&
-        (sunColor.w < 0.5 || !occludedThroughFoliage(position + normal * RayOffset, towardsSun, PLUTO_RT_MAX_DISTANCE)))
-        light += sunColor.rgb * sunDirectionIntensity.w * sunCosine;
+    if (sunDirectionIntensity.w > 0.0 && sunCosine > 0.0)
+    {
+        // The clouds first: under a cloud's shadow the shadow ray is not worth tracing.
+        const float cloudSun = evaluateCloudLighting(ddgiClouds, position, towardsSun).sun;
+        if (cloudSun > 1.0 / 1024.0 &&
+            (sunColor.w < 0.5 || !occludedThroughFoliage(position + normal * RayOffset, towardsSun, PLUTO_RT_MAX_DISTANCE)))
+            light += sunColor.rgb * sunDirectionIntensity.w * sunCosine * cloudSun;
+    }
     for (uint index = 0; index < min(localLightCount.x, uint(PLUTO_RT_MAX_LOCAL_LIGHTS)); ++index)
     {
         const float3 offset = localPositionRange[index].xyz - position;
@@ -214,7 +223,7 @@ float4 traceRay(float3 origin, float3 direction, float reach)
         radiance += ddgiState.w * albedo * irradiance * coverage;
         if (foliage)
         {
-            const float3 farIrradiance = ddgiIrradiance(position, -normal, direction, coverage);
+            const float3 farIrradiance = ddgiIrradianceToward(position, normal, -direction, -normal, coverage);
             radiance += ddgiState.w * instance.foliage.rgb * farIrradiance * coverage;
         }
     }

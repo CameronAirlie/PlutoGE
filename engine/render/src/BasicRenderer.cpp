@@ -5920,8 +5920,7 @@ namespace PlutoGE::render
             }
             if (effect.type == BasicPostProcessEffectType::DDGI)
             {
-                m_outputColor = RenderDdgi(m_outputColor, effect, CloudShadedGiLighting(lighting),
-                                           giDraws.empty() ? draws : giDraws, commands);
+                m_outputColor = RenderDdgi(m_outputColor, effect, lighting, giDraws.empty() ? draws : giDraws, commands);
                 continue;
             }
             if (effect.type == BasicPostProcessEffectType::SSGI)
@@ -7704,13 +7703,15 @@ namespace PlutoGE::render
 
     rhi::TextureHandle BasicRenderer::RenderDdgi(rhi::TextureHandle source,
                                                  const BasicPostProcessEffect &effect,
-                                                 const BasicLighting &lighting,
+                                                 const BasicLighting &frameLighting,
                                                  std::span<const BasicDraw> draws,
                                                  rhi::ICommandContext &commands)
     {
         if (!m_ddgi || !m_ddgiRays || !source || !m_lightingIndirect || !m_ambientRelightingTargets)
             return source;
-        // Probe history belongs to one effect (one camera's scene); another owner starts from scratch.
+        // Hardware rays shade each hit with the clouds over it (the cloud shadow map), so they take the sun without
+        // clouds. The voxel scene and surface cache are cached lighting: they take one cloud factor for the scene.
+        const BasicLighting lighting = CloudShadedGiLighting(frameLighting);        // Probe history belongs to one effect (one camera's scene); another owner starts from scratch.
         if (effect.historyOwner != m_ddgiOwner)
         {
             m_ddgi->InvalidateHistory();
@@ -7729,7 +7730,9 @@ namespace PlutoGE::render
             m_rayTracingScene->SetSettings(sceneSettings);
             if (m_rayTracingScene->Update(commands, draws))
             {
-                m_rayQueryDdgiRays->SetScene(*m_rayTracingScene, lighting);
+                m_rayQueryDdgiRays->SetScene(*m_rayTracingScene, frameLighting,
+                                             m_skyQuadratureTexture ? m_skyQuadratureTexture.Get() : m_fallbackDataTexture.Get(),
+                                             m_screenSampler.Get());
                 rays = m_rayQueryDdgiRays.get();
                 m_frameStats.ddgiHardwareRays = true;
                 m_lastRayTracingSceneFrame = m_frameIndex + 1;

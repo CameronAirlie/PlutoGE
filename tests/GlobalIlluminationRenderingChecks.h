@@ -1,5 +1,7 @@
 #pragma once
 #include "PlutoGE/render/BasicRenderer.h"
+#include "PlutoGE/render/CloudOcclusion.h"
+#include "PlutoGE/render/CloudShadowMap.h"
 #include "PlutoGE/render/DdgiConfig.h"
 #include "PlutoGE/render/DdgiPacket.h"
 #include "raytracing/RayTracingScene.h"
@@ -282,6 +284,79 @@ inline void CheckRayTracedSceneReuse(PlutoGE::render::BasicRenderer &renderer, P
     Require(renderer.GetFrameStats().rayTracedSceneRebuilt && renderer.GetFrameStats().rayTracedInstances == 3,
             "Changing the traced geometry detail must rebuild the top level with every instance");
     std::cout << "Ray-traced scene reuse, invalidation, size threshold, range and geometry detail passed\n";
+}
+
+// Hardware-ray hits take the sun the clouds over them let through, not one cloud factor for the scene taken at the
+// camera. A ceiling lit only by bounce light from the sunlit floor around it, seen from below: clouds over the floor
+// but not over the camera must take that bounce away, and a cloud over the camera alone must leave it. Devices without
+// hardware ray tracing skip it.
+inline void CheckDdgiCloudShadedBounce(PlutoGE::render::BasicRenderer &renderer, PlutoGE::render::rhi::IRenderDevice &device)
+{
+    using namespace GlobalIlluminationChecks;
+    Require(renderer.Resize(96, 64), "DDGI cloud viewport resize failed");
+    auto floorMesh = MakeQuad(renderer, {0, 0, -4}, {12, 0, 0}, {0, 0, -12});
+    auto ceilingMesh = MakeQuad(renderer, {0, 2, -4}, {2, 0, 0}, {0, 0, 2}); // faces down
+    const std::array draws{BasicDraw{.mesh = &floorMesh}, BasicDraw{.mesh = &ceilingMesh}};
+    Scene scene{renderer, device};
+    scene.lighting.shadowsEnabled = true;
+    scene.lighting.ambientIntensity = 0;
+    scene.lighting.directionalDirection = {0, -1, 0};
+    scene.lighting.directionalColor = glm::vec3(1);
+    scene.lighting.directionalIntensity = 3;
+    scene.Look({0, 0.8f, -4}, {0, 2, -3.8f});
+
+    DdgiSettings settings;
+    settings.raySource = DdgiRaySource::Hardware;
+    settings.grid.counts = {16, 6, 24};
+    settings.grid.spacing = 0.75f;
+    settings.grid.blendedRays = 64;
+    settings.grid.probesPerFrame = DdgiGridSettings::MaxProbesPerFrame;
+    settings.hysteresis = 0.5f;
+    const auto ddgi = EncodeDdgiPacket(settings, &settings);
+    constexpr int ConvergenceFrames = 48;
+
+    // A closed, dense cloud box between heights 40 and 80, without a shadow map: hits and the camera then read the
+    // same deck estimate, so only where each is evaluated differs.
+    const auto cloudBox = [](float minimumX, float maximumX)
+    {
+        BasicPostProcessEffect cloud{BasicPostProcessEffectType::VolumetricCloud};
+        cloud.parameters[0] = {1, 1, 1, 1};
+        cloud.parameters[1] = {0, 0, 0, 1};
+        cloud.parameters[2] = {0, 1, 0, .2f};
+        cloud.parameters[3] = {1, 1, 1, 3};
+        cloud.parameters[4] = {.9f, .6f, 0, .006f};
+        cloud.parameters[5] = {.035f, .3f, 0, 0};
+        cloud.parameters[CloudShadowLane] = {0, 1000, 1, 0};
+        cloud.quality = PackCloudShapeControls({0.6f, 0.5f});
+        cloud.worldToLocal = glm::inverse(glm::translate(glm::mat4(1), glm::vec3((minimumX + maximumX) * .5f, 60, -4)) *
+                                          glm::scale(glm::mat4(1), glm::vec3(maximumX - minimumX, 40, 60)));
+        return cloud;
+    };
+    const auto ceilingLight = [&](std::vector<BasicPostProcessEffect> effects)
+    {
+        effects.push_back(ddgi);
+        const auto image = scene.Render(draws, effects, ConvergenceFrames);
+        double sum = 0.0;
+        for (std::size_t i = 0; i < image.size(); i += 4)
+            sum += 0.2126 * image[i] + 0.7152 * image[i + 1] + 0.0722 * image[i + 2];
+        return sum / double(image.size() / 4);
+    };
+
+    const double clear = ceilingLight({});
+    if (!renderer.GetFrameStats().ddgiHardwareRays)
+    {
+        std::cout << "DDGI cloud-shaded bounce skipped: no hardware ray tracing\n";
+        return;
+    }
+    Require(clear > 0.01, "DDGI bounced no sunlight onto the ceiling");
+    // Clouds everywhere but a strip over the camera: the old scene-wide factor, taken at the camera, kept full sun.
+    const double floorClouded = ceilingLight({cloudBox(-14, -0.25f), cloudBox(0.25f, 14)});
+    // A cloud over that strip alone: the old factor took the sun away everywhere.
+    const double cameraClouded = ceilingLight({cloudBox(-0.25f, 0.25f)});
+    std::cout << "DDGI cloud-shaded bounce: clear " << clear << ", clouds over the floor " << floorClouded
+              << ", cloud over the camera " << cameraClouded << '\n';
+    Require(floorClouded < 0.5 * clear, "DDGI kept bouncing sunlight that clouds over the floor block");
+    Require(cameraClouded > 0.6 * clear, "A cloud over the camera took DDGI's bounce light away from sunlit ground");
 }
 
 inline void CheckDdgiRendering(PlutoGE::render::BasicRenderer &renderer, PlutoGE::render::rhi::IRenderDevice &device)

@@ -339,7 +339,8 @@ probe visibility for leak reduction is an exact segment test. `SurfaceTolerance`
   share from the metallic texture's mean; emission times the emission texture's mean). Imported metal/roughness
   materials keep a metallic factor of 1 with the real metalness in the texture, so the factors alone made every such
   surface black and no light bounced off it. Without the textures' pixels the factors are used. Hits
-  receive the directional light, shadowed by a second ray, local lights (unshadowed; a rectangle as a
+  receive the directional light, shadowed by a second ray and by the clouds over the hit (the cloud shadow map, or the
+  deck estimate beyond it; [CLOUD_SHADOWS.md](CLOUD_SHADOWS.md)), local lights (unshadowed; a rectangle as a
   cosine emitter at its centre) and, with **Multiple Bounces**, the volume's own irradiance. Normals come from the hit
   triangle's positions. A probe whose ray first meets a back face is inside geometry (negative distance), so meshes
   need consistent winding for relocation and classification to see that.

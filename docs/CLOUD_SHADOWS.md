@@ -47,7 +47,8 @@ fills it once per frame. Every consumer reads the same state:
 | Glass atmosphere, particles | Deck estimate | Overcast blend |
 | Live-sky ambient probe grids | (baked) | Overcast blend of the live sky |
 | DDGI rays that reach the sky | — | Overcast blend |
-| DDGI and VCT sunlight | Deck estimate at the camera, quantized so drifting clouds do not relight voxel caches every frame | — |
+| DDGI hardware-ray hits | Shadow map at each hit, so bounce light follows the cloud shadows | — |
+| DDGI voxel source and VCT sunlight | Deck estimate at the camera, quantized so drifting clouds do not relight voxel caches every frame | — |
 | Horizon haze (fog, glass, particles) | Shadow map averaged at eight points around the camera (`cloudSunAround`), the deck estimate beyond it | Overcast blend of the deck at the camera (`StoreCameraCloudLighting`) |
 
 Shaders opt into the shadow map by defining `PLUTO_CLOUD_SHADOW_ATLAS` as the sky lighting atlas sampler before
@@ -142,7 +143,9 @@ up into scattered clouds toward its edge instead of ending in a straight wall on
 
 - Surfaces lit by baked probe grids or reflection captures keep their baked sky light. Only live-sky grids follow
   the clouds. The cloud shadow on direct light still applies everywhere.
-- DDGI hardware rays and VCT take one cloud factor for the whole scene, not per hit.
+- The DDGI voxel source and VCT take one cloud factor for the whole scene, not per voxel. Under a cloud's shadow
+  they keep bouncing the average sun, which brightens shade and interiors. Hardware rays do not have this limit.
+- DDGI's hysteresis spreads bounce light over a cloud shadow's moving edge by a few frames.
 - Receivers above the lowest cloud base, such as mountain tops inside the clouds, also take shadow from cloud
   below them.
 - A thin, uniform deck dims the sun but does not widen geometry-shadow penumbrae.

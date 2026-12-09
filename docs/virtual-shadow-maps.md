@@ -14,8 +14,10 @@ callers use `BasicLighting::shadowMethod`.
 The RHI implementation supports Vulkan and OpenGL through explicit storage-buffer,
 compute, indexed-indirect and shader-clip-distance capabilities. Active VSM never
 allocates or falls back to cascades. Unsupported devices, missing shaders,
-draw-chunk overflow, and vertex-deforming or masked shader graphs disable
-directional shadows with a profiler diagnostic. Opaque fragment-only graphs and
+draw-chunk overflow, and shadow-casting vertex-deforming or masked shader graphs
+disable directional shadows with a profiler diagnostic. Non-casting ones only
+receive: planning reads the coverage depth prepass, which evaluates their graphs
+exactly, so they disable VSM only when planning must draw receiver depth itself. Opaque fragment-only graphs and
 standard texture alpha masks are supported. Select Cascaded explicitly when
 needed.
 This directional shadow-method setting does not select point/spot shadow paths.

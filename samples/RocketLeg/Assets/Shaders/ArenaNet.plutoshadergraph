@@ -1,7 +1,7 @@
 ShaderGraphVersion=1
 Tessellation=0
-TextureParameter=Net|project://Textures/ArenaNet.png|0|0
-Unlit=1
+TextureParameter=Net|asset://25625a57fd8445dda02dfd29e3cbd0a7#0|0|0
+Unlit=0
 OutlineEnabled=0
 OutlineWidth=0.0199999996
 OutlineColor=0,0,0,1
@@ -47,5 +47,4 @@ Link=21|13|Out|16|A
 Link=22|12|Out|16|B
 Link=23|13|Out|100|Albedo
 Link=24|15|Out|100|Opacity
-Link=25|16|Out|100|Emission
 Link=26|17|Out|100|Roughness

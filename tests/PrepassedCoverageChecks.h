@@ -1,7 +1,9 @@
 #pragma once
 // Prepassed alpha-tested surfaces shade with an equal depth test and no discard (kSurfacePrepassedCoverage): the image
-// must equal the discarding path, including holes in near cards that show cards and ground behind them.
+// must equal the discarding path, including holes in near cards that show cards and ground behind them. Masked
+// fragment shader graphs take the same path through their own coverage variant.
 #include "PlutoGE/render/BasicRenderer.h"
+#include "PlutoGE/render/ShaderGraph.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -66,20 +68,43 @@ void CheckPrepassedCoverage(PlutoGE::render::BasicRenderer &renderer, Device &de
         renderer.Render(viewProjection, lighting, draws);
         return readPixels(renderer.GetColorTexture());
     };
-    const auto discarding = render(false);
-    const auto prepassed = render(true);
-    renderer.SetPrepassedCoverage(true);
-    if (discarding.size() != prepassed.size())
-        throw std::runtime_error("Prepassed coverage images differ in size");
-    std::size_t differing = 0;
-    for (std::size_t i = 0; i < discarding.size(); i += 4)
-        for (std::size_t channel = 0; channel < 3; ++channel)
-            if (std::abs(std::to_integer<int>(discarding[i + channel]) - std::to_integer<int>(prepassed[i + channel])) > 2)
-            {
-                ++differing;
-                break;
-            }
-    if (differing != 0)
-        throw std::runtime_error("Prepassed coverage changed " + std::to_string(differing) + " pixels of masked cards");
+    const auto compare = [&](const std::string &cards) {
+        const auto discarding = render(false);
+        const auto prepassed = render(true);
+        renderer.SetPrepassedCoverage(true);
+        if (discarding.size() != prepassed.size())
+            throw std::runtime_error("Prepassed coverage images differ in size");
+        std::size_t differing = 0, holes = 0;
+        for (std::size_t i = 0; i < discarding.size(); i += 4)
+        {
+            // The ground shows through the cards' holes: its blue dominates.
+            holes += std::to_integer<int>(prepassed[i + 2]) > std::to_integer<int>(prepassed[i]) + 20;
+            for (std::size_t channel = 0; channel < 3; ++channel)
+                if (std::abs(std::to_integer<int>(discarding[i + channel]) - std::to_integer<int>(prepassed[i + channel])) > 2)
+                {
+                    ++differing;
+                    break;
+                }
+        }
+        if (differing != 0)
+            throw std::runtime_error("Prepassed coverage changed " + std::to_string(differing) + " pixels of " + cards);
+        if (holes == 0)
+            throw std::runtime_error("Prepassed coverage shows no ground through " + cards);
+    };
+    compare("masked cards");
+    // The graph scales the material opacity, so its coverage is its own output rather than the base alpha.
+    ShaderGraph graph;
+    graph.nodes = {{.id = 1, .kind = ShaderGraphNodeKind::MaterialInput, .materialInput = ShaderGraphMaterialInput::Opacity},
+                   {.id = 2, .kind = ShaderGraphNodeKind::Float, .value = glm::vec4(0.75f)},
+                   {.id = 3, .kind = ShaderGraphNodeKind::Multiply},
+                   {.id = 100, .kind = ShaderGraphNodeKind::Output}};
+    graph.links = {{1, 1, "Out", 3, "A"}, {2, 2, "Out", 3, "B"}, {3, 3, "Out", 100, "Opacity"}};
+    std::string error;
+    const auto program = BuildShaderGraphProgram(graph, {}, &error);
+    if (!program || program->data.header.x == 0 || program->data.header.z != 0)
+        throw std::runtime_error("Prepassed coverage graph fixture invalid: " + error);
+    for (std::size_t index = 0; index < 3; ++index)
+        draws[index].shaderGraphProgram = program;
+    compare("masked shader graph cards");
     renderer.Resize(width, height);
 }

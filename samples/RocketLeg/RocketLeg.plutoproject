@@ -17,10 +17,10 @@ SERVER_SCRIPT	RocketLeg.Scripts.RocketBall
 SERVER_SCRIPT	RocketLeg.Scripts.BoostPad
 SERVER_ENV	ROCKETLEG_PORT	7777
 SCRIPT_ASSEMBLY	project://Managed/RocketLeg.Scripts.dll
-QUALITY_TIER	0	enabled=1	textureDetail=0.5	anisotropicFiltering=2	meshDetail=0.5	drawDistance=0.6	decalDistance=40	shadowResolution=512	shadowCascades=1	shadowDistance=40	cascadedShadows=1	spotShadowResolution=512	pointShadowResolution=256	contactShadows=0	tracedShadows=0	foliageShadowSway=0	ambientOcclusion=0	ambientOcclusionSamples=8	globalIllumination=0	giRays=64	ssgiSteps=8	ssgiRays=1	vctCones=3	vctTraceResolution=0.25	reflections=0	reflectionSteps=16	volumetrics=0	cloudSteps=16	cloudResolution=0.25	fogSteps=8	fogResolution=0.25	fogFroxelDetail=0.5	particleDensity=0.5	bloom=0	bloomPasses=3	depthOfField=0	depthOfFieldQuality=0	motionBlur=0	motionBlurQuality=0	terrainAntiTiling=0	foliageDetail=0.6	grassDensity=0.4	grassDistance=0.5
-QUALITY_TIER	1	enabled=1	textureDetail=1	anisotropicFiltering=4	meshDetail=0.75	drawDistance=0.8	decalDistance=80	shadowResolution=1024	shadowCascades=2	shadowDistance=80	cascadedShadows=1	spotShadowResolution=1024	pointShadowResolution=512	contactShadows=1	tracedShadows=1	foliageShadowSway=1	ambientOcclusion=1	ambientOcclusionSamples=16	globalIllumination=0	giRays=96	ssgiSteps=12	ssgiRays=1	vctCones=4	vctTraceResolution=0.25	reflections=0	reflectionSteps=32	volumetrics=0	cloudSteps=24	cloudResolution=0.5	fogSteps=12	fogResolution=0.5	fogFroxelDetail=0.5	particleDensity=0.75	bloom=1	bloomPasses=4	depthOfField=0	depthOfFieldQuality=0	motionBlur=0	motionBlurQuality=0	terrainAntiTiling=1	foliageDetail=0.75	grassDensity=0.7	grassDistance=0.75
-QUALITY_TIER	2	enabled=1	textureDetail=1	anisotropicFiltering=8	meshDetail=1	drawDistance=1	decalDistance=10000	shadowResolution=2048	shadowCascades=4	shadowDistance=150	cascadedShadows=0	spotShadowResolution=2048	pointShadowResolution=512	contactShadows=1	tracedShadows=1	foliageShadowSway=1	ambientOcclusion=1	ambientOcclusionSamples=32	globalIllumination=1	giRays=256	ssgiSteps=32	ssgiRays=4	vctCones=6	vctTraceResolution=1	reflections=1	reflectionSteps=128	volumetrics=1	cloudSteps=128	cloudResolution=1	fogSteps=64	fogResolution=1	fogFroxelDetail=1	particleDensity=1	bloom=1	bloomPasses=8	depthOfField=0	depthOfFieldQuality=1	motionBlur=0	motionBlurQuality=1	terrainAntiTiling=1	foliageDetail=1	grassDensity=1	grassDistance=1
-QUALITY_TIER	3	enabled=1	textureDetail=1	anisotropicFiltering=16	meshDetail=1	drawDistance=1	decalDistance=10000	shadowResolution=4096	shadowCascades=4	shadowDistance=300	cascadedShadows=0	spotShadowResolution=2048	pointShadowResolution=512	contactShadows=1	tracedShadows=1	foliageShadowSway=1	ambientOcclusion=1	ambientOcclusionSamples=32	globalIllumination=1	giRays=256	ssgiSteps=32	ssgiRays=4	vctCones=6	vctTraceResolution=1	reflections=1	reflectionSteps=128	volumetrics=1	cloudSteps=128	cloudResolution=1	fogSteps=64	fogResolution=1	fogFroxelDetail=1	particleDensity=1	bloom=1	bloomPasses=8	depthOfField=1	depthOfFieldQuality=2	motionBlur=1	motionBlurQuality=2	terrainAntiTiling=1	foliageDetail=1	grassDensity=1	grassDistance=1
+QUALITY_TIER	0	enabled=1	textureDetail=0.5	anisotropicFiltering=2	meshDetail=0.5	drawDistance=0.6	decalDistance=40	shadowResolution=512	shadowCascades=1	shadowDistance=40	cascadedShadows=1	spotShadowResolution=512	pointShadowResolution=256	contactShadows=0	contactHardeningShadows=0	distantShadows=1	tracedShadows=0	foliageShadowSway=0	ambientOcclusion=0	ambientOcclusionSamples=8	globalIllumination=0	giRays=64	ssgiSteps=8	ssgiRays=1	vctCones=3	vctTraceResolution=0.25	reflections=0	reflectionSteps=16	volumetrics=0	cloudSteps=16	cloudResolution=0.25	fogSteps=8	fogResolution=0.25	fogFroxelDetail=0.5	particleDensity=0.5	bloom=0	bloomPasses=3	depthOfField=0	depthOfFieldQuality=0	motionBlur=0	motionBlurQuality=0	terrainAntiTiling=0	foliageDetail=0.6	grassDensity=0.4	grassDistance=0.5
+QUALITY_TIER	1	enabled=1	textureDetail=1	anisotropicFiltering=4	meshDetail=0.75	drawDistance=0.8	decalDistance=80	shadowResolution=1024	shadowCascades=2	shadowDistance=80	cascadedShadows=1	spotShadowResolution=1024	pointShadowResolution=512	contactShadows=1	contactHardeningShadows=0	distantShadows=1	tracedShadows=1	foliageShadowSway=1	ambientOcclusion=1	ambientOcclusionSamples=16	globalIllumination=1	giRays=96	ssgiSteps=12	ssgiRays=1	vctCones=4	vctTraceResolution=0.25	reflections=0	reflectionSteps=32	volumetrics=0	cloudSteps=24	cloudResolution=0.5	fogSteps=12	fogResolution=0.5	fogFroxelDetail=0.5	particleDensity=0.75	bloom=1	bloomPasses=4	depthOfField=0	depthOfFieldQuality=0	motionBlur=0	motionBlurQuality=0	terrainAntiTiling=1	foliageDetail=0.75	grassDensity=0.7	grassDistance=0.75
+QUALITY_TIER	2	enabled=1	textureDetail=1	anisotropicFiltering=8	meshDetail=1	drawDistance=1	decalDistance=10000	shadowResolution=2048	shadowCascades=4	shadowDistance=150	cascadedShadows=0	spotShadowResolution=2048	pointShadowResolution=512	contactShadows=1	contactHardeningShadows=1	distantShadows=1	tracedShadows=1	foliageShadowSway=1	ambientOcclusion=1	ambientOcclusionSamples=32	globalIllumination=1	giRays=256	ssgiSteps=32	ssgiRays=4	vctCones=6	vctTraceResolution=1	reflections=1	reflectionSteps=128	volumetrics=1	cloudSteps=128	cloudResolution=1	fogSteps=64	fogResolution=1	fogFroxelDetail=1	particleDensity=1	bloom=1	bloomPasses=8	depthOfField=0	depthOfFieldQuality=1	motionBlur=0	motionBlurQuality=1	terrainAntiTiling=1	foliageDetail=1	grassDensity=1	grassDistance=1
+QUALITY_TIER	3	enabled=1	textureDetail=1	anisotropicFiltering=16	meshDetail=1	drawDistance=1	decalDistance=10000	shadowResolution=4096	shadowCascades=4	shadowDistance=300	cascadedShadows=0	spotShadowResolution=2048	pointShadowResolution=512	contactShadows=1	contactHardeningShadows=1	distantShadows=1	tracedShadows=1	foliageShadowSway=1	ambientOcclusion=1	ambientOcclusionSamples=32	globalIllumination=1	giRays=256	ssgiSteps=32	ssgiRays=4	vctCones=6	vctTraceResolution=1	reflections=1	reflectionSteps=128	volumetrics=1	cloudSteps=128	cloudResolution=1	fogSteps=64	fogResolution=1	fogFroxelDetail=1	particleDensity=1	bloom=1	bloomPasses=8	depthOfField=1	depthOfFieldQuality=2	motionBlur=1	motionBlurQuality=2	terrainAntiTiling=1	foliageDetail=1	grassDensity=1	grassDistance=1
 WINDOW_TITLE	RocketLeg - Two Player Arena
 WINDOW_SIZE	1600	900
 VSYNC	0
@@ -33,6 +33,7 @@ RETAIN_SHADOW_CASCADES	1
 SHADOW_CASTER_MIN_TEXELS	1
 RAY_TRACED_MIN_INSTANCE_RADIUS	0.5
 TRACED_SHADOW_LIGHTS	8
+TEXTURE_STREAMING	0	0
 RAY_TRACED_GEOMETRY_DETAIL	CoarsestLod
 RUNTIME_RENDER_SCALE	1
 RUNTIME_UPSCALE_SHARPNESS	1
@@ -71,10 +72,10 @@ ASSET	project://Effects/SupersonicTrail.plutoparticles	739	Particle System
 ASSET	project://Input/RocketLeg.plutoinput	10076	Input Mapping
 ASSET	project://Lightmaps/Main.plutolightmap	53302176	Unknown
 ASSET	project://Managed/PlutoGE.ScriptCore.deps.json	446	Unknown
-ASSET	project://Managed/PlutoGE.ScriptCore.dll	579584	Assembly
-ASSET	project://Managed/PlutoGE.ScriptCore.pdb	183796	Unknown
+ASSET	project://Managed/PlutoGE.ScriptCore.dll	584704	Assembly
+ASSET	project://Managed/PlutoGE.ScriptCore.pdb	185172	Unknown
 ASSET	project://Managed/PlutoGE.ScriptCore.runtimeconfig.json	369	Unknown
-ASSET	project://Managed/PlutoGE.ScriptCore.xml	191435	Unknown
+ASSET	project://Managed/PlutoGE.ScriptCore.xml	196975	Unknown
 ASSET	project://Managed/RocketLeg.Scripts.deps.json	862	Unknown
 ASSET	project://Managed/RocketLeg.Scripts.dll	295424	Assembly
 ASSET	project://Managed/RocketLeg.Scripts.pdb	106436	Unknown
@@ -114,6 +115,7 @@ ASSET	project://Materials/GoalGlassBlue.plutomaterial	656	Material
 ASSET	project://Materials/GoalGlassOrange.plutomaterial	655	Material
 ASSET	project://Materials/GoalOrange.plutomaterial	653	Material
 ASSET	project://Materials/LayeredRim.plutomaterial	107	Material
+ASSET	project://Materials/NativeNet.plutomaterial	1080	Material
 ASSET	project://Materials/Orange.plutomaterial	648	Material
 ASSET	project://Materials/Outline.plutomaterial	124	Material
 ASSET	project://Materials/Paving.plutomaterial	407	Material
@@ -271,7 +273,7 @@ ASSET	project://Models/SetSkylineWindows.plutomesh	101549	Mesh
 ASSET	project://Models/SetStandsConcrete.glb	590172	Model
 ASSET	project://Models/SetStandsConcrete.plutomesh	938757	Mesh
 ASSET	project://PostProcessing/main.plutopostprocess	5941	Post Process Preset
-ASSET	project://Scenes/Main.plutoscene	14400549	Scene
+ASSET	project://Scenes/Main.plutoscene	14401523	Scene
 ASSET	project://Scenes/MainMenu.plutoscene	5297	Scene
 ASSET	project://Scripts/Arena/BoostPad.cs	4839	Script
 ASSET	project://Scripts/Arena/PitchGrassSetting.cs	955	Script
@@ -350,7 +352,7 @@ ASSET	project://Scripts/UI/ReplayHudView.cs	2589	Script
 ASSET	project://Scripts/UI/RocketLegHud.cs	7544	Script
 ASSET	project://Scripts/UI/ScoreboardView.cs	3266	Script
 ASSET	project://Scripts/UI/SessionLineView.cs	1870	Script
-ASSET	project://Shaders/ArenaNet.plutoshadergraph	2139	Shader Graph
+ASSET	project://Shaders/ArenaNet.plutoshadergraph	2088	Shader Graph
 ASSET	project://Shaders/DynamicWaves.plutoshadergraph	719	Shader Graph
 ASSET	project://Shaders/LayeredRim.plutoshadergraph	259	Shader Graph
 ASSET	project://Shaders/Outline.plutoshadergraph	234	Shader Graph

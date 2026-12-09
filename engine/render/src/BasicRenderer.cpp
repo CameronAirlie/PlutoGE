@@ -2486,7 +2486,9 @@ namespace PlutoGE::render
                 return header.z != 0 || (draw.alphaMode == 1 && header.x != 0);
             });
         };
-        if (unsupported(draws, false) || unsupported(casters, true))
+        // Receivers only need graph-aware depth when VSM draws them itself; the coverage prepass already evaluates
+        // their graphs exactly (coverageMain), so a masked net or a wind-deformed surface can still receive shadows.
+        if ((!sceneDepthPlansShadows && unsupported(draws, false)) || unsupported(casters, true))
             return "VSM unavailable: vertex deformation or masked shader graph requires graph-aware depth rendering";
         // Receivers are drawn (and limited) only when planning cannot read the scene's depth.
         if (!VirtualShadowMaps::CanPrepare(sceneDepthPlansShadows ? std::span<const BasicDraw>{} : draws, casters))

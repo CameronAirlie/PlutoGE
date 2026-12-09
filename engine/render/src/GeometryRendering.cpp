@@ -178,11 +178,13 @@ namespace PlutoGE::render
         const bool deferredLocalLights = !depthOnly && m_deferredLocalLightsActive && standard &&
             DeferredLocalLightEligible(draw) && layout >= GeometryOutputLayout::Surface &&
             layout != GeometryOutputLayout::SurfaceIndirect;
-        // A prepassed masked standard surface: its prepass ran the same alpha test through the same vertex transform
-        // (GeometryDepthResources: standard coverage), so an equal depth test selects exactly its covered fragments
-        // and the shading pass drops the discard, letting depth be tested before shading (kSurfacePrepassedCoverage).
+        // A prepassed masked surface: its prepass ran the same alpha test through the same vertex transform
+        // (GeometryDepthResources: standard coverage, or the graph's own coverage variant for a fragment graph), so an
+        // equal depth test selects exactly its covered fragments and the shading pass drops the discard, letting
+        // depth be tested before shading (kSurfacePrepassedCoverage). Without it a masked graph shades every texel of
+        // its holes before discarding them: a stadium net paid its full lit graph over the whole shell.
         const bool prepassedCoverage = !depthOnly && prepassed && m_prepassedCoverage && draw.alphaMode == 1 &&
-            !draw.shaderGraphProgram && !impostor;
+            !GraphDeformsVertices(draw) && !impostor;
         const bool shadowMaskOnly = shadowMask && ShadowMaskOnly(draw);
         const bool deferredCaptures = !depthOnly && standard && !terrain && !impostor && !grass &&
             DefersCaptures(draw, features, shadowMaskOnly, layout);

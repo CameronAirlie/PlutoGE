@@ -117,8 +117,9 @@ selections remain Cascaded. Active VSM allocates and samples no cascade maps;
 missing fine pages use resident coarser VSM coverage. The fixed page pool and
 update budgets can produce coarse or delayed shadows while pages warm up.
 
-Unsupported VSM capabilities, missing shaders and vertex-deforming or masked shader graphs report unavailable
-directional shadows. Excessive caster draw chunks first cull rigid casters out of shadow reach, then fall back to
+Unsupported VSM capabilities, missing shaders and shadow-casting vertex-deforming or masked shader graphs report
+unavailable directional shadows; such graphs can still receive shadows (turn Casts Shadow off) while the coverage
+depth prepass holds every receiver. Excessive caster draw chunks first cull rigid casters out of shadow reach, then fall back to
 cascaded shadow maps for that frame (see virtual-shadow-maps.md).
 They do not automatically select cascades. Opaque fragment-only graphs and
 standard texture-masked materials are supported. Select Cascaded explicitly for

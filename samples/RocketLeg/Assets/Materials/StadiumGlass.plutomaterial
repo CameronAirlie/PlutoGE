@@ -1,8 +1,8 @@
 Color=1,1,1,0
 SurfaceType=Standard
-AlphaMode=Blend
-AlphaCutoff=0.5
-CastsShadow=true
+AlphaMode=Mask
+AlphaCutoff=0.15
+CastsShadow=false
 TwoSided=true
 UvScale=1,1
 Metallic=0
@@ -45,4 +45,4 @@ SheenRoughnessTexture=
 SheenRoughnessTextureChannel=3
 DiffuseTransmissionTexture=
 DiffuseTransmissionTextureChannel=3
-ShaderGraph=project://Shaders/ArenaNet.plutoshadergraph
+ShaderGraph=asset://b6e3a1f1457042ccac0c9c3769832323#0

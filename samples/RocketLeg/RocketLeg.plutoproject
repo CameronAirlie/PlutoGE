@@ -115,7 +115,7 @@ ASSET	project://Materials/GoalGlassBlue.plutomaterial	656	Material
 ASSET	project://Materials/GoalGlassOrange.plutomaterial	655	Material
 ASSET	project://Materials/GoalOrange.plutomaterial	653	Material
 ASSET	project://Materials/LayeredRim.plutomaterial	107	Material
-ASSET	project://Materials/NativeNet.plutomaterial	1080	Material
+ASSET	project://Materials/NativeNet.plutomaterial	1081	Material
 ASSET	project://Materials/Orange.plutomaterial	648	Material
 ASSET	project://Materials/Outline.plutomaterial	124	Material
 ASSET	project://Materials/Paving.plutomaterial	407	Material
@@ -127,7 +127,7 @@ ASSET	project://Materials/SceneTint.plutomaterial	105	Material
 ASSET	project://Materials/ScrollingTexture.plutomaterial	113	Material
 ASSET	project://Materials/Skyline.plutomaterial	403	Material
 ASSET	project://Materials/SkylineWindows.plutomaterial	198	Material
-ASSET	project://Materials/StadiumGlass.plutomaterial	1048	Material
+ASSET	project://Materials/StadiumGlass.plutomaterial	1000	Material
 ASSET	project://Materials/StandConcrete.plutomaterial	398	Material
 ASSET	project://Materials/StandSeatsBlue.plutomaterial	446	Material
 ASSET	project://Materials/StandSeatsOrange.plutomaterial	1148	Material
@@ -273,7 +273,7 @@ ASSET	project://Models/SetSkylineWindows.plutomesh	101549	Mesh
 ASSET	project://Models/SetStandsConcrete.glb	590172	Model
 ASSET	project://Models/SetStandsConcrete.plutomesh	938757	Mesh
 ASSET	project://PostProcessing/main.plutopostprocess	5941	Post Process Preset
-ASSET	project://Scenes/Main.plutoscene	14401523	Scene
+ASSET	project://Scenes/Main.plutoscene	14405685	Scene
 ASSET	project://Scenes/MainMenu.plutoscene	5297	Scene
 ASSET	project://Scripts/Arena/BoostPad.cs	4839	Script
 ASSET	project://Scripts/Arena/PitchGrassSetting.cs	955	Script
@@ -352,7 +352,7 @@ ASSET	project://Scripts/UI/ReplayHudView.cs	2589	Script
 ASSET	project://Scripts/UI/RocketLegHud.cs	7544	Script
 ASSET	project://Scripts/UI/ScoreboardView.cs	3266	Script
 ASSET	project://Scripts/UI/SessionLineView.cs	1870	Script
-ASSET	project://Shaders/ArenaNet.plutoshadergraph	2088	Shader Graph
+ASSET	project://Shaders/ArenaNet.plutoshadergraph	2071	Shader Graph
 ASSET	project://Shaders/DynamicWaves.plutoshadergraph	719	Shader Graph
 ASSET	project://Shaders/LayeredRim.plutoshadergraph	259	Shader Graph
 ASSET	project://Shaders/Outline.plutoshadergraph	234	Shader Graph

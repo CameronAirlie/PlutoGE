@@ -24,7 +24,7 @@ Parameter 1 "Blur Radius" "1" 0
 Parameter 3 "Half Resolution" "true" 0
 Parameter 0 "Specular Occlusion" "1.000000" 0
 Parameter 3 "AO Only" "false" 0
-Effect "DDGI" 1 31
+Effect "DDGI" 1 37
 Parameter 4 "Quality" "4" 5 "Low" "Medium" "High" "Ultra" "Custom"
 Parameter 0 "Intensity" "1.000000" 0
 Parameter 1 "Probe Count X" "24" 0
@@ -40,12 +40,15 @@ Parameter 0 "Normal Bias" "0.200000" 0
 Parameter 0 "View Bias" "0.300000" 0
 Parameter 0 "Leak Reduction" "0.300000" 0
 Parameter 3 "Probe Relocation" "true" 0
-Parameter 3 "Relocate From Thin Surfaces" "false" 0
+Parameter 3 "Relocate From Thin Surfaces" "true" 0
 Parameter 3 "Probe Classification" "true" 0
 Parameter 4 "Ray Source" "0" 3 "Auto" "Voxels" "Hardware"
 Parameter 3 "Multiple Bounces" "true" 0
 Parameter 0 "Brightness Clamp" "32.000000" 0
 Parameter 0 "Reflection Occlusion" "1.000000" 0
+Parameter 3 "Glossy Reflections" "true" 0
+Parameter 1 "Fallback Probe Stride" "4" 0
+Parameter 3 "Light Transparent Surfaces" "true" 0
 Parameter 4 "Voxel Resolution" "0" 2 "64" "128"
 Parameter 1 "Voxel Cascades" "3" 0
 Parameter 0 "Voxel Volume Size" "48.000000" 0
@@ -53,8 +56,11 @@ Parameter 0 "Voxel Update Speed" "1.000000" 0
 Parameter 3 "Inject Local Lights" "true" 0
 Parameter 0 "Local Light Bounce" "1.000000" 0
 Parameter 0 "Secondary Bounce" "1.000000" 0
-Parameter 1 "Voxelization Budget" "8" 0
-Parameter 4 "Debug View" "0" 6 "None" "Irradiance" "Indirect Lighting" "Probes" "Sky Visibility" "Reflections"
+Parameter 1 "Voxelization Budget" "64" 0
+Parameter 3 "Surface Cache" "true" 0
+Parameter 0 "Surface Cache Distance" "0.000000" 0
+Parameter 0 "Surface Cache Minimum Radius" "0.200000" 0
+Parameter 4 "Debug View" "0" 9 "None" "Irradiance" "Indirect Lighting" "Probes" "Sky Visibility" "Reflections" "Surface Cache Atlas" "Surface Cache Coverage" "Surface Cache Radiance"
 Parameter 0 "Probe Debug Radius" "0.150000" 0
 Effect "SSGI" 1 11
 Parameter 0 "Intensity" "1.000000" 0
@@ -70,7 +76,7 @@ Parameter 3 "Half Resolution" "true" 0
 Parameter 3 "Indirect Only" "false" 0
 Effect "Bloom" 1 5
 Parameter 0 "Intensity" "0.050000" 0
-Parameter 0 "Threshold" "3.000000" 0
+Parameter 0 "Threshold" "1.000000" 0
 Parameter 0 "Soft Knee" "0.500000" 0
 Parameter 0 "Radius" "0.850000" 0
 Parameter 1 "Iterations" "6" 0

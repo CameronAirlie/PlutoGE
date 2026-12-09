@@ -50,7 +50,7 @@ the price of taking its hue from the albedo rather than the exact transmitted co
 
 | Pass | What it does with it |
 |---|---|
-| `DDGIApply` | Interpolates the probes a second time for the far side, on translucent pixels only. |
+| `DDGIApply` | Interpolates the probes a second time for the far side, on translucent pixels only. The lookup keeps the near side's position and probe weights and reads the probes' light arriving along the reversed normal (`ddgiIrradianceToward`). Looking up from the far side itself would sink the lookup of a plant on the ground into the terrain, where buried probes see the open sky below it and make the plant glow in the dark. Probe-ray hits on leaves read their far side the same way. |
 | `DiffuseProbeResolve`, `SSGI`, `VCTTemporal` | Have one side's light only, which stands for both. |
 | `SSAOUpsample` | Applies half the AO (the indirect target's alpha is 0.75): overlapping leaves are not closed creases. |
 

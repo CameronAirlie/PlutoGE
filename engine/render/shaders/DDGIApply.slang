@@ -82,7 +82,7 @@ DdgiSurfaceLight gatherSurfaceLight(int2 pixel, float depth, uint view)
     if (any(foliageFarResponse(albedoTexel, material.a) > 0.0))
     {
         float farCoverage;
-        light.farIrradiance = ddgiIrradiance(position, -normal, -viewDirection, farCoverage) * farCoverage;
+        light.farIrradiance = ddgiIrradianceToward(position, normal, viewDirection, -normal, farCoverage) * farCoverage;
     }
     return light;
 }

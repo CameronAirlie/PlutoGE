@@ -460,9 +460,11 @@ float ddgiProbeSkyVisibility(uint storage, float3 direction)
                                                  PLUTO_DDGI_DISTANCE_TILE, float2(ddgiAtlas.zw)), 0.0).b;
 }
 
-// Irradiance at a surface (cosine-weighted mean radiance) from one cascade's eight surrounding probes. `coverage`
-// falls from one to zero over the cascade's outermost cell and is zero where no surrounding probe has data.
-float3 ddgiCascadeIrradiance(uint cascade, float3 position, float3 normal, float3 viewDirection, out float coverage)
+// Irradiance at a surface (cosine-weighted mean radiance) from one cascade's eight surrounding probes, arriving around
+// `lightDirection`: the surface's normal, or the opposite for the far side of a thin surface (ddgiIrradianceToward).
+// `coverage` falls from one to zero over the cascade's outermost cell and is zero where no surrounding probe has data.
+float3 ddgiCascadeIrradiance(uint cascade, float3 position, float3 normal, float3 viewDirection, float3 lightDirection,
+                             out float coverage)
 {
     coverage = 0.0;
     DdgiCell cell;
@@ -482,7 +484,7 @@ float3 ddgiCascadeIrradiance(uint cascade, float3 position, float3 normal, float
         visibleSum += unoccluded * visibility[corner];
         if (weight <= 0.0)
             continue;
-        irradiance += weight * ddgiProbeIrradiance(storage, normal);
+        irradiance += weight * ddgiProbeIrradiance(storage, lightDirection);
         weightSum += weight;
     }
     // No probe here has data yet: leave the lookup to the next cascade out.
@@ -542,8 +544,8 @@ DdgiSample ddgiAccumulate(DdgiSample accumulated, DdgiSample value, float weight
 // second cell in from its edge, so the lattice never fills the cascade's own fade over its outermost cell (where it
 // would read the same probes and turn the volume's soft edge into a hard one). Reads the reflection direction only
 // when `withReflection`.
-DdgiSample ddgiFallbackSample(float3 position, float3 normal, float3 viewDirection, float3 reflection,
-                              bool withReflection, out float coverage)
+DdgiSample ddgiFallbackSample(float3 position, float3 normal, float3 viewDirection, float3 lightDirection,
+                              float3 reflection, bool withReflection, out float coverage)
 {
     coverage = 0.0;
     const int stride = ddgiFallbackStride();
@@ -576,7 +578,7 @@ DdgiSample ddgiFallbackSample(float3 position, float3 normal, float3 viewDirecti
                                                  cell.biasedPosition, position, normal, 1.0, 0u, storage, unoccluded);
             if (weight <= 0.0)
                 continue;
-            DdgiSample probe = ddgiIrradianceOnly(ddgiProbeIrradiance(storage, normal));
+            DdgiSample probe = ddgiIrradianceOnly(ddgiProbeIrradiance(storage, lightDirection));
             if (withReflection)
             {
                 probe.radiance = ddgiProbeReflectionRadiance(storage, reflection);
@@ -593,17 +595,20 @@ DdgiSample ddgiFallbackSample(float3 position, float3 normal, float3 viewDirecti
     return ddgiZeroSample();
 }
 
-// Irradiance from the finest cascade that covers the surface, blending into the next one out where the finer fades
-// over its outermost cell; the fallback lattice fills what they leave. `coverage` is how much of the result the volume
-// supplies (zero beyond the widest cascade, and where no probe covers the lookup).
-float3 ddgiIrradiance(float3 position, float3 normal, float3 viewDirection, out float coverage)
+// Irradiance arriving around `lightDirection` at a surface placed and facing as `position`, `normal` and
+// `viewDirection` describe. The far side of a thin surface (leaves) reads -normal here while keeping its near side's
+// lookup: the probes the near side sees, in the air on the viewer's side. Looking up from the far side instead pushes
+// the lookup behind the surface and weighs the probes there, which for plants on the ground are buried in it and see
+// the open sky below the terrain.
+float3 ddgiIrradianceToward(float3 position, float3 normal, float3 viewDirection, float3 lightDirection, out float coverage)
 {
     float3 irradiance = 0.0;
     float remaining = 1.0;
     for (uint cascade = 0; cascade < ddgiCascades() && remaining > 0.001; ++cascade)
     {
         float cascadeCoverage;
-        const float3 cascadeIrradiance = ddgiCascadeIrradiance(cascade, position, normal, viewDirection, cascadeCoverage);
+        const float3 cascadeIrradiance = ddgiCascadeIrradiance(cascade, position, normal, viewDirection, lightDirection,
+                                                               cascadeCoverage);
         irradiance += cascadeIrradiance * cascadeCoverage * remaining;
         remaining *= 1.0 - cascadeCoverage;
     }
@@ -611,7 +616,8 @@ float3 ddgiIrradiance(float3 position, float3 normal, float3 viewDirection, out 
     if (remaining > 0.001)
     {
         float fallbackCoverage;
-        const DdgiSample fallback = ddgiFallbackSample(position, normal, viewDirection, normal, false, fallbackCoverage);
+        const DdgiSample fallback = ddgiFallbackSample(position, normal, viewDirection, lightDirection, normal, false,
+                                                       fallbackCoverage);
         irradiance += fallback.irradiance * fallbackCoverage * remaining;
         remaining *= 1.0 - fallbackCoverage;
     }
@@ -622,6 +628,14 @@ float3 ddgiIrradiance(float3 position, float3 normal, float3 viewDirection, out 
     coverage *= ddgiReachFade(position);
 #endif
     return irradiance;
+}
+
+// Irradiance from the finest cascade that covers the surface, blending into the next one out where the finer fades
+// over its outermost cell; the fallback lattice fills what they leave. `coverage` is how much of the result the volume
+// supplies (zero beyond the widest cascade, and where no probe covers the lookup).
+float3 ddgiIrradiance(float3 position, float3 normal, float3 viewDirection, out float coverage)
+{
+    return ddgiIrradianceToward(position, normal, viewDirection, normal, coverage);
 }
 
 // ddgiCascadeIrradiance, also reading each probe along `reflection`.
@@ -678,7 +692,8 @@ DdgiSample ddgiSample(float3 position, float3 normal, float3 viewDirection, floa
     if (remaining > 0.001)
     {
         float fallbackCoverage;
-        const DdgiSample fallback = ddgiFallbackSample(position, normal, viewDirection, reflection, true, fallbackCoverage);
+        const DdgiSample fallback = ddgiFallbackSample(position, normal, viewDirection, normal, reflection, true,
+                                                       fallbackCoverage);
         result = ddgiAccumulate(result, fallback, fallbackCoverage * remaining);
         remaining *= 1.0 - fallbackCoverage;
     }

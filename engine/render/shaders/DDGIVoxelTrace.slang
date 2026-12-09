@@ -79,7 +79,7 @@ float3 reflectedProbeLight(float3 hitPoint, float3 direction, float voxelSize)
     if (hitIsFoliage)
     {
         float farCoverage;
-        const float3 farIrradiance = ddgiIrradiance(hitPoint + direction * voxelSize, -normal, direction, farCoverage);
+        const float3 farIrradiance = ddgiIrradianceToward(hitPoint, normal, -direction, -normal, farCoverage);
         irradiance = (irradiance + farIrradiance * farCoverage) * 0.5;
     }
     return reflectance * irradiance;

@@ -98,14 +98,29 @@ namespace PlutoGE::render
         // from it anyway.
         constexpr std::uint32_t methods = SurfaceVirtualShadows | SurfaceCascadedShadows | SurfaceContactHardening;
         const std::uint32_t key = (features & methods) | (AllSurfaceFeatures & ~methods);
+        const auto create = [&](std::uint32_t features, rhi::GraphicsPipelineDescriptor::CompileTiming timing)
+        {
+            auto descriptor = m_descriptor;
+            descriptor.compileTiming = timing;
+            ApplySurfaceFeatures(descriptor, features);
+            const auto found = m_pipelines.emplace(features,
+                rhi::GraphicsPipeline(*m_device, m_device->CreateGraphicsPipeline(descriptor))).first;
+            m_standIns.Created(found->second.Get());
+            return found;
+        };
         auto found = m_pipelines.find(key);
         if (found == m_pipelines.end())
         {
-            auto descriptor = m_descriptor;
-            ApplySurfaceFeatures(descriptor, key);
-            found = m_pipelines.emplace(key, rhi::GraphicsPipeline(*m_device, m_device->CreateGraphicsPipeline(descriptor))).first;
+            found = create(key, rhi::GraphicsPipelineDescriptor::CompileTiming::Background);
+            // The general mask, at idle priority: the stand-in while a later method's variant compiles.
+            if (m_pipelineStandIns && key != AllSurfaceFeatures && !m_pipelines.contains(AllSurfaceFeatures))
+                (void)create(AllSurfaceFeatures, rhi::GraphicsPipelineDescriptor::CompileTiming::Idle);
         }
-        return found->second.Get();
+        if (!m_pipelineStandIns) return found->second.Get();
+        return m_standIns.Select(*m_device, m_pipelines, key, found->second.Get(), [](std::uint32_t candidate)
+        {
+            return PipelineVariantTraits{.features = candidate};
+        });
     }
 
     void DirectionalShadowMask::Record(rhi::ICommandContext &commands, std::uint32_t features, rhi::TextureHandle depth,

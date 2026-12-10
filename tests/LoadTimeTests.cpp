@@ -15,6 +15,7 @@
 #include <fstream>
 #include <iostream>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -184,6 +185,24 @@ namespace
             for (int wait = 0; wait < 200 && idleCalls == 0; ++wait)
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
             Require(idleCalls >= 1, "The compiler reports when it goes idle");
+        }
+        // The idle callback (persisting the cache) never runs on a frame's thread, even when that thread compiled last.
+        {
+            VulkanPipelineCompiler compiler(1);
+            std::mutex mutex;
+            std::optional<std::thread::id> idleOn;
+            compiler.SetIdleCallback([&] { std::lock_guard lock(mutex); idleOn = std::this_thread::get_id(); });
+            const auto job = compiler.Submit([](VkPipeline &pipeline) { pipeline = FakePipeline(4); return VK_SUCCESS; },
+                                             "resolved here", VulkanPipelineCompiler::Start::OnFirstUse);
+            Require(job->Resolve() == FakePipeline(4), "The resolver compiles its pipeline");
+            bool called = false;
+            for (int wait = 0; wait < 200 && !called; ++wait)
+            {
+                { std::lock_guard lock(mutex); called = idleOn.has_value(); }
+                if (!called) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            std::lock_guard lock(mutex);
+            Require(idleOn && *idleOn != std::this_thread::get_id(), "A worker, not the resolver, persists after the last compile");
         }
         // On first use: no worker starts it; the first resolver compiles it on its own thread.
         {

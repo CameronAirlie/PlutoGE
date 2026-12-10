@@ -262,6 +262,9 @@ namespace PlutoGE::render::rhi
         [[nodiscard]] virtual SamplerHandle CreateSampler(const SamplerDescriptor &descriptor) = 0;
         [[nodiscard]] virtual PipelineHandle CreateGraphicsPipeline(const GraphicsPipelineDescriptor &descriptor) = 0;
         [[nodiscard]] virtual PipelineHandle CreateComputePipeline(const ComputePipelineDescriptor &) { return {}; }
+        // Whether binding the pipeline now would not wait for its compile (or compile it then). Backends that compile
+        // at creation are always ready. Lets a renderer draw with a pipeline it already has while a variant compiles.
+        [[nodiscard]] virtual bool IsPipelineReady(PipelineHandle) const { return true; }
         virtual void UpdateBuffer(BufferHandle buffer, std::size_t offset, std::span<const std::byte> data) = 0;
         // Replaces a rectangle of a sampled RGBA8 texture's base level with tightly packed texels and regenerates its
         // mips, without re-creating it. Returns false when the backend cannot (callers then re-create the texture).

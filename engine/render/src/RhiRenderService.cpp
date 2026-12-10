@@ -45,6 +45,7 @@ namespace PlutoGE::render
 
         auto renderer = std::make_unique<BasicRenderer>();
         renderer->SetTemporalUpscalerOptions(m_upscalerOptions);
+        renderer->SetPipelineStandIns(PipelineStandInsEnabled());
         if (!renderer->Initialize(device, shaders) || !renderer->Resize(swapchain.GetWidth(), swapchain.GetHeight()))
             return false;
         m_graphicsApi = device.GetApi();

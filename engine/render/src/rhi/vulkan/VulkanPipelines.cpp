@@ -19,6 +19,12 @@
 
 namespace PlutoGE::render::rhi::vulkan
 {
+    namespace
+    {
+        // Set on the compiler's worker threads, which may persist the cache without delaying a frame.
+        thread_local bool t_compilerWorker = false;
+    }
+
     VkPipeline VulkanPipelineCompiler::Job::Resolve(VkResult *result)
     {
         if (const auto pipeline = m_pipeline.load(std::memory_order_acquire))
@@ -110,6 +116,8 @@ namespace PlutoGE::render::rhi::vulkan
         // Workers drain the queue before they stop; nothing is left, but never leave a compile unrun.
         for (auto &job : m_queue)
             job->RunIfQueued();
+        for (auto &job : m_idleQueue)
+            (void)job->Abandon(); // its pipeline is destroyed uncompiled
     }
 
     std::shared_ptr<VulkanPipelineCompiler::Job> VulkanPipelineCompiler::Submit(Compile compile, std::string name, Start start)
@@ -164,7 +172,7 @@ namespace PlutoGE::render::rhi::vulkan
         }
         {
             std::lock_guard lock(m_mutex);
-            m_queue.push_back(job);
+            (start == Start::Idle ? m_idleQueue : m_queue).push_back(job);
         }
         m_wake.notify_one();
         return job;
@@ -182,11 +190,21 @@ namespace PlutoGE::render::rhi::vulkan
         {
             std::lock_guard lock(m_mutex);
             // Queued jobs a resolver already ran stay queued until a worker pops them; they count as finished.
-            const bool queued = std::any_of(m_queue.begin(), m_queue.end(), [](const auto &job) { return !job->IsDone(); });
+            const auto waiting = [](const auto &job) { return !job->IsDone(); };
+            const bool queued = std::any_of(m_queue.begin(), m_queue.end(), waiting) ||
+                                std::any_of(m_idleQueue.begin(), m_idleQueue.end(), waiting);
             // A serial compiler is idle after every compile: it persists only when the device closes.
             if (m_workers.empty() || m_compiling || queued || !m_compiledSinceIdle || !m_idle)
                 return;
             m_compiledSinceIdle = 0;
+            // The last compile often finishes on a frame's thread (a resolver compiling a pipeline it binds now):
+            // persisting there writes the whole cache file inside the frame. A worker runs the callback instead.
+            if (!t_compilerWorker)
+            {
+                m_idlePending = true;
+                m_wake.notify_one();
+                return;
+            }
             idle = m_idle;
         }
         try { idle(); }
@@ -207,16 +225,29 @@ namespace PlutoGE::render::rhi::vulkan
 
     void VulkanPipelineCompiler::Work()
     {
+        t_compilerWorker = true;
         for (;;)
         {
             std::shared_ptr<Job> job;
             {
                 std::unique_lock lock(m_mutex);
-                m_wake.wait(lock, [&] { return m_stopping || !m_queue.empty(); });
-                if (m_queue.empty())
+                m_wake.wait(lock, [&] { return m_stopping || m_idlePending || !m_queue.empty() || !m_idleQueue.empty(); });
+                if (m_idlePending && !m_stopping) // the device saves the cache itself when it closes
+                {
+                    m_idlePending = false;
+                    auto idle = m_idle;
+                    lock.unlock();
+                    if (idle)
+                        try { idle(); }
+                        catch (...) {} // persisting is best effort
+                    continue;
+                }
+                // A stopping compiler finishes what was needed, not what was only prepared ahead.
+                auto &queue = m_queue.empty() && !m_stopping ? m_idleQueue : m_queue;
+                if (queue.empty())
                     return;
-                job = std::move(m_queue.front());
-                m_queue.pop_front();
+                job = std::move(queue.front());
+                queue.pop_front();
             }
             job->RunIfQueued();
             NotifyIfIdle();

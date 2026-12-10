@@ -3,6 +3,7 @@
 #include "PlutoGE/render/BasicRenderer.h"
 #include "PlutoGE/render/DeferredCapturePolicy.h"
 #include "PlutoGE/render/DeferredLocalLightPolicy.h"
+#include "PlutoGE/render/PipelineStandIns.h"
 #include "PlutoGE/render/rhi/Resource.h"
 #include "ScreenTileRegion.h"
 
@@ -77,6 +78,8 @@ namespace PlutoGE::render
         static constexpr std::uint32_t DepthSlot = 39, ParametersSlot = 40;
         static constexpr std::uint32_t NormalSlot = 42, AlbedoSlot = 43, MaterialSlot = 44;
         static constexpr std::uint32_t DepthBinding = 6, ParametersBinding = 9;
+        // Draws with a compiled variant of more features while the frame's own compiles (BasicRenderer::SetPipelineStandIns).
+        void SetPipelineStandIns(bool enabled) noexcept { m_pipelineStandIns = enabled; }
         static constexpr std::uint32_t NormalBinding = 12, AlbedoBinding = 13, MaterialBinding = 14;
         // The [vk::constant_id] of each term's constant, by DeferredSurfaceTerm bit.
         static constexpr std::uint32_t TermConstantIds[DeferredSurfaceTermCount] = {20, 21};
@@ -107,6 +110,9 @@ namespace PlutoGE::render
         rhi::GraphicsPipelineDescriptor m_descriptor;
         ShaderCode m_colorFragment, m_reflectionsFragment;
         std::unordered_map<std::uint64_t, rhi::GraphicsPipeline> m_pipelines;
+        // A variant with more surface features stands in while one compiles; the terms and targets must match.
+        PipelineStandIns<std::uint64_t> m_standIns;
+        bool m_pipelineStandIns = false;
         rhi::Buffer m_parameters;
         std::uint32_t m_width = 0, m_height = 0;
     };

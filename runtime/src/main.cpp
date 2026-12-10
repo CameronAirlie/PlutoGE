@@ -26,6 +26,7 @@
 #include "PlutoGE/scripting/ScriptLogging.h"
 #include "PlutoGE/render/rhi/RenderDevice.h"
 #include "PlutoGE/scene/CameraStack.h"
+#include "PlutoGE/scene/ComponentRegistry.h"
 #include "PlutoGE/scene/Entity.h"
 #include "PlutoGE/scene/Scene.h"
 #include "PlutoGE/scene/SceneSerializer.h"
@@ -805,6 +806,29 @@ int RunRuntime(int argc, char **argv)
                                              viewportInput.pointerInside, viewportInput.logicalViewport);
             // Only the profiler overlay and the benchmark read the per-component and per-script breakdowns.
             scene->SetDetailedTimingEnabled(projectBenchmark.has_value() || runtimeProfiler != nullptr);
+            if (projectBenchmark && !projectBenchmark->toggledComponents.empty() && benchmarkFrameIndex > 0 &&
+                benchmarkFrameIndex % projectBenchmark->togglePeriodFrames == 0)
+            {
+                // --toggle-components: flip every matching component, as the inspector's Enabled checkbox does.
+                const auto &registry = PlutoGE::scene::ComponentRegistry::Get();
+                std::size_t flipped = 0;
+                const auto visit = [&](auto &self, PlutoGE::scene::Entity *entity) -> void
+                {
+                    for (const auto &bucket : entity->GetComponentBuckets())
+                        for (auto *component : bucket)
+                        {
+                            const auto *info = registry.Find(*component);
+                            if (!info || std::find(projectBenchmark->toggledComponents.begin(), projectBenchmark->toggledComponents.end(),
+                                                   info->typeName) == projectBenchmark->toggledComponents.end())
+                                continue;
+                            component->SetEnabled(!component->IsEnabled());
+                            ++flipped;
+                        }
+                    for (auto *child : entity->GetChildren()) self(self, child);
+                };
+                for (auto *root : scene->GetRootEntities()) visit(visit, root);
+                std::cerr << "Benchmark frame " << benchmarkFrameIndex << ": toggled " << flipped << " component(s)\n";
+            }
             scene->SetSimulationDetail(engine.GetRhiRenderService().GetGraphicsQuality().GetSimulationDetail());
             scene->Update(projectBenchmark && projectBenchmark->frozenRender ? 0.0f : deltaTime);
         }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "PlutoGE/render/PipelineStandIns.h"
 #include "PlutoGE/render/rhi/Resource.h"
 
 #include <glm/glm.hpp>
@@ -30,6 +31,8 @@ namespace PlutoGE::render
         static constexpr std::uint32_t MaskSlot = 41, DepthSlot = 39, ParametersSlot = 40;
         static constexpr std::uint32_t MaskBinding = 5, DepthBinding = 6, ParametersBinding = 9;
         static constexpr auto MaskFormat = rhi::Format::R32Float;
+        // Filters with the general mask shader while a method's variant compiles (BasicRenderer::SetPipelineStandIns).
+        void SetPipelineStandIns(bool enabled) noexcept { m_pipelineStandIns = enabled; }
 
         // `layout` is a geometry shading pipeline's descriptor: the pass keeps the bindings its shader reads.
         bool Initialize(rhi::IRenderDevice &device, const rhi::GraphicsPipelineDescriptor &layout,
@@ -56,6 +59,9 @@ namespace PlutoGE::render
         rhi::GraphicsPipelineDescriptor m_descriptor;
         // One pipeline per shadow method the frames have used (specialised like the surface pipelines).
         std::unordered_map<std::uint32_t, rhi::GraphicsPipeline> m_pipelines;
+        // The general mask shader (every method) stands in while a method's variant compiles.
+        PipelineStandIns<std::uint32_t> m_standIns;
+        bool m_pipelineStandIns = false;
         rhi::Texture m_mask;
         rhi::Buffer m_parameters;
         std::uint32_t m_width = 0, m_height = 0;

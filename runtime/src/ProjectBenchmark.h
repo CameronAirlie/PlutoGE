@@ -83,6 +83,11 @@ namespace PlutoGE
         // Post-process effect type names ("all" for every effect) disabled on the rendering camera each frame, as the
         // editor's Enabled toggle does, to measure what each effect costs.
         std::vector<std::string> disabledEffects;
+        // --toggle-components=<Type>[,<Type>...][:<period>]: flips the Enabled state of every component of those registered
+        // types (LightComponent, PhysicalSkyComponent, HeightFogComponent...) every <period> frames (default 60), as the
+        // editor's checkbox or a script does, so the frame times show what switching them on and off costs.
+        std::vector<std::string> toggledComponents;
+        std::size_t togglePeriodFrames = 60;
         static constexpr std::size_t CameraPanPeriodFrames = 120;
         static constexpr std::size_t CameraTravelPeriodFrames = 600;
 
@@ -115,7 +120,7 @@ namespace PlutoGE
                 throw std::invalid_argument("Usage: --benchmark-project <project> <output.csv> [frames=600] [warmup=120] [--frozen-render] "
                                             "[--geometry-diagnostic=<mode>|--scalar-shadows] [--capture=<frame.png>] [--serial-render] [--cpu-instance-binning] [--no-instance-batching] [--window=<W>x<H>] [--upscaler=<none|dlss|fsr2>[:<quality>]] "
                                             "[--quality=low|medium|high|ultra] [--quality-setting=<id>=<value>]... [--foliage-detail=<0.25..2>] [--camera-pan=<degrees>] [--camera-travel=<metres>] "
-                                            "[--disable-effects=<Type>[,<Type>...]|all] "
+                                            "[--disable-effects=<Type>[,<Type>...]|all] [--toggle-components=<Type>[,<Type>...][:<period>]] "
                                             "[--scene=<scene>] [--arg=<name>=<value>]... [--record-audio=<file.wav>]");
             ProjectBenchmarkOptions result{args[0], args[1]};
             const auto count = [](std::string_view value, bool allowZero)
@@ -139,6 +144,7 @@ namespace PlutoGE
                 constexpr std::string_view foliagePrefix = "--foliage-detail=";
                 constexpr std::string_view qualitySettingPrefix = "--quality-setting=";
                 constexpr std::string_view disablePrefix = "--disable-effects=";
+                constexpr std::string_view togglePrefix = "--toggle-components=";
                 constexpr std::string_view dynamicResolutionPrefix = "--dynamic-resolution=";
                 constexpr std::string_view windowPrefix = "--window=";
                 constexpr std::string_view upscalerPrefix = "--upscaler=";
@@ -255,6 +261,25 @@ namespace PlutoGE
                         if (name.empty())
                             throw std::invalid_argument("Disabled effect names must not be empty");
                         result.disabledEffects.emplace_back(name);
+                        if (comma == std::string_view::npos) break;
+                        names.remove_prefix(comma + 1);
+                    }
+                }
+                else if (value.starts_with(togglePrefix) && result.toggledComponents.empty())
+                {
+                    auto names = value.substr(togglePrefix.size());
+                    if (const auto colon = names.find(':'); colon != std::string_view::npos)
+                    {
+                        result.togglePeriodFrames = count(names.substr(colon + 1), false);
+                        names = names.substr(0, colon);
+                    }
+                    while (true)
+                    {
+                        const auto comma = names.find(',');
+                        const auto name = names.substr(0, comma);
+                        if (name.empty())
+                            throw std::invalid_argument("Toggled component names must not be empty");
+                        result.toggledComponents.emplace_back(name);
                         if (comma == std::string_view::npos) break;
                         names.remove_prefix(comma + 1);
                     }

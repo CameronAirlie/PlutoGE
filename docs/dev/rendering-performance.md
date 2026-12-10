@@ -13,6 +13,7 @@ PlutoGERuntime --benchmark-project <project> <out.csv> [frames] [warmup] --froze
                [--geometry-diagnostic=<mode>] [--capture=<frame.png>] [--serial-render]
                [--quality=low|medium|high|ultra] [--camera-pan=<degrees>] [--camera-travel=<metres>]
                [--disable-effects=<Type>[,<Type>...]|all] [--cpu-instance-binning] [--no-instance-batching]
+               [--toggle-components=<Type>[,<Type>...][:<period>]]
 ```
 
 * Frames record on the render thread unless `--serial-render` is given (see [frame-pipeline.md](frame-pipeline.md));
@@ -54,6 +55,11 @@ PlutoGERuntime --benchmark-project <project> <out.csv> [frames] [warmup] --froze
 * `--disable-effects` turns off the named post-process effects (type names such as `SSAO`, `DDGI`; `all` for
   every one) on the rendering camera each frame, exactly as the editor's Enabled toggle does, so a run per effect
   shows what it costs. A disabled effect records no GPU work at all (`PlutoGE{Vulkan,OpenGL}DisabledEffectTests`).
+* `--toggle-components` flips the Enabled state of every component of the named registered types
+  (`LightComponent`, `PhysicalSkyComponent`, `HeightFogComponent`, `FogVolumeComponent`...) every `period` frames
+  (default 60), as the inspector checkbox does, and logs each flip. Slow frames after a flip show what switching them
+  costs. Put the first flip after the warmup, or the CSV misses it. A cold run needs a new executable path (drivers key
+  their cache by it) and `PLUTO_PIPELINE_CACHE=0`; see "Pipeline stand-ins".
 * `--capture` writes the last presented frame as an upright PNG (Vulkan only).
   Frozen renders are deterministic, so two captures of one mode match exactly
   and any difference between modes is real.
@@ -298,8 +304,35 @@ Check `PLUTO_VULKAN_SHADER_STATS` after any change to these variants. `PLUTO_DEF
 `PLUTOGE_DISABLE_STREAMLINE=1 VK_LOADER_DRIVERS_SELECT=*amd*` selects the integrated Radeon. The benchmark CSV's
 `deferred_capture_pixels` column reports the pass's coverage.
 
-The specialised Wind Fields pipelines use 122–126 VGPRs (two waves) and no scratch. A pipeline compiles on first use
-of a new feature set, for example when the first local light appears, so expect one compile hitch per feature set.
+The specialised Wind Fields pipelines use 122–126 VGPRs (two waves) and no scratch.
+
+### Pipeline stand-ins
+
+A new feature set, such as a light, sun shadow or capture switched on or off, changes every draw's variant at once. The
+frame used to wait for all of them. Each is a BasicLit compile, seconds each on a cold driver cache. Switching the lights
+off in SurvivalGame's LakeDistrict for the first time stopped a frame for 1.27 s (Vega 8, cold run). Now a draw whose
+variant is still compiling binds a compiled pipeline of the same state that draws the same image: same layout,
+culling, shaders and graph structure, at least the wanted features, and at most the wanted optimisation constants
+(`PipelineStandIns.h`). A pipeline with fewer optimisation constants does that work itself and leaves its pixels unmarked,
+and the deferred passes skip unmarked pixels. The same run now has no slow frame: the variant compiles in the
+background (1.47 s) while frames draw with the light-on pipelines.
+In VisualFidelityLab (four lights, local ones included) the same cold switch went from a 13.9 s frame to a worst
+frame of 75.6 ms.
+
+* Switching a path **off** always has a stand-in: the pipelines drawn so far include it.
+* Switching a path **on** for the first time is covered by each specialised variant's general twin: every feature and no
+  optimisation constant. The twin is created alongside the variant at `CompileTiming::Idle`, which a worker compiles
+  only when no other compile is queued. Until a twin is compiled, or when the G-buffer layout changes (the first local
+  light with deferred local lights), the frame still waits.
+* The deferred lighting pass and the directional shadow mask use the same rule for their own variants.
+* Fog-media and fog-scattering pipelines compile at idle priority rather than on first use, so the first fog volume or
+  glowing light usually finds them ready.
+* `RhiSceneRenderer` turns stand-ins on (`BasicRenderer::SetPipelineStandIns`). A bare `BasicRenderer` keeps them off, so
+  render checks compare the exact variants they name. `PLUTO_PIPELINE_STAND_INS=0` turns them off in any host, for A/B
+  runs. `PlutoGEPipelineStandInsTests` covers the rule, and `PlutoGEVulkanPipelineStandInTests` checks that a frame
+  drawn with stand-ins matches its exact variants.
+* The pipeline cache file is saved on a compiler worker. It used to be saved on whichever thread finished the last
+  compile, which could be the render thread.
 
 `atlasOffsets` in the directional VSM filter was indexed by loop counters, so it lived in scratch memory. The corner
 loops now unroll and the reference path selects with constant indices; the image is unchanged.

@@ -151,8 +151,37 @@ namespace PlutoGE::render
         return cull;
     }
 
+    namespace
+    {
+        // GeometryPipelineKey::state's optimisation constants: shadow mask (13), deferred local lights (14), prepassed
+        // coverage (15), shadow mask only (17) and deferred captures (18). The rest is pipeline state.
+        constexpr unsigned GeometryOptimisationBits = (1u << 13) | (1u << 14) | (1u << 15) | (1u << 17) | (1u << 18);
+
+        // Templates over BasicRenderer::GeometryPipelineKey, which only the renderer names.
+        template <typename Key>
+        PipelineVariantTraits GeometryVariantTraits(const Key &key) noexcept
+        {
+            return {.state = key.state & ~GeometryOptimisationBits, .structure = key.graphStructure,
+                    .features = key.features, .optimisations = key.state & GeometryOptimisationBits};
+        }
+
+        // Transparent keys: sidedness and see-through (bits 0-1), translucency features above them.
+        template <typename Key>
+        PipelineVariantTraits TransparentVariantTraits(const Key &key) noexcept
+        {
+            return {.state = key.state & 3u, .structure = key.graphStructure,
+                    .features = key.features | (std::uint64_t(key.state >> 2) << 32)};
+        }
+
+        // Bindless keys: layout, culling and prepass (bits 0-5), optimisation constants (6-9), surface features above.
+        PipelineVariantTraits BindlessVariantTraits(std::uint64_t key) noexcept
+        {
+            return {.state = key & 0x3Fu, .features = key >> 32, .optimisations = static_cast<std::uint32_t>((key >> 6) & 0xFu)};
+        }
+    }
+
     rhi::PipelineHandle BasicRenderer::GeometryPipeline(const BasicDraw &draw, bool instanced,
-        GeometryOutputLayout layout, bool depthOnly, bool prepassed)
+        GeometryOutputLayout layout, bool depthOnly, bool prepassed, bool prepareStandIn)
     {
         // Terrain layers use their own standard-material variant; without its shaders they draw as standard.
         const bool terrain = draw.terrainLayers && m_terrainShaders.Available();
@@ -170,12 +199,13 @@ namespace PlutoGE::render
             ? ShaderGraphVariantCache::Code{}
             : GraphFragmentVariant(m_graphVariants.get(), draw, layout, depthOnly);
         // Shading pipelines specialise to the lighting paths in use; depth-only ones keep the general shader.
-        const std::uint32_t features = depthOnly ? AllSurfaceFeatures
+        // A stand-in being prepared is the general variant: every feature and no optimisation constant.
+        const std::uint32_t features = depthOnly || prepareStandIn ? AllSurfaceFeatures
                                                  : DrawSurfaceFeatures(m_surfaceFeatures, draw, SurfaceDrawContext{.lightmapSkyVisibility = m_surfaceLightmapSkyVisibility});
         // A prepassed shading pipeline's fragments are the coverage depth's, so it can read the frame's shadow mask.
-        const bool shadowMask = !depthOnly && prepassed && m_shadowMaskActive;
+        const bool shadowMask = !depthOnly && !prepareStandIn && prepassed && m_shadowMaskActive;
         // The frame's deferred local-light pass lights this draw (its layout always has the G-buffer it reads).
-        const bool deferredLocalLights = !depthOnly && m_deferredLocalLightsActive && standard &&
+        const bool deferredLocalLights = !depthOnly && !prepareStandIn && m_deferredLocalLightsActive && standard &&
             DeferredLocalLightEligible(draw) && layout >= GeometryOutputLayout::Surface &&
             layout != GeometryOutputLayout::SurfaceIndirect;
         // A prepassed masked surface: its prepass ran the same alpha test through the same vertex transform
@@ -183,10 +213,10 @@ namespace PlutoGE::render
         // equal depth test selects exactly its covered fragments and the shading pass drops the discard, letting
         // depth be tested before shading (kSurfacePrepassedCoverage). Without it a masked graph shades every texel of
         // its holes before discarding them: a stadium net paid its full lit graph over the whole shell.
-        const bool prepassedCoverage = !depthOnly && prepassed && m_prepassedCoverage && draw.alphaMode == 1 &&
+        const bool prepassedCoverage = !depthOnly && !prepareStandIn && prepassed && m_prepassedCoverage && draw.alphaMode == 1 &&
             !GraphDeformsVertices(draw) && !impostor;
         const bool shadowMaskOnly = shadowMask && ShadowMaskOnly(draw);
-        const bool deferredCaptures = !depthOnly && standard && !terrain && !impostor && !grass &&
+        const bool deferredCaptures = !depthOnly && !prepareStandIn && standard && !terrain && !impostor && !grass &&
             DefersCaptures(draw, features, shadowMaskOnly, layout);
         const GeometryPipelineKey key{
             static_cast<unsigned>(layout) | (unsigned(instanced) << 3) | (unsigned(standard) << 4) |
@@ -195,10 +225,16 @@ namespace PlutoGE::render
                 (unsigned(deferredLocalLights) << 14) | (unsigned(prepassedCoverage) << 15) | (unsigned(grass) << 16) |
                 (unsigned(shadowMaskOnly) << 17) | (unsigned(deferredCaptures) << 18),
             features, graphFragment ? ShaderGraphStructureHash(*draw.shaderGraphProgram) : 0};
-        if (!standard && EvaluatesGraph(draw) && !(depthOnly && depthResources != DepthResources::Full))
+        if (!standard && !prepareStandIn && EvaluatesGraph(draw) && !(depthOnly && depthResources != DepthResources::Full))
             ++(graphFragment ? m_frameStats.graphSpecializedDraws : m_frameStats.graphInterpretedDraws);
-        auto found = m_geometryPipelines.find(key);
-        if (found != m_geometryPipelines.end()) return found->second.Get();
+        const bool standIns = m_pipelineStandIns;
+        const auto select = [&](rhi::PipelineHandle wanted)
+        {
+            return standIns && !prepareStandIn
+                ? m_geometryStandIns.Select(*m_device, m_geometryPipelines, key, wanted, GeometryVariantTraits<GeometryPipelineKey>) : wanted;
+        };
+        if (const auto found = m_geometryPipelines.find(key); found != m_geometryPipelines.end())
+            return select(found->second.Get());
         auto descriptor = m_geometryDescriptors[instanced ? 1 : 0];
         descriptor.cullMode = cull;
         const auto &standardVertex = m_standardVertices[instanced ? 1 : 0];
@@ -289,9 +325,11 @@ namespace PlutoGE::render
             : impostor ? (depthOnly ? "Impostor coverage" : "Impostor cards")
             : terrain ? (depthOnly ? "Terrain coverage" : "Terrain layers")
             : depthOnly ? "Geometry coverage" : "Geometry required outputs";
+        if (prepareStandIn) descriptor.compileTiming = rhi::GraphicsPipelineDescriptor::CompileTiming::Idle;
         auto pipeline = rhi::GraphicsPipeline(*m_device, m_device->CreateGraphicsPipeline(descriptor));
         const auto handle = pipeline.Get();
         m_geometryPipelines.emplace(key, std::move(pipeline));
+        m_geometryStandIns.Created(handle);
         if (standard && !terrain && !impostor && !grass)
         {
             // Prepare the matching graph path when the scene first prepares
@@ -302,24 +340,35 @@ namespace PlutoGE::render
             static const auto graph = std::make_shared<const ShaderGraphProgram>();
             auto graphDraw = draw;
             graphDraw.shaderGraphProgram = graph;
-            (void)GeometryPipeline(graphDraw, instanced, layout, depthOnly, prepassed);
+            (void)GeometryPipeline(graphDraw, instanced, layout, depthOnly, prepassed, prepareStandIn);
         }
-        return handle;
+        // A specialised variant gets its general twin, compiled when the compiler is otherwise idle, so the variants a
+        // later change of the frame's features needs have a stand-in while they compile.
+        if (standIns && !prepareStandIn && (features != AllSurfaceFeatures || (key.state & GeometryOptimisationBits)))
+            (void)GeometryPipeline(draw, instanced, layout, depthOnly, prepassed, true);
+        return select(handle);
     }
 
-    rhi::PipelineHandle BasicRenderer::TransparentPipeline(const BasicDraw &draw)
+    rhi::PipelineHandle BasicRenderer::TransparentPipeline(const BasicDraw &draw, bool prepareStandIn)
     {
-        const std::uint32_t features = DrawSurfaceFeatures(m_surfaceFeatures, draw,
+        const std::uint32_t features = prepareStandIn ? AllSurfaceFeatures : DrawSurfaceFeatures(m_surfaceFeatures, draw,
             SurfaceDrawContext{.lightmapSkyVisibility = m_surfaceLightmapSkyVisibility});
-        const std::uint32_t translucency = DrawTranslucencyFeatures(draw, {.globalIllumination = m_ddgiLightsTransparency});
+        const std::uint32_t translucency = prepareStandIn ? AllTranslucencyFeatures
+            : DrawTranslucencyFeatures(draw, {.globalIllumination = m_ddgiLightsTransparency});
         const auto graphFragment = TransparentGraphFragmentVariant(m_graphVariants.get(), draw);
-        if (EvaluatesGraph(draw))
+        if (EvaluatesGraph(draw) && !prepareStandIn)
             ++(graphFragment ? m_frameStats.graphSpecializedDraws : m_frameStats.graphInterpretedDraws);
         // Pipeline state in the low bits, the translucency features above them; the surface features have their own field.
         const GeometryPipelineKey key{unsigned(draw.twoSided) | (unsigned(draw.seeThrough) << 1) | (translucency << 2),
                                       features, graphFragment ? ShaderGraphStructureHash(*draw.shaderGraphProgram) : 0};
+        const bool standIns = m_pipelineStandIns;
+        const auto select = [&](rhi::PipelineHandle wanted)
+        {
+            return standIns && !prepareStandIn
+                ? m_transparentStandIns.Select(*m_device, m_transparentPipelines, key, wanted, TransparentVariantTraits<GeometryPipelineKey>) : wanted;
+        };
         if (const auto found = m_transparentPipelines.find(key); found != m_transparentPipelines.end())
-            return found->second.Get();
+            return select(found->second.Get());
         auto descriptor = m_transparentDescriptor;
         if (draw.twoSided) descriptor.cullMode = rhi::CullMode::None;
         // See-through translucency (MaterialConfig::seeThrough): the same shading, tested against no depth.
@@ -330,10 +379,14 @@ namespace PlutoGE::render
             : (draw.twoSided ? "RHI glass and translucency (two sided)" : "RHI glass and translucency");
         ApplySurfaceFeatures(descriptor, features);
         ApplyTranslucencyFeatures(descriptor, translucency);
+        if (prepareStandIn) descriptor.compileTiming = rhi::GraphicsPipelineDescriptor::CompileTiming::Idle;
         auto pipeline = rhi::GraphicsPipeline(*m_device, m_device->CreateGraphicsPipeline(descriptor));
         const auto handle = pipeline.Get();
         m_transparentPipelines.emplace(key, std::move(pipeline));
-        return handle;
+        m_transparentStandIns.Created(handle);
+        if (standIns && !prepareStandIn && (features != AllSurfaceFeatures || translucency != AllTranslucencyFeatures))
+            (void)TransparentPipeline(draw, true);
+        return select(handle);
     }
 
     bool BasicRenderer::ShadowMaskOnly(const BasicDraw &draw) const noexcept
@@ -360,22 +413,30 @@ namespace PlutoGE::render
     }
 
     rhi::PipelineHandle BasicRenderer::BindlessGeometryPipeline(const BasicDraw &draw, GeometryOutputLayout layout,
-                                                                bool prepassed)
+                                                                bool prepassed, bool prepareStandIn)
     {
         const auto cull = GeometryCullMode(draw);
-        const std::uint32_t features = DrawSurfaceFeatures(m_surfaceFeatures, draw, SurfaceDrawContext{.lightmapSkyVisibility = m_surfaceLightmapSkyVisibility});
-        const bool shadowMask = prepassed && m_shadowMaskActive;
-        const bool deferredLocalLights = m_deferredLocalLightsActive && DeferredLocalLightEligible(draw) &&
+        // A stand-in being prepared is the general variant: every feature and no optimisation constant.
+        const std::uint32_t features = prepareStandIn ? AllSurfaceFeatures
+            : DrawSurfaceFeatures(m_surfaceFeatures, draw, SurfaceDrawContext{.lightmapSkyVisibility = m_surfaceLightmapSkyVisibility});
+        const bool shadowMask = !prepareStandIn && prepassed && m_shadowMaskActive;
+        const bool deferredLocalLights = !prepareStandIn && m_deferredLocalLightsActive && DeferredLocalLightEligible(draw) &&
             layout >= GeometryOutputLayout::Surface && layout != GeometryOutputLayout::SurfaceIndirect;
         const bool shadowMaskOnly = shadowMask && ShadowMaskOnly(draw);
-        const bool deferredCaptures = DefersCaptures(draw, features, shadowMaskOnly, layout);
+        const bool deferredCaptures = !prepareStandIn && DefersCaptures(draw, features, shadowMaskOnly, layout);
         // Pipeline state in the low word, the surface features in the high one.
         const std::uint64_t key = static_cast<unsigned>(layout) | (unsigned(cull) << 3) | (unsigned(prepassed) << 5) |
                                   (unsigned(shadowMask) << 6) | (unsigned(deferredLocalLights) << 7) |
                                   (unsigned(shadowMaskOnly) << 8) | (unsigned(deferredCaptures) << 9) |
                                   (std::uint64_t(features) << 32);
+        const bool standIns = m_pipelineStandIns;
+        const auto select = [&](rhi::PipelineHandle wanted)
+        {
+            return standIns && !prepareStandIn
+                ? m_bindlessStandIns.Select(*m_device, m_bindlessGeometryPipelines, key, wanted, BindlessVariantTraits) : wanted;
+        };
         if (const auto found = m_bindlessGeometryPipelines.find(key); found != m_bindlessGeometryPipelines.end())
-            return found->second.Get();
+            return select(found->second.Get());
         // The standard opaque surface with object and material inputs from GpuDrivenOpaque's tables: no material
         // uniforms, material texture slots or object uniforms, and the bindless texture table.
         auto descriptor = m_geometryDescriptors[0];
@@ -403,10 +464,14 @@ namespace PlutoGE::render
         ApplySurfaceShadowMaskOnly(descriptor, shadowMaskOnly);
         ApplySurfaceDeferredCaptures(descriptor, deferredCaptures);
         descriptor.debugName = "GPU-driven opaque geometry";
+        if (prepareStandIn) descriptor.compileTiming = rhi::GraphicsPipelineDescriptor::CompileTiming::Idle;
         auto pipeline = rhi::GraphicsPipeline(*m_device, m_device->CreateGraphicsPipeline(descriptor));
         const auto handle = pipeline.Get();
         m_bindlessGeometryPipelines.emplace(key, std::move(pipeline));
-        return handle;
+        m_bindlessStandIns.Created(handle);
+        if (standIns && !prepareStandIn && (features != AllSurfaceFeatures || (key & 0x3C0u)))
+            (void)BindlessGeometryPipeline(draw, layout, prepassed, true);
+        return select(handle);
     }
 
 }

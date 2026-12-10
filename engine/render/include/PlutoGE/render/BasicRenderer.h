@@ -38,6 +38,7 @@
 #include "PlutoGE/render/ShadowMethod.h"
 #include "PlutoGE/render/VirtualShadowMaps.h"
 #include "PlutoGE/render/OcclusionCulling.h"
+#include "PlutoGE/render/PipelineStandIns.h"
 
 #include "PlutoGE/render/rhi/Resource.h"
 
@@ -1561,6 +1562,16 @@ namespace PlutoGE::render
         // Specialises Vulkan geometry pipelines to the lighting paths the frame and material use (src/SurfaceFeatures.h).
         // On by default; the images agree, so switching it off is for comparisons.
         void SetSurfaceSpecialization(bool enabled) noexcept { m_surfaceSpecialization = enabled; }
+        // While a draw's specialised pipeline compiles, draws it with a compiled one that renders the same image
+        // (PipelineStandIns.h), so a change of the frame's lighting paths (a light, sky or fog switched on or off) never
+        // waits for driver compiles. Off by default here, so render checks compare the exact variants they name;
+        // RhiSceneRenderer turns it on.
+        void SetPipelineStandIns(bool enabled);
+        // Pipeline keys the last frame drew with a stand-in, for checks and diagnostics.
+        [[nodiscard]] std::size_t PipelineStandInsInUse() const noexcept
+        {
+            return m_geometryStandIns.StandInCount() + m_bindlessStandIns.StandInCount() + m_transparentStandIns.StandInCount();
+        }
         // Instanced shadow-cascade casters with a LOD chain draw each instance chunk at the camera passes' LOD (on by
         // default; off casts whole draws at their own LOD, as virtual shadow maps still do).
         void SetShadowCasterLods(bool enabled) noexcept { m_shadowLods = enabled; }
@@ -1695,13 +1706,16 @@ namespace PlutoGE::render
     private:
         void PrepareMeshVertexUpdate(BasicMesh &mesh, std::span<const BasicVertex> vertices, bool geometryChanged,
                                      std::span<const ShadowGeometryCluster> shadowClusters);
+        // The pipelines below return a compiled stand-in while the draw's own variant compiles (PipelineStandIns.h).
+        // `prepareStandIn` instead creates, at idle priority, the general variant (every feature, no optimisation
+        // constant) that can stand in for any variant of the draw's pipeline state, and returns it.
         [[nodiscard]] rhi::PipelineHandle GeometryPipeline(const BasicDraw &draw, bool instanced,
-            GeometryOutputLayout layout, bool depthOnly, bool prepassed);
+            GeometryOutputLayout layout, bool depthOnly, bool prepassed, bool prepareStandIn = false);
         // The face culling a surface draw uses: material culling with the model's handedness, or none.
         [[nodiscard]] rhi::CullMode GeometryCullMode(const BasicDraw &draw) const;
         // The GPU-driven (bindless) standard opaque pipeline matching GeometryPipeline for a shading draw.
         [[nodiscard]] rhi::PipelineHandle BindlessGeometryPipeline(const BasicDraw &draw, GeometryOutputLayout layout,
-                                                                   bool prepassed);
+                                                                   bool prepassed, bool prepareStandIn = false);
         // Per-draw halves of this frame's decisions, shared by both pipeline builders: whether a prepassed draw reads
         // the shadow mask without the in-shader fallback (kSurfaceShadowMaskOnly), and whether a shading draw with
         // `features` leaves capture reflections to the deferred pass (kSurfaceDeferredCaptures).
@@ -1719,6 +1733,7 @@ namespace PlutoGE::render
         void EnsureGeometryTargets(GeometryOutputLayout layout);
         bool m_compactGeometry = true, m_depthPrepass = true, m_materialCulling = true;
         bool m_surfaceSpecialization = true;
+        bool m_pipelineStandIns = false;
         bool m_shadowLods = true;
         bool m_cloudTraceInterleave = true;
         bool m_shadowMaskEnabled = true;
@@ -1758,8 +1773,10 @@ namespace PlutoGE::render
             }
         };
         std::unordered_map<GeometryPipelineKey, rhi::GraphicsPipeline, GeometryPipelineKeyHash> m_geometryPipelines;
+        PipelineStandIns<GeometryPipelineKey, GeometryPipelineKeyHash> m_geometryStandIns;
         BasicBindlessShaderPackage m_bindlessShaders;
         std::unordered_map<std::uint64_t, rhi::GraphicsPipeline> m_bindlessGeometryPipelines;
+        PipelineStandIns<std::uint64_t> m_bindlessStandIns;
         std::unique_ptr<GpuDrivenOpaque> m_gpuDriven;
         bool m_gpuDrivenOpaqueEnabled = true;
         std::unique_ptr<GpuInstanceCulling> m_gpuInstanceCulling;
@@ -1983,13 +2000,14 @@ namespace PlutoGE::render
         // use their generated Transparent variant (ShaderGraphVariantStage) once compiled, keyed by graph structure.
         rhi::GraphicsPipelineDescriptor m_transparentDescriptor;
         std::unordered_map<GeometryPipelineKey, rhi::GraphicsPipeline, GeometryPipelineKeyHash> m_transparentPipelines;
+        PipelineStandIns<GeometryPipelineKey, GeometryPipelineKeyHash> m_transparentStandIns;
         [[nodiscard]] bool TransparencyAvailable() const noexcept
         {
             return !m_transparentDescriptor.fragmentShader.spirv.empty();
         }
         // The pipeline for a blended draw: its sidedness, MaterialConfig::seeThrough (no depth test) and features.
         // Records on the thread that records translucency; that pass alone uses the map.
-        rhi::PipelineHandle TransparentPipeline(const BasicDraw &draw);
+        rhi::PipelineHandle TransparentPipeline(const BasicDraw &draw, bool prepareStandIn = false);
         rhi::GraphicsPipeline m_glassSceneCopyPipeline;
         rhi::GraphicsPipeline m_glassColorCopyPipeline, m_glassDepthCopyPipeline;
         rhi::GraphicsPipeline m_skyQuadraturePipeline;

@@ -77,6 +77,7 @@ namespace PlutoGE::render::rhi::vulkan
                               std::span<const std::byte> rows) override;
         [[nodiscard]] SamplerHandle CreateSampler(const SamplerDescriptor &) override;
         [[nodiscard]] PipelineHandle CreateGraphicsPipeline(const GraphicsPipelineDescriptor &) override;
+        [[nodiscard]] bool IsPipelineReady(PipelineHandle) const override;
         [[nodiscard]] PipelineHandle CreateComputePipeline(const ComputePipelineDescriptor &) override;
         void UpdateBuffer(BufferHandle, std::size_t, std::span<const std::byte>) override;
         void DestroyBuffer(BufferHandle) override;

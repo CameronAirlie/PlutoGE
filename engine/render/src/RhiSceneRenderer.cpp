@@ -209,6 +209,7 @@ namespace PlutoGE::render
         renderer->SetSubmissionLabel(m_submissionLabel);
         renderer->SetGpuInstanceCulling(m_gpuInstanceCulling);
         renderer->SetGpuInstanceBatching(m_gpuInstanceBatching);
+        renderer->SetPipelineStandIns(PipelineStandInsEnabled());
         m_device = &device;
         // Weak ownership prevents cached resources outliving their device. All
         // renderers are initialized and used on the rendering thread.

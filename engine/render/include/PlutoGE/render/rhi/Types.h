@@ -391,8 +391,10 @@ namespace PlutoGE::render::rhi
         // When a device that compiles pipelines asynchronously (Vulkan) compiles this one. Background starts at
         // creation, so a pipeline needed soon is ready by its first draw. OnFirstUse waits for the first draw that
         // needs it, and never compiles a pipeline that is only bound for its resource layout or never drawn with.
+        // Idle starts on a worker only once no Background compile is waiting, for pipelines prepared ahead of need
+        // (a stand-in for variants still to come) that must not delay the ones frames are waiting for.
         // Devices that compile at creation ignore it.
-        enum class CompileTiming : std::uint8_t { Background, OnFirstUse };
+        enum class CompileTiming : std::uint8_t { Background, OnFirstUse, Idle };
         CompileTiming compileTiming = CompileTiming::Background;
     };
 

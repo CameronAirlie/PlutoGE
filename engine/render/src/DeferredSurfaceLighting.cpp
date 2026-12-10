@@ -182,12 +182,15 @@ namespace PlutoGE::render
             ? (features & (SurfaceLocalLights | SurfaceVirtualShadows | SurfaceCascadedShadows)) | SurfaceReflectionCaptures |
                   SurfaceDiffuseVolumes
             : SurfaceReflectionCaptures | SurfaceDiffuseVolumes;
-        const std::uint64_t key = std::uint64_t(surfaceFeatures) | (std::uint64_t(terms) << 32) |
-                                  (std::uint64_t(reflections) << 40);
-        auto found = m_pipelines.find(key);
-        if (found == m_pipelines.end())
+        const auto keyOf = [&](std::uint32_t features)
+        {
+            return std::uint64_t(features) | (std::uint64_t(terms) << 32) | (std::uint64_t(reflections) << 40);
+        };
+        const std::uint64_t key = keyOf(surfaceFeatures);
+        const auto create = [&](std::uint32_t surfaceFeatures, rhi::GraphicsPipelineDescriptor::CompileTiming timing)
         {
             auto descriptor = m_descriptor;
+            descriptor.compileTiming = timing;
             descriptor.fragmentShader = reflections ? m_reflectionsFragment : m_colorFragment;
             // Both targets are the geometry pass's RGBA16F scene colour and environment reflection.
             constexpr auto TargetFormat = rhi::Format::R16G16B16A16Float;
@@ -198,9 +201,25 @@ namespace PlutoGE::render
                 descriptor.specializationConstants.push_back({TermConstantIds[bit], (terms >> bit) & 1u});
             descriptor.debugName = reflections ? "Deferred surface lighting (with reflection target)"
                                                : "Deferred surface lighting";
-            found = m_pipelines.emplace(key, rhi::GraphicsPipeline(*m_device, m_device->CreateGraphicsPipeline(descriptor))).first;
+            const auto found = m_pipelines.emplace(keyOf(surfaceFeatures),
+                rhi::GraphicsPipeline(*m_device, m_device->CreateGraphicsPipeline(descriptor))).first;
+            m_standIns.Created(found->second.Get());
+            return found;
+        };
+        auto found = m_pipelines.find(key);
+        if (found == m_pipelines.end())
+        {
+            found = create(surfaceFeatures, rhi::GraphicsPipelineDescriptor::CompileTiming::Background);
+            // The general variant of these terms, at idle priority: the stand-in for the variants a later change of the
+            // frame's features needs.
+            if (m_pipelineStandIns && surfaceFeatures != AllSurfaceFeatures && !m_pipelines.contains(keyOf(AllSurfaceFeatures)))
+                (void)create(AllSurfaceFeatures, rhi::GraphicsPipelineDescriptor::CompileTiming::Idle);
         }
-        return found->second.Get();
+        if (!m_pipelineStandIns) return found->second.Get();
+        return m_standIns.Select(*m_device, m_pipelines, key, found->second.Get(), [](std::uint64_t candidate)
+        {
+            return PipelineVariantTraits{.state = candidate >> 32, .features = candidate & 0xFFFFFFFFu};
+        });
     }
 
     void DeferredSurfaceLighting::Record(rhi::ICommandContext &commands, std::uint32_t terms, std::uint32_t features,

@@ -905,6 +905,13 @@ namespace PlutoGE::render
 
     BasicRenderer::~BasicRenderer() = default;
 
+    void BasicRenderer::SetPipelineStandIns(bool enabled)
+    {
+        m_pipelineStandIns = enabled;
+        if (m_shadowMask) m_shadowMask->SetPipelineStandIns(enabled);
+        if (m_deferredSurfaceLighting) m_deferredSurfaceLighting->SetPipelineStandIns(enabled);
+    }
+
     bool BasicRenderer::Initialize(rhi::IRenderDevice &device, const BasicRendererShaderPackage &shaders)
     {
         Shutdown();
@@ -1322,7 +1329,7 @@ namespace PlutoGE::render
                                                        rhi::Format outputFormat = rhi::Format::R16G16B16A16Float,
                                                        std::initializer_list<std::uint32_t> extraTextures = {},
                                                        std::initializer_list<rhi::Format> colorTargets = {},
-                                                       bool compileOnFirstUse = false)
+                                                       bool compileWhenIdle = false)
             {
                 rhi::GraphicsPipelineDescriptor postDescriptor;
                 postDescriptor.vertexShader = vertex;
@@ -1428,8 +1435,10 @@ namespace PlutoGE::render
                         {slot, 0, slot, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment});
                 if (colorTargets.size() > 0)
                     postDescriptor.colorFormats.assign(colorTargets.begin(), colorTargets.end());
-                if (compileOnFirstUse)
-                    postDescriptor.compileTiming = rhi::GraphicsPipelineDescriptor::CompileTiming::OnFirstUse;
+                // Passes only some views need compile once nothing more urgent is compiling, so they are usually ready
+                // before the first view that needs them (which otherwise compiled them inside its frame).
+                if (compileWhenIdle)
+                    postDescriptor.compileTiming = rhi::GraphicsPipelineDescriptor::CompileTiming::Idle;
                 postDescriptor.cullMode = rhi::CullMode::None;
                 postDescriptor.depthTest = false;
                 postDescriptor.depthWrite = false;
@@ -1520,8 +1529,8 @@ namespace PlutoGE::render
                 m_fogFroxels = std::make_unique<FogFroxelVolume>();
                 m_fogFroxels->SetSettings(ScaleFogFroxelDetail(m_fogFroxelSettings, m_fogFroxelDetail));
             }
-            // The same passes for views with fog volumes or glowing lights (FogMedia.slang), compiled the first time a
-            // view has them: the per-step marches, the injection writing the medium too (slot 6 its history) and the
+            // The same passes for views with fog volumes or glowing lights (FogMedia.slang), compiled at idle priority
+            // (a view that has them before then compiles them as it binds them): the per-step marches, the injection writing the medium too (slot 6 its history) and the
             // froxel marches reading it (slot 5).
             {
                 const auto &media = shaders.fogMedia;
@@ -1546,8 +1555,8 @@ namespace PlutoGE::render
                 }
             }
             // The froxel volume integrated for transparent surfaces (FogScattering.slang): from this frame's lighting
-            // (slot 3), and its local medium too (slot 5) in views with fog media. Compiled the first time a frame
-            // draws transparent surfaces in fog.
+            // (slot 3), and its local medium too (slot 5) in views with fog media. Compiled at idle priority, for the
+            // first frame that draws transparent surfaces in fog.
             if (m_fogFroxels && hasShader(shaders.fogScattering))
             {
                 m_fogScatteringPipelines[0] = createPostProcessPipeline(shaders.fogScattering.vertex,
@@ -1845,12 +1854,18 @@ namespace PlutoGE::render
             auto shadowMask = std::make_unique<DirectionalShadowMask>();
             if (shadowMask->Initialize(device, m_geometryDescriptors[0], shaders.directionalShadowMask.vertex,
                                        shaders.directionalShadowMask.fragment))
+            {
                 m_shadowMask = std::move(shadowMask);
+                m_shadowMask->SetPipelineStandIns(m_pipelineStandIns);
+            }
             auto deferredSurfaceLighting = std::make_unique<DeferredSurfaceLighting>();
             if (deferredSurfaceLighting->Initialize(device, m_geometryDescriptors[0],
                     {shaders.deferredSurfaceLighting.vertex, shaders.deferredSurfaceLighting.fragment,
                      shaders.deferredSurfaceLightingReflections.fragment}))
+            {
                 m_deferredSurfaceLighting = std::move(deferredSurfaceLighting);
+                m_deferredSurfaceLighting->SetPipelineStandIns(m_pipelineStandIns);
+            }
             auto globalIllumination = std::make_unique<ScreenSpaceGlobalIllumination>();
             if (globalIllumination->Initialize(device, {shaders.ssgiTrace, fullscreen(shaders.ssgiFilter),
                                                         fullscreen(shaders.ssgiTemporal), fullscreen(shaders.ssgiComposite)}))
@@ -1977,6 +1992,7 @@ namespace PlutoGE::render
         ResetVctResources();
         m_geometryArena.reset();
         m_geometryPipelines.clear();
+        m_geometryStandIns.Clear();
         m_geometryDescriptors = {};
         m_compactFragments = {};
         m_coverageFragments = {};
@@ -2077,6 +2093,7 @@ namespace PlutoGE::render
         m_detailGrassShaders = {};
         m_detailGrassFields = {};
         m_bindlessGeometryPipelines.clear();
+        m_bindlessStandIns.Clear();
         m_gpuSkinning.reset();
         m_deferredProbeIrradiance.reset();
         m_backgroundMotion.reset();
@@ -2173,6 +2190,7 @@ namespace PlutoGE::render
         m_outlines.reset();
         m_outlineLayers = {};
         m_transparentPipelines.clear();
+        m_transparentStandIns.Clear();
         m_transparentDescriptor = {};
         m_glassSceneCopyPipeline.Reset();
         m_glassColorCopyPipeline.Reset();
@@ -2981,6 +2999,12 @@ namespace PlutoGE::render
             m_directionalShadowReceivers = receiverShadows;
         if (cascadedShadowsActive)
             EnsureShadowTargets(lighting);
+        else if (lighting.shadowMethod == ShadowMethod::Cascaded)
+        {
+            // The sun or its shadows are off for now: keep the cascades' storage, so switching them back on does not
+            // re-create it, but redraw every cascade then (casters and the light may have changed meanwhile).
+            m_shadowCacheValid.fill(false);
+        }
         else
         {
             // Release CSM storage when switching methods; VSM never maintains

@@ -67,13 +67,14 @@ namespace PlutoGE::render::rhi::vulkan
         VulkanPipelineCompiler &operator=(const VulkanPipelineCompiler &) = delete;
 
         // When a submitted compile runs. Background: on a worker as soon as one is free (at once on a serial
-        // compiler). OnFirstUse: only when Resolve first asks for the pipeline, on the resolving thread.
-        enum class Start { Background, OnFirstUse };
+        // compiler). OnFirstUse: only when Resolve first asks for the pipeline, on the resolving thread. Idle: on a
+        // worker once no Background compile is queued (or by its first resolver, as for any queued compile).
+        enum class Start { Background, OnFirstUse, Idle };
         // `name` labels the compile in the timings log (SetTimingThreshold).
         [[nodiscard]] std::shared_ptr<Job> Submit(Compile compile, std::string name = {}, Start start = Start::Background);
         [[nodiscard]] bool IsSerial() const noexcept { return m_workers.empty(); }
-        // Called (on the thread that finished last) whenever every submitted compile has finished after at least one
-        // new one did: a moment to persist what was compiled.
+        // Called (on a worker thread) whenever every submitted compile has finished after at least one new one did: a
+        // moment to persist what was compiled.
         void SetIdleCallback(std::function<void()> callback);
         // Workers for a machine: half its hardware threads (the game and render threads keep theirs), 2 to 8;
         // PLUTO_PIPELINE_COMPILE_THREADS overrides it (0 for serial compiles, for comparisons).
@@ -89,8 +90,10 @@ namespace PlutoGE::render::rhi::vulkan
 
         std::mutex m_mutex;
         std::condition_variable m_wake;
-        std::deque<std::shared_ptr<Job>> m_queue;
+        std::deque<std::shared_ptr<Job>> m_queue, m_idleQueue;
         bool m_stopping = false;
+        // The idle callback, handed to a worker by a thread that must not run it.
+        bool m_idlePending = false;
         std::size_t m_compiling = 0, m_compiledSinceIdle = 0;
         std::function<void()> m_idle;
         std::atomic<double> m_timingThresholdMs{-1.0};

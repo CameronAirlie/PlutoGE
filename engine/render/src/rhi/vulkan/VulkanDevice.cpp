@@ -5799,7 +5799,9 @@ namespace PlutoGE::render::rhi::vulkan
             build->DestroyModules();
             return result;
         }, descriptor.debugName, descriptor.compileTiming == GraphicsPipelineDescriptor::CompileTiming::OnFirstUse
-            ? VulkanPipelineCompiler::Start::OnFirstUse : VulkanPipelineCompiler::Start::Background);
+            ? VulkanPipelineCompiler::Start::OnFirstUse
+            : descriptor.compileTiming == GraphicsPipelineDescriptor::CompileTiming::Idle
+            ? VulkanPipelineCompiler::Start::Idle : VulkanPipelineCompiler::Start::Background);
         // A serial compiler has already compiled it: report a failure now, as the device always did.
         if (m_impl->pipelineCompiler->IsSerial() && !CompiledPipeline(resource))
         {
@@ -6266,6 +6268,13 @@ namespace PlutoGE::render::rhi::vulkan
                 m_impl->CollectDeferredResources(0);
         }
     }
+    bool VulkanDevice::IsPipelineReady(PipelineHandle h) const
+    {
+        std::lock_guard lock(m_impl->sharedMutex);
+        const auto *resource = m_impl->pipelines.Get(h);
+        return resource && (!resource->compile || resource->compile->IsDone());
+    }
+
     void VulkanDevice::DestroyPipeline(PipelineHandle h)
     {
         if (DefersToRecordingThread())

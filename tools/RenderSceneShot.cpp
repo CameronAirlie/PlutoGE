@@ -37,6 +37,7 @@
 #include <vector>
 #include <fstream>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 
@@ -58,7 +59,7 @@ int main(int argc, char **argv) try
 {
     using namespace PlutoGE;
     if (argc < 5)
-        throw std::invalid_argument("Usage: PlutoGERenderSceneShot <project-root> <scene> <output.ppm> <camera-name> [--simulate seconds] [--time seconds] [--size WxH] [--debug-view lightmap|lightmap-coverage] [--sequence N [--pan degrees]]\n"
+        throw std::invalid_argument("Usage: PlutoGERenderSceneShot <project-root> <scene> <output.ppm> <camera-name> [--simulate seconds] [--time seconds] [--size WxH] [--debug-view lightmap|lightmap-coverage] [--upscaler dlss|fsr2] [--sequence N [--pan degrees] [--move x,y,z]]\n"
                                     "       PlutoGERenderSceneShot <project-root> <scene> --bake-lighting <output.plutoscene>\n"
                                     "       PlutoGERenderSceneShot <project-root> <scene> --bake-ambient <output.plutoscene>\n"
                                     "       PlutoGERenderSceneShot <project-root> <scene> <output.tga|ppm> --top-down <layout.plutomap> [--size N]");
@@ -128,8 +129,10 @@ int main(int argc, char **argv) try
     float simulateSeconds = 0, shaderTime = 0, poseSeconds = -1;
     render::PostProcessDebugView debugView = render::PostProcessDebugView::None;
     float panDegrees = 0; // --pan: yaw the camera this much per sequence frame, to check temporal effects in motion
+    glm::vec3 moveStep{0.0f}; // --move x,y,z: translate the camera this far (world units) per sequence frame
     int sequenceFrames = 0; // --sequence: N more frames after settling, each written as <output>_NN.ppm
     int settleFrames = 16; // --frames: raise it for virtual shadow pages and DDGI to converge in large scenes
+    render::rhi::TemporalUpscalerOptions upscaler; // --upscaler dlss|fsr2: Quality mode, as a project's runtime upscaler
     unsigned width = 1280, height = 800;
     const bool topDown = std::string_view(argv[4]) == "--top-down";
     assets::JsonValue layout;
@@ -149,6 +152,20 @@ int main(int argc, char **argv) try
         else if (option == "--frames" && argument + 1 < argc) settleFrames = std::max(1, std::stoi(argv[++argument]));
         else if (option == "--sequence" && argument + 1 < argc) sequenceFrames = std::max(0, std::stoi(argv[++argument]));
         else if (option == "--pan" && argument + 1 < argc) panDegrees = std::stof(argv[++argument]);
+        else if (option == "--move" && argument + 1 < argc)
+        {
+            std::istringstream components(argv[++argument]);
+            char comma = 0;
+            if (!(components >> moveStep.x >> comma >> moveStep.y >> comma >> moveStep.z))
+                throw std::invalid_argument("--move takes x,y,z");
+        }
+        else if (option == "--upscaler" && argument + 1 < argc)
+        {
+            const std::string_view technology(argv[++argument]);
+            if (technology == "dlss") upscaler.technology = render::rhi::TemporalUpscaler::Dlss;
+            else if (technology == "fsr2") upscaler.technology = render::rhi::TemporalUpscaler::Fsr2;
+            else throw std::invalid_argument("--upscaler takes dlss or fsr2");
+        }
         else if (option == "--time" && argument + 1 < argc) shaderTime = std::stof(argv[++argument]);
         else if (option == "--pose" && argument + 1 < argc) poseSeconds = std::max(0.0f, std::stof(argv[++argument]));
         else if (option == "--debug-view" && argument + 1 < argc)
@@ -332,6 +349,7 @@ int main(int argc, char **argv) try
     render::RhiSceneRenderer renderer;
     if (!renderer.Initialize(device, library.LoadBasicRendererPackage()))
         throw std::runtime_error("Cannot initialize scene renderer");
+    renderer.SetTemporalUpscalerOptions(upscaler);
     render::CameraData view;
     if (topDown)
     {
@@ -355,7 +373,7 @@ int main(int argc, char **argv) try
         view = render::Camera(config).GetCameraDataForTransform(transform, static_cast<int>(width), static_cast<int>(height));
     }
     else view = camera->GetCameraData(width, height);
-    const auto lighting = render::BuildSceneLighting(view, world.get());
+    auto lighting = render::BuildSceneLighting(view, world.get());
     const auto atmosphere = render::BuildSceneAtmosphere(world.get(), lighting);
     std::vector<render::IPostProcessEffect *> effects;
     if (camera) // Top-down maps are unprocessed so tones match between bakes.
@@ -395,6 +413,12 @@ int main(int argc, char **argv) try
     {
         if (panDegrees != 0.0f)
             view.view = glm::rotate(glm::mat4(1.0f), glm::radians(panDegrees), glm::vec3(0.0f, 1.0f, 0.0f)) * view.view;
+        if (moveStep != glm::vec3(0.0f))
+        {
+            // The view matrix maps world to view: moving the camera by d moves the world by -d.
+            view.view = view.view * glm::translate(glm::mat4(1.0f), -moveStep);
+            lighting.cameraPosition += moveStep;
+        }
         if (!renderer.Render(width, height, view, lighting, visible, casters, effects,
                              atmosphere, pixels, debugView, true, world.get()))
             throw std::runtime_error("Scene render failed");
@@ -413,6 +437,9 @@ int main(int argc, char **argv) try
     const auto &stats = renderer.GetTimingStats();
     std::cout << "Directional shadows: " << stats.directionalShadowStatus << " (" << stats.shadowCandidateCount
               << " casters; " << stats.rigidShadowCastersOutOfReach << " rigid out of reach)\n";
+    if (const auto &status = renderer.GetTemporalUpscalerStatus(); status.requested)
+        std::cout << "Upscaler: " << (status.active ? "active" : "fallback (" + status.reason + ")") << ", "
+                  << status.renderSize.width << 'x' << status.renderSize.height << '\n';
     std::cout << "Ray-traced reflections: " << stats.rayTracedReflectionStatus << " (" << stats.rayTracedInstances
               << " traced instances)\n";
     std::cout << "Deferred probe resolve: " << stats.deferredProbePixels << " pixels\n";

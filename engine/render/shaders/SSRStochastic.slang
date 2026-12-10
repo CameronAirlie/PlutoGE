@@ -143,6 +143,9 @@ bool rayRadiance(float3 hitPoint, int2 source, bool external, float thickness, o
     return true;
 }
 
+// The distance sky rays stand at for reprojection (a virtual image this far behind the surface barely parallaxes).
+static const float SkyReprojectionDistance = 1000.0;
+
 // Neighbours whose rays a pixel reuses, in trace pixels: the orthogonal four on even frames and the diagonal four
 // on odd ones, so temporal accumulation covers all eight at half the cost. Rough lobes reach twice as far.
 static const int ReuseNeighbours = 4;
@@ -173,7 +176,16 @@ float4 reuseMain(FullscreenVertexOutput input) : SV_Target
     const uint pattern = uint(pass.parameters[5].z) & 1u;
     const bool external = pass.parameters[6].z > 0.5;
 
+    // External rays meet radiance the screen never bounded (sunlit walls behind the camera, emitters), so one bright
+    // hit among dim ones flickers as samples rotate. Their radiance is averaged with weights falling with brightness
+    // relative to the environment radiance this pixel already reflects (Karis), which keeps the scale exposure-free;
+    // the covered share stays unweighted.
+    const float2 receiverUv = (float2(surfacePixel) + 0.5) * pass.inverseResolution;
+    const float3 environmentRadiance = environmentSpecularTexture.SampleLevel(receiverUv, 0.0).rgb /
+                                       max(lobes.total, float3(0.0001));
+    const float fireflyScale = 1.0 / max(4.0 * dot(environmentRadiance, float3(0.2126, 0.7152, 0.0722)), 0.0001);
     float3 reflection = 0.0, totalResponse = 0.0, coveredResponse = 0.0;
+    float3 weightedRadiance = 0.0, weightedResponse = 0.0;
     float hitDistance = 0.0, hitWeight = 0.0;
     for (int index = -1; index < ReuseNeighbours; ++index)
     {
@@ -218,20 +230,35 @@ float4 reuseMain(FullscreenVertexOutput input) : SV_Target
         if (sky)
         {
             // The open sky, at infinity: every receiver sees it along the sender's direction.
-            reflection += radianceTexture.Load(int3(source, 0)).rgb * response;
+            const float3 skyRadiance = radianceTexture.Load(int3(source, 0)).rgb;
+            const float damping = 1.0 / (1.0 + dot(skyRadiance, float3(0.2126, 0.7152, 0.0722)) * fireflyScale);
+            weightedRadiance += skyRadiance * response * damping;
+            weightedResponse += response * damping;
             coveredResponse += response;
+            // Far away for temporalMain's reprojection: the sky's image moves with the view direction alone.
+            hitDistance += SkyReprojectionDistance * weight;
+            hitWeight += weight;
             continue;
         }
         if (!hit) continue;
         float3 radiance;
         float confidence;
         if (!rayRadiance(hitPoint, source, external, thickness, radiance, confidence)) continue;
-        reflection += radiance * response * confidence;
+        if (external)
+        {
+            const float damping = 1.0 / (1.0 + dot(radiance, float3(0.2126, 0.7152, 0.0722)) * fireflyScale);
+            weightedRadiance += radiance * response * confidence * damping;
+            weightedResponse += response * confidence * damping;
+        }
+        else
+            reflection += radiance * response * confidence;
         coveredResponse += response * confidence;
         hitDistance += length(hitPoint - receiver.position) * weight;
         hitWeight += weight;
     }
     if (all(totalResponse <= 0.0)) return 0.0;
+    if (external)
+        reflection = weightedRadiance / max(weightedResponse, float3(0.000001)) * coveredResponse;
     const float3 inverseResponse = 1.0 / max(totalResponse, float3(0.000001));
     const float2 surfaceUv = (float2(surfacePixel) + 0.5) * pass.inverseResolution;
     // Only the share of the environment reflection the traced lobe stands for is replaced.

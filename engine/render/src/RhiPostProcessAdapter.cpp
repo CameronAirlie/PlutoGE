@@ -238,8 +238,9 @@ namespace PlutoGE::render
                 result.parameters[2] = {settings.maxRoughness, static_cast<float>(settings.rayCount), 0.0f, 0.0f};
                 result.parameters[3].x = settings.adaptiveRays ? 1.0f : 0.0f;
                 result.parameters[3].y = settings.reference ? 1.0f : 0.0f;
-                // Ray-traced reflections (BasicRenderer::RenderSsr): enabled, max roughness, max distance.
-                result.parameters[5] = {settings.rayTraced ? 1.0f : 0.0f, settings.rayTracedMaxRoughness,
+                // Ray-traced reflections (BasicRenderer::RenderSsr): enabled, max roughness, max distance. Not lane 5:
+                // RhiSceneRenderer writes the camera's clip planes into 5.zw of every depth-reading effect.
+                result.parameters[7] = {settings.rayTraced ? 1.0f : 0.0f, settings.rayTracedMaxRoughness,
                                         settings.rayTracedMaxDistance, 0.0f};
                 return result;
             });

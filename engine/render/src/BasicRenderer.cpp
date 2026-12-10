@@ -2129,7 +2129,7 @@ namespace PlutoGE::render
         m_rayQueryLightOcclusion.reset();
         m_voxelLightOcclusion.reset();
         m_lastVoxelScene.reset();
-        m_lastVoxelSceneFrame = m_lastRayTracingSceneFrame = 0;
+        m_lastVoxelSceneFrame = m_lastRayTracingSceneFrame = m_lastDdgiRayTracingSceneFrame = 0;
         m_ddgi.reset();
         m_surfaceCache.reset();
         m_surfaceCacheFrame = ~0ull;
@@ -7814,30 +7814,49 @@ namespace PlutoGE::render
                                                                  std::span<const BasicDraw> draws,
                                                                  rhi::ICommandContext &commands)
     {
-        // Effect lanes (RhiPostProcessAdapter AdaptSsr): 5 x enabled, y max roughness, z max distance.
-        if (!m_rayTracedReflections || !m_rayTracingScene || effect.parameters[5].x <= 0.5f || !source ||
-            !m_lightingEnvironmentSpecular)
+        // Effect lanes (RhiPostProcessAdapter AdaptSsr): 7 x enabled, y max roughness, z max distance.
+        if (effect.parameters[7].x <= 0.5f)
             return source;
+        auto &status = m_frameStats.rayTracedReflectionStatus;
+        if (!m_rayTracedReflections || !m_rayTracingScene)
+        {
+            status = "Unavailable: the device has no ray query support or the trace shader did not load";
+            return source;
+        }
+        // The environment specular SSR would replace (MakeScreenSpaceView's choice), so the two passes chain.
+        const rhi::TextureHandle environmentSpecular = m_lightingEnvironmentSpecular ? m_lightingEnvironmentSpecular :
+            m_environmentSpecularTarget ? m_environmentSpecularTarget.Get() : rhi::TextureHandle{};
+        if (!source || !environmentSpecular)
+        {
+            status = "Skipped: the geometry pass wrote no environment specular";
+            return source;
+        }
         const ScopedGpuTiming timing(commands, "RHI Ray-Traced Reflections");
-        // DDGI's hardware rays may already have updated the scene this frame (it runs earlier in the chain); then its
-        // settings stand. Otherwise trace what lies within reach of the camera, re-centred every so often.
-        if (m_lastRayTracingSceneFrame != m_frameIndex + 1)
+        // Reuse the scene DDGI's hardware rays built this frame or last (static geometry: last frame's is still right),
+        // so the shared scene is not rebuilt twice a frame to two sets of settings; its hits must carry the textures
+        // this pass samples. Otherwise trace what lies within reach of the camera, re-centred every so often.
+        const bool ddgiScene = m_lastDdgiRayTracingSceneFrame != 0 && m_frameIndex + 1 - m_lastDdgiRayTracingSceneFrame <= 1 &&
+            m_rayTracingScene->GetSettings().texturedHits == m_rayTracedReflections->TexturedHits();
+        if (!ddgiScene && m_lastRayTracingSceneFrame != m_frameIndex + 1)
         {
             constexpr float DefaultReach = 250.0f, Snap = 32.0f;
-            const float reach = effect.parameters[5].z > 0.0f ? effect.parameters[5].z : DefaultReach;
+            const float reach = effect.parameters[7].z > 0.0f ? effect.parameters[7].z : DefaultReach;
             m_rayTracingScene->SetSettings({.minimumInstanceRadius = std::max(frameLighting.rayTracedMinimumInstanceRadius, 0.0f),
                                             .center = glm::round(frameLighting.cameraPosition / Snap) * Snap,
                                             .range = reach + Snap,
                                             .detail = frameLighting.rayTracedGeometryDetail,
                                             .texturedHits = m_rayTracedReflections->TexturedHits()});
             if (!m_rayTracingScene->Update(commands, draws))
+            {
+                status = "Skipped: the traced scene failed to build";
                 return source;
+            }
             m_lastRayTracingSceneFrame = m_frameIndex + 1;
             m_frameStats.rayTracedInstances = m_rayTracingScene->InstanceCount();
         }
         const RayTracedReflections::Settings settings{.intensity = 1.0f,
-                                                      .maxRoughness = effect.parameters[5].y,
-                                                      .maxDistance = effect.parameters[5].z};
+                                                      .maxRoughness = effect.parameters[7].y,
+                                                      .maxDistance = effect.parameters[7].z};
         const RayTracedReflections::Environment environment{
             .physicalSky = frameLighting.physicalSkyEnabled,
             .skyExposure = frameLighting.physicalSkyExposure,
@@ -7849,10 +7868,18 @@ namespace PlutoGE::render
             .ddgi = FrameDdgiForwardResources()};
         // At the G-buffer's resolution, as the lighting targets it replaces.
         const auto view = MakeScreenSpaceView(m_width, m_height);
+        const ScreenSpaceLighting input{source, m_lightingIndirect, environmentSpecular};
+        if (const char *reason = m_rayTracedReflections->SkipReason(view, settings, *m_rayTracingScene, environment, input))
+        {
+            status = reason;
+            return source;
+        }
         const auto lit = m_rayTracedReflections->Record(commands, view, settings, *m_rayTracingScene, frameLighting,
-                                                        environment, {source, m_lightingIndirect,
-                                                                      m_lightingEnvironmentSpecular});
+                                                        environment, input);
         m_lightingEnvironmentSpecular = lit.environmentSpecular;
+        status = std::string(ddgiScene ? "Tracing DDGI's scene (" : "Tracing (") +
+                 std::to_string(m_rayTracingScene->InstanceCount()) + " instances" +
+                 (m_rayTracedReflections->TexturedHits() ? ", textured hits)" : ")");
         return lit.color;
     }
 
@@ -7943,7 +7970,7 @@ namespace PlutoGE::render
                                              m_screenSampler.Get());
                 rays = m_rayQueryDdgiRays.get();
                 m_frameStats.ddgiHardwareRays = true;
-                m_lastRayTracingSceneFrame = m_frameIndex + 1;
+                m_lastRayTracingSceneFrame = m_lastDdgiRayTracingSceneFrame = m_frameIndex + 1;
             }
             m_frameStats.rayTracedInstances = m_rayTracingScene->InstanceCount();
             m_frameStats.rayTracedSkippedInstances = m_rayTracingScene->SkippedInstanceCount();

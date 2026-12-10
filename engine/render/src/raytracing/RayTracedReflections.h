@@ -67,6 +67,11 @@ namespace PlutoGE::render
         // Whether hits sample textures: the scene's records must then name them (RayTracingScene::Settings::texturedHits).
         [[nodiscard]] bool TexturedHits() const noexcept { return m_textured; }
 
+        // Why Record would return its input unchanged, or nullptr when it can trace. Static strings, for frame stats.
+        [[nodiscard]] const char *SkipReason(const ScreenSpaceView &view, const Settings &settings,
+                                             const RayTracingScene &scene, const Environment &environment,
+                                             const ScreenSpaceLighting &input) const noexcept;
+
         // Records the trace outside rendering and returns the scene colour and environment specular with traced
         // reflections, owned by this pass until the next Record; `input` unchanged when the pass cannot run (disabled,
         // no scene, or no environment specular to replace). `lighting` supplies the lights hits are shaded by, with the

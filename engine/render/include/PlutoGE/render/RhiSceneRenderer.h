@@ -107,6 +107,8 @@ namespace PlutoGE::render
         // Hardware ray-traced GI: instances in the top level, and whether it was rebuilt this frame.
         std::size_t rayTracedInstances = 0, rayTracedSkippedInstances = 0, rayTracedOutOfRangeInstances = 0;
         bool rayTracedSceneRebuilt = false;
+        // Whether ray-traced reflections (the SSR effect's Ray Traced option) traced this frame, or why not.
+        std::string rayTracedReflectionStatus = "Off";
         std::size_t recordedGeometryDepthDrawCount = 0;
         std::uint32_t geometryColorOutputs = 0;
         std::size_t geometryParameterCreates = 0, geometryParameterReuses = 0;

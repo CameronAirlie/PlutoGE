@@ -1296,7 +1296,10 @@ namespace PlutoGE::render
         // This keeps the GPU ABI stable while new single-input passes are added.
         // SSR reserves lanes 4.xyz, 5 and 6 for its internal passes; lane 3.y
         // selects the technique (0 stochastic, 1 reference) and lane 4.w = 1
-        // the full-resolution reference used by GPU benchmarks.
+        // the full-resolution reference used by GPU benchmarks; lane 7 is its
+        // Ray Traced option (x enabled, y max roughness, z max distance).
+        // Every depth-reading effect's 5.zw are the camera's clip planes
+        // (RhiSceneRenderer): never put effect settings there.
         // VCT uses lane 2.z for trace divisor and lane 4.w for local injection.
         // Lane 5.x is local gain minus one; 5.y is secondary bounce (0 disables).
         // VolumetricFog (PackHeightFogEffect, HeightFog.h) uses lanes 0-3 for
@@ -1347,6 +1350,8 @@ namespace PlutoGE::render
                     surfaceCacheGridObjects = 0;
         std::size_t rayTracedInstances = 0, rayTracedSkippedInstances = 0, rayTracedOutOfRangeInstances = 0;
         bool rayTracedSceneRebuilt = false;
+        // Whether ray-traced reflections (the SSR effect's Ray Traced option) traced this frame, or why not.
+        std::string rayTracedReflectionStatus = "Off";
         // Traced draws whose hits sample textures, and the bindless textures they name (RayTracingScene).
         std::size_t rayTracedTexturedRecords = 0, rayTracedHitTextures = 0;
         // Lights the light visibility mask held this frame, those of them tested against the world, and the world
@@ -1951,7 +1956,8 @@ namespace PlutoGE::render
         std::unique_ptr<RayQueryLightOcclusionSource> m_rayQueryLightOcclusion;
         std::unique_ptr<VoxelLightOcclusionSource> m_voxelLightOcclusion;
         std::unique_ptr<DdgiVoxelScene> m_lastVoxelScene;
-        std::uint64_t m_lastVoxelSceneFrame = 0, m_lastRayTracingSceneFrame = 0;
+        std::uint64_t m_lastVoxelSceneFrame = 0, m_lastRayTracingSceneFrame = 0,
+                      m_lastDdgiRayTracingSceneFrame = 0;
         std::unique_ptr<DirectionalShadowMask> m_shadowMask;
         // One pass for every deferred term; each term's policy decides whether the frame defers it.
         std::unique_ptr<DeferredSurfaceLighting> m_deferredSurfaceLighting;
@@ -1989,7 +1995,9 @@ namespace PlutoGE::render
         std::unique_ptr<DdgiVolume> m_ddgi;
         std::unique_ptr<VoxelDdgiRaySource> m_ddgiRays;
         // Hardware ray tracing, when the device has it: the traced scene, shared by DDGI's hardware source, traced light
-        // occlusion and ray-traced reflections. Whichever runs first in a frame updates it (m_lastRayTracingSceneFrame).
+        // occlusion and ray-traced reflections (m_lastRayTracingSceneFrame). DDGI builds it to its probe volume's reach
+        // every frame it traces (m_lastDdgiRayTracingSceneFrame); reflections then reuse that scene, even last frame's
+        // when they run first, and build their own only without it, so the two never rebuild it twice a frame.
         std::unique_ptr<RayTracingScene> m_rayTracingScene;
         std::unique_ptr<RayQueryDdgiRaySource> m_rayQueryDdgiRays;
         // SSR's Ray Traced option; traces m_rayTracingScene.

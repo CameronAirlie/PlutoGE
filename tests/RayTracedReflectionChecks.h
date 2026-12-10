@@ -1,5 +1,7 @@
 #pragma once
 #include "GlobalIlluminationRenderingChecks.h"
+#include "PlutoGE/render/RhiPostProcessAdapter.h"
+#include "PlutoGE/render/postprocess/SSREffect.h"
 
 #include <iostream>
 
@@ -33,8 +35,18 @@ inline void CheckRayTracedReflections(PlutoGE::render::BasicRenderer &renderer, 
     ssr.parameters[1] = {0.02f, 5, 1, 8};
     ssr.parameters[2] = {0.6f, 16, 0, 0};
     ssr.parameters[3].y = 1.0f; // reference technique: deterministic in one frame
+    // The option's lanes as the adapter packs them, with the clip planes RhiSceneRenderer writes into 5.zw of every
+    // depth-reading effect (which once overwrote the maximum distance, capping rays at the near plane).
+    PlutoGE::render::SSREffect option;
+    option.SetParameters({{.name = "Ray Traced", .value = "true"}});
+    const auto adapted = PlutoGE::render::AdaptPostProcessEffect(option);
+    if (!adapted) throw std::runtime_error("SSR effect did not adapt");
     auto traced = ssr;
-    traced.parameters[5] = {1.0f, 0.3f, 0.0f, 0.0f};
+    for (std::size_t lane = 4; lane < traced.parameters.size(); ++lane) traced.parameters[lane] = adapted->parameters[lane];
+    traced.parameters[5].z = 0.1f;
+    traced.parameters[5].w = 1000.0f;
+    ssr.parameters[5].z = traced.parameters[5].z;
+    ssr.parameters[5].w = traced.parameters[5].w;
 
     const auto centreRed = [&](const std::vector<float> &image)
     {

@@ -413,6 +413,8 @@ int main(int argc, char **argv) try
     const auto &stats = renderer.GetTimingStats();
     std::cout << "Directional shadows: " << stats.directionalShadowStatus << " (" << stats.shadowCandidateCount
               << " casters; " << stats.rigidShadowCastersOutOfReach << " rigid out of reach)\n";
+    std::cout << "Ray-traced reflections: " << stats.rayTracedReflectionStatus << " (" << stats.rayTracedInstances
+              << " traced instances)\n";
     std::cout << "Deferred probe resolve: " << stats.deferredProbePixels << " pixels\n";
     std::cout << "Shadowmask: " << (stats.shadowmask ? "on" : "off");
     if (stats.shadowmask)

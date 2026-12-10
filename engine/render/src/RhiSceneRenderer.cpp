@@ -3002,6 +3002,7 @@ namespace PlutoGE::render
         m_timingStats.rayTracedSkippedInstances = frameStats.rayTracedSkippedInstances;
         m_timingStats.rayTracedOutOfRangeInstances = frameStats.rayTracedOutOfRangeInstances;
         m_timingStats.rayTracedSceneRebuilt = frameStats.rayTracedSceneRebuilt;
+        m_timingStats.rayTracedReflectionStatus = frameStats.rayTracedReflectionStatus;
         m_timingStats.occlusion = frameStats.occlusion;
         m_timingStats.occlusionActive = frameStats.occlusionActive;
         m_timingStats.instanceCulling = frameStats.gpuBinnedDraws != 0 ? frameStats.instanceCulling : InstanceCullingStats{};

@@ -62,6 +62,20 @@ Limitations:
   whose roughness is close to it.
 - Hits use their material's diffuse response only (no specular), like DDGI's.
 
+### When it seems to do nothing
+
+The profiler's "Ray-traced reflections" line (also printed by RenderSceneShot) shows "Tracing (N instances)" or why the
+pass skipped. Only surfaces in the G-buffer are traced: a material with Alpha Mode Blend renders in the transparent pass
+and keeps its capture/sky reflection, even when its alpha is 1. Imported models (Sketchfab glTF in particular) often mark
+car paint Blend, so set such materials to Opaque. Surfaces rougher than "Ray Traced Max Roughness" are not traced either;
+give glossy paint a clear coat so its coat lobe qualifies.
+Any opaque surface below the cutoff is traced, coated or not. Scenes built from photogrammetry-style assets (Sponza,
+San Miguel) are almost entirely rougher than 0.3, so expect little change there.
+
+The traced scene is shared: when DDGI traces with hardware rays, reflections reuse the scene DDGI built (this frame or
+last, so the effect order does not matter) and reach only as far as DDGI's probe volume; without DDGI they build their
+own within "Ray Traced Max Distance" (250 m when 0) of the camera.
+
 ## Realtime reflection captures
 
 This is the approach racing and open-world games use for cars: a cube map rendered around the object every frame.

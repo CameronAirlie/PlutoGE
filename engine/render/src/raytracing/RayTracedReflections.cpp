@@ -77,14 +77,25 @@ namespace PlutoGE::render
         return Available();
     }
 
+    const char *RayTracedReflections::SkipReason(const ScreenSpaceView &view, const Settings &settings,
+                                                 const RayTracingScene &scene, const Environment &environment,
+                                                 const ScreenSpaceLighting &input) const noexcept
+    {
+        if (!Available()) return "Unavailable: no ray query support or trace shader";
+        if (settings.intensity <= 0.0f || settings.maxRoughness <= 0.0f) return "Off: zero intensity or max roughness";
+        if (!input.color || !input.environmentSpecular) return "Skipped: no scene colour or environment specular";
+        if (!scene.TopLevel() || scene.InstanceCount() == 0) return "Skipped: traced scene is empty";
+        if (!environment.ddgi.Valid()) return "Skipped: no DDGI lookup or placeholder";
+        if (view.width == 0 || view.height == 0) return "Skipped: empty view";
+        return nullptr;
+    }
+
     ScreenSpaceLighting RayTracedReflections::Record(rhi::ICommandContext &commands, const ScreenSpaceView &view,
                                                      const Settings &settings, const RayTracingScene &scene,
                                                      const BasicLighting &lighting, const Environment &environment,
                                                      const ScreenSpaceLighting &input)
     {
-        if (!Available() || settings.intensity <= 0.0f || settings.maxRoughness <= 0.0f || !input.color ||
-            !input.environmentSpecular || !scene.TopLevel() || scene.InstanceCount() == 0 || !environment.ddgi.Valid() ||
-            view.width == 0 || view.height == 0)
+        if (SkipReason(view, settings, scene, environment, input))
             return input;
         m_passUniforms.BeginFrame();
         m_environmentUniforms.BeginFrame();

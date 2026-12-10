@@ -21,6 +21,8 @@ namespace PlutoGE::scene
             {"Ambient Contribution", PropertyType::Float, Text(s.ambientContribution)},
             {"Directional Contribution", PropertyType::Float, Text(s.directionalContribution)},
             {"Local Light Contribution", PropertyType::Float, Text(s.localLightContribution)},
+            {"Sky Occlusion", PropertyType::Float, Text(s.skyOcclusion)},
+            {"Shadow Sky Occlusion", PropertyType::Float, Text(s.shadowSkyOcclusion)},
             {"Horizon Haze", PropertyType::Float, Text(s.horizonHaze)},
             {"Haze Height", PropertyType::Float, Text(s.hazeHeight)},
             {"Haze Distance", PropertyType::Float, Text(s.hazeDistance)},
@@ -57,6 +59,8 @@ namespace PlutoGE::scene
             else if (name == "Ambient Contribution") s.ambientContribution = Float(value, s.ambientContribution);
             else if (name == "Directional Contribution") s.directionalContribution = Float(value, s.directionalContribution);
             else if (name == "Local Light Contribution") s.localLightContribution = Float(value, s.localLightContribution);
+            else if (name == "Sky Occlusion") s.skyOcclusion = Float(value, s.skyOcclusion);
+            else if (name == "Shadow Sky Occlusion") s.shadowSkyOcclusion = Float(value, s.shadowSkyOcclusion);
             else if (name == "Horizon Haze") s.horizonHaze = Float(value, s.horizonHaze);
             else if (name == "Haze Height")
             {

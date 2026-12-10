@@ -473,6 +473,12 @@ namespace PlutoGE::render
         // full resolution and as the reduced-resolution trace. Without them fog evaluates its lighting per step.
         BasicPostProcessShaderPackage fogFroxels;
         std::array<BasicPostProcessShaderPackage, 2> fogFroxelMarch; // full resolution, trace
+        // Optional: the DDGI probes' light on the froxel grid at half resolution, which the injection reads
+        // (FogFroxels.slang). Without it the injection looks the probes up per froxel.
+        BasicPostProcessShaderPackage fogProbeLight;
+        // Optional: the horizon haze's sky share averaged from the camera over the probe light volume, which the froxel
+        // march reads. Without it the haze near the camera keeps the horizon's light.
+        BasicPostProcessShaderPackage fogHazeShare;
         // Optional: the integration of the froxel volume into the scattering volume transparent surfaces read
         // (FogScattering.slang). Without it they march the fog per pixel.
         BasicPostProcessShaderPackage fogScattering;
@@ -1916,6 +1922,8 @@ namespace PlutoGE::render
         std::unique_ptr<FogFroxelVolume> m_fogFroxels;
         // The froxel injection writing the lighting alone, and the lighting and the local medium (views with fog media).
         rhi::GraphicsPipeline m_fogFroxelPipeline;
+        rhi::GraphicsPipeline m_fogProbeLightPipeline;
+        rhi::GraphicsPipeline m_fogHazeSharePipeline;
         rhi::GraphicsPipeline m_fogFroxelMediumPipeline;
         // The fog's passes for views with local fog media (BasicRendererShaderPackage::fogMedia): per step (full
         // resolution, trace) and through the froxels (full resolution, trace).
@@ -1946,6 +1954,9 @@ namespace PlutoGE::render
         // DDGI updated this frame with Transparent Surfaces on: transparent draws read its forward resources
         // (DdgiVolume::ForwardResources, TranslucencyGlobalIllumination). Cleared at the start of each frame's lighting stage.
         bool m_ddgiLightsTransparency = false;
+        // DDGI updated this frame: volumetric fog reads its probe ambient (DdgiVolume::FogResources,
+        // FogProbeLighting.slang). Cleared with m_ddgiLightsTransparency.
+        bool m_ddgiLightsFog = false;
         // This frame's scene colour and the ambient light it holds, as DDGI and SSGI leave them; SSAO attenuates
         // that indirect term and SSR replaces the environment reflection where it finds hits. Starts as the geometry
         // pass's colour, indirect and environment specular targets.
@@ -2067,6 +2078,9 @@ namespace PlutoGE::render
         // Each fog pass's media (FogMediaParameters, PLUTO_FOG_MEDIA_SLOT), stable until submission like the above.
         std::vector<rhi::Buffer> m_fogMediaBuffers;
         std::size_t m_fogMediaBufferCursor = 0;
+        // Each fog pass's DDGI block (FogDdgiGpuParameters, PLUTO_FOG_PROBE_PARAMETERS_SLOT), stable like the above.
+        std::vector<rhi::Buffer> m_fogDdgiBuffers;
+        std::size_t m_fogDdgiBufferCursor = 0;
         // The frame's first fog pass's media, which glass and particles read after it; without a fog pass, an empty
         // block (no media).
         rhi::BufferHandle m_frameFogMediaBuffer{};

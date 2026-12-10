@@ -18,6 +18,14 @@
 #define PLUTO_DDGI_RADIANCE_INTERIOR PLUTO_DDGI_DISTANCE_INTERIOR
 #define PLUTO_DDGI_RADIANCE_TILE PLUTO_DDGI_DISTANCE_TILE
 
+// Probe ambient: one texel per probe, addressed like the probe states (DdgiVolume::FogResources). rgb is the mean
+// radiance of all the probe's blended rays: the light arriving from every direction, the sky its rays reach (with the
+// clouds' overcast) and the surfaces they hit. That is what an isotropic medium scatters, so volumetric fog lights
+// itself with it (FogProbeLighting.slang) and is dark where the probes see neither sky nor lit surfaces. alpha is the
+// share of those rays that reached the sky, or PLUTO_DDGI_AMBIENT_INVALID while the probe holds no data (inactive, or
+// reset and not yet blended), so lookups need not read the probe states.
+#define PLUTO_DDGI_AMBIENT_INVALID -1.0
+
 // Nested probe cascades (DdgiProbeGrid.h), each this many times the spacing of the one inside it.
 #define PLUTO_DDGI_MAX_CASCADES 4
 

@@ -32,6 +32,8 @@ namespace PlutoGE::render
         result.ambientContribution = Clamp(ambientContribution, defaults.ambientContribution, 0.0f, 4.0f);
         result.directionalContribution = Clamp(directionalContribution, defaults.directionalContribution, 0.0f, 32.0f);
         result.localLightContribution = Clamp(localLightContribution, defaults.localLightContribution, 0.0f, 32.0f);
+        result.skyOcclusion = Clamp(skyOcclusion, defaults.skyOcclusion, 0.0f, 1.0f);
+        result.shadowSkyOcclusion = Clamp(shadowSkyOcclusion, defaults.shadowSkyOcclusion, 0.0f, 1.0f);
         result.horizonHaze = Clamp(horizonHaze, defaults.horizonHaze, 0.0f, 4.0f);
         result.hazeHeight = Clamp(hazeHeight, defaults.hazeHeight, kMinHazeHeight, kMaxHazeHeight);
         result.hazeDistance = Clamp(hazeDistance, defaults.hazeDistance, kMinHazeDistance, kMaxHazeDistance);
@@ -103,6 +105,8 @@ namespace PlutoGE::render
         // Lane 6 until the renderer replaces it with the froxel grid: the noise wind (x, z) and the local light
         // contribution (y), which the renderer moves into the fog media block (FogMedia.slang).
         result.parameters[6] = {settings.noiseWind.x, settings.localLightContribution, settings.noiseWind.y, 0.0f};
+        // Lane 7.xy until the renderer replaces lane 7: the sky occlusion settings, for the fog's DDGI block.
+        result.parameters[7] = {settings.skyOcclusion, settings.shadowSkyOcclusion, 0.0f, 0.0f};
         return result;
     }
 

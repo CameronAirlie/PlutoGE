@@ -241,6 +241,7 @@ add_test(NAME PlutoGEVulkanFogTests COMMAND PlutoGEVulkanRhiTests --fog-only)
 add_test(NAME PlutoGEVulkanFogMediaRenderTests COMMAND PlutoGEVulkanRhiTests --fog-media)
 add_test(NAME PlutoGEVulkanDistantShadowRenderTests COMMAND PlutoGEVulkanRhiTests --distant-shadows)
 add_test(NAME PlutoGEVulkanFogAmbientVolumeTests COMMAND PlutoGEVulkanRhiTests --fog-ambient-volumes)
+add_test(NAME PlutoGEVulkanFogSkyOcclusionTests COMMAND PlutoGEVulkanRhiTests --fog-sky-occlusion)
 add_test(NAME PlutoGEVulkanSkyQuadratureTests COMMAND PlutoGEVulkanRhiTests --sky-quadrature)
 add_test(NAME PlutoGEVulkanCloudShadowTests COMMAND PlutoGEVulkanRhiTests --cloud-shadows)
 add_test(NAME PlutoGEVulkanCloudTemporalTests COMMAND PlutoGEVulkanRhiTests --cloud-temporal)
@@ -1543,6 +1544,7 @@ set(PLUTO_GPU_TESTS
     PlutoGEVulkanTerrainLayerTests PlutoGEVulkanIblTests PlutoGEVulkanOcclusionTests PlutoGEVulkanScreenOutlineTests
     PlutoGEVulkanSceneOutlineRenderingTests PlutoGEVulkanGeometryDiagnosticTests PlutoGEVulkanFogTests
     PlutoGEVulkanFogMediaRenderTests PlutoGEVulkanDistantShadowRenderTests PlutoGEVulkanFogAmbientVolumeTests
+    PlutoGEVulkanFogSkyOcclusionTests
     PlutoGEVulkanSkyQuadratureTests PlutoGEVulkanCloudShadowTests PlutoGEVulkanCloudTemporalTests
     PlutoGEVulkanInstanceLodTests PlutoGEVulkanSurfaceWetnessTests PlutoGEVulkanFoliageWindTests
     PlutoGEVulkanDetailGrassTests PlutoGEVulkanImpostorTests PlutoGEVulkanGpuInstanceCullingTests

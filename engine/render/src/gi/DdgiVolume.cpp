@@ -15,7 +15,8 @@ namespace PlutoGE::render
         constexpr rhi::Format DataFormat = rhi::Format::R16G16B16A16Float;
         // DDGIProbeUpdate.slang bindings.
         constexpr std::uint32_t VolumeSlot = 0, ProbeListSlot = 1, StateImageSlot = 2, RayTextureSlot = 3,
-                                IrradianceImageSlot = 5, DistanceImageSlot = 6, RadianceImageSlot = 7;
+                                IrradianceImageSlot = 5, DistanceImageSlot = 6, RadianceImageSlot = 7,
+                                AmbientImageSlot = 8;
         // DDGIApply.slang bindings.
         constexpr std::uint32_t ScreenSlot = 1, DepthSlot = 2, NormalSlot = 3, AlbedoSlot = 4, MaterialSlot = 5,
                                 SceneSlot = 6, IndirectSlot = 7, StateTextureSlot = 8, IrradianceTextureSlot = 9,
@@ -61,6 +62,8 @@ namespace PlutoGE::render
             bind(RayTextureSlot, rhi::ResourceBindingType::SampledTexture);
             bind(IrradianceImageSlot, rhi::ResourceBindingType::StorageImage);
             bind(DistanceImageSlot, rhi::ResourceBindingType::StorageImage);
+            // The probe ambient: reset and classification mark it without data, the irradiance blend writes it.
+            bind(AmbientImageSlot, rhi::ResourceBindingType::StorageImage);
             if (writesRadiance)
                 bind(RadianceImageSlot, rhi::ResourceBindingType::StorageImage);
             return rhi::GraphicsPipeline(device, device.CreateComputePipeline(descriptor));
@@ -154,6 +157,7 @@ namespace PlutoGE::render
         m_irradiance = CreateDataTexture(*m_device, tiles * glm::uvec2(PLUTO_DDGI_IRRADIANCE_TILE), "DDGI irradiance");
         m_distance = CreateDataTexture(*m_device, tiles * glm::uvec2(PLUTO_DDGI_DISTANCE_TILE), "DDGI visibility");
         m_states = CreateDataTexture(*m_device, tiles, "DDGI probe states");
+        m_ambient = CreateDataTexture(*m_device, tiles, "DDGI probe ambient");
         m_rays = CreateDataTexture(*m_device, {grid.TracedRays(), grid.FrameBudget()}, "DDGI rays");
         // This frame's listed probes followed by those it resets: at most a full budget plus every probe.
         m_probeList = rhi::Buffer(*m_device, m_device->CreateBuffer(
@@ -276,10 +280,18 @@ namespace PlutoGE::render
                 .linearSampler = m_linearSampler.Get()};
     }
 
+    DdgiFogResources DdgiVolume::FogResources() const noexcept
+    {
+        if (!m_hasResources)
+            return {};
+        return {.lookup = m_fogLookup, .ambient = m_ambient.Get(), .occlusion = m_occlusion.Get()};
+    }
+
     void DdgiVolume::Update(rhi::ICommandContext &commands, const DdgiSettings &settings,
                             const DdgiEnvironment &environment, glm::vec3 cameraPosition, IDdgiRaySource &rays)
     {
         m_forwardParameters = {};
+        m_fogLookup = {};
         if (!Available())
             return;
         m_settings = settings.Sanitized();
@@ -346,6 +358,11 @@ namespace PlutoGE::render
             applied.apply.w = 0.0f;
             m_forwardParameters = m_forwardUniforms.Push(MakeDdgiForwardParameters(applied));
         }
+        // Fog follows (FogComposite) and reads the volume as this update leaves it, with the probe occlusion volume
+        // while it is traced: fog has no surface normal to keep it off the far side of a wall.
+        m_fogLookup = MakeDdgiForwardParameters(gpuParameters);
+        m_fogLookup.apply.w = 0.0f;
+        m_fogLookup.sampling.y = gpuParameters.sampling.y;
         const auto bindUpdate = [&](const rhi::GraphicsPipeline &pipeline)
         {
             commands.BindPipeline(pipeline.Get());
@@ -355,8 +372,10 @@ namespace PlutoGE::render
             commands.BindTexture(RayTextureSlot, m_rays.Get(), m_pointSampler.Get());
             commands.BindStorageImage(IrradianceImageSlot, m_irradiance.Get());
             commands.BindStorageImage(DistanceImageSlot, m_distance.Get());
+            commands.BindStorageImage(AmbientImageSlot, m_ambient.Get());
         };
-        const std::array states{m_states.Get()};
+        // Reset and classification write the probe ambient's no-data marker with the states.
+        const std::array states{m_states.Get(), m_ambient.Get()};
 
         const auto resetCount = resetAll ? grid.TotalProbes() : static_cast<std::uint32_t>(m_entered.size());
         if (resetCount > 0)
@@ -402,7 +421,7 @@ namespace PlutoGE::render
         commands.BeginGpuScope("RHI DDGI / Blend");
         bindUpdate(m_blendIrradiance);
         commands.Dispatch(listed, 1, 1);
-        const std::array irradiance{m_irradiance.Get()};
+        const std::array irradiance{m_irradiance.Get(), m_ambient.Get()};
         commands.ComputeImageBarrier(irradiance);
         // Before the visibility blend, which clears the fresh flag this blend reads too.
         if (m_radiance)
@@ -548,9 +567,11 @@ namespace PlutoGE::render
         m_distance.Reset();
         m_radiance.Reset();
         m_states.Reset();
+        m_ambient.Reset();
         m_rays.Reset();
         m_probeList.Reset();
         m_forwardParameters = {};
+        m_fogLookup = {};
         m_volumeUniforms.Reset();
         m_screenUniforms.Reset();
         m_forwardUniforms.Reset();

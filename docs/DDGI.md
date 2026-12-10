@@ -227,6 +227,22 @@ Surfaces**, the transparent BasicLit pipelines (`Glass.slang`) read the volume t
 - Transparent pipelines specialise on `kTranslucencyGlobalIllumination` (`TranslucencyFeatures.h`), on only in frames
   whose volume lights them, so frames without DDGI compile the lookup out.
 
+### Volumetric fog
+
+Each probe also keeps one texel of **probe ambient** (`DdgiConfig.h`): the mean radiance of all its blended rays,
+whatever their direction, and the share of them that reached the sky. The blended rays are spread evenly over the
+sphere, so their plain mean estimates the mean incident radiance, which an isotropic medium scatters. The irradiance
+blend's group reduces it from the rays it has already loaded and blends it with the same noise-aware hysteresis; reset
+and classification mark it without data (alpha below zero), so readers need not read the probe states.
+
+Volumetric fog reads it through `FogProbeLighting.slang` (`DDGICommon.slang` with `PLUTO_DDGI_FOG`) to replace the
+open sky's light where the volume covers the fog ([FOG.md](FOG.md), "Sky occlusion"). Lookups have no normal: the eight
+probes around a point are interpolated, those without data left out, and with Leak Reduction the occlusion volume
+drops those the point cannot see (from the point's nearest occlusion sub-cell only, which is one load). The fallback
+lattice fills open air. Froxel fog looks the probes up into a half-resolution copy of its froxel grid, premultiplied by
+how much sky light it replaces so it filters at the volume's edge, and the froxel injection samples that. `DdgiVolume::FogResources` hands the fog the
+lookup lanes, the ambient texture and the occlusion volume after every update, whatever Light Transparent Surfaces is.
+
 ### Leak reduction
 
 Standard DDGI divides a lookup's weighted probe light by the sum of the weights, so the result does not depend on

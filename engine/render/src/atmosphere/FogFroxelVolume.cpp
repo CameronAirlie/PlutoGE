@@ -14,7 +14,7 @@ namespace PlutoGE::render
                                                                  std::uint32_t viewHeight, const glm::mat4 &view,
                                                                  const FogFroxelHistory::Appearance &appearance,
                                                                  const FogFroxelLighting &lighting, std::uint64_t frame,
-                                                                 bool medium)
+                                                                 bool medium, bool probeLight)
     {
         if (!m_settings.enabled || viewWidth == 0 || viewHeight == 0) return std::nullopt;
         if (m_lastFrame && *m_lastFrame == frame) return std::nullopt;
@@ -41,6 +41,24 @@ namespace PlutoGE::render
         if (medium)
             for (auto &target : m_mediumAtlases)
                 mediumRecreated |= target.Ensure(device, mediumAtlas);
+        if (probeLight)
+        {
+            const auto coarse = result.grid.Coarse();
+            m_probeLightAtlas.Ensure(device, {.width = coarse.AtlasWidth(), .height = coarse.AtlasHeight(),
+                                              .format = rhi::Format::R16G16B16A16Float,
+                                              .usage = rhi::TextureUsage::ColorAttachment,
+                                              .debugName = "Fog probe light volume", .sampled = true});
+            result.probeLightTarget = m_probeLightAtlas.Get();
+            rhi::TextureDescriptor share{.width = coarse.AtlasWidth(), .height = coarse.AtlasHeight(),
+                                         .format = rhi::Format::R8G8B8A8Unorm,
+                                         .usage = rhi::TextureUsage::ColorAttachment,
+                                         .debugName = "Fog haze share cells", .sampled = true};
+            m_hazeShareCells.Ensure(device, share);
+            share.debugName = "Fog haze share";
+            m_hazeShare.Ensure(device, share);
+            result.hazeShareCellsTarget = m_hazeShareCells.Get();
+            result.hazeShareTarget = m_hazeShare.Get();
+        }
         if (recreated) m_history.Invalidate();
         const bool observed = m_history.Observe(result.grid, appearance, lighting);
         const bool historyValid = observed && m_settings.historyWeight > 0.0f;
@@ -70,6 +88,9 @@ namespace PlutoGE::render
             target.Reset();
         for (auto &target : m_mediumAtlases)
             target.Reset();
+        m_probeLightAtlas.Reset();
+        m_hazeShareCells.Reset();
+        m_hazeShare.Reset();
         m_history.Invalidate();
         m_mediumWritten = false;
         m_lastFrame.reset();

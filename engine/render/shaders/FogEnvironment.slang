@@ -80,11 +80,25 @@ float heightFogDensityAt(FogMedium medium, float height)
 // `distance` away, or never when `sky`. haze holds VolumetricFog lane 3 and `baseHeight` the fog's base. The fog's
 // Color (lane 0.rgb) tints the haze's light as it does the height fog's. Max Opacity does not limit the haze: at full
 // strength it must hide the height fog's hard edge at the horizon, which a capped haze would let through.
-float4 composeHorizonHaze(float4 fog, float fogDistance, float cameraHeight, float baseHeight, float directionY,
-                          float distance, bool sky, float4 haze, float3 hazeLighting, float3 tint)
+//
+// `nearShare` is the share of the haze's light that reaches it within `nearDistance` of the camera (VolumetricFog.slang
+// fogHazeSkyShare: dark in a hall, whose walls hide the sky the horizon's light comes from); beyond it the haze keeps
+// the horizon's light. The two are weighted by the haze opacity each part of the ray holds.
+float4 composeHorizonHazeNear(float4 fog, float fogDistance, float cameraHeight, float baseHeight, float directionY,
+                              float distance, bool sky, float4 haze, float3 hazeLighting, float3 tint,
+                              float nearDistance, float nearShare)
 {
     hazeLighting *= max(tint, 0.0);
     const float total = exp(-hazeOpticalDepth(haze, baseHeight, cameraHeight, directionY, distance, sky));
+    if (nearShare < 0.999 && total < 1.0)
+    {
+        // The near part spans a march, short beside the haze's Height, so its density is taken at its midpoint.
+        const float nearLength = sky ? nearDistance : min(nearDistance, distance);
+        const float midpointHeight = cameraHeight + directionY * 0.5 * nearLength;
+        const float nearDepth = hazeExtinction(haze) * nearLength *
+                                exp(-max(midpointHeight - baseHeight, 0.0) / max(haze.z, 1.0));
+        hazeLighting *= lerp(1.0, saturate(nearShare), saturate((1.0 - exp(-nearDepth)) / (1.0 - total)));
+    }
     const float front = max(exp(-hazeOpticalDepth(haze, baseHeight, cameraHeight, directionY,
                                                   sky ? fogDistance : min(fogDistance, distance), false)),
                             total);
@@ -92,6 +106,13 @@ float4 composeHorizonHaze(float4 fog, float fogDistance, float cameraHeight, flo
     const float3 radiance = (1.0 - front) * hazeLighting +
                             front * (fog.rgb + fog.a * (1.0 - behind) * hazeLighting);
     return float4(radiance, front * fog.a * behind);
+}
+
+float4 composeHorizonHaze(float4 fog, float fogDistance, float cameraHeight, float baseHeight, float directionY,
+                          float distance, bool sky, float4 haze, float3 hazeLighting, float3 tint)
+{
+    return composeHorizonHazeNear(fog, fogDistance, cameraHeight, baseHeight, directionY, distance, sky, haze,
+                                  hazeLighting, tint, 0.0, 1.0);
 }
 
 // The haze is a distant, coarse medium, so callers pass one cloud state for its light (hazeCloudLighting): the deck

@@ -60,6 +60,68 @@ FogCell sampleFogFroxels(Sampler2D atlas, float2 uv, float distance, bool media)
     return cell;
 }
 
+// The probe light volume: the DDGI probes' light (fogProbeLight) at the centres of a grid at half the froxel grid's
+// resolution on every axis (FogFroxelGrid::Coarse), over the same range. The probes' light varies over a probe spacing,
+// which near the camera spans many froxels, so the injection reads it with one filtered fetch instead of a lookup per
+// froxel: an eighth of the lookups. Premultiplied (fogProbeLight), so it filters where the probes' coverage ends.
+FogFroxelLayout fogProbeLightLayout()
+{
+    return makeFogFroxelLayout(ceil(max(pass.parameters[6].xyz, 1.0) * 0.5), pass.parameters[1].z);
+}
+
+// The probe light pass's targets: the probes' light, and the horizon haze's sky share (fogHazeSkyShare) in red.
+struct FogProbeLightTexels
+{
+    float4 light : SV_Target0;
+    float4 hazeShare : SV_Target1;
+};
+
+// One texel of the probe light volume: the probes' light at its cell's centre, and the haze's share of the sky there.
+FogProbeLightTexels fogProbeLightAt(int2 texel)
+{
+    const FogFroxelLayout grid = fogProbeLightLayout();
+    const float slice = floor((float)texel.x / grid.size.x);
+    const float2 cell = float2((float)texel.x - slice * grid.size.x, (float)texel.y);
+    const float3 rayDirection = reconstructWorldRay((cell + 0.5) / grid.size.xy, pass.view, pass.projection, pass.flipY);
+    const float3 position = pass.cameraPosition.xyz + rayDirection * fogFroxelLayoutDistance(grid, slice + 0.5);
+    FogProbeLightTexels result;
+    result.light = fogProbeLight(position);
+    result.hazeShare = float4(fogHazeSkyShare(fogRayLighting(rayDirection), fogAmbientSkyVisibility(position),
+                                              result.light), 0.0, 0.0, 1.0);
+    return result;
+}
+
+// The haze's sky share averaged over the ray distance from the camera to the centre of a probe light cell, from the
+// per-cell shares (fogHazeShareCells, unfiltered): the froxel march reads it at its end, one fetch for the share of
+// all the haze it crosses. The haze is close to even over the volume's range, so distance weights the cells.
+float4 averageFogHazeShare(int2 texel)
+{
+    const FogFroxelLayout grid = fogProbeLightLayout();
+    const int width = int(grid.size.x);
+    const int lastSlice = texel.x / width;
+    const int2 cell = int2(texel.x - lastSlice * width, texel.y);
+    float weighted = 0.0;
+    for (int slice = 0; slice <= lastSlice; ++slice)
+    {
+        const float start = fogFroxelLayoutDistance(grid, float(slice));
+        const float end = fogFroxelLayoutDistance(grid, slice == lastSlice ? float(slice) + 0.5 : float(slice + 1));
+        weighted += loadFogFroxel(fogHazeShareCells, grid, slice, cell).r * (end - start);
+    }
+    const float covered = fogFroxelLayoutDistance(grid, float(lastSlice) + 0.5);
+    return float4(covered > 0.0 ? weighted / covered : 1.0, 0.0, 0.0, 1.0);
+}
+
+// The light reaching a froxel's sample point (fogCellLight), its probes' light read from the probe light volume. The
+// renderer draws that volume whenever probes light the fog; otherwise they add nothing here. The injection never looks
+// the probes up itself: the lookup's registers would cost every froxel, lit by probes or not.
+FogCellLight fogFroxelCellLight(FogRayLighting ray, float3 position, float detailWeight, float2 uv, float distance)
+{
+    FogCellLight light = fogCellLightWithoutProbes(ray, position, detailWeight);
+    if (fogProbeLightVolumeWritten())
+        light.probe = sampleFogFroxelAtlas(fogProbeLightVolume, uv, distance, fogProbeLightLayout());
+    return light;
+}
+
 // The texture coordinate of a world position in the previous frame's view, and its ray distance there. False when it
 // was outside that view. The projection's scale is this frame's (reconstructWorldRay's inverse).
 bool previousFroxelCoordinate(float3 world, out float2 uv, out float distance)
@@ -99,7 +161,7 @@ FogFroxelTexels injectFogFroxel(int2 texel, bool media)
     const FogRayLighting ray = fogRayLighting(rayDirection);
     const float detailWeight = fogShadowWeight(distance, fogDetailDistance(rayDirection));
     const FogCell current = evaluateFogCell(ray, position, detailWeight, fogMediaWeight(distance, media), true,
-                                            fogCellLight(ray, position, detailWeight), media);
+                                            fogFroxelCellLight(ray, position, detailWeight, uv, distance), media);
     FogFroxelTexels result;
     result.lighting = float4(current.radiance, current.densityScale);
     result.medium = current.medium;
@@ -116,7 +178,8 @@ FogFroxelTexels injectFogFroxel(int2 texel, bool media)
         const FogRayLighting centreRay = fogRayLighting(centreDirection);
         const float centreDetail = fogShadowWeight(centreDistance, fogDetailDistance(centreDirection));
         const FogCell fresh = evaluateFogCell(centreRay, centre, centreDetail, fogMediaWeight(centreDistance, media), true,
-                                              fogCellLight(centreRay, centre, centreDetail), media);
+                                              fogFroxelCellLight(centreRay, centre, centreDetail, centreUv,
+                                                                 centreDistance), media);
         result.lighting = float4(fresh.radiance, fresh.densityScale);
         result.medium = fresh.medium;
         return result;

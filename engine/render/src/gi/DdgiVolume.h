@@ -65,6 +65,29 @@ namespace PlutoGE::render
     // The forward lanes of `parameters` (the occlusion volume left out: forward lookups never read it).
     [[nodiscard]] DdgiForwardGpuParameters MakeDdgiForwardParameters(const DdgiGpuParameters &parameters) noexcept;
 
+    // Mirrors the fog pass's DDGI block (FogProbeLighting.slang: DdgiForwardParameters with PLUTO_DDGI_FOG): the forward
+    // lanes, the probe occlusion volume read when traced (sampling.y), and the fog's own settings. All zero lookup lanes
+    // are a frame without a volume.
+    struct alignas(16) FogDdgiGpuParameters
+    {
+        DdgiForwardGpuParameters lookup{};
+        // x Sky Occlusion, y Shadow Sky Occlusion (HeightFogSettings); set by the renderer: z 1 when it drew the probe
+        // light volume, w 1 when it averaged the haze's sky share (FogFroxels.slang).
+        glm::vec4 fogSky{0.0f};
+    };
+    static_assert(sizeof(FogDdgiGpuParameters) == sizeof(DdgiForwardGpuParameters) + 16);
+
+    // What volumetric fog binds to light itself with the probes (FogProbeLighting.slang), valid for the frame of the
+    // Update that produced it: the lookup lanes (pushed by the fog with its own settings), the probe ambient texture
+    // (DdgiConfig.h) and the probe occlusion volume.
+    struct DdgiFogResources
+    {
+        DdgiForwardGpuParameters lookup{};
+        rhi::TextureHandle ambient;
+        rhi::BufferHandle occlusion;
+        [[nodiscard]] bool Valid() const noexcept { return ambient && occlusion && lookup.volume.x > 0u; }
+    };
+
     // What forward-shaded surfaces bind to read the volume (DDGIForward.slang), valid for the frame of the Update that
     // produced it.
     struct DdgiForwardResources
@@ -134,6 +157,8 @@ namespace PlutoGE::render
         // The volume as forward-shaded surfaces read it, after an Update with Transparent Surfaces on; empty otherwise.
         // Valid until the next Update.
         [[nodiscard]] DdgiForwardResources ForwardResources() const noexcept;
+        // The volume as volumetric fog reads it, after any Update; empty before one. Valid until the next Update.
+        [[nodiscard]] DdgiFogResources FogResources() const noexcept;
 
         // Discards every probe's history at the next Update (scene change).
         void InvalidateHistory() noexcept { m_resetAll = true; }
@@ -161,6 +186,8 @@ namespace PlutoGE::render
         // One ring per value type (ScreenSpaceUniforms reuses buffers by size): forward parameters are smaller.
         ScreenSpaceUniforms m_volumeUniforms, m_screenUniforms, m_forwardUniforms;
         rhi::Texture m_irradiance, m_distance, m_states, m_rays;
+        // Each probe's mean radiance over every direction (DdgiConfig.h, probe ambient), for volumetric fog.
+        rhi::Texture m_ambient;
         // Hit radiance by direction (PLUTO_DDGI_RADIANCE_*), while RadianceBlended().
         rhi::Texture m_radiance;
         // Probe occlusion volume (DDGICommon.slang ddgiOcclusionIndex), traced by the ray source.
@@ -182,6 +209,8 @@ namespace PlutoGE::render
         bool m_hasResources = false, m_resetAll = true;
         // This frame's forward parameter block (ForwardResources), pushed by Update.
         rhi::BufferHandle m_forwardParameters;
+        // This frame's lookup lanes for fog (FogResources), set by Update; volume.x 0 before one.
+        DdgiForwardGpuParameters m_fogLookup{};
         Stats m_stats;
     };
 }

@@ -40,6 +40,21 @@ public sealed class HeightFogComponent : RegisteredComponent
     /// <summary>Sky light the fog scatters.</summary>
     public float AmbientContribution { get => GetFloat("Ambient Contribution"); set => SetFloat("Ambient Contribution", value); }
 
+    /// <summary>
+    /// With DDGI, 0 to 1: how far the probes' light (the sky they see and the light surfaces bounce) replaces the open
+    /// sky's, so fog in shade and indoors is as dark as the place it fills. 0 lights all fog with the open sky.
+    /// </summary>
+    public float SkyOcclusion { get => GetFloat("Sky Occlusion"); set => SetFloat("Sky Occlusion", value); }
+
+    /// <summary>
+    /// Where no DDGI probe covers the fog, 0 to 1: the share of its sky light the sun's shadow takes away. 0 is off.
+    /// </summary>
+    public float ShadowSkyOcclusion
+    {
+        get => GetFloat("Shadow Sky Occlusion");
+        set => SetFloat("Shadow Sky Occlusion", value);
+    }
+
     /// <summary>Sunlight the fog scatters, light shafts included.</summary>
     public float DirectionalContribution
     {

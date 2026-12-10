@@ -59,6 +59,13 @@ namespace
         Check(Near(packet.parameters[6].x, 3.0f) && Near(packet.parameters[6].y, 2.0f) && Near(packet.parameters[6].z, -2.0f),
               "Noise wind and the local light contribution reach lane 6");
         Check(packet.volumetricResolutionDivisor == 1u, "Half Resolution off traces at full resolution");
+        Check(Near(packet.parameters[7].x, 1.0f) && packet.parameters[7].y == 0.0f,
+              "Sky Occlusion (on by default) and Shadow Sky Occlusion (off) reach lane 7.xy");
+        auto occlusion = settings;
+        occlusion.skyOcclusion = 3.0f;
+        occlusion.shadowSkyOcclusion = -1.0f;
+        const auto clamped = occlusion.Sanitized();
+        Check(clamped.skyOcclusion == 1.0f && clamped.shadowSkyOcclusion == 0.0f, "Sky occlusion settings clamp to 0-1");
 
         const auto mediaOnly = render::PackHeightFogEffect(render::HeightFogSettings::MediaOnly());
         Check(mediaOnly.parameters[0].w == 0.0f && mediaOnly.parameters[3].y == 0.0f,

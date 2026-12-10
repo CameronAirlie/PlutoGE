@@ -8,6 +8,8 @@
 //   blendIrradianceMain  one group per listed probe: cosine-weighted mean radiance per octahedral texel, blended into
 //                        history more slowly while the change is within the rays' own noise. Border texels compute
 //                        the interior texel they mirror, so bilinear lookups stay within the tile without a second pass.
+//                        The same group also blends the probe's mean radiance over every direction into the probe
+//                        ambient texture (DdgiConfig.h), which volumetric fog scatters.
 //   blendRadianceMain    with glossy reflections: the mean radiance of the rays that hit geometry, per octahedral texel
 //                        of a narrow lobe, with the irradiance blend's noise-aware hysteresis. Runs before the
 //                        visibility blend, which clears the fresh flag it reads.
@@ -25,6 +27,8 @@
 [[vk::binding(6, 0)]] [format("rgba16f")] RWTexture2D<float4> distanceAtlas : register(u6, space0);
 // Bound for blendRadianceMain only (DdgiVolume::RadianceBlended).
 [[vk::binding(7, 0)]] [format("rgba16f")] RWTexture2D<float4> radianceAtlas : register(u7, space0);
+// Probe ambient (DdgiConfig.h): one texel per probe, at its probe state texel.
+[[vk::binding(8, 0)]] [format("rgba16f")] RWTexture2D<float4> probeAmbient : register(u8, space0);
 
 // ddgiApply.w: probes to reset after the listed ones; a negative value resets every probe.
 [shader("compute")]
@@ -43,6 +47,7 @@ void resetMain(uint3 id : SV_DispatchThreadID)
         storage = probeList[ddgiRays.z + id.x];
     }
     probeState[ddgiTile(storage)] = float4(0.0, 0.0, 0.0, float(PLUTO_DDGI_PROBE_FRESH));
+    probeAmbient[ddgiTile(storage)] = float4(0.0, 0.0, 0.0, PLUTO_DDGI_AMBIENT_INVALID);
 }
 
 [shader("compute")]
@@ -156,11 +161,19 @@ void stateMain(uint3 id : SV_DispatchThreadID)
     if ((flags & PLUTO_DDGI_PROBE_INACTIVE) != 0 && !inactive)
         next |= PLUTO_DDGI_PROBE_FRESH;
     probeState[tile] = float4(offset, float(next));
+    // An inactive probe lights no fog: its ambient keeps no data until a blend replaces it after reactivation (which
+    // marks it fresh).
+    if (inactive)
+        probeAmbient[tile] = float4(0.0, 0.0, 0.0, PLUTO_DDGI_AMBIENT_INVALID);
 }
 
 // This group's rays: radiance (rgb), hit distance (a) and direction.
 groupshared float4 sharedRays[PLUTO_DDGI_MAX_RAYS];
 groupshared float3 sharedDirections[PLUTO_DDGI_MAX_RAYS];
+// Per-thread partial sums of the probe ambient (blendProbeAmbient): radiance (rgb) and rays that reached the sky (a),
+// then rays counted and luminance squared.
+groupshared float4 sharedAmbient[PLUTO_DDGI_IRRADIANCE_TILE * PLUTO_DDGI_IRRADIANCE_TILE];
+groupshared float2 sharedAmbientStatistics[PLUTO_DDGI_IRRADIANCE_TILE * PLUTO_DDGI_IRRADIANCE_TILE];
 
 void loadRays(uint slot, uint threadIndex, uint threadCount)
 {
@@ -213,6 +226,55 @@ float noiseAwareHysteresis(float3 current, float3 previous, float luminanceSquar
     return min(hysteresis, ddgiHistoryLimit(state));
 }
 
+// The probe ambient (DdgiConfig.h): the mean radiance of every blended ray, whatever its direction, and the share of
+// them that reached the sky. The blended rays are spread evenly over the sphere (a rotated spherical Fibonacci set), so
+// their plain mean estimates the mean incident radiance, which an isotropic medium scatters. Rays that start inside
+// geometry see nothing and are left out, as for irradiance. Called by every thread of the irradiance blend's group
+// after loadRays, in uniform control flow: the threads reduce the rays together and the first writes the texel.
+void blendProbeAmbient(int2 tile, float4 state, uint threadIndex, uint threadCount)
+{
+    float4 sum = 0.0;
+    float2 statistics = 0.0;
+    for (uint ray = ddgiRays.x + threadIndex; ray < ddgiRays.w; ray += threadCount)
+    {
+        const float4 sample = sharedRays[ray];
+        if (sample.a < 0.0) continue;
+        const float luminance = dot(sample.rgb, float3(0.2126, 0.7152, 0.0722));
+        sum += float4(sample.rgb, ddgiIsMiss(sample.a) ? 1.0 : 0.0);
+        statistics += float2(1.0, luminance * luminance);
+    }
+    sharedAmbient[threadIndex] = sum;
+    sharedAmbientStatistics[threadIndex] = statistics;
+    GroupMemoryBarrierWithGroupSync();
+    if (threadIndex != 0)
+        return;
+    for (uint other = 1; other < threadCount; ++other)
+    {
+        sum += sharedAmbient[other];
+        statistics += sharedAmbientStatistics[other];
+    }
+    const float rays = statistics.x;
+    if (ddgiHasFlag(state, PLUTO_DDGI_PROBE_FRESH))
+    {
+        // Every ray from inside geometry: nothing is known, so the probe stays without data.
+        probeAmbient[tile] = rays > 0.5 ? sum / rays : float4(0.0, 0.0, 0.0, PLUTO_DDGI_AMBIENT_INVALID);
+        return;
+    }
+    if (rays < 0.5)
+        return;
+    const float4 current = sum / rays;
+    const float4 previous = probeAmbient[tile];
+    // History that holds no data (the probe was reactivated by classification) is replaced.
+    if (previous.a < 0.0)
+    {
+        probeAmbient[tile] = current;
+        return;
+    }
+    // The same noise-aware hysteresis as irradiance, with every ray weighted equally.
+    const float hysteresis = noiseAwareHysteresis(current.rgb, previous.rgb, statistics.y, rays, rays, state);
+    probeAmbient[tile] = lerp(current, previous, hysteresis);
+}
+
 [shader("compute")]
 [numthreads(PLUTO_DDGI_IRRADIANCE_TILE, PLUTO_DDGI_IRRADIANCE_TILE, 1)]
 void blendIrradianceMain(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID, uint threadIndex : SV_GroupIndex)
@@ -223,6 +285,7 @@ void blendIrradianceMain(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadI
     const float4 state = probeState[tile];
     if (ddgiHasFlag(state, PLUTO_DDGI_PROBE_INACTIVE | PLUTO_DDGI_PROBE_PARTIAL_RAYS)) return;
     loadRays(slot, threadIndex, PLUTO_DDGI_IRRADIANCE_TILE * PLUTO_DDGI_IRRADIANCE_TILE);
+    blendProbeAmbient(tile, state, threadIndex, PLUTO_DDGI_IRRADIANCE_TILE * PLUTO_DDGI_IRRADIANCE_TILE);
 
     const int2 source = borderSource(int2(local.xy), PLUTO_DDGI_IRRADIANCE_TILE);
     const float3 direction = ddgiTexelDirection(source - 1, PLUTO_DDGI_IRRADIANCE_INTERIOR);

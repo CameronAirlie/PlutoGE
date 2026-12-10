@@ -24,7 +24,8 @@ The inspector has presets (Clear Air, Valley Mist, Thick Fog, Smoke) and these s
   the fog hides the scene.
 - **Lighting.** Color tints the light the fog scatters, and Scattering is its brightness: low is smoke, high is mist.
   Anisotropy makes the fog glow when looking toward lights. The three contributions scale the sky, the sun and local
-  lights. Local Light Contribution at 0 turns light glow off. Fog volumes use these contributions too.
+  lights. Local Light Contribution at 0 turns light glow off. Fog volumes use these contributions too. Sky Occlusion
+  and Shadow Sky Occlusion keep fog in shade as dark as the place it fills (see [Sky occlusion](#sky-occlusion)).
 - **Horizon Haze.** Distant aerial haze, independent of Density (see [Horizon haze](#horizon-haze)).
 - **Density Noise.** Drifting patchiness that keeps the average density.
 - **Quality.** Volumetric Distance is how far from the camera shadows, noise and shadowed light glow shape the fog.
@@ -59,6 +60,11 @@ Because it is a layer and not a band around the camera, it behaves like real haz
   the clouds are not painted over by haze that lies behind them.
 - Its sunlight follows how much of the ground around the camera lies in sun, so it dims under a broken deck and
   does not flash when the camera flies through one cloud's shadow.
+- Near the camera it is dark where the sky is hidden. Its light is the horizon's, the open air's, which a hall or an
+  alley does not see. With Sky Occlusion and a DDGI volume (see [Sky occlusion](#sky-occlusion)), the haze within the
+  fog's march takes the share of the open sky's light the probes see there. Without that, a faint haze 20 km deep
+  still lit the dark corners of an interior a few metres away, which auto exposure made plain. Beyond the march the
+  haze keeps the horizon's light, so hazed land still meets the sky without a seam.
 
 Scenes and scripts saved before the haze was a layer gave it a **Haze Width** in degrees and a **Haze Distance** that
 was the distance over which it built up. They load as the layer that looks like their old band from the base height:
@@ -77,6 +83,40 @@ the post-process stack's effect list, and fog is only ever the scene's Height Fo
   Offset (one undo step, logged); save the scene to keep it. A Height Fog added by hand shows **Copy Its Settings**
   while a camera still has old fog.
 - **The Post-Process Editor** flags the old effect in a preset and asks for it to be removed.
+
+### Sky occlusion
+
+Fog scatters the light that reaches it. Without anything else it is lit by the open sky's mean light at every point,
+so fog under a roof, in an alley or in a building's shadow went on scattering daylight and dark places looked brighter
+through fog than without it. Two settings fix that:
+
+- **Sky Occlusion** (0 to 1, default 1) lights the fog with the DDGI probes where a DDGI volume covers it
+  ([DDGI.md](DDGI.md)). Each probe records the mean light arriving from every direction where it stands: the sky its
+  rays reach, with the clouds' overcast, and the light surfaces bounce. That is exactly what fog scatters, so it
+  replaces the open sky's light there. Fog indoors and in caves goes dark, fog in a sunlit courtyard picks up the
+  light bounced off the walls, and fog over open ground keeps about the sky's light. At 0 all fog takes the open sky.
+  The probes' light fades out toward the volume's reach, where the open sky takes over.
+- **Shadow Sky Occlusion** (0 to 1, default 0) is for fog that no probe covers: without DDGI, or beyond its reach.
+  It takes that share of the sky light away where the sun's shadow falls on the fog. This is an approximation
+  (shadowed places tend to see less sky, but a north-facing slope in open shade sees most of it), so it is off by
+  default. It needs a directional light; within the Volumetric Distance it follows every shadow, beyond it only terrain
+  shadows.
+
+The horizon haze near the camera takes the same share of the sky's light ([Horizon haze](#horizon-haze)).
+
+Ambient light volumes still darken fog the probes do not cover. Ambient Contribution scales the probes' light as it
+scales the sky's, and the DDGI volume's Intensity applies too, so fog and surfaces stay matched.
+
+Cost: the probes' light changes over a probe spacing, which near the camera spans many froxels, so it is looked up
+once per cell of a volume at half the froxel grid's resolution on every axis (an eighth of the froxels) and each froxel
+reads it with one filtered fetch. Each lookup reads one texel per probe and one occlusion cell, at most nine loads per
+cascade. Beyond the Volumetric Distance each pixel looks it up twice, at the tail's start and its middle; fog marched
+without froxels looks it up at every shadow step. The haze's share is written with the probes' light and averaged
+from the camera along each cell column in a second small pass, so the march reads it with one fetch. At 1080p on a
+Vega 8 iGPU with Medium DDGI and default fog (haze on): about 0.33 ms, 0.14 ms of it the haze's share. Sky Occlusion
+at 0 skips all of it; the larger shaders still cost about 0.03 ms.
+
+C#: `HeightFogComponent.SkyOcclusion`, `ShadowSkyOcclusion`.
 
 ## Fog Volumes
 
@@ -150,6 +190,14 @@ fog keeps its history. When more than 8 move at once, the whole fog starts over 
   shadows soften there.
 
 - **Lights without a shadow map glow through walls**, within their range, as they light surfaces through them.
+- **Fog takes the probes' light as an isotropic mean.** Anisotropy shapes the sun and local lights, not the light from
+  the probes. The probes sit a probe spacing apart, so the light they give the fog changes over about that distance.
+  Froxel fog reads it at two froxels' resolution, so within about two froxels of a wall it blends a little of the far
+  side's light (about 1% of the open sky's in a sealed room).
+- **The haze's sky share needs Sky Occlusion and a DDGI volume.** Without them, or beyond the fog's march, the haze
+  keeps the horizon's light, and ambient light volumes do not darken it. Glass and particles take the open haze.
+- **Particles, and glass beyond the Volumetric Distance, take the open sky's light**, not the probes'. Glass within the
+  Volumetric Distance reads the froxel volume and takes the probes' light with it.
 - **Particles, and glass beyond the Volumetric Distance, see local media without noise or light shadows.**
 - **Volumes beyond the Volumetric Distance are smooth and their glow unshadowed.**
 - **Forest haze draws only within the Volumetric Distance**, thinning out over its last 30%, and only while the camera

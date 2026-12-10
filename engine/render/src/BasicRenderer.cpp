@@ -1411,6 +1411,17 @@ namespace PlutoGE::render
                     postDescriptor.resourceBindings.push_back(
                         {PLUTO_FOG_POINT_SHADOW_SLOT, 0, PLUTO_FOG_POINT_SHADOW_SLOT,
                          rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment});
+                    // The DDGI probes' light (FogProbeLighting.slang): the fog's DDGI block, the probe ambient and the
+                    // probe occlusion volume.
+                    postDescriptor.resourceBindings.push_back(
+                        {PLUTO_FOG_PROBE_PARAMETERS_SLOT, 0, PLUTO_FOG_PROBE_PARAMETERS_SLOT,
+                         rhi::ResourceBindingType::UniformBuffer, rhi::ShaderStageMask::Fragment});
+                    postDescriptor.resourceBindings.push_back(
+                        {PLUTO_FOG_PROBE_AMBIENT_SLOT, 0, PLUTO_FOG_PROBE_AMBIENT_SLOT,
+                         rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment});
+                    postDescriptor.resourceBindings.push_back(
+                        {PLUTO_FOG_PROBE_OCCLUSION_SLOT, 0, PLUTO_FOG_PROBE_OCCLUSION_SLOT,
+                         rhi::ResourceBindingType::StorageBuffer, rhi::ShaderStageMask::Fragment});
                 }
                 for (const auto slot : extraTextures)
                     postDescriptor.resourceBindings.push_back(
@@ -1486,12 +1497,26 @@ namespace PlutoGE::render
             {
                 m_fogFroxelPipeline = createPostProcessPipeline(shaders.fogFroxels.vertex, shaders.fogFroxels.fragment,
                     "Fog froxel injection", BasicPostProcessEffectType::VolumetricFog, rhi::Format::R16G16B16A16Float,
-                    {FogFroxelHistorySlot});
+                    {FogFroxelHistorySlot, PLUTO_FOG_PROBE_LIGHT_SLOT});
+                // The probes' light at half the grid's resolution, which the injection reads (FogFroxels.slang).
+                // It also writes the haze's sky share per cell, which a second pass averages from the camera for the
+                // froxel march.
+                if (hasShader(shaders.fogProbeLight))
+                    m_fogProbeLightPipeline = createPostProcessPipeline(
+                        shaders.fogProbeLight.vertex, shaders.fogProbeLight.fragment, "Fog probe light volume",
+                        BasicPostProcessEffectType::VolumetricFog, rhi::Format::R16G16B16A16Float, {},
+                        {rhi::Format::R16G16B16A16Float, rhi::Format::R8G8B8A8Unorm});
+                if (m_fogProbeLightPipeline && hasShader(shaders.fogHazeShare))
+                    m_fogHazeSharePipeline = createPostProcessPipeline(
+                        shaders.fogHazeShare.vertex, shaders.fogHazeShare.fragment, "Fog haze share",
+                        BasicPostProcessEffectType::VolumetricFog, rhi::Format::R8G8B8A8Unorm,
+                        {PLUTO_FOG_HAZE_SHARE_CELLS_SLOT});
                 for (std::size_t index = 0; index < m_fogFroxelMarchPipelines.size(); ++index)
                     m_fogFroxelMarchPipelines[index] = createPostProcessPipeline(
                         shaders.fogFroxelMarch[index].vertex, shaders.fogFroxelMarch[index].fragment,
                         index == 0 ? "Volumetric fog (froxels)" : "Fog trace (froxels)",
-                        BasicPostProcessEffectType::VolumetricFog, rhi::Format::R16G16B16A16Float, {FogFroxelSlot});
+                        BasicPostProcessEffectType::VolumetricFog, rhi::Format::R16G16B16A16Float,
+                        {FogFroxelSlot, PLUTO_FOG_HAZE_SHARE_SLOT});
                 m_fogFroxels = std::make_unique<FogFroxelVolume>();
                 m_fogFroxels->SetSettings(ScaleFogFroxelDetail(m_fogFroxelSettings, m_fogFroxelDetail));
             }
@@ -1509,14 +1534,15 @@ namespace PlutoGE::render
                 {
                     m_fogFroxelMediumPipeline = createPostProcessPipeline(media.froxels.vertex, media.froxels.fragment,
                         "Fog froxel injection (media)", BasicPostProcessEffectType::VolumetricFog,
-                        rhi::Format::R16G16B16A16Float, {FogFroxelHistorySlot, FogFroxelMediumHistorySlot},
+                        rhi::Format::R16G16B16A16Float,
+                        {FogFroxelHistorySlot, FogFroxelMediumHistorySlot, PLUTO_FOG_PROBE_LIGHT_SLOT},
                         {rhi::Format::R16G16B16A16Float, rhi::Format::R16G16B16A16Float}, true);
                     for (std::size_t index = 0; index < m_fogFroxelMediaMarchPipelines.size(); ++index)
                         m_fogFroxelMediaMarchPipelines[index] = createPostProcessPipeline(
                             media.froxelMarch[index].vertex, media.froxelMarch[index].fragment,
                             index == 0 ? "Volumetric fog (froxels, media)" : "Fog trace (froxels, media)",
                             BasicPostProcessEffectType::VolumetricFog, rhi::Format::R16G16B16A16Float,
-                            {FogFroxelSlot, FogFroxelMediumSlot}, {}, true);
+                            {FogFroxelSlot, FogFroxelMediumSlot, PLUTO_FOG_HAZE_SHARE_SLOT}, {}, true);
                 }
             }
             // The froxel volume integrated for transparent surfaces (FogScattering.slang): from this frame's lighting
@@ -1997,6 +2023,8 @@ namespace PlutoGE::render
         m_oceanCameraPipeline.Reset();
         m_oceanCameraTarget.Reset();
         m_fogFroxelPipeline.Reset();
+        m_fogProbeLightPipeline.Reset();
+        m_fogHazeSharePipeline.Reset();
         m_fogFroxelMediumPipeline.Reset();
         for (auto &pipeline : m_fogMediaMarchPipelines)
             pipeline.Reset();
@@ -2114,6 +2142,7 @@ namespace PlutoGE::render
         m_postProcessBuffers.clear();
         m_oceanBuffers.clear();
         m_fogMediaBuffers.clear();
+        m_fogDdgiBuffers.clear();
         m_postProcessResourcePool.reset();
         for (auto &pipeline : m_bloomPipelines)
             pipeline.Reset();
@@ -2176,6 +2205,7 @@ namespace PlutoGE::render
         m_postProcessBufferCursor = 0;
         m_oceanBufferCursor = 0;
         m_fogMediaBufferCursor = 0;
+        m_fogDdgiBufferCursor = 0;
         m_taaHistoryIndex = 0;
         m_taaHistoryValid = false;
         m_exposureHistoryIndex = 0;
@@ -5333,6 +5363,7 @@ namespace PlutoGE::render
         m_postProcessBufferCursor = 0;
         m_oceanBufferCursor = 0;
         m_fogMediaBufferCursor = 0;
+        m_fogDdgiBufferCursor = 0;
         m_frameFogMediaBuffer = {};
         m_frameFogScattering = {};
         m_frameFogScatteringLayout = {};
@@ -5837,6 +5868,7 @@ namespace PlutoGE::render
         // VCT GI configures the voxel scene when present; otherwise DDGI's own voxel settings do.
         m_frameVoxelScene.reset();
         m_ddgiLightsTransparency = false;
+        m_ddgiLightsFog = false;
         for (const auto type : {BasicPostProcessEffectType::VCTGI, BasicPostProcessEffectType::DDGI})
             if (const auto source = std::ranges::find(postProcessEffects, type, &BasicPostProcessEffect::type);
                 !m_frameVoxelScene && source != postProcessEffects.end())
@@ -5979,8 +6011,25 @@ namespace PlutoGE::render
                 }
             }
             const bool fogMediaPass = fogMedia.Active();
+            // The fog's DDGI block (FogProbeLighting.slang): the volume's lookup lanes when DDGI ran this frame (none
+            // otherwise: the fog keeps the open sky's light, less Shadow Sky Occlusion), and the packet's sky occlusion
+            // settings (lane 7.xy, HeightFog.h PackHeightFogEffect).
+            FogDdgiGpuParameters fogDdgi;
+            DdgiFogResources fogDdgiResources;
+            if (effect.type == BasicPostProcessEffectType::VolumetricFog)
+            {
+                if (m_ddgiLightsFog && m_ddgi)
+                    fogDdgiResources = m_ddgi->FogResources();
+                if (fogDdgiResources.Valid())
+                    fogDdgi.lookup = fogDdgiResources.lookup;
+                fogDdgi.fogSky = {std::clamp(effect.parameters[7].x, 0.0f, 1.0f),
+                                  std::clamp(effect.parameters[7].y, 0.0f, 1.0f), 0.0f, 0.0f};
+            }
             // Fog lighting through the froxel volume: light it, then march reading it (FogFroxels.slang).
             std::optional<FogFroxelVolume::Frame> fogFroxels;
+            // The haze's sky share is averaged for the froxel march (drawn with the probe light volume, when the fog
+            // has horizon haze).
+            bool fogHazeShare = false;
             const auto &froxelMarchPipelines = fogMediaPass ? m_fogFroxelMediaMarchPipelines : m_fogFroxelMarchPipelines;
             if (effect.type == BasicPostProcessEffectType::VolumetricFog && m_fogFroxels && m_fogFroxelPipeline &&
                 (!fogMediaPass || m_fogFroxelMediumPipeline) && froxelMarchPipelines[reducedVolume ? 1 : 0])
@@ -5994,7 +6043,10 @@ namespace PlutoGE::render
                     .shadows = lighting.shadowsEnabled,
                     .cloudShadows = m_frameCloudOcclusion.shadowLight.w > 0.0f,
                     .physicalSky = lighting.physicalSkyEnabled,
-                    .terrainShadow = m_terrainOcclusionTexture.Present()};
+                    .terrainShadow = m_terrainOcclusionTexture.Present(),
+                    .probeLighting = fogDdgi.lookup.volume.x > 0u,
+                    .skyOcclusion = fogDdgi.fogSky.x,
+                    .shadowSkyOcclusion = fogDdgi.fogSky.y};
                 for (int volume = 0; volume < 4 && volume < PLUTO_CLOUD_OCCLUSION_VOLUMES; ++volume)
                     froxelLighting.cloudExtinction[volume] = m_frameCloudOcclusion.volumes[volume].w;
                 // Media that moved since the volume's last frame start over where they are and were; too many at once
@@ -6002,17 +6054,27 @@ namespace PlutoGE::render
                 const auto motion = CompareFogMediaFootprints(m_fogMediaFootprints, fogMediaFootprints);
                 if (motion.overflow)
                     m_fogFroxels->DiscardHistory();
+                // With probes lighting the fog, their light is evaluated once per probe light cell rather than per
+                // froxel (the fog's DDGI block's z lane tells the injection to read it). The injection reads only that
+                // volume: without its pipeline, froxel fog keeps the open sky's light.
+                const bool probeLightVolume = m_fogProbeLightPipeline && froxelLighting.probeLighting &&
+                                              fogDdgi.fogSky.x > 0.0f;
                 fogFroxels = m_fogFroxels->Begin(*m_device, m_postProcessWidth, m_postProcessHeight, m_postProcessView,
-                                                 appearance, froxelLighting, m_frameIndex, fogMediaPass);
+                                                 appearance, froxelLighting, m_frameIndex, fogMediaPass,
+                                                 probeLightVolume);
                 if (fogFroxels)
                 {
                     pipeline = froxelMarchPipelines[reducedVolume ? 1 : 0].Get();
                     fogMedia.froxels.x = fogFroxels->mediumHistoryWeight;
+                    fogDdgi.fogSky.z = fogFroxels->probeLightTarget ? 1.0f : 0.0f;
+                    fogHazeShare = fogFroxels->probeLightTarget && m_fogHazeSharePipeline &&
+                                   effect.parameters[3].y > 0.0f;
+                    fogDdgi.fogSky.w = fogHazeShare ? 1.0f : 0.0f;
                     ApplyFogMediaMotion(fogMedia, motion);
                     m_fogMediaFootprints = std::move(fogMediaFootprints);
                 }
             }
-            rhi::BufferHandle fogMediaBuffer{};
+            rhi::BufferHandle fogMediaBuffer{}, fogDdgiBuffer{};
             if (effect.type == BasicPostProcessEffectType::VolumetricFog)
             {
                 if (m_fogMediaBufferCursor == m_fogMediaBuffers.size())
@@ -6020,6 +6082,11 @@ namespace PlutoGE::render
                         {sizeof(FogMediaParameters), rhi::BufferUsage::Uniform, "Fog media parameters"}));
                 fogMediaBuffer = m_fogMediaBuffers[m_fogMediaBufferCursor++].Get();
                 m_device->UpdateBuffer(fogMediaBuffer, 0, Bytes(fogMedia));
+                if (m_fogDdgiBufferCursor == m_fogDdgiBuffers.size())
+                    m_fogDdgiBuffers.emplace_back(*m_device, m_device->CreateBuffer(
+                        {sizeof(FogDdgiGpuParameters), rhi::BufferUsage::Uniform, "Fog DDGI parameters"}));
+                fogDdgiBuffer = m_fogDdgiBuffers[m_fogDdgiBufferCursor++].Get();
+                m_device->UpdateBuffer(fogDdgiBuffer, 0, Bytes(fogDdgi));
                 // Glass and particles, composited after the fog, take the same media (the first fog pass's).
                 if (!m_frameFogMediaBuffer)
                     m_frameFogMediaBuffer = fogMediaBuffer;
@@ -6047,6 +6114,8 @@ namespace PlutoGE::render
                     effectParameters[6] = fogFroxels->lanes[0];
                     effectParameters[7] = fogFroxels->lanes[1];
                 }
+                else // lane 7.xy carried the sky occlusion settings, now in the fog's DDGI block
+                    effectParameters[7] = glm::vec4(0.0f);
                 // Terrain sun occlusion (VolumetricFog.slang fogTerrainSunVisibility): the grid's world XZ origin in
                 // 4.w and 5.w, its extent in 7.w (0 turns it off).
                 const bool terrainShadow = m_terrainOcclusionTexture.Present();
@@ -6130,6 +6199,14 @@ namespace PlutoGE::render
                 commands.BindTexture(31, m_frameDiffuseProbeAtlas ? m_frameDiffuseProbeAtlas : m_fallbackTexture.Get(),
                                      m_vctVolumeSampler.Get());
                 commands.BindUniformBuffer(PLUTO_FOG_MEDIA_SLOT, fogMediaBuffer);
+                // The DDGI probes' light (FogProbeLighting.slang); placeholders without a volume (no cascades in the
+                // block, so nothing reads them).
+                commands.BindUniformBuffer(PLUTO_FOG_PROBE_PARAMETERS_SLOT, fogDdgiBuffer);
+                commands.BindTexture(PLUTO_FOG_PROBE_AMBIENT_SLOT,
+                                     fogDdgiResources.Valid() ? fogDdgiResources.ambient : m_fallbackDataTexture.Get(),
+                                     m_screenSampler.Get());
+                commands.BindStorageBuffer(PLUTO_FOG_PROBE_OCCLUSION_SLOT, fogDdgiResources.Valid()
+                                               ? fogDdgiResources.occlusion : m_instanceStoragePlaceholder.Get());
                 // Local lights' shadows in the fog (FogLightShadows.slang).
                 commands.BindTexture(PLUTO_FOG_POINT_SHADOW_SLOT,
                                      m_pointShadowColor ? m_pointShadowColor.Get() : m_fallbackDataTexture.Get(),
@@ -6139,6 +6216,38 @@ namespace PlutoGE::render
             if (fogFroxels)
             {
                 commands.BeginGpuScope("RHI Volumetric Fog / Froxels");
+                if (fogFroxels->probeLightTarget)
+                {
+                    const auto coarse = fogFroxels->grid.Coarse();
+                    rhi::RenderingInfo probeLightInfo;
+                    probeLightInfo.colorAttachments = {fogFroxels->probeLightTarget, fogFroxels->hazeShareCellsTarget};
+                    probeLightInfo.width = coarse.AtlasWidth();
+                    probeLightInfo.height = coarse.AtlasHeight();
+                    probeLightInfo.clearDepth = false;
+                    commands.BeginRendering(probeLightInfo);
+                    commands.BindPipeline(m_fogProbeLightPipeline.Get());
+                    commands.BindUniformBuffer(0, parameterBuffer.Get());
+                    commands.BindTexture(1, m_outputColor, m_screenSampler.Get());
+                    commands.BindTexture(2, volumeDepth ? volumeDepth : m_depthTarget.Get(), m_shadowSampler.Get());
+                    bindFogLighting();
+                    commands.Draw(3);
+                    commands.EndRendering();
+                    // The haze's share averaged from the camera, for the froxel march (VolumetricFog.slang).
+                    if (fogHazeShare)
+                    {
+                        probeLightInfo.colorAttachments = {fogFroxels->hazeShareTarget};
+                        commands.BeginRendering(probeLightInfo);
+                        commands.BindPipeline(m_fogHazeSharePipeline.Get());
+                        commands.BindUniformBuffer(0, parameterBuffer.Get());
+                        commands.BindTexture(1, m_outputColor, m_screenSampler.Get());
+                        commands.BindTexture(2, volumeDepth ? volumeDepth : m_depthTarget.Get(), m_shadowSampler.Get());
+                        commands.BindTexture(PLUTO_FOG_HAZE_SHARE_CELLS_SLOT, fogFroxels->hazeShareCellsTarget,
+                                             m_screenSampler.Get());
+                        bindFogLighting();
+                        commands.Draw(3);
+                        commands.EndRendering();
+                    }
+                }
                 rhi::RenderingInfo froxelInfo;
                 const bool froxelMedium = static_cast<bool>(fogFroxels->mediumTarget);
                 froxelInfo.colorAttachments = {fogFroxels->target};
@@ -6158,6 +6267,9 @@ namespace PlutoGE::render
                     commands.BindTexture(FogFroxelMediumHistorySlot,
                                          fogFroxels->mediumHistory ? fogFroxels->mediumHistory : m_fallbackDataTexture.Get(),
                                          m_screenSampler.Get());
+                commands.BindTexture(PLUTO_FOG_PROBE_LIGHT_SLOT,
+                                     fogFroxels->probeLightTarget ? fogFroxels->probeLightTarget : m_fallbackDataTexture.Get(),
+                                     m_screenSampler.Get());
                 bindFogLighting();
                 commands.Draw(3);
                 commands.EndRendering();
@@ -6268,6 +6380,10 @@ namespace PlutoGE::render
                     commands.BindTexture(FogFroxelSlot, fogFroxels->target, m_screenSampler.Get());
                     if (fogFroxels->mediumTarget)
                         commands.BindTexture(FogFroxelMediumSlot, fogFroxels->mediumTarget, m_screenSampler.Get());
+                    // The haze's sky share over the march (VolumetricFog.slang), drawn with the probe light volume.
+                    commands.BindTexture(PLUTO_FOG_HAZE_SHARE_SLOT,
+                                         fogHazeShare ? fogFroxels->hazeShareTarget : m_fallbackDataTexture.Get(),
+                                         m_screenSampler.Get());
                 }
                 commands.Draw(3);
                 commands.EndRendering();
@@ -7809,6 +7925,7 @@ namespace PlutoGE::render
             m_ddgi->Update(commands, settings, environment, lighting.cameraPosition, *rays);
         }
         m_ddgiLightsTransparency = m_ddgi->ForwardResources().Valid();
+        m_ddgiLightsFog = m_ddgi->FogResources().Valid();
         const auto &stats = m_ddgi->FrameStats();
         m_frameStats.ddgiProbesTraced = stats.probesTraced;
         m_frameStats.ddgiProbesReset = stats.probesReset;

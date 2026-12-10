@@ -27,10 +27,18 @@
 // The froxel volume's local medium (fog volumes and light glow): this frame's and the previous frame's.
 [[vk::binding(5, 0)]] Sampler2D fogFroxelMedium : register(t5, space0);
 [[vk::binding(6, 0)]] Sampler2D fogFroxelMediumHistory : register(t6, space0);
+// The DDGI probes' light on the froxel grid at half resolution, which the injection reads (FogFroxels.slang).
+[[vk::binding(24, 0)]] Sampler2D fogProbeLightVolume : register(t24, space0);
+// The horizon haze's sky share on the same grid (FogFroxels.slang): per cell, which the averaging pass reads, and
+// averaged from the camera, which the froxel march reads.
+[[vk::binding(25, 0)]] Sampler2D fogHazeShareCells : register(t25, space0);
+[[vk::binding(26, 0)]] Sampler2D fogHazeShareVolume : register(t26, space0);
 
 static const float PI = 3.14159265359;
 #include "PhysicalSkyEnvironment.slang"
 #include "FogEnvironment.slang"
+// The DDGI probes' light, which replaces the open sky's where they cover the fog (slots 20, 22 and 23).
+#include "FogProbeLighting.slang"
 
 #define PLUTO_CLOUD_NOISE_VOLUME 1
 #include "CloudNoise.slang"
@@ -216,9 +224,11 @@ struct FogCellLight
 {
     float sun; // shadow and terrain visibility of the sun
     float sky; // share of the sky the ambient volumes let through
+    float4 probe; // the DDGI probes' light, premultiplied by how much of the sky light it replaces (fogProbeLight)
 };
 
-FogCellLight fogCellLight(FogRayLighting ray, float3 position, float detailWeight)
+// The sun and the ambient volumes' sky (fogCellLight), without the probes' light.
+FogCellLight fogCellLightWithoutProbes(FogRayLighting ray, float3 position, float detailWeight)
 {
     FogCellLight light;
     // Enclosed by baked ambient volumes (a cave, a closed room), the fog sees only part of the sky.
@@ -226,7 +236,56 @@ FogCellLight fogCellLight(FogRayLighting ray, float3 position, float detailWeigh
     light.sun = ray.hasDirectionalLight
         ? lerp(1.0, directionalVisibility(position), detailWeight) * fogTerrainSunVisibility(position)
         : 1.0;
+    light.probe = 0.0;
     return light;
+}
+
+FogCellLight fogCellLight(FogRayLighting ray, float3 position, float detailWeight)
+{
+    FogCellLight light = fogCellLightWithoutProbes(ray, position, detailWeight);
+    light.probe = fogProbeLight(position);
+    return light;
+}
+
+// The light of a point beyond the shadow detail: terrain occludes its sun, and nothing else does. `probe` is the probes'
+// light there (fogProbeLight), which the distant tail looks up once for its three points.
+FogCellLight fogDistantLight(FogRayLighting ray, float3 position, float4 probe)
+{
+    FogCellLight light;
+    light.sky = fogAmbientSkyVisibility(position);
+    light.sun = ray.hasDirectionalLight ? fogTerrainSunVisibility(position) : 1.0;
+    light.probe = probe;
+    return light;
+}
+
+// The sky light a fog point scatters (docs/FOG.md, "Sky occlusion"): the probes' light where they cover the point,
+// which holds the sky they see and the light surfaces bounce; elsewhere the open sky's, less Shadow Sky Occlusion's
+// share in the sun's shadow (an approximation for views without probes: shadowed places tend to see less sky).
+float3 fogOccludedSky(float3 sky, FogCellLight light)
+{
+    const float shadowed = 1.0 - fogShadowSkyOcclusion() * (1.0 - light.sun);
+    return sky * (shadowed * (1.0 - light.probe.a)) + light.probe.rgb;
+}
+
+// The share of the open sky's light that reaches the horizon haze at a point (docs/FOG.md, "Horizon haze"), 0 to 1:
+// where the probes cover it, their light relative to the open sky's mean (the fog's sky light, ray.lighting), and
+// elsewhere what the ambient volumes let through. The haze's own light is the horizon's, the in-scattering of open air,
+// so in a hall or an alley it must dim as the fog's sky light does. Never above 1: bounce light brighter than the sky
+// does not make the haze brighter than open air's.
+float fogHazeSkyShare(FogRayLighting ray, float skyVisibility, float4 probe)
+{
+    static const float3 luminance = float3(0.2126, 0.7152, 0.0722);
+    const float openSky = max(dot(ray.lighting.environment, luminance), 1e-6);
+    return saturate(skyVisibility * (1.0 - probe.a) + dot(probe.rgb, luminance) / openSky);
+}
+
+// The light reaching a fog point: the sky (occluded, fogOccludedSky) and the sun.
+FogIncident fogCellIncident(FogRayLighting ray, float3 position, FogCellLight light)
+{
+    FogIncident incident = fogIncident(ray.lighting.environment * light.sky, ray.medium, fogCloudOcclusion, position,
+                                       ray.lightDirection, light.sun);
+    incident.sky = fogOccludedSky(incident.sky, light);
+    return incident;
 }
 
 // The light reaching a point as the local media take it (FogMedia.slang), from the light the height fog sees there.
@@ -256,13 +315,12 @@ FogCell evaluateFogCell(FogRayLighting ray, float3 position, float detailWeight,
     FogCell cell;
     cell.radiance = 0.0;
     cell.medium = 0.0;
-    const float3 environment = ray.lighting.environment * light.sky;
     FogIncident incident;
     incident.sky = 0.0;
     incident.sun = 0.0;
     const bool media = mediaVariant && fogMediaActive() && mediaWeight > 0.0;
     if (lit || media)
-        incident = fogIncident(environment, ray.medium, fogCloudOcclusion, position, ray.lightDirection, light.sun);
+        incident = fogCellIncident(ray, position, light);
     if (lit)
         cell.radiance = ray.lighting.ambientAlbedo * incident.sky + ray.lighting.sunRadiance * incident.sun;
     cell.densityScale = fogDensityScale(position, detailWeight);
@@ -349,9 +407,20 @@ float4 integrateFog(FullscreenVertexOutput input, bool froxels, bool mediaVarian
     FogCellLight cellLight;
     cellLight.sun = 1.0;
     cellLight.sky = 1.0;
+    cellLight.probe = 0.0;
     // Opacity-weighted scattering distance, which places the fog within the haze.
     float scatterDistance = 0.0;
     float scatterWeight = 0.0;
+    // The haze's sky share over the march (fogHazeSkyShare), where the probes light the fog: the froxel march reads it
+    // averaged from the camera (FogFroxels.slang), the march without froxels averages its own lit cells.
+    const bool hazeShared = pass.parameters[3].y > 0.0 && fogProbesLightFog();
+    float hazeShare = 0.0;
+    float hazeSharePoints = 0.0;
+    if (froxels && hazeShared && fogHazeShareWritten())
+    {
+        hazeShare = sampleFogFroxelAtlas(fogHazeShareVolume, uv, marchDistance, fogProbeLightLayout()).r;
+        hazeSharePoints = 1.0;
+    }
     for (int stepIndex = 0; stepIndex < stepCount; ++stepIndex)
     {
         const float sampleDistance = (float)stepIndex * stepLength;
@@ -371,7 +440,14 @@ float4 integrateFog(FullscreenVertexOutput input, bool froxels, bool mediaVarian
         else
         {
             if (lit)
+            {
                 cellLight = fogCellLight(ray, cellPosition, detailWeight);
+                if (hazeShared)
+                {
+                    hazeShare += fogHazeSkyShare(ray, cellLight.sky, cellLight.probe);
+                    hazeSharePoints += 1.0;
+                }
+            }
             cell = evaluateFogCell(ray, cellPosition, detailWeight, fogMediaWeight(cellDistance, mediaVariant), lit,
                                    cellLight, mediaVariant);
         }
@@ -416,8 +492,8 @@ float4 integrateFog(FullscreenVertexOutput input, bool froxels, bool mediaVarian
         tailDepth = max(tailDepth - fogSegmentClearing(pass.cameraPosition.xyz, rayDirection, marchDistance, tailEnd,
                                                        medium), 0.0);
         const float3 tailStart = pass.cameraPosition.xyz + rayDirection * marchDistance;
-        const FogIncident distantIncident = fogIncident(lighting.environment, medium, fogCloudOcclusion, tailStart,
-            lightDirection, ray.hasDirectionalLight ? fogTerrainSunVisibility(tailStart) : 1.0);
+        const FogIncident distantIncident = fogCellIncident(ray, tailStart,
+                                                            fogDistantLight(ray, tailStart, fogProbeLight(tailStart)));
         const float4 distantVolumes = fogSegmentVolumes(pass.cameraPosition.xyz, rayDirection, marchDistance, tailEnd,
                                                         fogMediaIncident(ray, distantIncident), true);
         accumulatedLight += transmittance * (distantVolumes.rgb +
@@ -433,22 +509,26 @@ float4 integrateFog(FullscreenVertexOutput input, bool froxels, bool mediaVarian
         // lit and shadowed, and print the shadows' shapes over the scene behind it.
         const float tailWeight = transmittance * (1.0 - tailTransmittance);
         float3 tailRadiance = 0.0;
-        float tailMidpoint = 0.0;
+        float tailAlong[3];
         [unroll] for (int third = 0; third < 3; ++third)
         {
             const float share = (float(third) + 0.5) / 3.0;
             const float depth = -log(1.0 - share * (1.0 - tailTransmittance));
-            const float along = min(heightFogDistanceAtOpticalDepth(medium.density, medium.falloff,
-                                                                    medium.heightOffset, tailHeight, rayDirection.y,
-                                                                    depth),
-                                    tailLength);
-            const float3 tailPosition = pass.cameraPosition.xyz + rayDirection * (marchDistance + along);
-            FogLighting tailLighting = lighting;
-            tailLighting.environment *= fogAmbientSkyVisibility(tailPosition);
-            tailRadiance += fogPointRadiance(tailLighting, medium, fogCloudOcclusion, tailPosition, lightDirection,
-                                             ray.hasDirectionalLight ? fogTerrainSunVisibility(tailPosition) : 1.0);
-            if (third == 1)
-                tailMidpoint = along;
+            tailAlong[third] = min(heightFogDistanceAtOpticalDepth(medium.density, medium.falloff,
+                                                                   medium.heightOffset, tailHeight, rayDirection.y,
+                                                                   depth),
+                                   tailLength);
+        }
+        const float tailMidpoint = tailAlong[1];
+        // The probes' light is looked up once, at the middle point: it changes over a probe spacing, slowly beside the
+        // tail's length and the volume's fade toward its reach, and three lookups per pixel cost more than the froxels'.
+        const float4 tailProbe = fogProbeLight(pass.cameraPosition.xyz + rayDirection * (marchDistance + tailMidpoint));
+        [unroll] for (int third = 0; third < 3; ++third)
+        {
+            const float3 tailPosition = pass.cameraPosition.xyz + rayDirection * (marchDistance + tailAlong[third]);
+            const FogIncident tailIncident = fogCellIncident(ray, tailPosition,
+                                                             fogDistantLight(ray, tailPosition, tailProbe));
+            tailRadiance += lighting.ambientAlbedo * tailIncident.sky + lighting.sunRadiance * tailIncident.sun;
         }
         accumulatedLight += tailWeight * tailRadiance / 3.0;
         scatterDistance += tailWeight * (marchDistance + tailMidpoint);
@@ -468,9 +548,10 @@ float4 integrateFog(FullscreenVertexOutput input, bool froxels, bool mediaVarian
         const float3 hazeLighting = horizonHazeLighting(rayDirection, fogCameraPositionAmbient.w,
             fogDirectionalColor.rgb * max(fogDirectionalDirectionIntensity.w, 0.0),
             hazeCloudLighting(fogCloudOcclusion, pass.cameraPosition.xyz, medium.heightOffset));
-        fog = composeHorizonHaze(fog, scatterWeight > 0.0 ? scatterDistance / scatterWeight : 0.0,
-                                 pass.cameraPosition.y, medium.heightOffset, rayDirection.y, surfaceDistance, sky,
-                                 pass.parameters[3], hazeLighting, pass.parameters[0].rgb);
+        fog = composeHorizonHazeNear(fog, scatterWeight > 0.0 ? scatterDistance / scatterWeight : 0.0,
+                                     pass.cameraPosition.y, medium.heightOffset, rayDirection.y, surfaceDistance, sky,
+                                     pass.parameters[3], hazeLighting, pass.parameters[0].rgb, marchDistance,
+                                     hazeSharePoints > 0.0 ? hazeShare / hazeSharePoints : 1.0);
     }
     return fog;
 }
@@ -513,6 +594,18 @@ float4 froxelMain(FullscreenVertexOutput input) : SV_Target
 }
 [shader("fragment")]
 FogFroxelTexels froxelMediaMain(FullscreenVertexOutput input) { return injectFogFroxel(int2(input.position.xy), true); }
+
+// The DDGI probes' light at one cell of the half-resolution probe light volume the injection reads, and the haze's sky
+// share there.
+[shader("fragment")]
+FogProbeLightTexels probeLightMain(FullscreenVertexOutput input) { return fogProbeLightAt(int2(input.position.xy)); }
+
+// The haze's sky share averaged from the camera to each cell of the probe light volume, which the froxel march reads.
+[shader("fragment")]
+float4 hazeShareMain(FullscreenVertexOutput input) : SV_Target
+{
+    return averageFogHazeShare(int2(input.position.xy));
+}
 
 // Integrates this frame's froxel volume front to back into the scattering volume transparent surfaces read
 // (FogScattering.slang): from the lighting alone, or with the local medium.

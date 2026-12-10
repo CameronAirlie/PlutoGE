@@ -42,6 +42,8 @@ namespace
         settings.noiseWind = {4.0f, 1.0f};
         settings.stepCount = 32;
         settings.halfResolution = false;
+        settings.skyOcclusion = 0.4f;
+        settings.shadowSkyOcclusion = 0.7f;
         settings.baseHeight = 99.0f; // the entity carries the base height
         fog.SetAuthoredSettings(settings);
         Check(fog.GetAuthoredSettings().baseHeight == 0.0f, "The component keeps no base height of its own");
@@ -51,6 +53,7 @@ namespace
         const auto &r = restored.GetAuthoredSettings();
         Check(Near(r.density, 0.08f) && Near(r.color.g, 0.7f) && Near(r.noiseWind.x, 4.0f) && r.stepCount == 32 &&
                   !r.halfResolution, "Height fog survives serialization");
+        Check(Near(r.skyOcclusion, 0.4f) && Near(r.shadowSkyOcclusion, 0.7f), "Sky occlusion survives serialization");
 
         restored.Deserialize({{"Density", scene::PropertyType::Float, "thick"}, {"Color", scene::PropertyType::Color, "x"},
                               {"Step Count", scene::PropertyType::Int, "2"}});

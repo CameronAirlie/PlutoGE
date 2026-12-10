@@ -37,6 +37,15 @@ namespace PlutoGE::render
         float directionalContribution = 6.0f;
         float localLightContribution = 1.0f;
 
+        // Sky occlusion (docs/FOG.md). Sky Occlusion: how far the DDGI probes' light replaces the open sky's where they
+        // cover the fog. The probes hold the light arriving from every direction where they stand, the sky they see and
+        // the light surfaces bounce, so at 1 fog under a roof or in a shadowed alley is as dark as the place it fills;
+        // 0 lights all fog with the open sky. Shadow Sky Occlusion: where no probe covers the fog (no DDGI, or beyond
+        // its reach), the share of the sky light taken away in the sun's shadow, an approximation that keeps shadowed
+        // fog darker without probes. 0 is off.
+        float skyOcclusion = 1.0f;
+        float shadowSkyOcclusion = 0.0f;
+
         // Horizon haze: a layer of air over the whole world, independent of Density (FogIntegration.slang
         // hazeOpticalDepth). Horizon Haze scales it; at 1 it hides 95% of what lies hazeDistance away at and below the
         // base height, and it thins by e every hazeHeight metres above the base, so it lies over the lowlands and
@@ -90,7 +99,8 @@ namespace PlutoGE::render
     [[nodiscard]] LegacyHaze ConvertLegacyHaze(float widthDegrees, float onsetDistance) noexcept;
 
     // The renderer's VolumetricFog packet for `settings` (sanitized first). Lane layout in VolumetricFog.slang; the
-    // renderer fills lanes 4.x, 4.w, 5 and 7 per frame, and lane 6 carries the noise wind until it does.
+    // renderer fills lanes 4.x, 4.w, 5 and 7 per frame, lane 6 carries the noise wind until it does, and lane 7.xy the
+    // sky occlusion settings, which the renderer moves into the fog's DDGI block (FogProbeLighting.slang).
     [[nodiscard]] BasicPostProcessEffect PackHeightFogEffect(const HeightFogSettings &settings);
 
     // One fog medium per view: keeps the first VolumetricFog packet and removes the rest. When none remains and

@@ -198,7 +198,15 @@ namespace PlutoGE::ui
                 controls.Slider("Anisotropy", settings.anisotropy, -0.85f, 0.85f, "%.2f",
                                 "Forward scattering: above 0 the fog glows brighter looking toward the sun and lights.");
                 controls.Slider("Ambient Contribution", settings.ambientContribution, 0.0f, 4.0f, "%.2f",
-                                "Sky light the fog scatters. Ambient light volumes darken it indoors and in caves.");
+                                "Sky light the fog scatters. Sky Occlusion and ambient light volumes darken it indoors,\n"
+                                "in caves and in shade.");
+                controls.Slider("Sky Occlusion", settings.skyOcclusion, 0.0f, 1.0f, "%.2f",
+                                "With DDGI: how far the probes' light replaces the open sky's. The probes see the sky\n"
+                                "and the light surfaces bounce where they stand, so at 1 fog under roofs, in alleys and\n"
+                                "in shadow is as dark as the place it fills. 0 lights all fog with the open sky.");
+                controls.Slider("Shadow Sky Occlusion", settings.shadowSkyOcclusion, 0.0f, 1.0f, "%.2f",
+                                "Where no DDGI probe covers the fog (no DDGI, or beyond its reach): the share of its sky\n"
+                                "light the sun's shadow takes away. An approximation for scenes without DDGI. 0 is off.");
                 controls.Slider("Directional Contribution", settings.directionalContribution, 0.0f, 32.0f, "%.1f",
                                 "Sunlight the fog scatters, light shafts included.");
                 controls.Slider("Local Light Contribution", settings.localLightContribution, 0.0f, 32.0f, "%.1f",

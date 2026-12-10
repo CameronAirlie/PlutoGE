@@ -18,16 +18,26 @@
 #include "../include/PlutoGE/render/PhysicalSkyLayout.h"
 #include "CloudOcclusion.slang"
 
-// Forward-shaded includers (BasicLit) declare PI as a constant, so the macro is only for the DDGI passes.
-#if !defined(PI) && !defined(PLUTO_DDGI_FORWARD)
+// Forward-shaded includers (BasicLit) and volumetric fog declare PI as a constant, so the macro is only for the DDGI
+// passes.
+#if !defined(PI) && !defined(PLUTO_DDGI_FORWARD) && !defined(PLUTO_DDGI_FOG)
 #define PI 3.14159265358979
 #endif
 
-#ifdef PLUTO_DDGI_FORWARD
-// Forward-shaded surfaces (DDGIForward.slang) read only what lookups need, under the same names, so the sampling code
-// below serves both. Mirrors DdgiForwardGpuParameters (DdgiVolume.h). Without a volume this frame every lane is zero:
-// no cascades, so lookups return no coverage.
-[[vk::binding(PLUTO_DDGI_FORWARD_PARAMETERS_BINDING, 0)]] cbuffer DdgiForwardParameters
+// Readers outside the DDGI passes: forward-shaded surfaces (PLUTO_DDGI_FORWARD) and volumetric fog (PLUTO_DDGI_FOG,
+// FogProbeLighting.slang).
+#if defined(PLUTO_DDGI_FORWARD) || defined(PLUTO_DDGI_FOG)
+#define PLUTO_DDGI_LOOKUP_ONLY
+#endif
+
+#ifdef PLUTO_DDGI_LOOKUP_ONLY
+#ifndef PLUTO_DDGI_LOOKUP_PARAMETERS_BINDING
+#define PLUTO_DDGI_LOOKUP_PARAMETERS_BINDING PLUTO_DDGI_FORWARD_PARAMETERS_BINDING
+#endif
+// Forward-shaded surfaces (DDGIForward.slang) and fog read only what lookups need, under the same names, so the
+// sampling code below serves them all. Mirrors DdgiForwardGpuParameters (DdgiVolume.h); fog's block (FogDdgiGpuParameters)
+// adds its own lane after it. Without a volume this frame every lane is zero: no cascades, so lookups return no coverage.
+[[vk::binding(PLUTO_DDGI_LOOKUP_PARAMETERS_BINDING, 0)]] cbuffer DdgiForwardParameters
 {
     float4 ddgiCascadeOrigins[PLUTO_DDGI_MAX_CASCADES];
     int4 ddgiCascadeCells[PLUTO_DDGI_MAX_CASCADES];
@@ -37,9 +47,14 @@
     float4 ddgiSurfaceRegions[3];
     float4 ddgiSurface;
     float4 ddgiApply;
-    float4 ddgiSampling;      // y is always 0: forward lookups do not read the probe occlusion volume
+    float4 ddgiSampling;      // y: 1 while fog reads the probe occlusion volume; always 0 for forward lookups
     uint4 ddgiAtlas;
     float4 ddgiReach;
+#ifdef PLUTO_DDGI_FOG
+    // x Sky Occlusion, y Shadow Sky Occlusion (HeightFogSettings), z the probe light volume drawn, w the haze's sky
+    // share averaged (FogProbeLighting.slang).
+    float4 ddgiFogSky;
+#endif
 };
 #else
 // Mirrors DdgiGpuParameters (DdgiVolume.cpp). The physical-sky lanes keep the names PhysicalSkyEnvironment.slang
@@ -248,7 +263,7 @@ float3 ddgiSphericalFibonacci(float index, float count)
     return float3(cos(phi) * sinTheta, sin(phi) * sinTheta, cosTheta);
 }
 
-#ifndef PLUTO_DDGI_FORWARD
+#ifndef PLUTO_DDGI_LOOKUP_ONLY
 // Ray r of a probe update: the fixed rays come first, unrotated, so classification and relocation compare the same
 // directions every frame; the blended rays follow, rotated by this frame's rotation.
 float3 ddgiRayDirection(uint ray)
@@ -366,6 +381,7 @@ void ddgiCornerVisibility(uint cascade, DdgiCell cell, out float visibility[8])
 #endif
 }
 
+#ifndef PLUTO_DDGI_FOG
 // The weight of probe `gridCoordinate` of `cascade` for a surface at `position` facing `normal`, looked up from
 // `biasedPosition` with interpolation weight `trilinear`: that, a smooth backface term, the probe's `visibility` from
 // the occlusion volume and Chebyshev visibility from its distance moments. Zero for probes without data and for those
@@ -702,6 +718,7 @@ DdgiSample ddgiSample(float3 position, float3 normal, float3 viewDirection, floa
     coverage *= ddgiReachFade(position);
     return result;
 }
+#endif // !PLUTO_DDGI_FOG
 #endif
 
 #endif

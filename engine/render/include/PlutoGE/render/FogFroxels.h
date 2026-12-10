@@ -58,6 +58,12 @@ namespace PlutoGE::render
         // The 2D atlas holding the grid: slices side by side.
         [[nodiscard]] std::uint32_t AtlasWidth() const noexcept { return width * slices; }
         [[nodiscard]] std::uint32_t AtlasHeight() const noexcept { return height; }
+        // The grid at half the resolution on every axis, rounded up, over the same range: the fog's probe light volume
+        // (FogFroxels.slang fogProbeLightLayout).
+        [[nodiscard]] FogFroxelGrid Coarse() const noexcept
+        {
+            return {(width + 1u) / 2u, (height + 1u) / 2u, (slices + 1u) / 2u};
+        }
         [[nodiscard]] bool operator==(const FogFroxelGrid &) const noexcept = default;
 
         // Keeps the atlas within common 2D texture limits.
@@ -124,6 +130,10 @@ namespace PlutoGE::render
         // Fog volumes and glowing lights are not here: froxels inside those that moved, appeared or went away start
         // over by themselves (FogMediaMotion), so the rest of the volume keeps its history.
         bool terrainShadow = false;
+        // The fog's sky light from the DDGI probes (FogProbeLighting.slang): whether a volume lights it this frame, and
+        // the fog's Sky Occlusion and Shadow Sky Occlusion. The probes' own light changes gradually and converges.
+        bool probeLighting = false;
+        float skyOcclusion = 0.0f, shadowSkyOcclusion = 0.0f;
 
         static constexpr float kTolerance = 0.05f;
         // Two degrees.
@@ -143,8 +153,10 @@ namespace PlutoGE::render
                 ? glm::dot(other.sunDirection, other.sunDirection) == 0.0f
                 : glm::dot(glm::normalize(sunDirection), glm::normalize(other.sunDirection)) >= kDirectionCosine;
             return shadows == other.shadows && cloudShadows == other.cloudShadows && terrainShadow == other.terrainShadow &&
-                   physicalSky == other.physicalSky && sameDirection && closeVector(sunRadiance, other.sunRadiance) &&
-                   close(ambient, other.ambient) && closeVector(cloudExtinction, other.cloudExtinction);
+                   physicalSky == other.physicalSky && probeLighting == other.probeLighting && sameDirection &&
+                   closeVector(sunRadiance, other.sunRadiance) && close(ambient, other.ambient) &&
+                   closeVector(cloudExtinction, other.cloudExtinction) && close(skyOcclusion, other.skyOcclusion) &&
+                   close(shadowSkyOcclusion, other.shadowSkyOcclusion);
         }
     };
 

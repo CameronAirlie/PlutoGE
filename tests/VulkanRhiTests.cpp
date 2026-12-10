@@ -15,6 +15,7 @@
 #include "RenderTextureRenderingChecks.h"
 #include "FogRenderingChecks.h"
 #include "FogAmbientVolumeChecks.h"
+#include "FogSkyOcclusionChecks.h"
 #include "FogMediaChecks.h"
 #include "DistantShadowChecks.h"
 #include "CloudShadowChecks.h"
@@ -251,6 +252,8 @@ int main(int argc, char **argv)
         shaders.fogMedia.froxels = spirvPass("VolumetricFogFroxelsMedia");
         shaders.fogMedia.froxelMarch = {spirvPass("VolumetricFogFroxelApplyMedia"), spirvPass("VolumetricFogFroxelTraceMedia")};
         shaders.fogScattering = spirvPass("VolumetricFogScattering");
+        shaders.fogProbeLight = spirvPass("VolumetricFogProbeLight");
+        shaders.fogHazeShare = spirvPass("VolumetricFogHazeShare");
         shaders.fogMedia.scattering = spirvPass("VolumetricFogScatteringMedia");
         shaders.volumetricComposite.vertex.spirv = ReadSpirv("VolumetricComposite.vertex.spv");
         shaders.volumetricComposite.fragment.spirv = ReadSpirv("VolumetricComposite.fragment.spv");
@@ -742,6 +745,16 @@ int main(int argc, char **argv)
         if (argc > 1 && std::string_view(argv[1]) == "--cloud-shadows")
         {
             CheckCloudShadows(renderer, [&](rhi::TextureHandle texture) { return device.ReadTextureRgba8(texture); });
+            return 0;
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "--fog-sky-occlusion-bench")
+        {
+            BenchmarkFogSkyOcclusion(renderer, device);
+            return 0;
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "--fog-sky-occlusion")
+        {
+            CheckFogSkyOcclusion(renderer, device);
             return 0;
         }
         if (argc > 1 && std::string_view(argv[1]) == "--fog-ambient-volumes")

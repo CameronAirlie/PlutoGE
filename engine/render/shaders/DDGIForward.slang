@@ -29,4 +29,37 @@ float3 ddgiForwardIrradiance(float3 position, float3 normal, float3 viewDirectio
     return ddgiIrradiance(position, normal, viewDirection, coverage) * ddgiApply.x;
 }
 
+#include "DDGIReflection.slang"
+
+// ddgiForwardIrradiance, also reading the probes along the surface's reflection lobe when reflection occlusion is on, so
+// glass and transparent surfaces stop reflecting sky the probes cannot see, as DDGIApply.slang does for opaque ones.
+// Forward passes bind no radiance atlas: what replaces the occluded sky is the probes' irradiance along the reflection
+// (DDGIReflection.slang). `irradiance` is scaled by the volume's intensity; `radiance` is not (ddgiForwardOcclude
+// scales it).
+DdgiSample ddgiForwardSample(float3 position, float3 normal, float3 viewDirection, float3 reflection, float roughness,
+                             out float coverage)
+{
+    coverage = 0.0;
+    if (ddgiCascades() == 0)
+        return ddgiZeroSample();
+    DdgiSample probes;
+    if (ddgiReflectionOcclusionEnabled())
+        probes = ddgiSample(position, normal, viewDirection, ddgiReflectionLookup(reflection, normal, roughness),
+                            coverage);
+    else
+        probes = ddgiIrradianceOnly(ddgiIrradiance(position, normal, viewDirection, coverage));
+    probes.irradiance *= ddgiApply.x;
+    return probes;
+}
+
+// `environment` (rgb a reflection, a its sky share) with the sky the probes cannot see replaced by their light along
+// the reflection times `response` (the split-sum response the reflection was weighted by; 1 for bare radiance).
+float3 ddgiForwardOcclude(float4 environment, DdgiSample probes, float coverage, float3 response)
+{
+    if (!ddgiReflectionOcclusionEnabled() || coverage <= 0.0)
+        return environment.rgb;
+    float occlusion;
+    return ddgiOccludeEnvironmentSpecular(environment, probes, coverage, response, occlusion);
+}
+
 #endif

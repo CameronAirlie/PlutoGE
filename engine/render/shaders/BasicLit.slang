@@ -179,6 +179,15 @@ float3 blendIblReflection(float3 fallback, float3 position, float3 direction, fl
     return lerp(fallback, radiance / max(weightSum, 0.0001), saturate(weightSum));
 }
 
+// How much of blendIblReflection's result comes from captures rather than its fallback (the sky).
+float iblReflectionCoverage(float3 position)
+{
+    float weightSum = 0;
+    for (int i = 0; i < 4; ++i)
+        weightSum += iblWeight(i, position) * (1.0 - weightSum);
+    return saturate(weightSum);
+}
+
 [[vk::binding(0, 2)]]
 cbuffer ObjectParameters : register(b0, space2)
 {
@@ -2378,13 +2387,20 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
     }
 #endif
 #ifdef PLUTO_GLASS
-    // The DDGI volume's diffuse light replaces the ambient above where it covers the surface, as DDGIApply.slang replaces
-    // opaque surfaces' (DDGIForward.slang). Unlit and custom-lit surfaces keep theirs.
+    // The DDGI volume's diffuse light replaces the ambient above where it covers the surface, and its sky visibility
+    // occludes the sky reflection, as DDGIApply.slang does for opaque surfaces (DDGIForward.slang). Glass reads the same
+    // lookup below for its own diffuse and reflection terms. Unlit and custom-lit surfaces keep theirs.
+    DdgiSample ddgiProbes = ddgiZeroSample();
+    float ddgiCoverage = 0.0;
     if (kTranslucencyGlobalIllumination && transparentPass && !customLighting)
     {
-        float ddgiCoverage;
-        const float3 ddgiLight = ddgiForwardIrradiance(input.worldPosition, normal, viewDirection, ddgiCoverage);
-        ambient = lerp(ambient, ddgiLight * diffuseResponse, ddgiCoverage);
+        ddgiProbes = ddgiForwardSample(input.worldPosition, normal, viewDirection, reflectionDirection,
+                                       materialRoughness, ddgiCoverage);
+        ambient = lerp(ambient, ddgiProbes.irradiance * diffuseResponse, ddgiCoverage);
+        if (!glass)
+            environmentSpecular = ddgiForwardOcclude(float4(environmentSpecular, skySpecularShare), ddgiProbes,
+                                                     ddgiCoverage, iblSpecularResponse(f0, materialRoughness,
+                                                                                       specularNdotv) * layerBaseScale);
     }
 #endif
     const float ambientOcclusion = materialOcclusion * skyOcclusion;
@@ -2442,12 +2458,18 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
             ? samplePhysicalSkySpecular(reflectionDirection, materialRoughness) * physicalSkySettings.z
             : float3(cameraPositionAmbient.w), cloudLighting.overcast, cloudLighting);
         float3 environment = blendIblReflection(fallbackEnvironment, input.worldPosition, reflectionDirection, materialRoughness);
+        // The sky share (what captures leave to the fallback) reflects only the sky the DDGI probes see: indoors, glass
+        // otherwise mirrors open sky wherever SSR misses and turns white. Fresnel is applied below, so the response is 1.
+        environment = ddgiForwardOcclude(float4(environment, 1.0 - iblReflectionCoverage(input.worldPosition)),
+                                         ddgiProbes, ddgiCoverage, float3(1.0));
         const float4 screenReflection = traceGlassReflection(input.worldPosition, normal, viewDirection, materialRoughness);
         // Replace the covered environment contribution; Fresnel is applied once
         // below. Misses and screen edges retain the sky/probe fallback.
         environment = lerp(environment, screenReflection.rgb,
             saturate(screenReflection.a * glassReflectionTrace.x * (1.0 - materialRoughness)));
-        const float3 surfaceDiffuse = sampledColor.rgb * (cameraPositionAmbient.w +
+        // Diffuse ambient: the flat ambient radiance, or the DDGI probes' light where they cover the surface.
+        const float3 glassAmbient = lerp(float3(cameraPositionAmbient.w), ddgiProbes.irradiance, ddgiCoverage);
+        const float3 surfaceDiffuse = sampledColor.rgb * (glassAmbient +
             directionalColor.rgb * sunIntensity * ndotl * shadowVisibility / PI);
         const float3 directSpecular = specular * directionalColor.rgb * sunIntensity *
                                       shadowVisibility;

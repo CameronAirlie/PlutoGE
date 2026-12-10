@@ -60,8 +60,10 @@ namespace PlutoGE::render
         glm::vec4 sampling{0.0f};
         glm::uvec4 atlas{0u};
         glm::vec4 reach{0.0f};
+        // DdgiGpuParameters::reflection: glass and transparent surfaces occlude their sky reflections with it.
+        glm::vec4 reflection{0.0f};
     };
-    static_assert(sizeof(DdgiForwardGpuParameters) == 16 * (11 + 2 * PLUTO_DDGI_MAX_CASCADES));
+    static_assert(sizeof(DdgiForwardGpuParameters) == 16 * (12 + 2 * PLUTO_DDGI_MAX_CASCADES));
     // The forward lanes of `parameters` (the occlusion volume left out: forward lookups never read it).
     [[nodiscard]] DdgiForwardGpuParameters MakeDdgiForwardParameters(const DdgiGpuParameters &parameters) noexcept;
 

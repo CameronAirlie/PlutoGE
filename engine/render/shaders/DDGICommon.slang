@@ -50,6 +50,7 @@
     float4 ddgiSampling;      // y: 1 while fog reads the probe occlusion volume; always 0 for forward lookups
     uint4 ddgiAtlas;
     float4 ddgiReach;
+    float4 ddgiReflection;    // the volume's reflection lanes: forward surfaces occlude their sky reflections with them
 #ifdef PLUTO_DDGI_FOG
     // x Sky Occlusion, y Shadow Sky Occlusion (HeightFogSettings), z the probe light volume drawn, w the haze's sky
     // share averaged (FogProbeLighting.slang).

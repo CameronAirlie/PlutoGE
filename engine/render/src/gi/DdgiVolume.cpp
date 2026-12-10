@@ -268,6 +268,7 @@ namespace PlutoGE::render
         forward.sampling.y = 0.0f;
         forward.atlas = parameters.atlas;
         forward.reach = parameters.reach;
+        forward.reflection = parameters.reflection;
         return forward;
     }
 

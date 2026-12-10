@@ -221,7 +221,15 @@ Surfaces**, the transparent BasicLit pipelines (`Glass.slang`) read the volume t
   and placeholders, so lookups return no coverage.
 - The surface's diffuse ambient (sky, capture or ambient-volume light) is replaced by the volume's irradiance times its
   diffuse response, faded by coverage, before ambient occlusion and the environment reflection, as the screen-space
-  apply does for opaque surfaces. Fallback probes cover panes in open air. Reflection occlusion does not apply to them.
+  apply does for opaque surfaces. Fallback probes cover panes in open air.
+- With [Reflection occlusion](#reflection-occlusion) on, the same lookup also reads the probes along the reflection
+  (`ddgiForwardSample`), and the sky share of the surface's environment reflection is occluded by their sky visibility
+  (`ddgiForwardOcclude`). Without it glass reflected open sky wherever SSR missed, so windscreens and lamp covers
+  indoors turned white. Glass occludes its environment reflection's fallback share (what reflection captures leave)
+  before SSR replaces what it hits, and its diffuse term reads the probes' irradiance instead of the flat ambient.
+  Forward passes bind no radiance atlas, so the occluded sky is replaced by the probes' irradiance along the
+  reflection, a blurrier stand-in than glossy reflections' radiance. The block carries the volume's reflection lanes
+  (`ddgiReflection`) for this.
 - `DDGICommon.slang` serves both: with `PLUTO_DDGI_FORWARD` it declares the forward block under the same names, leaves
   out the update-only functions and reads no occlusion volume.
 - Transparent pipelines specialise on `kTranslucencyGlobalIllumination` (`TranslucencyFeatures.h`), on only in frames

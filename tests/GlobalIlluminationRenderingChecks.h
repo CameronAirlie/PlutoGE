@@ -578,6 +578,26 @@ inline void CheckDdgiRendering(PlutoGE::render::BasicRenderer &renderer, PlutoGE
         if (openReflection <= 0.93) std::cerr << "DDGI open reflection ratio: " << openReflection << '\n';
         Require(openReflection > 0.93, "DDGI occluded the sky reflected by open ground");
 
+        // Glass reads the probes in its own shader (DDGIForward.slang): a clear pane just above the grey floor
+        // reflects the sky under the roof unless the probes' sky visibility occludes it, which turned windscreens
+        // indoors white. Its transmitted floor is the same in both images, so the ratio is the reflection's.
+        {
+            auto paneMesh = MakeQuad(renderer, {0, 0.05f, 0}, {6, 0, 0}, {0, 0, -6});
+            BasicDraw glassPane{.mesh = &paneMesh};
+            glassPane.surfaceType = 1;
+            glassPane.transmission = 1.0f;
+            glassPane.roughness = 0.05f;
+            glassPane.castsShadow = false;
+            const std::array roofedGlass{greyFloor, glassPane, roof};
+            const std::array openGlass{greyFloor, glassPane};
+            const double roofedGlassReflection = reflectionRatio(roofedGlass);
+            const double openGlassReflection = reflectionRatio(openGlass);
+            std::cout << "DDGI glass reflection ratio roofed " << roofedGlassReflection << " / open "
+                      << openGlassReflection << '\n';
+            Require(roofedGlassReflection < 0.94, "DDGI did not occlude the sky glass reflects under a roof");
+            Require(openGlassReflection > 0.96, "DDGI occluded the sky glass reflects in the open");
+        }
+
         // Glossy reflections: under a roof whose underside glows red, the sky the probes cannot see is replaced by
         // what their rays hit along the reflection. The radiance atlas holds the red roof alone; the irradiance
         // atlas' cosine lobe also holds the bluish sky beyond the roof's edge. Both images share every other term,

@@ -11,7 +11,8 @@
 //
 // Every stage works in view space at the guide's representative pixels (ScreenSpaceGuideCommon.slang).
 // Effect lanes 0..3 match SSR.slang. parameters[5]: xy = trace size, z = frame index.
-// parameters[6]: x = history valid, y = previous guide valid.
+// parameters[6]: x = history valid, y = previous guide valid, z = 1 when the rays came from an external source
+// (ScreenSpaceReflections::Record's IReflectionRaySource: hardware ray queries) with hit radiance in radianceTexture.
 // worldToLocal: current view space to the previous frame's unjittered clip space.
 //
 // Tile classification feeding an indirect trace dispatch was measured and removed: with one ray per pixel, pixels
@@ -38,60 +39,16 @@
 [[vk::binding(12, 0)]] Sampler2D resolvedTexture : register(t12, space0);
 [[vk::binding(13, 0)]] Sampler2D historyTexture : register(t13, space0);
 [[vk::binding(14, 0)]] Sampler2D previousGuideTexture : register(t14, space0);
+// External rays only: the radiance each ray met (rgb), for hits the screen does not show and the open sky.
+[[vk::binding(15, 0)]] Sampler2D radianceTexture : register(t15, space0);
 
 #include "SSRCommon.slang"
 
 static const float Pi = 3.141592654;
 
-int2 traceSize() { return int2(pass.parameters[5].xy); }
-int2 fullSize() { return int2(round(1.0 / pass.inverseResolution)); }
+#include "SSRStochasticRays.slang"
 
-// The receiver a trace pixel describes, in view space.
-struct Receiver
-{
-    float3 position, normal, view;
-    float roughness, ndotv;
-    // Below the roughness cutoff, in front of the camera and with a ray interval to march.
-    bool traced;
-};
-
-float reflectionRoughnessFade(float roughness)
-{
-    const float maxRoughness = pass.parameters[2].x > 0.0 ? min(pass.parameters[2].x, 1.0) : 1.0;
-    return (1.0 - roughness) *
-        (maxRoughness < 1.0 ? 1.0 - smoothstep(maxRoughness - 0.15, maxRoughness, roughness) : 1.0);
-}
-
-Receiver loadReceiver(Sampler2D guideSource, int2 pixel)
-{
-    const GuideSurface surface = decodeGuide(guideSource.Load(int3(pixel, 0)));
-    Receiver receiver;
-    receiver.roughness = clamp(surface.roughness, 0.04, 1.0);
-    receiver.position = viewPositionFromLinearDepth(guideRepresentativeUv(pixel, traceSize(), fullSize()),
-                                                    surface.depth, pass);
-    receiver.normal = normalize(mul((float3x3)pass.view, surface.normal));
-    receiver.view = -normalize(receiver.position);
-    receiver.ndotv = dot(receiver.normal, receiver.view);
-    const float start = max(pass.parameters[0].w, 0.001);
-    receiver.traced = surface.depth > 0.0 && pass.parameters[0].x > 0.0 && pass.parameters[0].y > start &&
-                      reflectionRoughnessFade(receiver.roughness) > 0.0 && receiver.ndotv > 0.0;
-    return receiver;
-}
-
-// The share of GGX's long tail that is never sampled. With one ray per pixel, the rare far-off-lobe directions
-// flip between hit and miss from frame to frame and dominate the residual noise; trimming them (as Frostbite's
-// stochastic SSR does) slightly narrows rough reflections. The constant pdf factor cancels in reuseMain's ratio.
-static const float LobeTailTrim = 0.1;
-
-// Per-pixel, per-frame sample of the visible-normal distribution (R2 sequence over frames).
-float2 lobeSample(int2 pixel)
-{
-    const float2 rotation = reflectionSampleRotation(float2(pixel));
-    const float2 u = frac(rotation + pass.parameters[5].z * float2(0.754877666, 0.569840291));
-    return float2(u.x * (1.0 - LobeTailTrim), u.y);
-}
-
-// Output texel: octahedral view-space direction, hit travel (negative for a miss), 1. Zero: no ray.
+// Output texel: SSRStochasticRays.slang's ray encoding (screen hits or MissTravel).
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void traceMain(uint3 id : SV_DispatchThreadID)
@@ -104,13 +61,9 @@ void traceMain(uint3 id : SV_DispatchThreadID)
         rayOutput[pixel] = 0.0;
         return;
     }
-    const float alpha = receiver.roughness * receiver.roughness;
-    const ReflectionLobe lobe = makeReflectionLobe(receiver.normal, receiver.view, receiver.ndotv, alpha);
-    const float2 u = lobeSample(pixel);
-    const float3 ray = reflect(-receiver.view, lobe.halfVector(u.x, 6.283185307 * u.y));
-    if (dot(receiver.normal, ray) <= 0.0)
+    float3 ray;
+    if (!sampleReflectionRay(receiver, pixel, ray))
     {
-        // Below the horizon: no sample, as the reference path discards it.
         rayOutput[pixel] = 0.0;
         return;
     }
@@ -121,7 +74,7 @@ void traceMain(uint3 id : SV_DispatchThreadID)
     const float4 clipOrigin = mul(pass.projection, float4(origin, 1.0));
     const float4 clipRay = mul(pass.projection, float4(ray, 0.0));
     const float4x4 clipToView = mul(pass.view, pass.inverseViewProjection);
-    float travel = -1.0;
+    float travel = MissTravel;
     float low, high;
     float2 rayUv;
     float hitDepth;
@@ -157,6 +110,39 @@ float ggxDistribution(float ndoth, float alphaSquared)
     return alphaSquared / max(Pi * denominator * denominator, 0.0000001);
 }
 
+// The light a ray from trace pixel `source` met at `hitPoint` (view space), and how far to trust it. Screen rays read
+// the scene colour where the hit projects, fading towards the screen's edges. External rays carry their own radiance
+// (radianceTexture): they still prefer the scene colour (the fully lit surface, moving and skinned geometry included)
+// where the screen shows the hit itself rather than something in front of it, and fall back to it elsewhere.
+bool rayRadiance(float3 hitPoint, int2 source, bool external, float thickness, out float3 radiance,
+                 out float confidence)
+{
+    radiance = 0.0;
+    confidence = 0.0;
+    float2 hitUv;
+    const bool projected = projectPoint(mul(pass.projection, float4(hitPoint, 1.0)), hitUv) && all(hitUv >= 0.0) &&
+                           all(hitUv <= 1.0);
+    if (!external)
+    {
+        if (!projected) return false;
+        confidence = edgeFade(hitUv, pass.parameters[1].x);
+        radiance = sceneTexture.SampleLevel(hitUv, 0.0).rgb;
+        return true;
+    }
+    const float3 traced = radianceTexture.Load(int3(source, 0)).rgb;
+    confidence = 1.0;
+    radiance = traced;
+    if (projected)
+    {
+        const float sceneDepth = linearViewDepth(depthTexture.SampleLevel(hitUv, 0.0).r, pass.projection,
+                                                 pass.zeroToOneDepth);
+        const float hitDepth = -hitPoint.z;
+        if (sceneDepth > 0.0 && abs(sceneDepth - hitDepth) <= max(thickness, 0.02 * hitDepth))
+            radiance = lerp(traced, sceneTexture.SampleLevel(hitUv, 0.0).rgb, edgeFade(hitUv, pass.parameters[1].x));
+    }
+    return true;
+}
+
 // Neighbours whose rays a pixel reuses, in trace pixels: the orthogonal four on even frames and the diagonal four
 // on odd ones, so temporal accumulation covers all eight at half the cost. Rough lobes reach twice as far.
 static const int ReuseNeighbours = 4;
@@ -185,6 +171,7 @@ float4 reuseMain(FullscreenVertexOutput input) : SV_Target
     const float thickness = max(pass.parameters[0].z, 0.01);
     const int stride = receiver.roughness > 0.35 ? 2 : 1;
     const uint pattern = uint(pass.parameters[5].z) & 1u;
+    const bool external = pass.parameters[6].z > 0.5;
 
     float3 reflection = 0.0, totalResponse = 0.0, coveredResponse = 0.0;
     float hitDistance = 0.0, hitWeight = 0.0;
@@ -207,6 +194,7 @@ float4 reuseMain(FullscreenVertexOutput input) : SV_Target
         }
         const float3 senderRay = decodeOctahedral(rayData.xy);
         const bool hit = rayData.z >= 0.0;
+        const bool sky = external && rayData.z < (MissTravel + SkyTravel) * 0.5;
         const float3 hitPoint = sender.position + sender.normal * start + senderRay * rayData.z;
         const float3 ray = own || !hit ? senderRay : normalize(hitPoint - receiver.position);
         const float ndotl = dot(receiver.normal, ray);
@@ -227,12 +215,18 @@ float4 reuseMain(FullscreenVertexOutput input) : SV_Target
         const float3 response = (f0 + (1.0 - f0) * pow(1.0 - vdoth, 5.0)) * weight;
         // Misses stay in the denominator, as in the reference path.
         totalResponse += response;
-        if (!hit) continue;
-        float2 hitUv;
-        if (!projectPoint(mul(pass.projection, float4(hitPoint, 1.0)), hitUv) || any(hitUv < 0.0) || any(hitUv > 1.0))
+        if (sky)
+        {
+            // The open sky, at infinity: every receiver sees it along the sender's direction.
+            reflection += radianceTexture.Load(int3(source, 0)).rgb * response;
+            coveredResponse += response;
             continue;
-        const float confidence = edgeFade(hitUv, pass.parameters[1].x);
-        reflection += sceneTexture.SampleLevel(hitUv, 0.0).rgb * response * confidence;
+        }
+        if (!hit) continue;
+        float3 radiance;
+        float confidence;
+        if (!rayRadiance(hitPoint, source, external, thickness, radiance, confidence)) continue;
+        reflection += radiance * response * confidence;
         coveredResponse += response * confidence;
         hitDistance += length(hitPoint - receiver.position) * weight;
         hitWeight += weight;

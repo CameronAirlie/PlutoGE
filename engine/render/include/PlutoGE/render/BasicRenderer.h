@@ -91,6 +91,7 @@ namespace PlutoGE::render
     struct SurfaceCacheLightingInputs;
     class RayQueryDdgiRaySource;
     class RayTracedReflections;
+    class IReflectionRaySource;
     class RayTracingScene;
     struct ScreenSpaceView;
     struct RhiGpuSkinningSource;
@@ -1297,7 +1298,7 @@ namespace PlutoGE::render
         // SSR reserves lanes 4.xyz, 5 and 6 for its internal passes; lane 3.y
         // selects the technique (0 stochastic, 1 reference) and lane 4.w = 1
         // the full-resolution reference used by GPU benchmarks; lane 7 is its
-        // Ray Traced option (x enabled, y max roughness, z max distance).
+        // Ray Traced option (x enabled, y max distance).
         // Every depth-reading effect's 5.zw are the camera's clip planes
         // (RhiSceneRenderer): never put effect settings there.
         // VCT uses lane 2.z for trace divisor and lane 4.w for local injection.
@@ -1870,14 +1871,13 @@ namespace PlutoGE::render
                                                    const BasicLighting &frameLighting,
                                                    std::span<const BasicDraw> draws,
                                                    rhi::ICommandContext &commands);
-        // SSR's Ray Traced option: replaces `source`'s environment reflection on smooth surfaces with hardware rays
-        // (RayTracedReflections), updating the traced scene first when no other pass did this frame. Returns the new
-        // colour, and sets m_lightingEnvironmentSpecular to what it holds.
-        [[nodiscard]] rhi::TextureHandle RenderRayTracedReflections(rhi::TextureHandle source,
-                                                                    const BasicPostProcessEffect &effect,
-                                                                    const BasicLighting &frameLighting,
-                                                                    std::span<const BasicDraw> draws,
-                                                                    rhi::ICommandContext &commands);
+        // SSR's Ray Traced option: readies the hardware ray source stochastic SSR traces through
+        // (RayTracedReflections), updating the traced scene first when DDGI has not. Null when the option is off or
+        // cannot run (m_frameStats.rayTracedReflectionStatus says why).
+        [[nodiscard]] IReflectionRaySource *PrepareRayTracedReflections(const BasicPostProcessEffect &effect,
+                                                                        const BasicLighting &frameLighting,
+                                                                        std::span<const BasicDraw> draws,
+                                                                        rhi::ICommandContext &commands);
         // The DDGI volume as forward lookups read it (DDGIForward.slang): this frame's, or placeholders with a zero
         // parameter block when no volume ran, so every lookup reports no coverage.
         [[nodiscard]] DdgiForwardResources FrameDdgiForwardResources() const noexcept;

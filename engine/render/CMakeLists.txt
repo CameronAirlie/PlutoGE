@@ -166,7 +166,7 @@ if (PLUTO_SLANGC_EXECUTABLE)
         endif()
         set(material_dependencies)
         if (MODULE MATCHES "^SSR")
-            list(APPEND material_dependencies "${CMAKE_CURRENT_SOURCE_DIR}/shaders/EnvironmentBRDF.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SSRCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ScreenSpaceGuideCommon.slang")
+            list(APPEND material_dependencies "${CMAKE_CURRENT_SOURCE_DIR}/shaders/EnvironmentBRDF.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SSRCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SSRStochasticRays.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ScreenSpaceGuideCommon.slang")
         endif()
         if (MODULE MATCHES "^SSGI")
             list(APPEND material_dependencies "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SSRCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ScreenSpaceGuideCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DiffuseResponse.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/AmbientOcclusion.slang")
@@ -267,7 +267,7 @@ if (PLUTO_SLANGC_EXECUTABLE)
             list(APPEND vct_dependencies "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DetailGrassCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/DetailGrassLayout.h")
         endif()
         if (MODULE MATCHES "^SSR|^ScreenSpace")
-            list(APPEND vct_dependencies "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ScreenSpaceGuideCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ScreenSpaceGuide.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SSRCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SSRStochastic.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/EnvironmentBRDF.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ScreenSpaceCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PostProcessParameters.slang")
+            list(APPEND vct_dependencies "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ScreenSpaceGuideCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ScreenSpaceGuide.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SSRCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SSRStochastic.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SSRStochasticRays.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/EnvironmentBRDF.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ScreenSpaceCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PostProcessParameters.slang")
         endif()
         set(outputs
             "${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.compute.spv")
@@ -496,7 +496,9 @@ if (PLUTO_SLANGC_EXECUTABLE)
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGIForward.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGIReflection.slang"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ReflectionLobes.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/EnvironmentBRDF.slang"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SurfaceNormalMarks.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ScreenSpaceCommon.slang"
-        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PostProcessParameters.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/PostProcessLayout.h")
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PostProcessParameters.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/PostProcessLayout.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SSRCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SSRStochasticRays.slang"
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ScreenSpaceGuideCommon.slang")
     pluto_add_slang_ray_query_shader(RayTracedReflections "${CMAKE_CURRENT_SOURCE_DIR}/shaders/RayTracedReflections.slang" traceMain
         ${pluto_rt_reflection_dependencies})
     pluto_add_slang_ray_query_shader(RayTracedReflectionsTextured "${CMAKE_CURRENT_SOURCE_DIR}/shaders/RayTracedReflections.slang" traceMain

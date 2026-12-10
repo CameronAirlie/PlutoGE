@@ -2503,7 +2503,6 @@ namespace PlutoGE::render
             if (guide) guide->ReleaseTargets();
         if (m_ambientOcclusion) m_ambientOcclusion->ReleaseTargets();
         if (m_reflections) m_reflections->ReleaseTargets();
-        if (m_rayTracedReflections) m_rayTracedReflections->ReleaseTargets();
         if (m_globalIllumination) m_globalIllumination->ReleaseTargets();
         if (m_lightVisibility) m_lightVisibility->ReleaseTargets();
         // Probe data is independent of the viewport and survives resizing.
@@ -7808,30 +7807,21 @@ namespace PlutoGE::render
                 .pointSampler = m_screenSampler.Get(), .linearSampler = m_screenSampler.Get()};
     }
 
-    rhi::TextureHandle BasicRenderer::RenderRayTracedReflections(rhi::TextureHandle source,
-                                                                 const BasicPostProcessEffect &effect,
-                                                                 const BasicLighting &frameLighting,
-                                                                 std::span<const BasicDraw> draws,
-                                                                 rhi::ICommandContext &commands)
+    IReflectionRaySource *BasicRenderer::PrepareRayTracedReflections(const BasicPostProcessEffect &effect,
+                                                                      const BasicLighting &frameLighting,
+                                                                      std::span<const BasicDraw> draws,
+                                                                      rhi::ICommandContext &commands)
     {
-        // Effect lanes (RhiPostProcessAdapter AdaptSsr): 7 x enabled, y max roughness, z max distance.
+        // Effect lanes (RhiPostProcessAdapter AdaptSsr): 7 x enabled, y max distance.
         if (effect.parameters[7].x <= 0.5f)
-            return source;
+            return nullptr;
         auto &status = m_frameStats.rayTracedReflectionStatus;
         if (!m_rayTracedReflections || !m_rayTracingScene)
         {
             status = "Unavailable: the device has no ray query support or the trace shader did not load";
-            return source;
+            return nullptr;
         }
-        // The environment specular SSR would replace (MakeScreenSpaceView's choice), so the two passes chain.
-        const rhi::TextureHandle environmentSpecular = m_lightingEnvironmentSpecular ? m_lightingEnvironmentSpecular :
-            m_environmentSpecularTarget ? m_environmentSpecularTarget.Get() : rhi::TextureHandle{};
-        if (!source || !environmentSpecular)
-        {
-            status = "Skipped: the geometry pass wrote no environment specular";
-            return source;
-        }
-        const ScopedGpuTiming timing(commands, "RHI Ray-Traced Reflections");
+        const float maxDistance = effect.parameters[7].y;
         // Reuse the scene DDGI's hardware rays built this frame or last (static geometry: last frame's is still right),
         // so the shared scene is not rebuilt twice a frame to two sets of settings; its hits must carry the textures
         // this pass samples. Otherwise trace what lies within reach of the camera, re-centred every so often.
@@ -7839,8 +7829,9 @@ namespace PlutoGE::render
             m_rayTracingScene->GetSettings().texturedHits == m_rayTracedReflections->TexturedHits();
         if (!ddgiScene && m_lastRayTracingSceneFrame != m_frameIndex + 1)
         {
+            const ScopedGpuTiming timing(commands, "RHI Ray-Traced Reflections / Acceleration structures");
             constexpr float DefaultReach = 250.0f, Snap = 32.0f;
-            const float reach = effect.parameters[7].z > 0.0f ? effect.parameters[7].z : DefaultReach;
+            const float reach = maxDistance > 0.0f ? maxDistance : DefaultReach;
             m_rayTracingScene->SetSettings({.minimumInstanceRadius = std::max(frameLighting.rayTracedMinimumInstanceRadius, 0.0f),
                                             .center = glm::round(frameLighting.cameraPosition / Snap) * Snap,
                                             .range = reach + Snap,
@@ -7849,14 +7840,11 @@ namespace PlutoGE::render
             if (!m_rayTracingScene->Update(commands, draws))
             {
                 status = "Skipped: the traced scene failed to build";
-                return source;
+                return nullptr;
             }
             m_lastRayTracingSceneFrame = m_frameIndex + 1;
             m_frameStats.rayTracedInstances = m_rayTracingScene->InstanceCount();
         }
-        const RayTracedReflections::Settings settings{.intensity = 1.0f,
-                                                      .maxRoughness = effect.parameters[7].y,
-                                                      .maxDistance = effect.parameters[7].z};
         const RayTracedReflections::Environment environment{
             .physicalSky = frameLighting.physicalSkyEnabled,
             .skyExposure = frameLighting.physicalSkyExposure,
@@ -7866,21 +7854,16 @@ namespace PlutoGE::render
             .ambientIntensity = frameLighting.ambientIntensity,
             .clouds = m_frameCloudOcclusion,
             .ddgi = FrameDdgiForwardResources()};
-        // At the G-buffer's resolution, as the lighting targets it replaces.
-        const auto view = MakeScreenSpaceView(m_width, m_height);
-        const ScreenSpaceLighting input{source, m_lightingIndirect, environmentSpecular};
-        if (const char *reason = m_rayTracedReflections->SkipReason(view, settings, *m_rayTracingScene, environment, input))
+        if (const char *reason = m_rayTracedReflections->SkipReason(*m_rayTracingScene, environment))
         {
             status = reason;
-            return source;
+            return nullptr;
         }
-        const auto lit = m_rayTracedReflections->Record(commands, view, settings, *m_rayTracingScene, frameLighting,
-                                                        environment, input);
-        m_lightingEnvironmentSpecular = lit.environmentSpecular;
+        m_rayTracedReflections->Prepare({.maxDistance = maxDistance}, *m_rayTracingScene, frameLighting, environment);
         status = std::string(ddgiScene ? "Tracing DDGI's scene (" : "Tracing (") +
                  std::to_string(m_rayTracingScene->InstanceCount()) + " instances" +
                  (m_rayTracedReflections->TexturedHits() ? ", textured hits)" : ")");
-        return lit.color;
+        return m_rayTracedReflections.get();
     }
 
     rhi::TextureHandle BasicRenderer::RenderSsr(rhi::TextureHandle source,
@@ -7890,9 +7873,9 @@ namespace PlutoGE::render
                                                 std::span<const BasicDraw> draws,
                                                 rhi::ICommandContext &commands)
     {
-        source = RenderRayTracedReflections(source, effect, frameLighting, draws, commands);
         if (!m_reflections)
             return source;
+        auto *raySource = PrepareRayTracedReflections(effect, frameLighting, draws, commands);
         ScreenSpaceReflections::Settings settings{
             .technique = effect.parameters[3].y > 0.5f ? ScreenSpaceReflections::Technique::Reference
                                                        : ScreenSpaceReflections::Technique::Stochastic,
@@ -7904,8 +7887,15 @@ namespace PlutoGE::render
             ? PrepareScreenSpaceGuide(ScreenSpaceReflections::GuideDivisor, m_postProcessWidth, m_postProcessHeight,
                                       commands)
             : nullptr;
-        return m_reflections->Record(commands, MakeScreenSpaceView(m_postProcessWidth, m_postProcessHeight), settings,
-                                     source, guide);
+        const auto result = m_reflections->Record(commands, MakeScreenSpaceView(m_postProcessWidth, m_postProcessHeight),
+                                                  settings, source, guide, raySource);
+        if (raySource && !m_reflections->UsedRaySource())
+            m_frameStats.rayTracedReflectionStatus =
+                settings.lanes[0].x <= 0.0f ? "Off: SSR's intensity is 0"
+                : m_reflections->Resolve(settings, guide) != ScreenSpaceReflections::Technique::Stochastic
+                    ? "Skipped: needs SSR's Stochastic technique at half resolution"
+                    : "Skipped: the ray source could not trace";
+        return result;
     }
 
     rhi::TextureHandle BasicRenderer::RenderSsgi(rhi::TextureHandle source,

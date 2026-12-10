@@ -10,11 +10,9 @@ namespace PlutoGE::render
 {
     namespace
     {
-        constexpr rhi::Format ColorFormat = rhi::Format::R16G16B16A16Float;
         // RayTracedReflections.slang bindings; the traced scene's are RayTracedSceneBinding's (5 and 6).
-        constexpr std::uint32_t PassSlot = 0, EnvironmentSlot = 1, ColorImageSlot = 2, EnvironmentImageSlot = 3,
-                                LightingSlot = 4, DepthSlot = 7, NormalSlot = 8, MaterialSlot = 9, AlbedoSlot = 10,
-                                SceneSlot = 11, EnvironmentSpecularSlot = 12, SkyAtlasSlot = 13;
+        constexpr std::uint32_t PassSlot = 0, EnvironmentSlot = 1, RayImageSlot = 2, RadianceImageSlot = 3,
+                                LightingSlot = 4, GuideSlot = 7, DepthSlot = 8, SkyAtlasSlot = 13;
         // traceMain's group size.
         constexpr std::uint32_t GroupSize = 8;
 
@@ -43,10 +41,9 @@ namespace PlutoGE::render
             { descriptor.resourceBindings.push_back({slot, 0, binding, type, rhi::ShaderStageMask::Compute}); };
             for (const auto slot : {PassSlot, EnvironmentSlot, LightingSlot})
                 bind(slot, slot, rhi::ResourceBindingType::UniformBuffer);
-            for (const auto slot : {ColorImageSlot, EnvironmentImageSlot})
+            for (const auto slot : {RayImageSlot, RadianceImageSlot})
                 bind(slot, slot, rhi::ResourceBindingType::StorageImage);
-            for (const auto slot : {DepthSlot, NormalSlot, MaterialSlot, AlbedoSlot, SceneSlot, EnvironmentSpecularSlot,
-                                    SkyAtlasSlot})
+            for (const auto slot : {GuideSlot, DepthSlot, SkyAtlasSlot})
                 bind(slot, slot, rhi::ResourceBindingType::SampledTexture);
             // The DDGI volume, at DDGIForward.slang's bindings.
             bind(PLUTO_DDGI_FORWARD_PARAMETERS_SLOT, PLUTO_DDGI_FORWARD_PARAMETERS_BINDING,
@@ -77,42 +74,42 @@ namespace PlutoGE::render
         return Available();
     }
 
-    const char *RayTracedReflections::SkipReason(const ScreenSpaceView &view, const Settings &settings,
-                                                 const RayTracingScene &scene, const Environment &environment,
-                                                 const ScreenSpaceLighting &input) const noexcept
+    const char *RayTracedReflections::SkipReason(const RayTracingScene &scene,
+                                                 const Environment &environment) const noexcept
     {
         if (!Available()) return "Unavailable: no ray query support or trace shader";
-        if (settings.intensity <= 0.0f || settings.maxRoughness <= 0.0f) return "Off: zero intensity or max roughness";
-        if (!input.color || !input.environmentSpecular) return "Skipped: no scene colour or environment specular";
         if (!scene.TopLevel() || scene.InstanceCount() == 0) return "Skipped: traced scene is empty";
         if (!environment.ddgi.Valid()) return "Skipped: no DDGI lookup or placeholder";
-        if (view.width == 0 || view.height == 0) return "Skipped: empty view";
         return nullptr;
     }
 
-    ScreenSpaceLighting RayTracedReflections::Record(rhi::ICommandContext &commands, const ScreenSpaceView &view,
-                                                     const Settings &settings, const RayTracingScene &scene,
-                                                     const BasicLighting &lighting, const Environment &environment,
-                                                     const ScreenSpaceLighting &input)
+    void RayTracedReflections::Prepare(const Settings &settings, const RayTracingScene &scene,
+                                       const BasicLighting &lighting, const Environment &environment) noexcept
     {
-        if (SkipReason(view, settings, scene, environment, input))
-            return input;
+        m_settings = settings;
+        m_scene = &scene;
+        m_lighting = &lighting;
+        m_environment = environment;
+    }
+
+    bool RayTracedReflections::Trace(rhi::ICommandContext &commands, const ScreenSpaceView &view,
+                                     const ReflectionRayTrace &trace)
+    {
+        if (!m_scene || !m_lighting || SkipReason(*m_scene, m_environment) || !trace.guide ||
+            !trace.rays || !trace.radiance || trace.width == 0 || trace.height == 0 || view.height == 0)
+            return false;
+        const auto &environment = m_environment;
         m_passUniforms.BeginFrame();
         m_environmentUniforms.BeginFrame();
         m_lightingUniforms.BeginFrame();
-        const rhi::TextureDescriptor descriptor{.width = view.width, .height = view.height, .format = ColorFormat,
-            .debugName = "Ray-traced reflections", .sampled = true, .storage = true, .mipLevels = 1};
-        m_color.Ensure(*m_device, descriptor);
-        m_environmentSpecular.Ensure(*m_device, descriptor);
 
-        // Lanes: RayTracedReflections.slang.
-        std::array<glm::vec4, PLUTO_POST_PROCESS_LANES> lanes{};
-        lanes[0] = {std::clamp(settings.intensity, 0.0f, 1.0f), std::clamp(settings.maxRoughness, 0.0f, 1.0f),
-                    std::max(settings.maxDistance, 0.0f), std::max(settings.fadeWidth, 0.001f)};
-        // The vertical angle one pixel spans, from the projection's focal scale.
+        // Lanes: SSRStochastic.slang's, and 7 (RayTracedReflections.slang).
+        auto parameters = trace.parameters;
+        // The vertical angle one full-resolution pixel spans, from the projection's focal scale.
         const float focal = std::max(std::abs(view.projection[1][1]), 1.e-6f);
-        lanes[1].x = 2.0f / (focal * static_cast<float>(view.height));
-        const auto parameters = m_passUniforms.Push(MakeScreenSpaceParameters(view, 0, lanes));
+        parameters.parameters[7] = {std::max(m_settings.maxDistance, 0.0f),
+                                    2.0f / (focal * static_cast<float>(view.height)), 0.0f, 0.0f};
+        const auto passBuffer = m_passUniforms.Push(parameters);
 
         RayTracedReflectionEnvironment packed;
         packed.physicalSkyParameters = environment.skyParameters;
@@ -121,34 +118,24 @@ namespace PlutoGE::render
         packed.ambient = {std::max(environment.ambientIntensity, 0.0f), 0.0f, 0.0f, 0.0f};
         packed.clouds = environment.clouds;
         const auto environmentBuffer = m_environmentUniforms.Push(packed);
-        const auto lightingBuffer = m_lightingUniforms.Push(PackRayTracedLighting(lighting));
+        const auto lightingBuffer = m_lightingUniforms.Push(PackRayTracedLighting(*m_lighting));
 
         commands.BindPipeline(m_pipeline.Get());
-        RayTracedSceneBinding::Bind(commands, scene);
-        commands.BindUniformBuffer(PassSlot, parameters);
+        RayTracedSceneBinding::Bind(commands, *m_scene);
+        commands.BindUniformBuffer(PassSlot, passBuffer);
         commands.BindUniformBuffer(EnvironmentSlot, environmentBuffer);
         commands.BindUniformBuffer(LightingSlot, lightingBuffer);
-        commands.BindStorageImage(ColorImageSlot, m_color.Get());
-        commands.BindStorageImage(EnvironmentImageSlot, m_environmentSpecular.Get());
+        commands.BindStorageImage(RayImageSlot, trace.rays);
+        commands.BindStorageImage(RadianceImageSlot, trace.radiance);
+        commands.BindTexture(GuideSlot, trace.guide, view.pointSampler);
         commands.BindTexture(DepthSlot, view.depth, view.pointSampler);
-        commands.BindTexture(NormalSlot, view.normal, view.pointSampler);
-        commands.BindTexture(MaterialSlot, view.material, view.pointSampler);
-        commands.BindTexture(AlbedoSlot, view.albedo, view.pointSampler);
-        commands.BindTexture(SceneSlot, input.color, view.pointSampler);
-        commands.BindTexture(EnvironmentSpecularSlot, input.environmentSpecular, view.pointSampler);
         commands.BindTexture(SkyAtlasSlot, environment.skyAtlas, view.linearSampler);
         const auto &ddgi = environment.ddgi;
         commands.BindUniformBuffer(PLUTO_DDGI_FORWARD_PARAMETERS_SLOT, ddgi.parameters);
         commands.BindTexture(PLUTO_DDGI_FORWARD_STATE_BINDING, ddgi.states, ddgi.pointSampler);
         commands.BindTexture(PLUTO_DDGI_FORWARD_IRRADIANCE_BINDING, ddgi.irradiance, ddgi.linearSampler);
         commands.BindTexture(PLUTO_DDGI_FORWARD_DISTANCE_SLOT, ddgi.distance, ddgi.linearSampler);
-        commands.Dispatch((view.width + GroupSize - 1) / GroupSize, (view.height + GroupSize - 1) / GroupSize, 1);
-        return {m_color.Get(), input.indirect, m_environmentSpecular.Get()};
-    }
-
-    void RayTracedReflections::ReleaseTargets() noexcept
-    {
-        m_color.Reset();
-        m_environmentSpecular.Reset();
+        commands.Dispatch((trace.width + GroupSize - 1) / GroupSize, (trace.height + GroupSize - 1) / GroupSize, 1);
+        return true;
     }
 }

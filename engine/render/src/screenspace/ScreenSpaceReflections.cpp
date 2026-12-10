@@ -14,7 +14,7 @@ namespace PlutoGE::render
         constexpr std::uint32_t RayImageSlot = 2, GuideSlot = 3, TraceDepthSlot = 4,
                                 TraceNormalSlot = 5, TraceMaterialSlot = 6, MotionSlot = 7, SceneSlot = 8,
                                 TraceAlbedoSlot = 9, TraceEnvironmentSlot = 10, RaysSlot = 11, ResolvedSlot = 12,
-                                HistorySlot = 13, PreviousGuideSlot = 14;
+                                HistorySlot = 13, PreviousGuideSlot = 14, RadianceSlot = 15;
         // traceMain's group size.
         constexpr std::uint32_t TraceGroupSize = 8;
 
@@ -50,8 +50,8 @@ namespace PlutoGE::render
                 {.textures = {GuideSlot, TraceDepthSlot, TraceNormalSlot}, .storageImages = {RayImageSlot}},
                 "SSR stochastic trace");
             m_reuse = CreateScreenSpacePipeline(device, shaders.reuse,
-                {GuideSlot, TraceNormalSlot, TraceMaterialSlot, SceneSlot, TraceAlbedoSlot, TraceEnvironmentSlot,
-                 RaysSlot},
+                {GuideSlot, TraceDepthSlot, TraceNormalSlot, TraceMaterialSlot, SceneSlot, TraceAlbedoSlot,
+                 TraceEnvironmentSlot, RaysSlot, RadianceSlot},
                 ColorFormat, "SSR ray reuse");
             m_temporal = CreateScreenSpacePipeline(device, shaders.temporal,
                 {GuideSlot, MotionSlot, ResolvedSlot, HistorySlot, PreviousGuideSlot}, ColorFormat,
@@ -81,16 +81,19 @@ namespace PlutoGE::render
 
     rhi::TextureHandle ScreenSpaceReflections::Record(rhi::ICommandContext &commands, const ScreenSpaceView &view,
                                                       const Settings &settings, rhi::TextureHandle source,
-                                                      ScreenSpaceGuide *guide)
+                                                      ScreenSpaceGuide *guide, IReflectionRaySource *raySource)
     {
         if (!m_device || !source || settings.lanes[0].x <= 0.0f)
             return source;
         m_uniforms.BeginFrame();
         const auto technique = Resolve(settings, guide);
         if (technique != Technique::Stochastic)
+        {
             m_historyValid = false;
+            m_usedRaySource = false;
+        }
         const auto result = technique == Technique::Stochastic
-                                ? RecordStochastic(commands, view, settings, source, *guide)
+                                ? RecordStochastic(commands, view, settings, source, *guide, raySource)
                                 : RecordReference(commands, view, settings, source);
         m_previousSettings = settings;
         return result;
@@ -147,54 +150,80 @@ namespace PlutoGE::render
 
     rhi::TextureHandle ScreenSpaceReflections::RecordStochastic(rhi::ICommandContext &commands,
                                                                 const ScreenSpaceView &view, const Settings &settings,
-                                                                rhi::TextureHandle source, ScreenSpaceGuide &guide)
+                                                                rhi::TextureHandle source, ScreenSpaceGuide &guide,
+                                                                IReflectionRaySource *raySource)
     {
         if (!guide.Prepare(commands, view, {}))
+        {
+            m_usedRaySource = false;
             return RecordReference(commands, view, settings, source);
+        }
         const auto width = guide.Width(), height = guide.Height();
         const rhi::TextureDescriptor reduced{.width = width, .height = height, .format = ColorFormat,
             .usage = rhi::TextureUsage::ColorAttachment, .debugName = "SSR", .sampled = true};
         m_rays.Ensure(*m_device, {.width = width, .height = height, .format = ColorFormat,
             .debugName = "SSR rays", .sampled = true, .storage = true, .mipLevels = 1});
+        m_rayRadiance.Ensure(*m_device, {.width = width, .height = height, .format = ColorFormat,
+            .debugName = "SSR ray radiance", .sampled = true, .storage = true, .mipLevels = 1});
         m_traceTargets[0].Ensure(*m_device, reduced);
         bool historyLost = false;
         for (auto &history : m_history)
             historyLost |= history.Ensure(*m_device, reduced);
         m_output.Ensure(*m_device, {.width = view.width, .height = view.height, .format = ColorFormat,
             .usage = rhi::TextureUsage::ColorAttachment, .debugName = "SSR output", .sampled = true});
-        const bool historyValid = m_historyValid && !historyLost && settings == m_previousSettings;
-
         std::array<glm::vec4, PLUTO_POST_PROCESS_LANES> lanes{};
         std::copy(settings.lanes.begin(), settings.lanes.end(), lanes.begin());
         lanes[5] = {static_cast<float>(width), static_cast<float>(height),
                     static_cast<float>(view.frameIndex % 4096u), 0.0f};
-        lanes[6] = {historyValid ? 1.0f : 0.0f, guide.HasPrevious() ? 1.0f : 0.0f, 0.0f, 0.0f};
-        auto parameters = MakeScreenSpaceParameters(view, settings.steps, lanes);
-        // Current view space to the previous frame's unjittered clip space, for reprojection.
-        parameters.worldToLocal = view.previousViewProjection * glm::inverse(view.view);
-        const auto uniforms = m_uniforms.Push(parameters);
+        const auto makeParameters = [&]
+        {
+            auto parameters = MakeScreenSpaceParameters(view, settings.steps, lanes);
+            // Current view space to the previous frame's unjittered clip space, for reprojection.
+            parameters.worldToLocal = view.previousViewProjection * glm::inverse(view.view);
+            return parameters;
+        };
         const auto rays = m_rays.Get();
+        const auto radiance = m_rayRadiance.Get();
 
+        // The rays: from the source when it can trace, otherwise marched against the depth buffer.
         commands.BeginGpuScope("RHI SSR / Trace");
-        commands.BindPipeline(m_trace.Get());
-        commands.BindUniformBuffer(0, uniforms);
-        commands.BindStorageImage(RayImageSlot, rays);
-        commands.BindTexture(GuideSlot, guide.Guide(), view.pointSampler);
-        commands.BindTexture(TraceDepthSlot, view.depth, view.linearSampler);
-        commands.BindTexture(TraceNormalSlot, view.normal, view.linearSampler);
-        commands.Dispatch((width + TraceGroupSize - 1) / TraceGroupSize, (height + TraceGroupSize - 1) / TraceGroupSize,
-                          1);
-        const std::array rayImage{rays};
-        commands.ComputeImageBarrier(rayImage);
+        bool external = false;
+        if (raySource)
+        {
+            lanes[6] = {0.0f, guide.HasPrevious() ? 1.0f : 0.0f, 1.0f, 0.0f};
+            external = raySource->Trace(commands, view, {.parameters = makeParameters(), .guide = guide.Guide(),
+                                                         .rays = rays, .radiance = radiance,
+                                                         .width = width, .height = height});
+        }
+        const bool historyValid = m_historyValid && !historyLost && settings == m_previousSettings &&
+                                  external == m_usedRaySource;
+        m_usedRaySource = external;
+        lanes[6] = {historyValid ? 1.0f : 0.0f, guide.HasPrevious() ? 1.0f : 0.0f, external ? 1.0f : 0.0f, 0.0f};
+        const auto uniforms = m_uniforms.Push(makeParameters());
+        if (!external)
+        {
+            commands.BindPipeline(m_trace.Get());
+            commands.BindUniformBuffer(0, uniforms);
+            commands.BindStorageImage(RayImageSlot, rays);
+            commands.BindTexture(GuideSlot, guide.Guide(), view.pointSampler);
+            commands.BindTexture(TraceDepthSlot, view.depth, view.linearSampler);
+            commands.BindTexture(TraceNormalSlot, view.normal, view.linearSampler);
+            commands.Dispatch((width + TraceGroupSize - 1) / TraceGroupSize,
+                              (height + TraceGroupSize - 1) / TraceGroupSize, 1);
+        }
+        const std::array rayImages{rays, radiance};
+        commands.ComputeImageBarrier(external ? std::span<const rhi::TextureHandle>(rayImages)
+                                              : std::span<const rhi::TextureHandle>(rayImages.data(), 1));
         commands.EndGpuScope();
 
         const auto sampler = view.linearSampler;
         const auto resolved = m_traceTargets[0].Get();
         commands.BeginGpuScope("RHI SSR / Ray reuse");
         DrawScreenSpacePass(commands, resolved, width, height, m_reuse.Get(), uniforms,
-                            {{GuideSlot, guide.Guide()}, {TraceNormalSlot, view.normal},
+                            {{GuideSlot, guide.Guide()}, {TraceDepthSlot, view.depth}, {TraceNormalSlot, view.normal},
                              {TraceMaterialSlot, view.material}, {SceneSlot, source}, {TraceAlbedoSlot, view.albedo},
-                             {TraceEnvironmentSlot, view.environmentSpecular}, {RaysSlot, rays}}, sampler);
+                             {TraceEnvironmentSlot, view.environmentSpecular}, {RaysSlot, rays},
+                             {RadianceSlot, radiance}}, sampler);
         commands.EndGpuScope();
 
         auto &previous = m_history[m_historyIndex];
@@ -225,6 +254,7 @@ namespace PlutoGE::render
         for (auto &target : m_history)
             target.Reset();
         m_rays.Reset();
+        m_rayRadiance.Reset();
         m_output.Reset();
         m_historyValid = false;
     }

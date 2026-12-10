@@ -6,9 +6,9 @@
 #include <iostream>
 
 // Ray-traced reflections (SSR's Ray Traced option, RayTracedReflections.h): a mirror floor under a red emitter above and
-// behind the camera, off screen, so screen-space rays cannot find it. With hardware rays the floor must reflect it; a
-// rough floor (above the traced roughness) must not change, and neither may pixels where the option is off. Devices
-// without hardware ray tracing skip it.
+// behind the camera, off screen, so screen-space rays cannot find it. With hardware rays the floor must reflect it, a
+// glossy floor too (rays follow the lobe: no mirror-only cutoff), and a floor beyond SSR's maximum roughness must not
+// change. Devices without hardware ray tracing skip it.
 inline void CheckRayTracedReflections(PlutoGE::render::BasicRenderer &renderer, PlutoGE::render::rhi::IRenderDevice &device)
 {
     using namespace GlobalIlluminationChecks;
@@ -34,7 +34,7 @@ inline void CheckRayTracedReflections(PlutoGE::render::BasicRenderer &renderer, 
     ssr.parameters[0] = {1, 20, 0.2f, 0.02f};
     ssr.parameters[1] = {0.02f, 5, 1, 8};
     ssr.parameters[2] = {0.6f, 16, 0, 0};
-    ssr.parameters[3].y = 1.0f; // reference technique: deterministic in one frame
+    ssr.parameters[3].y = 0.0f; // the stochastic technique, whose rays the hardware source traces
     // The option's lanes as the adapter packs them, with the clip planes RhiSceneRenderer writes into 5.zw of every
     // depth-reading effect (which once overwrote the maximum distance, capping rays at the near plane).
     PlutoGE::render::SSREffect option;
@@ -60,23 +60,34 @@ inline void CheckRayTracedReflections(PlutoGE::render::BasicRenderer &renderer, 
             }
         return std::pair{red / 64.0, green / 64.0};
     };
-    const auto [plainRed, plainGreen] = centreRed(scene.Render(draws, std::span(&ssr, 1), 2));
-    const auto [tracedRed, tracedGreen] = centreRed(scene.Render(draws, std::span(&traced, 1), 2));
+    // Frames for the temporal accumulation to settle.
+    constexpr int Frames = 8;
+    const auto [plainRed, plainGreen] = centreRed(scene.Render(draws, std::span(&ssr, 1), Frames));
+    const auto [tracedRed, tracedGreen] = centreRed(scene.Render(draws, std::span(&traced, 1), Frames));
     if (renderer.GetFrameStats().rayTracedInstances == 0)
     {
         std::cout << "Ray-traced reflections skipped: no hardware ray tracing\n";
         return;
     }
+    const auto &status = renderer.GetFrameStats().rayTracedReflectionStatus;
+    if (!status.starts_with("Tracing")) throw std::runtime_error("Ray-traced reflections did not trace: " + status);
     std::cout << "Ray-traced reflections: centre red " << plainRed << " -> " << tracedRed << ", green " << plainGreen
               << " -> " << tracedGreen << "\n";
     Require(tracedRed > plainRed + 1.0 && tracedRed > 4.0 * tracedGreen,
             "A mirror floor did not reflect the off-screen emitter through hardware rays");
 
-    // Above the traced roughness the environment reflection stands.
+    // A glossy floor still reflects it, blurred: rays sample the lobe rather than stopping at a mirror cutoff.
+    draws[0].roughness = 0.35f;
+    const double glossyRed = centreRed(scene.Render(draws, std::span(&ssr, 1), Frames)).first;
+    const double glossyTracedRed = centreRed(scene.Render(draws, std::span(&traced, 1), Frames)).first;
+    std::cout << "Ray-traced reflections: glossy centre red " << glossyRed << " -> " << glossyTracedRed << "\n";
+    Require(glossyTracedRed > glossyRed + 0.25, "A glossy floor lost its ray-traced reflection");
+
+    // Beyond SSR's maximum roughness the environment reflection stands.
     draws[0].roughness = 0.7f;
-    const double roughRed = centreRed(scene.Render(draws, std::span(&ssr, 1), 2)).first;
-    const double roughTracedRed = centreRed(scene.Render(draws, std::span(&traced, 1), 2)).first;
+    const double roughRed = centreRed(scene.Render(draws, std::span(&ssr, 1), Frames)).first;
+    const double roughTracedRed = centreRed(scene.Render(draws, std::span(&traced, 1), Frames)).first;
     Require(std::abs(roughTracedRed - roughRed) <= 0.02 * std::max(roughRed, 0.05),
-            "Ray-traced reflections changed a surface rougher than their cutoff");
-    std::cout << "Ray-traced reflections: off-screen emitter reflected, rough surfaces left alone\n";
+            "Ray-traced reflections changed a surface rougher than SSR's maximum roughness");
+    std::cout << "Ray-traced reflections: off-screen emitter reflected, glossy surfaces blurred, rough left alone\n";
 }

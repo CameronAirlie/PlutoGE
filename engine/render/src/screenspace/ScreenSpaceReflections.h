@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ReflectionRaySource.h"
 #include "ScreenSpaceGuide.h"
 
 namespace PlutoGE::render
@@ -47,10 +48,12 @@ namespace PlutoGE::render
 
         // Records every stage outside rendering and returns the composited colour (owned by this pass until the
         // next Record), or `source` when reflections are disabled or unavailable. `guide` may be null for the
-        // reference technique.
+        // reference technique. With `raySource` the stochastic technique traces through it instead of marching the
+        // screen (IReflectionRaySource); the reference technique ignores it. UsedRaySource tells whether it did.
         [[nodiscard]] rhi::TextureHandle Record(rhi::ICommandContext &commands, const ScreenSpaceView &view,
                                                 const Settings &settings, rhi::TextureHandle source,
-                                                ScreenSpaceGuide *guide);
+                                                ScreenSpaceGuide *guide, IReflectionRaySource *raySource = nullptr);
+        [[nodiscard]] bool UsedRaySource() const noexcept { return m_usedRaySource; }
         void InvalidateHistory() noexcept { m_historyValid = false; }
         void ReleaseTargets() noexcept;
 
@@ -59,7 +62,7 @@ namespace PlutoGE::render
                                            const Settings &settings, rhi::TextureHandle source);
         rhi::TextureHandle RecordStochastic(rhi::ICommandContext &commands, const ScreenSpaceView &view,
                                             const Settings &settings, rhi::TextureHandle source,
-                                            ScreenSpaceGuide &guide);
+                                            ScreenSpaceGuide &guide, IReflectionRaySource *raySource);
         [[nodiscard]] rhi::PipelineHandle ReferenceStage(std::size_t stage) const noexcept;
 
         rhi::IRenderDevice *m_device = nullptr;
@@ -70,10 +73,14 @@ namespace PlutoGE::render
         // Reference: trace, horizontal and vertical filter. Stochastic: rays, reused corrections, history.
         std::array<ScreenSpaceTarget, 3> m_traceTargets;
         ScreenSpaceTarget m_rays;
+        // The radiance an external ray source met per ray (ReflectionRayTrace::radiance).
+        ScreenSpaceTarget m_rayRadiance;
         std::array<ScreenSpaceTarget, 2> m_history;
         ScreenSpaceTarget m_output;
         std::uint32_t m_historyIndex = 0;
         bool m_historyValid = false;
         Settings m_previousSettings;
+        // Whether the last stochastic frame's rays came from a source; switching invalidates the history.
+        bool m_usedRaySource = false;
     };
 }

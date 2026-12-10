@@ -2,7 +2,7 @@
 
 #include "RayTracingScene.h"
 #include "../gi/DdgiVolume.h"
-#include "../screenspace/ScreenSpacePass.h"
+#include "../screenspace/ReflectionRaySource.h"
 #include "PlutoGE/render/CloudOcclusion.h"
 #include "PlutoGE/render/PhysicalSkyLayout.h"
 
@@ -14,16 +14,15 @@ namespace PlutoGE::render
 {
     struct BasicLighting;
 
-    // Ray-traced reflections for smooth surfaces (RayTracedReflections.slang, docs/REFLECTIONS.md): a mirror ray per
-    // pixel whose reflection-trace roughness (ReflectionLobes.slang: a clear coat's, over a rougher base) is below a
-    // cutoff, against RayTracingScene, replacing the environment reflection the geometry pass and DDGI left there. Rays
-    // see off-screen geometry that screen-space reflections cannot; screen-space reflections run afterwards and refine
-    // it where the screen holds the reflected surface. Follows the environment-specular replacement contract
-    // (ScreenSpaceLighting), so it composes with DDGI, SSAO and SSR.
+    // Hardware ray-traced reflections (RayTracedReflections.slang, docs/REFLECTIONS.md): the ray source of stochastic
+    // screen-space reflections (IReflectionRaySource). Each half-resolution pixel's GGX ray is traced against
+    // RayTracingScene instead of the depth buffer and its hit shaded, so off-screen geometry reflects; SSR's ray
+    // reuse, temporal accumulation and upsample then integrate the lobe, so reflections blur with roughness and fade
+    // out at SSR's maximum roughness rather than switching from mirror to environment.
     //
-    // Independent of DDGI: it uses whichever scene the renderer last updated (a caller with no current scene updates
-    // one), and reads the DDGI volume only for indirect light at hits. Needs hardware ray tracing.
-    class RayTracedReflections
+    // Independent of DDGI: it traces whichever scene the renderer prepared (Prepare), and reads the DDGI volume only
+    // for indirect light at hits. Needs hardware ray tracing.
+    class RayTracedReflections final : public IReflectionRaySource
     {
     public:
         struct Shaders
@@ -34,12 +33,6 @@ namespace PlutoGE::render
         };
         struct Settings
         {
-            // Share of the traced lobe a ray replaces (0 disables the pass).
-            float intensity = 1.0f;
-            // Reflection-trace roughness above which pixels keep their environment reflection, and the width of the
-            // fade below it. Mirror rays stand for narrow lobes only.
-            float maxRoughness = 0.3f;
-            float fadeWidth = 0.1f;
             // World units a ray travels; 0 is unlimited (and lets rays that leave the scene see the sky).
             float maxDistance = 0.0f;
             bool operator==(const Settings &) const = default;
@@ -67,26 +60,24 @@ namespace PlutoGE::render
         // Whether hits sample textures: the scene's records must then name them (RayTracingScene::Settings::texturedHits).
         [[nodiscard]] bool TexturedHits() const noexcept { return m_textured; }
 
-        // Why Record would return its input unchanged, or nullptr when it can trace. Static strings, for frame stats.
-        [[nodiscard]] const char *SkipReason(const ScreenSpaceView &view, const Settings &settings,
-                                             const RayTracingScene &scene, const Environment &environment,
-                                             const ScreenSpaceLighting &input) const noexcept;
-
-        // Records the trace outside rendering and returns the scene colour and environment specular with traced
-        // reflections, owned by this pass until the next Record; `input` unchanged when the pass cannot run (disabled,
-        // no scene, or no environment specular to replace). `lighting` supplies the lights hits are shaded by, with the
-        // sun's intensity before clouds (hits take the clouds over them).
-        [[nodiscard]] ScreenSpaceLighting Record(rhi::ICommandContext &commands, const ScreenSpaceView &view,
-                                                 const Settings &settings, const RayTracingScene &scene,
-                                                 const BasicLighting &lighting, const Environment &environment,
-                                                 const ScreenSpaceLighting &input);
-        void ReleaseTargets() noexcept;
+        // Why Trace would refuse with this scene and environment, or nullptr when it can trace. Static strings, for
+        // frame stats.
+        [[nodiscard]] const char *SkipReason(const RayTracingScene &scene, const Environment &environment) const noexcept;
+        // What the next Trace traces against and lights hits with; `scene` and `lighting` must outlive it (the
+        // environment is copied). `lighting` supplies the lights hits are shaded by, with the sun's intensity before
+        // clouds (hits take the clouds over them).
+        void Prepare(const Settings &settings, const RayTracingScene &scene, const BasicLighting &lighting,
+                     const Environment &environment) noexcept;
+        bool Trace(rhi::ICommandContext &commands, const ScreenSpaceView &view, const ReflectionRayTrace &trace) override;
 
     private:
         rhi::IRenderDevice *m_device = nullptr;
         rhi::GraphicsPipeline m_pipeline;
         bool m_textured = false;
         ScreenSpaceUniforms m_passUniforms, m_environmentUniforms, m_lightingUniforms;
-        ScreenSpaceTarget m_color, m_environmentSpecular;
+        Settings m_settings;
+        const RayTracingScene *m_scene = nullptr;
+        const BasicLighting *m_lighting = nullptr;
+        Environment m_environment;
     };
 }

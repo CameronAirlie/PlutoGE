@@ -1,43 +1,41 @@
-// Ray-traced reflections (RayTracedReflections.h, docs/REFLECTIONS.md): one mirror ray per smooth pixel against the
-// hardware ray-traced scene (RayTracingScene), replacing the share of the environment reflection the pixel's traced lobe
-// owns (ReflectionLobes.slang) with what the ray meets. Runs before screen-space reflections, which then correct it
-// further where the screen holds the reflected surface (the screen also has skinned and moving geometry the traced
-// scene leaves out).
-//
-// Follows the environment-specular replacement contract (ScreenSpaceLighting): writes the scene colour with the
-// reflection replaced, and the new environment specular (alpha its sky share), so later passes see what the colour holds.
+// Ray-traced reflections (RayTracedReflections.h, docs/REFLECTIONS.md): the hardware ray source of stochastic
+// screen-space reflections (SSRStochastic.slang). Per trace pixel it follows the same GGX visible-normal ray the
+// screen-space march would (SSRStochasticRays.slang), against the hardware ray-traced scene (RayTracingScene), and
+// writes the ray with the radiance it met. SSR's ray reuse, temporal accumulation and guided upsample then integrate
+// the lobe exactly as for screen rays, so rough surfaces get blurred reflections and the roughness fade is SSR's;
+// on-screen hits there take the lit scene colour, the rest this pass's shading.
 //
 // A hit is shaded as DDGI's hardware rays shade theirs (RayTracedHitShading.slang): the instance's material (textured
 // where the build and device allow), the sun with a shadow ray and the cloud shadow map, unshadowed local lights, and
 // for indirect light the DDGI volume's irradiance (DDGIForward.slang), or the sky's where no volume covers the hit. A
-// ray that meets a back face, or leaves below the horizon without a hit, keeps the environment reflection: the traced
-// scene does not hold the ground beyond its range, nor the inside of closed meshes.
+// ray that meets a back face, or leaves below the horizon without a hit, is a miss (the environment reflection
+// stands): the traced scene does not hold the ground beyond its range, nor the inside of closed meshes.
 //
-// Effect lanes (pass.parameters): 0 x intensity, y roughness above which reflections are not traced, z maximum ray
-// distance, w fade width below that roughness; 1 x the angle one pixel spans (radians, for texture footprints).
+// Lanes (pass.parameters): SSRStochastic.slang's 0..6; 7 x maximum ray distance (0 unlimited), y the angle one
+// full-resolution pixel spans (radians, for texture footprints).
 #include "PostProcessParameters.slang"
 #include "ScreenSpaceCommon.slang"
+#include "ScreenSpaceGuideCommon.slang"
 #include "EnvironmentBRDF.slang"
 #include "ReflectionLobes.slang"
 
 static const float PI = 3.14159265358979;
 
 [[vk::binding(0, 0)]] cbuffer Parameters : register(b0, space0) { PostProcessParameterBlock pass; };
-[[vk::binding(2, 0)]] [format("rgba16f")] RWTexture2D<float4> colorOutput : register(u2, space0);
-[[vk::binding(3, 0)]] [format("rgba16f")] RWTexture2D<float4> environmentOutput : register(u3, space0);
+[[vk::binding(2, 0)]] [format("rgba16f")] RWTexture2D<float4> rayOutput : register(u2, space0);
+[[vk::binding(3, 0)]] [format("rgba16f")] RWTexture2D<float4> radianceOutput : register(u3, space0);
 // Bindings 4 (lights), 5 and 6 (the traced scene) and set 4 (hit textures): RayTracedHitShading.slang, RayTracedScene.slang.
-[[vk::binding(7, 0)]] Sampler2D depthTexture : register(t7, space0);
-[[vk::binding(8, 0)]] Sampler2D normalTexture : register(t8, space0);
-[[vk::binding(9, 0)]] Sampler2D materialTexture : register(t9, space0);
-[[vk::binding(10, 0)]] Sampler2D albedoTexture : register(t10, space0);
-[[vk::binding(11, 0)]] Sampler2D sceneTexture : register(t11, space0);
-[[vk::binding(12, 0)]] Sampler2D environmentSpecularTexture : register(t12, space0);
+[[vk::binding(7, 0)]] Sampler2D guideTexture : register(t7, space0);
+// SSRCommon.slang's screen-march helpers name it; this pass does not march.
+[[vk::binding(8, 0)]] Sampler2D depthTexture : register(t8, space0);
 // The sky lighting atlas: the sky's cached irradiance quadrature and the cloud shadow map.
 [[vk::binding(13, 0)]] Sampler2D skyQuadratureTexture : register(t13, space0);
 #define PLUTO_CLOUD_SHADOW_ATLAS skyQuadratureTexture
 #define PLUTO_SKY_LIGHTING_ATLAS skyQuadratureTexture
 #define PLUTO_SKY_QUADRATURE_TEXTURE 1
 
+#include "SSRCommon.slang"
+#include "SSRStochasticRays.slang"
 #include "../include/PlutoGE/render/PhysicalSkyLayout.h"
 #include "CloudOcclusion.slang"
 
@@ -90,6 +88,7 @@ float3 hitAmbient(float3 position, float3 normal, float3 direction)
 struct ReflectionHit
 {
     float3 radiance;
+    float distance;
     bool valid; // false: keep the environment reflection
     bool sky;   // the ray left the scene
 };
@@ -98,13 +97,14 @@ ReflectionHit traceReflection(float3 origin, float3 direction, float footprintSp
 {
     ReflectionHit result;
     result.radiance = 0.0;
+    result.distance = 0.0;
     result.valid = false;
     result.sky = false;
     RayDesc ray;
     ray.Origin = origin;
     ray.Direction = direction;
     ray.TMin = 0.0;
-    ray.TMax = pass.parameters[0].z > 0.0 ? pass.parameters[0].z : PLUTO_RT_MAX_DISTANCE;
+    ray.TMax = pass.parameters[7].x > 0.0 ? pass.parameters[7].x : PLUTO_RT_MAX_DISTANCE;
     RayQuery<RAY_FLAG_NONE> query;
     query.TraceRayInline(scene, RAY_FLAG_NONE, 0xFF, ray);
     while (query.Proceed())
@@ -157,65 +157,47 @@ ReflectionHit traceReflection(float3 origin, float3 direction, float footprintSp
     if (luminance > ReflectionHitClamp)
         radiance *= ReflectionHitClamp / luminance;
     result.radiance = radiance;
+    result.distance = distance;
     result.valid = true;
     return result;
-}
-
-// How much of the traced lobe this pixel replaces: full below the roughness cutoff's fade, none above it.
-float reflectionTraceWeight(float roughness)
-{
-    const float maxRoughness = max(pass.parameters[0].y, 0.0);
-    const float fade = clamp(pass.parameters[0].w, 0.001, max(maxRoughness, 0.001));
-    return saturate(pass.parameters[0].x) * (1.0 - smoothstep(maxRoughness - fade, maxRoughness, roughness));
 }
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void traceMain(uint3 id : SV_DispatchThreadID)
 {
-    const int2 size = int2(round(1.0 / pass.inverseResolution));
-    if (any(int2(id.xy) >= size))
+    const int2 pixel = int2(id.xy);
+    if (any(pixel >= traceSize())) return;
+    const Receiver receiver = loadReceiver(guideTexture, pixel);
+    float3 ray;
+    if (!receiver.traced || !sampleReflectionRay(receiver, pixel, ray))
+    {
+        rayOutput[pixel] = 0.0;
+        radianceOutput[pixel] = 0.0;
         return;
-    const int3 texel = int3(id.xy, 0);
-    const float4 sceneColor = sceneTexture.Load(texel);
-    const float4 environment = environmentSpecularTexture.Load(texel);
-    colorOutput[id.xy] = sceneColor;
-    environmentOutput[id.xy] = environment;
-    const float depth = depthTexture.Load(texel).r;
-    if (depth <= 0.000001)
-        return;
-    const float4 encodedNormal = normalTexture.Load(texel);
-    const float4 material = materialTexture.Load(texel);
-    const float traceRoughness = reflectionTraceRoughness(material, encodedNormal.a);
-    const float weight = reflectionTraceWeight(traceRoughness);
-    if (weight <= 0.0)
-        return;
-    const float2 uv = (float2(id.xy) + 0.5) * pass.inverseResolution;
-    const float3 position = reconstructWorldPosition(uv, depth, pass.inverseViewProjection, pass.flipY, pass.zeroToOneDepth);
-    const float3 normal = decodeNormal(encodedNormal.xyz);
-    const float3 view = normalize(pass.cameraPosition.xyz - position);
-    const float ndotv = dot(normal, view);
-    if (ndotv <= 0.0)
-        return;
-    const float metallic = saturate(material.r);
-    const float3 baseF0 = lerp(float3(0.04), albedoTexture.Load(texel).rgb, metallic);
-    const ReflectionLobes lobes = reflectionLobes(baseF0, material.g, reflectionLayerCode(material, encodedNormal.a), ndotv);
-    if (all(lobes.traced <= 0.0))
-        return;
-    const float3 direction = reflect(-view, normal);
-    // The ray stands for a cone a pixel wide, widened by the lobe it replaces.
-    const float spread = pass.parameters[1].x + traceRoughness * traceRoughness;
+    }
+    // World space for the traced scene; the view matrix is rigid, so distances carry over unchanged.
+    const float3x3 viewToWorld = transpose((float3x3)pass.view);
+    const float3 position = pass.cameraPosition.xyz + mul(viewToWorld, receiver.position);
+    const float3 normal = normalize(mul(viewToWorld, receiver.normal));
+    const float3 direction = normalize(mul(viewToWorld, ray));
+    // The ray stands for a cone a full-resolution pixel wide, widened by its lobe (texture footprints).
+    const float spread = pass.parameters[7].y * 2.0 + receiver.roughness * receiver.roughness;
     // Off the surface along its normal, scaled with distance: depth precision falls with it.
-    const float bias = ReflectionRayBias * (1.0 + length(pass.cameraPosition.xyz - position) * 0.01);
-    const ReflectionHit hit = traceReflection(position + normal * bias, direction, spread);
-    if (!hit.valid)
-        return;
-    const float3 traced = hit.radiance * lobes.traced;
-    const float3 replaced = reflectionTracedEnvironment(lobes, environment.rgb);
-    const float3 reflection = max(environment.rgb + weight * (traced - replaced), 0.0);
-    // The sky share of the replaced part becomes the ray's: all sky on a miss, none on a hit.
-    const float share = weight * saturate(dot(lobes.traced, 1.0) / max(dot(lobes.total, 1.0), 1.0e-6));
-    const float skyShare = lerp(environment.a, hit.sky ? 1.0 : 0.0, share);
-    environmentOutput[id.xy] = float4(reflection, skyShare);
-    colorOutput[id.xy] = float4(max(sceneColor.rgb + reflection - environment.rgb, 0.0), sceneColor.a);
+    const float bias = ReflectionRayBias * (1.0 + length(receiver.position) * 0.01);
+    const float3 origin = position + normal * bias;
+    const ReflectionHit hit = traceReflection(origin, direction, spread);
+    float travel = MissTravel;
+    if (hit.valid && hit.sky)
+        travel = SkyTravel;
+    else if (hit.valid)
+    {
+        // Measured from where SSR reconstructs rays (the receiver lifted by the start offset), so the reuse stage
+        // finds the hit point it was given.
+        const float start = max(pass.parameters[0].w, 0.001);
+        const float3 hitPoint = origin + direction * hit.distance;
+        travel = max(dot(hitPoint - (position + normal * start), direction), 0.0);
+    }
+    rayOutput[pixel] = float4(encodeOctahedral(ray), travel, 1.0);
+    radianceOutput[pixel] = float4(hit.radiance, 1.0);
 }

@@ -32,17 +32,25 @@ The material debug view's blue channel now shows the coat code rather than emiss
 ## Ray-traced reflections
 
 Ray-traced reflections are enabled with the SSR effect's **Ray Traced** setting. They need a GPU with hardware ray
-tracing; without one the setting does nothing.
+tracing and SSR's Stochastic technique; without either the setting does nothing.
 
-- **Ray Traced Max Roughness** (default 0.3): pixels whose trace roughness is above this keep their environment
-  reflection. Reflections fade out over the 0.1 below it.
 - **Ray Traced Max Distance** (default 0, unlimited): how far rays travel. An unlimited ray that leaves the scene above
   the horizon sees the sky; with a limit it keeps the environment reflection instead.
+- SSR's own **Max Roughness** and **Intensity** apply: reflections blur with roughness and fade out towards Max
+  Roughness exactly as screen-space ones do. (An earlier "Ray Traced Max Roughness" setting is ignored when loaded.)
 
-`RayTracedReflections` runs before the screen-space trace inside `BasicRenderer::RenderSsr`. Each pixel below the
-cutoff casts one mirror ray (`RayTracedReflections.slang`) against `RayTracingScene`, the scene DDGI's hardware rays,
-traced shadows and these reflections all share. When DDGI updated the scene this frame, its settings stand. Otherwise
-the pass traces draws within 250 m of the camera, or within the max distance, and re-centres every 32 m.
+Hardware rays are a ray source of stochastic SSR (`IReflectionRaySource`, `screenspace/ReflectionRaySource.h`). Without
+one, `SSRStochastic.slang` marches each half-resolution pixel's GGX visible-normal ray against the depth buffer. With
+Ray Traced on, `RayTracedReflections` traces that same ray (`SSRStochasticRays.slang` holds the sampling both use)
+against `RayTracingScene` and writes the radiance it met. SSR's ray reuse, temporal accumulation and guided upsample then
+integrate the lobe for both. Where the screen shows the hit itself (its depth matches), reuse takes the lit scene colour,
+which includes moving and skinned geometry; elsewhere it takes the traced radiance, and rays that leave for the sky take
+the sky. Rays that miss below the horizon, or meet a back face, keep the environment reflection.
+
+`RayTracingScene` is shared by DDGI's hardware rays, traced shadows and these reflections. When DDGI traces with
+hardware rays, reflections reuse the scene DDGI built (this frame or last, so the effect order does not matter) and
+reach only as far as DDGI's probe volume. Otherwise they trace draws within 250 m of the camera, or within the max
+distance, re-centred every 32 m.
 
 Hits are shaded exactly as DDGI's hardware rays shade theirs (`RayTracedHitShading.slang`):
 
@@ -51,30 +59,22 @@ Hits are shaded exactly as DDGI's hardware rays shade theirs (`RayTracedHitShadi
 - local lights, unshadowed;
 - the DDGI volume's irradiance where it covers the hit, otherwise the sky's.
 
-A ray that meets a back face, or leaves below the horizon, keeps the environment reflection. Screen-space reflections
-run next and refine the result wherever the reflected surface is on screen.
-
 Limitations:
 
-- The traced scene holds static opaque GI geometry only. Skinned meshes, moving objects, transparent surfaces and the
-  receiver's own car body appear only through screen-space reflections.
-- There is one ray per pixel and no denoiser, so it is meant for smooth lobes. Raise the cutoff only for surfaces
-  whose roughness is close to it.
-- Hits use their material's diffuse response only (no specular), like DDGI's.
+- The traced scene holds static opaque GI geometry only. Skinned meshes, moving objects and transparent surfaces
+  reflect only where they are on screen.
+- Reflections are resolved at half resolution, like stochastic SSR, so mirror reflections are slightly soft.
+- Off-screen hits use their material's diffuse response only (no specular), like DDGI's.
 
 ### When it seems to do nothing
 
-The profiler's "Ray-traced reflections" line (also printed by RenderSceneShot) shows "Tracing (N instances)" or why the
-pass skipped. Only surfaces in the G-buffer are traced: a material with Alpha Mode Blend renders in the transparent pass
+The profiler's "Ray-traced reflections" line (also printed by RenderSceneShot) shows "Tracing (N instances)" or why it
+did not run. Only surfaces in the G-buffer are traced: a material with Alpha Mode Blend renders in the transparent pass
 and keeps its capture/sky reflection, even when its alpha is 1. Imported models (Sketchfab glTF in particular) often mark
-car paint Blend, so set such materials to Opaque. Surfaces rougher than "Ray Traced Max Roughness" are not traced either;
-give glossy paint a clear coat so its coat lobe qualifies.
-Any opaque surface below the cutoff is traced, coated or not. Scenes built from photogrammetry-style assets (Sponza,
-San Miguel) are almost entirely rougher than 0.3, so expect little change there.
+car paint Blend, so set such materials to Opaque. Surfaces rougher than SSR's Max Roughness are not traced either.
 
-The traced scene is shared: when DDGI traces with hardware rays, reflections reuse the scene DDGI built (this frame or
-last, so the effect order does not matter) and reach only as far as DDGI's probe volume; without DDGI they build their
-own within "Ray Traced Max Distance" (250 m when 0) of the camera.
+The settings travel in SSR's effect lane 7. Lanes 5.zw of every depth-reading effect hold the camera's clip planes
+(`RhiSceneRenderer`), which once overwrote the max distance and capped every ray at the near plane.
 
 ## Realtime reflection captures
 
@@ -116,14 +116,16 @@ Costs and limitations:
 | `shaders/ReflectionLobes.slang` | Coat encoding, trace roughness, replaceable lobe share |
 | `shaders/RayTracedHitShading.slang` | Hit materials and lights, shared by the DDGI hardware trace and reflections |
 | `src/raytracing/RayTracedLighting.{h,cpp}` | CPU packing of those lights |
-| `shaders/RayTracedReflections.slang`, `src/raytracing/RayTracedReflections.{h,cpp}` | The ray-traced reflection pass |
+| `shaders/RayTracedReflections.slang`, `src/raytracing/RayTracedReflections.{h,cpp}` | Hardware ray source for stochastic SSR |
+| `src/screenspace/ReflectionRaySource.h`, `shaders/SSRStochasticRays.slang` | The ray-source seam and the rays both sources trace |
 | `src/reflections/RealtimeReflectionCaptures.{h,cpp}`, `shaders/ReflectionCapturePrefilter.slang` | Realtime captures |
 | `scene/components/IblCaptureComponent`, `scene::IblCaptureVolume::Realtime` | Capture settings |
 
 ## Tests
 
-- `PlutoGEVulkanRayTracedReflectionTests` (`--ray-traced-reflections`): a mirror floor reflects an off-screen emitter;
-  rough floors are unchanged. Skipped without hardware ray tracing.
+- `PlutoGEVulkanRayTracedReflectionTests` (`--ray-traced-reflections`): through the adapter's packet (clip planes in
+  5.zw included), a mirror floor reflects an off-screen emitter, a 0.35-roughness floor reflects it blurred, and a
+  floor beyond SSR's max roughness is unchanged. Skipped without hardware ray tracing.
 - `PlutoGEVulkanRealtimeCaptureTests` (`--realtime-captures`, also part of `--ibl-only`): off-screen reflection
   through a realtime capture, exclusion of the owner, an update on the next frame, and unchanged diffuse light.
 - `PlutoGEVulkanIblCaptureTests`: realtime capture settings round-trip and build the volume, including the excluded

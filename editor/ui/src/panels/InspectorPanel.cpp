@@ -3886,6 +3886,33 @@ namespace PlutoGE::ui
             }
         }
 
+        // Wind: the same response foliage types use (docs/FOLIAGE_WIND.md), open while the mesh sways.
+        if (ImGui::TreeNodeEx("MeshWind", ImGuiTreeNodeFlags_SpanAvailWidth |
+                                              (meshComponent.GetWind().enabled ? ImGuiTreeNodeFlags_DefaultOpen : 0),
+                              "Wind"))
+        {
+            const auto previous = meshComponent.GetWind();
+            auto wind = previous;
+            const bool sceneHasWind = !render::BuildSceneWind(entity.GetScene()).Calm();
+            if (DrawFoliageWindSettings(wind, mesh, sceneHasWind))
+            {
+                meshComponent.SetWind(wind);
+                const auto &applied = meshComponent.GetWind();
+                const auto overrideIf = [&](bool changed, const char *propertyName)
+                {
+                    if (changed)
+                        entity.AddPrefabOverride(std::string("Component:MeshComponent:") + propertyName);
+                };
+                overrideIf(applied.enabled != previous.enabled, "Wind");
+                overrideIf(applied.stiffness != previous.stiffness, "Wind Stiffness");
+                overrideIf(applied.flutter != previous.flutter, "Wind Flutter");
+                overrideIf(applied.bendHeight != previous.bendHeight, "Wind Bend Height");
+                overrideIf(applied.pivotHeight != previous.pivotHeight, "Wind Pivot Height");
+                editorShell.MarkSceneDirty();
+            }
+            ImGui::TreePop();
+        }
+
         // Rarely needed: offsets and per-submesh overrides.
         if (ImGui::TreeNodeEx("Advanced", ImGuiTreeNodeFlags_SpanAvailWidth))
         {

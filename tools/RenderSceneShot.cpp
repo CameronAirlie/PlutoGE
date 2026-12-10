@@ -29,6 +29,9 @@
 #include "PlutoGE/scene/components/ParticleSystemComponent.h"
 #include "PlutoGE/scene/components/TerrainComponent.h"
 
+#include <glm/gtc/matrix_transform.hpp>
+
+#include <cstdio>
 #include <filesystem>
 #include <limits>
 #include <vector>
@@ -55,7 +58,7 @@ int main(int argc, char **argv) try
 {
     using namespace PlutoGE;
     if (argc < 5)
-        throw std::invalid_argument("Usage: PlutoGERenderSceneShot <project-root> <scene> <output.ppm> <camera-name> [--simulate seconds] [--time seconds] [--size WxH] [--debug-view lightmap|lightmap-coverage]\n"
+        throw std::invalid_argument("Usage: PlutoGERenderSceneShot <project-root> <scene> <output.ppm> <camera-name> [--simulate seconds] [--time seconds] [--size WxH] [--debug-view lightmap|lightmap-coverage] [--sequence N [--pan degrees]]\n"
                                     "       PlutoGERenderSceneShot <project-root> <scene> --bake-lighting <output.plutoscene>\n"
                                     "       PlutoGERenderSceneShot <project-root> <scene> --bake-ambient <output.plutoscene>\n"
                                     "       PlutoGERenderSceneShot <project-root> <scene> <output.tga|ppm> --top-down <layout.plutomap> [--size N]");
@@ -124,6 +127,8 @@ int main(int argc, char **argv) try
 
     float simulateSeconds = 0, shaderTime = 0, poseSeconds = -1;
     render::PostProcessDebugView debugView = render::PostProcessDebugView::None;
+    float panDegrees = 0; // --pan: yaw the camera this much per sequence frame, to check temporal effects in motion
+    int sequenceFrames = 0; // --sequence: N more frames after settling, each written as <output>_NN.ppm
     int settleFrames = 16; // --frames: raise it for virtual shadow pages and DDGI to converge in large scenes
     unsigned width = 1280, height = 800;
     const bool topDown = std::string_view(argv[4]) == "--top-down";
@@ -142,6 +147,8 @@ int main(int argc, char **argv) try
         const std::string_view option(argv[argument]);
         if (option == "--simulate" && argument + 1 < argc) simulateSeconds = std::stof(argv[++argument]);
         else if (option == "--frames" && argument + 1 < argc) settleFrames = std::max(1, std::stoi(argv[++argument]));
+        else if (option == "--sequence" && argument + 1 < argc) sequenceFrames = std::max(0, std::stoi(argv[++argument]));
+        else if (option == "--pan" && argument + 1 < argc) panDegrees = std::stof(argv[++argument]);
         else if (option == "--time" && argument + 1 < argc) shaderTime = std::stof(argv[++argument]);
         else if (option == "--pose" && argument + 1 < argc) poseSeconds = std::max(0.0f, std::stof(argv[++argument]));
         else if (option == "--debug-view" && argument + 1 < argc)
@@ -382,6 +389,26 @@ int main(int argc, char **argv) try
         if (!renderer.Render(width, height, view, lighting, visible, casters, effects,
                              atmosphere, pixels, debugView, true, world.get()))
             throw std::runtime_error("Scene render failed");
+    }
+    // Consecutive frames of a still view, to measure temporal noise (flicker) in screen-space and temporal effects.
+    for (int frame = 0; frame < sequenceFrames; ++frame)
+    {
+        if (panDegrees != 0.0f)
+            view.view = glm::rotate(glm::mat4(1.0f), glm::radians(panDegrees), glm::vec3(0.0f, 1.0f, 0.0f)) * view.view;
+        if (!renderer.Render(width, height, view, lighting, visible, casters, effects,
+                             atmosphere, pixels, debugView, true, world.get()))
+            throw std::runtime_error("Scene render failed");
+        const auto frameImage = device.ReadTextureRgba8(renderer.GetColorTexture());
+        auto framePath = std::filesystem::path(argv[3]);
+        char suffix[16];
+        std::snprintf(suffix, sizeof(suffix), "_%02d.ppm", frame);
+        framePath.replace_filename(framePath.stem().string() + suffix);
+        if (framePath.has_parent_path()) std::filesystem::create_directories(framePath.parent_path());
+        std::ofstream frameFile(framePath, std::ios::binary);
+        frameFile << "P6\n" << width << ' ' << height << "\n255\n";
+        for (int y = static_cast<int>(height) - 1; y >= 0; --y)
+            for (unsigned x = 0; x < width; ++x)
+                frameFile.write(reinterpret_cast<const char *>(frameImage.data() + (y * width + x) * 4), 3);
     }
     const auto &stats = renderer.GetTimingStats();
     std::cout << "Directional shadows: " << stats.directionalShadowStatus << " (" << stats.shadowCandidateCount

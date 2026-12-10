@@ -7,10 +7,13 @@ namespace PlutoGE::render
     namespace
     {
         constexpr rhi::Format Format = rhi::Format::R16G16B16A16Float;
+        // Per reduced texel (SSGI.slang temporalMain): history length and the fast history's luminance mean and
+        // variance, loaded unfiltered.
+        constexpr rhi::Format LengthFormat = rhi::Format::R16G16B16A16Float;
         // SSGI.slang bindings.
         constexpr std::uint32_t InputSlot = 1, RayImageSlot = 2, GuideSlot = 3, DepthSlot = 4, NormalSlot = 5,
                                 MaterialSlot = 6, MotionSlot = 7, SceneSlot = 8, AlbedoSlot = 9, IndirectSlot = 10,
-                                HistorySlot = 13, PreviousGuideSlot = 14;
+                                HistoryLengthSlot = 11, HistorySlot = 13, PreviousGuideSlot = 14;
         constexpr std::uint32_t TraceGroupSize = 8;
 
         // Settings whose change makes accumulated history wrong (intensity and the debug view only affect the composite).
@@ -30,7 +33,8 @@ namespace PlutoGE::render
             {.textures = {GuideSlot, DepthSlot, NormalSlot, SceneSlot}, .storageImages = {RayImageSlot}}, "SSGI trace");
         m_filter = CreateScreenSpacePipeline(device, shaders.filter, {InputSlot, GuideSlot}, Format, "SSGI filter");
         m_temporal = CreateScreenSpacePipeline(device, shaders.temporal,
-            {InputSlot, GuideSlot, MotionSlot, HistorySlot, PreviousGuideSlot}, Format, "SSGI temporal accumulation");
+            {InputSlot, GuideSlot, MotionSlot, HistoryLengthSlot, HistorySlot, PreviousGuideSlot}, {Format, LengthFormat},
+            "SSGI temporal accumulation");
         m_composite = CreateScreenSpacePipeline(device, shaders.composite,
             {InputSlot, GuideSlot, DepthSlot, NormalSlot, MaterialSlot, SceneSlot, AlbedoSlot, IndirectSlot},
             {Format, Format}, "SSGI guided upsample and indirect composite");
@@ -66,6 +70,11 @@ namespace PlutoGE::render
         bool historyLost = false;
         for (auto &history : m_history)
             historyLost |= history.Ensure(*m_device, reduced);
+        auto lengthDescriptor = reduced;
+        lengthDescriptor.format = LengthFormat;
+        lengthDescriptor.debugName = "SSGI history length and moments";
+        for (auto &length : m_historyLength)
+            historyLost |= length.Ensure(*m_device, lengthDescriptor);
         const rhi::TextureDescriptor full{.width = view.width, .height = view.height, .format = Format,
             .usage = rhi::TextureUsage::ColorAttachment, .debugName = "SSGI lit scene", .sampled = true};
         m_color.Ensure(*m_device, full);
@@ -116,9 +125,10 @@ namespace PlutoGE::render
         }
         auto &previous = m_history[m_historyIndex];
         auto &accumulated = m_history[1u - m_historyIndex];
-        DrawScreenSpacePass(commands, accumulated.Get(), width, height, m_temporal.Get(), uniforms,
+        DrawScreenSpacePass(commands, {accumulated.Get(), m_historyLength[1u - m_historyIndex].Get()}, width, height,
+                            m_temporal.Get(), uniforms,
                             {{InputSlot, signal}, {GuideSlot, guide.Guide()}, {MotionSlot, view.motion},
-                             {HistorySlot, previous.Get()},
+                             {HistoryLengthSlot, m_historyLength[m_historyIndex].Get()}, {HistorySlot, previous.Get()},
                              {PreviousGuideSlot, guide.HasPrevious() ? guide.PreviousGuide() : guide.Guide()}},
                             sampler);
         signal = accumulated.Get();
@@ -153,6 +163,8 @@ namespace PlutoGE::render
         for (auto &target : m_scratch)
             target.Reset();
         for (auto &target : m_history)
+            target.Reset();
+        for (auto &target : m_historyLength)
             target.Reset();
         m_historyValid = false;
     }

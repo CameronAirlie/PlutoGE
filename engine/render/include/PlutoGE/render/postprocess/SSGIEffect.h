@@ -36,7 +36,7 @@ namespace PlutoGE::render
         float m_intensity = 1.0f;
         float m_rayDistance = 4.0f;
         float m_thickness = 0.45f;
-        float m_temporalBlend = 0.88f;
+        float m_temporalBlend = 0.97f; // about 33 frames of history (SSGI.slang temporalMain)
         float m_historyDepthThreshold = 0.03f;
         float m_historyNormalThreshold = 0.9f;
         int m_sampleCount = 2;

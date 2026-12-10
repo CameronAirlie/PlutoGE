@@ -38,6 +38,7 @@ namespace PlutoGE::render
     class RhiSkinnedShadowBounds;
     struct RhiSkinningJob;
     class RhiDrawPreparationCache;
+    class RealtimeReflectionCaptures;
     class RhiTextureCompression;
     class RhiTextureStreaming;
     class DirectionalShadowCascadeRetention;
@@ -265,6 +266,9 @@ namespace PlutoGE::render
         void SetSceneEffectsEnabled(bool enabled) noexcept
         { m_sceneEffectsEnabled = enabled; m_particleEffectsEnabled = enabled; }
         void SetParticleEffectsEnabled(bool enabled) noexcept { m_particleEffectsEnabled = enabled; }
+        // Realtime reflection captures (IblCaptureComponent::UpdateMode::Realtime) are rendered by the view that
+        // begins a frame's recording, before it. Views that render captures themselves turn them off.
+        void SetRealtimeReflectionCapturesEnabled(bool enabled) noexcept { m_realtimeReflectionCapturesEnabled = enabled; }
         void SetTransparentBackground(bool enabled) noexcept { m_transparentBackground = enabled; }
         // Screen-space outlines for the following frames: visible commands owned by each layer's entities are
         // outlined in that layer's style, later layers on top. Layers without entities and past MaxOutlineLayers are
@@ -399,6 +403,9 @@ namespace PlutoGE::render
       std::unique_ptr<BasicRenderer> m_renderer;
       std::unique_ptr<RhiSkinningExecutor> m_skinningExecutor;
       std::unique_ptr<RhiDrawPreparationCache> m_drawPreparation;
+      // Created when a scene first has a realtime reflection capture.
+      std::unique_ptr<RealtimeReflectionCaptures> m_realtimeReflectionCaptures;
+      bool m_realtimeReflectionCapturesEnabled = true;
       // Producers' impostors with their atlases uploaded, by albedo atlas (cleared with the texture caches).
       // By atlas and switch radius: foliage types sharing a mesh may move their cards to different distances.
       std::map<std::pair<const Texture *, float>, std::shared_ptr<const BasicImpostor>> m_impostors;

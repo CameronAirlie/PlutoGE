@@ -158,6 +158,11 @@ namespace PlutoGE::scene
         }
     }
 
+    void IblCaptureComponent::SetFacesPerFrame(int faces)
+    {
+        m_facesPerFrame = std::clamp(faces, 1, 6);
+    }
+
     void IblCaptureComponent::SetFarPlane(float farPlane)
     {
         const float clampedFarPlane = std::max(farPlane, 1.0f);
@@ -210,15 +215,39 @@ namespace PlutoGE::scene
             ExpandBounds(minBounds, maxBounds, glm::vec3(volumeTransform * glm::vec4(localCorner, 1.0f)));
         }
 
-        return IblCaptureVolume{
+        IblCaptureVolume volume{
             .origin = minBounds,
             .size = glm::max(maxBounds - minBounds, glm::vec3(0.0001f)),
-            .environmentMapTexture = m_captureTexture.get(),
+            .environmentMapTexture = IsRealtime() ? nullptr : m_captureTexture.get(),
             .intensity = m_intensity,
             .blendDistance = m_blendDistance,
             .priority = m_priority,
-            .relightFromAmbient = m_relightFromAmbient,
+            // A realtime capture is the live scene already: there is nothing to relight.
+            .relightFromAmbient = m_relightFromAmbient && !IsRealtime(),
+            .infiniteProjection = m_projection == Projection::Infinite,
         };
+        if (IsRealtime())
+        {
+            IblCaptureVolume::Realtime realtime{.source = this,
+                                                .center = glm::vec3(volumeTransform * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f)),
+                                                .resolution = m_resolution,
+                                                .farPlane = m_farPlane,
+                                                .facesPerFrame = m_facesPerFrame};
+            if (const auto *owner = GetOwner(); owner && m_excludeOwnHierarchy)
+            {
+                std::vector<const Entity *> pending{owner};
+                while (!pending.empty())
+                {
+                    const auto *entity = pending.back();
+                    pending.pop_back();
+                    realtime.excludedEntities.push_back(entity->GetID());
+                    for (const auto *child : entity->GetChildren())
+                        pending.push_back(child);
+                }
+            }
+            volume.realtime = std::move(realtime);
+        }
+        return volume;
     }
 
     void IblCaptureComponent::RecordAutomaticPlacement(const glm::vec3 &worldPosition, const glm::vec3 &size)
@@ -295,6 +324,10 @@ namespace PlutoGE::scene
             {"Resolution", PropertyType::Int, std::to_string(m_resolution)},
             {"Far Plane", PropertyType::Float, std::to_string(m_farPlane)},
             {"Relight From Ambient Volume", PropertyType::Bool, m_relightFromAmbient ? "true" : "false"},
+            {"Update Mode", PropertyType::Enum, std::to_string(static_cast<int>(m_updateMode)), {"Baked", "Realtime"}},
+            {"Projection", PropertyType::Enum, std::to_string(static_cast<int>(m_projection)), {"Box", "Infinite"}},
+            {"Faces Per Frame", PropertyType::Int, std::to_string(m_facesPerFrame)},
+            {"Exclude Own Hierarchy", PropertyType::Bool, m_excludeOwnHierarchy ? "true" : "false"},
             {"Dirty", PropertyType::Bool, m_dirty ? "true" : "false"},
         };
     }
@@ -343,6 +376,22 @@ namespace PlutoGE::scene
             {
                 m_relightFromAmbient = property.value == "true";
             }
+            else if (property.name == "Update Mode")
+            {
+                m_updateMode = std::stoi(property.value) == 1 ? UpdateMode::Realtime : UpdateMode::Baked;
+            }
+            else if (property.name == "Projection")
+            {
+                m_projection = std::stoi(property.value) == 1 ? Projection::Infinite : Projection::Box;
+            }
+            else if (property.name == "Faces Per Frame")
+            {
+                SetFacesPerFrame(std::stoi(property.value));
+            }
+            else if (property.name == "Exclude Own Hierarchy")
+            {
+                m_excludeOwnHierarchy = property.value == "true";
+            }
             else if (property.name == "Dirty")
             {
                 m_dirty = property.value == "true";
@@ -368,7 +417,7 @@ namespace PlutoGE::scene
     {
         (void)deltaTime;
 
-        if (!IsEnabled() || !m_captureTexture)
+        if (!IsEnabled() || (!m_captureTexture && !IsRealtime()))
         {
             return;
         }

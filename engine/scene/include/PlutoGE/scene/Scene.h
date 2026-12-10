@@ -80,10 +80,31 @@ namespace PlutoGE::scene
         int priority = 0;
         // Scale reflections by the ambient volume's irradiance (IblCaptureComponent::RelightsFromAmbient).
         bool relightFromAmbient = true;
+        // Reflections look the capture up by direction alone, as if it showed surroundings at infinity, instead of
+        // projecting it onto its box. For captures that move with an object (a car), whose box is no room.
+        bool infiniteProjection = false;
+
+        // A capture the renderer re-renders while the scene runs (IblCaptureComponent::UpdateMode::Realtime), instead
+        // of an environment map baked in the editor. Realtime captures hold reflections only: diffuse light under them
+        // stays what the scene's other ambient sources give.
+        struct Realtime
+        {
+            // Identifies the capture from frame to frame (its component); never dereferenced.
+            const void *source = nullptr;
+            glm::vec3 center{0.0f};
+            int resolution = 128;
+            float farPlane = 100.0f;
+            // Cube faces re-rendered per frame (1-6): fewer spread the cost over frames.
+            int facesPerFrame = 2;
+            // Render commands of these entities are left out of the capture (the object it is attached to).
+            std::vector<EntityID> excludedEntities;
+        };
+        std::optional<Realtime> realtime;
 
         [[nodiscard]] bool IsValid() const
         {
-            return environmentMapTexture != nullptr && size.x > 0.0f && size.y > 0.0f && size.z > 0.0f;
+            return (environmentMapTexture != nullptr || (realtime && realtime->source)) && size.x > 0.0f &&
+                   size.y > 0.0f && size.z > 0.0f;
         }
     };
 

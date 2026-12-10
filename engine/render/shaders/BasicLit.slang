@@ -145,17 +145,21 @@ float3 sampleIblRoughnessLevel(int index, int face, float2 faceUV, float level)
 }
 
 #include "EnvironmentBRDF.slang"
+#include "ReflectionLobes.slang"
 #include "EnvironmentSampling.slang"
 
 float3 iblRadiance(int index, float3 position, float3 direction, float roughness)
 {
-    const float3 lo = iblOriginIntensity[index].xyz;
-    const float3 hi = lo + iblSizeBlend[index].xyz;
-    // Box projection retains nearby walls in the reflected direction as the receiver moves.
-    const float3 safeDirection = float3(direction.x >= 0 ? 1 : -1, direction.y >= 0 ? 1 : -1,
-                                       direction.z >= 0 ? 1 : -1) * max(abs(direction), 0.000001);
-    const float3 intersections = max((lo - position) / safeDirection, (hi - position) / safeDirection);
-    direction = position + direction * min(intersections.x, min(intersections.y, intersections.z)) - (lo + hi) * 0.5;
+    if (!iblInfiniteProjection(index))
+    {
+        const float3 lo = iblOriginIntensity[index].xyz;
+        const float3 hi = lo + iblSizeBlend[index].xyz;
+        // Box projection retains nearby walls in the reflected direction as the receiver moves.
+        const float3 safeDirection = float3(direction.x >= 0 ? 1 : -1, direction.y >= 0 ? 1 : -1,
+                                           direction.z >= 0 ? 1 : -1) * max(abs(direction), 0.000001);
+        const float3 intersections = max((lo - position) / safeDirection, (hi - position) / safeDirection);
+        direction = position + direction * min(intersections.x, min(intersections.y, intersections.z)) - (lo + hi) * 0.5;
+    }
     float2 faceUV;
     int face;
     environmentCubeCoordinate(direction, face, faceUV);
@@ -2221,6 +2225,12 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
         captureWeightSum += captureWeights[i];
     }
     const float captureCoverage = saturate(captureWeightSum);
+    // The share whose diffuse light captures supply: reflections-only captures (realtime ones) leave the layers below
+    // in charge of it, so those are still evaluated under them.
+    float diffuseCaptureWeightSum = 0.0;
+    for (int i = 0; i < 4; ++i)
+        if (captureWeights[i] > 0.0 && !iblSpecularOnly(i)) diffuseCaptureWeightSum += captureWeights[i];
+    const float diffuseCaptureCoverage = saturate(diffuseCaptureWeightSum);
     // A pipeline whose captures the deferred pass adds (kSurfaceDeferredCaptures) keeps only their coverage: the sky
     // reflection is scaled by what they leave, and DeferredSurfaceLighting.slang adds their share from the G-buffer.
     const bool capturesDeferred = kSurfaceDeferredCaptures && !transparentPass;
@@ -2263,7 +2273,7 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
     const bool nearGrid = !lightmapEnvironment && gridCovered && !gridDeferred;
     bool farGrid = false;
 #ifndef PLUTO_GLASS
-    farGrid = transmits && !kSurfaceDeferredCaptures && captureCoverage < 1.0 && gridCovered && !gridIrradianceDeferred;
+    farGrid = transmits && !kSurfaceDeferredCaptures && diffuseCaptureCoverage < 1.0 && gridCovered && !gridIrradianceDeferred;
 #endif
     float3 farGridIrradiance = 0.0;
     PLUTO_LARGE_LOOP for (int side = nearGrid ? 0 : 1; side < (farGrid ? 2 : 1); ++side)
@@ -2288,7 +2298,7 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
     float3 environmentSpecular = 0.0;
     // The share of environmentSpecular that reflects the sky rather than captures.
     float skySpecularShare = 0.0;
-    if (captureCoverage < 1.0)
+    if (diffuseCaptureCoverage < 1.0)
     {
         const bool skyLighting = physicalSkySettings.x > 0.5 && (transparentPass || pointParameters.w != 7.0);
         const float3 overcastIrradiance = cloudOvercastRadiance(cloudLighting.overcast, normal) * diffuseResponse;
@@ -2339,7 +2349,8 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
         for (int i = 0; i < 4; ++i)
         {
             if (captureWeights[i] <= 0) continue;
-            const float3 diffuse = lightmap.present ? lightmapDiffuse
+            // A reflections-only capture leaves diffuse light as the layers above gave it.
+            const float3 diffuse = iblSpecularOnly(i) ? ambient : lightmap.present ? lightmapDiffuse
                 : gridCovered ? gridDiffuse : iblDiffuse(i, normal) * diffuseResponse;
             float3 specular = iblRadiance(i, input.worldPosition, reflectionDirection, materialRoughness) *
                               iblSpecularResponse(f0, materialRoughness, specularNdotv) * layerBaseScale;
@@ -2365,7 +2376,7 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
         const float3 farResponse = diffuseTransmittance;
         const float3 farOvercast = cloudOvercastRadiance(cloudLighting.overcast, farNormal) * farResponse;
         float3 farAmbient = 0.0;
-        if (captureCoverage < 1.0)
+        if (diffuseCaptureCoverage < 1.0)
         {
             if (gridCovered)
                 farAmbient = gridIrradianceDeferred ? float3(0.0) : farGridIrradiance * farResponse; // sampled with the near side
@@ -2380,7 +2391,8 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
             float3 capturedFar = float3(0);
             for (int i = 0; i < 4; ++i)
                 if (captureWeights[i] > 0)
-                    capturedFar += (gridCovered ? float3(0.0) : iblDiffuse(i, farNormal) * farResponse) * captureWeights[i];
+                    capturedFar += (iblSpecularOnly(i) ? farAmbient
+                                    : gridCovered ? float3(0.0) : iblDiffuse(i, farNormal) * farResponse) * captureWeights[i];
             farAmbient = lerp(farAmbient, capturedFar / max(captureWeightSum, 0.0001), captureCoverage);
         }
         ambient += farAmbient;
@@ -2507,11 +2519,13 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
         encodeSurfaceNormalMarks(shaderGraph.header.y == 0 && !glass ? gridMark : SurfaceProbeNone,
                                  kSurfaceDeferredLocalLights && !transparentPass, capturesMarked));
     // Alpha is the material occlusion that passes rebuilding ambient light apply (DiffuseResponse.slang). z is the
-    // emission's strength, which only the material debug view shows, or in pipelines deferring captures what relights
-    // them. Those write it on every pixel, marked or not: choosing by coverage here kept enough values live to the end
-    // that the lightmapped variant rose from 123 to 150 VGPRs on GCN, one wave instead of two.
+    // clear coat the passes replacing the environment reflection trace (ReflectionLobes.slang encodeClearCoatLayer), or
+    // on pixels marked as deferring captures what relights them (BakedEnvironment.slang encodeCaptureRelight).
+    // (Emission's strength, once shown here by the material debug view, kept a float3 live to the end: the lightmapped
+    // variant rose from 123 to 150 VGPRs on GCN, one wave instead of two.)
     output.material = float4(materialMetallic, materialRoughness,
-        kSurfaceDeferredCaptures ? deferredCaptureRelight : length(surfaceEmission),
+        kSurfaceDeferredCaptures && capturesMarked ? deferredCaptureRelight
+                                                   : encodeClearCoatLayer(layers.clearCoat, layers.clearCoatRoughness),
         materialOcclusion);
     const float2 currentNdc = input.currentClip.xy / max(abs(input.currentClip.w), 0.00001);
     const float2 previousNdc = input.previousClip.xy / max(abs(input.previousClip.w), 0.00001);

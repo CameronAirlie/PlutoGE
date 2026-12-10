@@ -20,6 +20,9 @@ ambient volumes together. Moving objects take baked light from the ambient volum
 
 ## Using it
 
+Captures can also be **Realtime**: re-rendered while the scene runs, reflections only, for moving objects such as
+cars. See [Reflections](REFLECTIONS.md#realtime-reflection-captures).
+
 1. Add an **Ambient Light Volume** around the playable space and a **Physical Sky** to the scene.
 2. Leave **Sky Lighting** on **Live** and click **Bake Volume**. The inspector shows `Sky: live`.
 3. Place reflection captures as usual. **Relight From Ambient Volume** is on for each one.

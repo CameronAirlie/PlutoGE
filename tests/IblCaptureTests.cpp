@@ -19,6 +19,7 @@
 #include "PlutoGE/ui/DebugDrawUI.h"
 #include "IblPrefilter.h"
 #include <glm/gtc/matrix_transform.hpp>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <iostream>
@@ -121,6 +122,43 @@ int main(int argc, char **argv) try
         if (!capture->KeepsPlacement()) throw std::runtime_error("Explicitly kept capture is repositioned");
         capture->SetAutomaticallyPlaced(false);
         if (capture->KeepsPlacement()) throw std::runtime_error("Manual capture reports automatic placement state");
+    }
+    // Realtime captures: their settings round-trip, they add a volume without a baked map, and they leave their
+    // owner's hierarchy out (scene::IblCaptureVolume::Realtime).
+    {
+        scene::Scene captures;
+        auto car = std::make_unique<scene::Entity>();
+        auto *capture = car->AddComponent(new scene::IblCaptureComponent());
+        capture->SetUpdateMode(scene::IblCaptureComponent::UpdateMode::Realtime);
+        capture->SetProjection(scene::IblCaptureComponent::Projection::Infinite);
+        capture->SetFacesPerFrame(9);
+        capture->SetSize({4,2,6});
+        auto *owner = captures.AddEntity(std::move(car));
+        auto wheel = std::make_unique<scene::Entity>();
+        auto *wheelEntity = captures.AddEntity(std::move(wheel));
+        wheelEntity->SetParent(owner);
+        owner->SetPosition({5,1,-3});
+        const auto volume = capture->BuildCaptureVolume();
+        if (!volume.IsValid() || !volume.realtime || volume.environmentMapTexture || !volume.infiniteProjection ||
+            volume.relightFromAmbient || volume.realtime->facesPerFrame != 6 ||
+            glm::distance(volume.realtime->center, glm::vec3(5,1,-3)) > .0001f)
+            throw std::runtime_error("A realtime capture's volume is wrong");
+        const auto &excluded = volume.realtime->excludedEntities;
+        if (excluded.size() != 2 || std::ranges::find(excluded, owner->GetID()) == excluded.end() ||
+            std::ranges::find(excluded, wheelEntity->GetID()) == excluded.end())
+            throw std::runtime_error("A realtime capture does not exclude its owner's hierarchy");
+        capture->SetExcludeOwnHierarchy(false);
+        if (!capture->BuildCaptureVolume().realtime->excludedEntities.empty())
+            throw std::runtime_error("A realtime capture excludes entities with exclusion off");
+        scene::IblCaptureComponent restored;
+        restored.Deserialize(capture->Serialize());
+        if (!restored.IsRealtime() || restored.GetProjection() != scene::IblCaptureComponent::Projection::Infinite ||
+            restored.GetFacesPerFrame() != 6 || restored.ExcludesOwnHierarchy())
+            throw std::runtime_error("Realtime capture settings do not round-trip");
+        captures.ClearIblCaptureVolumes();
+        capture->Update(0.0f);
+        if (captures.GetIblCaptureVolumes().size() != 1)
+            throw std::runtime_error("A realtime capture without a baked map added no volume");
     }
     // Imported sections stored in node space render at their node transform;
     // the bake snapshot must place them there too.

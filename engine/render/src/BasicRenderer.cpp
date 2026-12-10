@@ -29,6 +29,7 @@ static_assert(PLUTO_SKY_HORIZON_SUN_X >= 14 && PLUTO_SKY_MEAN_RADIANCE_X >= 14 &
 #include "InstanceBinning.h"
 #include "LtcTable.h"
 #include "gi/RayQueryDdgiRaySource.h"
+#include "raytracing/RayTracedReflections.h"
 #include "raytracing/RayTracingScene.h"
 #include "BasicSurfaceParameters.h"
 #include "PlutoGE/render/RenderGraph.h"
@@ -1889,14 +1890,25 @@ namespace PlutoGE::render
             {
                 m_ddgi = std::move(ddgi);
                 m_ddgiRays = std::move(ddgiRays);
-                auto rayTracingScene = std::make_unique<RayTracingScene>();
+            }
+            // The traced scene and its consumers, each optional: DDGI's hardware source and ray-traced reflections.
+            if (auto rayTracingScene = std::make_unique<RayTracingScene>(); rayTracingScene->Initialize(device))
+            {
+                m_rayTracingScene = std::move(rayTracingScene);
                 auto rayQueryRays = std::make_unique<RayQueryDdgiRaySource>();
-                if (rayTracingScene->Initialize(device) &&
-                    rayQueryRays->Initialize(device, shaders.ddgi.rayQueryTrace, shaders.ddgi.rayQueryVisibility,
-                                             shaders.ddgi.rayQueryTraceTextured))
-                {
-                    m_rayTracingScene = std::move(rayTracingScene);
+                if (m_ddgi && rayQueryRays->Initialize(device, shaders.ddgi.rayQueryTrace, shaders.ddgi.rayQueryVisibility,
+                                                       shaders.ddgi.rayQueryTraceTextured))
                     m_rayQueryDdgiRays = std::move(rayQueryRays);
+                auto rayTracedReflections = std::make_unique<RayTracedReflections>();
+                if (rayTracedReflections->Initialize(device, {.trace = shaders.rayTracedReflections,
+                                                              .texturedTrace = shaders.rayTracedReflectionsTextured}))
+                {
+                    m_rayTracedReflections = std::move(rayTracedReflections);
+                    // Hits read the DDGI volume through the forward lookup, which needs the zero block without one.
+                    if (!m_ddgiForwardPlaceholder)
+                        m_ddgiForwardPlaceholder = rhi::Buffer(device, device.CreateBuffer(
+                            {sizeof(DdgiForwardGpuParameters), rhi::BufferUsage::Uniform, "DDGI forward placeholder"},
+                            Bytes(DdgiForwardGpuParameters{})));
                 }
             }
             auto upscalerSharpening = std::make_unique<UpscalerSharpening>();
@@ -2122,6 +2134,7 @@ namespace PlutoGE::render
         m_surfaceCache.reset();
         m_surfaceCacheFrame = ~0ull;
         m_rayQueryDdgiRays.reset();
+        m_rayTracedReflections.reset();
         m_rayTracingScene.reset();
         m_ddgiRays.reset();
         for (auto &guide : m_screenSpaceGuides)
@@ -2490,6 +2503,7 @@ namespace PlutoGE::render
             if (guide) guide->ReleaseTargets();
         if (m_ambientOcclusion) m_ambientOcclusion->ReleaseTargets();
         if (m_reflections) m_reflections->ReleaseTargets();
+        if (m_rayTracedReflections) m_rayTracedReflections->ReleaseTargets();
         if (m_globalIllumination) m_globalIllumination->ReleaseTargets();
         if (m_lightVisibility) m_lightVisibility->ReleaseTargets();
         // Probe data is independent of the viewport and survives resizing.
@@ -3181,7 +3195,9 @@ namespace PlutoGE::render
             const auto &capture = lighting.iblCaptures[i];
             frameParameters.iblOriginIntensity[i] = glm::vec4(capture.origin, capture.atlas ? capture.intensity : 0);
             frameParameters.iblSizeBlend[i] = glm::vec4(capture.size, capture.blendDistance);
-            frameParameters.iblSettings[i] = glm::vec4(capture.atlas ? 1 : 0, capture.resolution,
+            // x: 0 none, otherwise 1 plus the PLUTO_IBL_CAPTURE_* flags (BakedEnvironment.slang iblCaptureFlags).
+            const float flags = 1.0f + (capture.infiniteProjection ? 2.0f : 0.0f) + (capture.specularOnly ? 4.0f : 0.0f);
+            frameParameters.iblSettings[i] = glm::vec4(capture.atlas ? flags : 0, capture.resolution,
                 std::floor(std::log2(std::max(capture.resolution, 1.0f))), capture.relightFromAmbient ? 1 : 0);
             std::copy(capture.irradiance.begin(), capture.irradiance.end(), frameParameters.iblIrradiance.begin() + i * 9);
         }
@@ -5575,21 +5591,11 @@ namespace PlutoGE::render
                                      m_screenSampler.Get());
                 // The DDGI volume (DDGIForward.slang): its resources, or a zero parameter block (no cascades) and
                 // placeholders.
-                const auto ddgi = m_ddgiLightsTransparency && m_ddgi ? m_ddgi->ForwardResources() : DdgiForwardResources{};
-                if (ddgi.Valid())
-                {
-                    commands.BindUniformBuffer(PLUTO_DDGI_FORWARD_PARAMETERS_SLOT, ddgi.parameters);
-                    commands.BindTexture(PLUTO_DDGI_FORWARD_STATE_BINDING, ddgi.states, ddgi.pointSampler);
-                    commands.BindTexture(PLUTO_DDGI_FORWARD_IRRADIANCE_BINDING, ddgi.irradiance, ddgi.linearSampler);
-                    commands.BindTexture(PLUTO_DDGI_FORWARD_DISTANCE_SLOT, ddgi.distance, ddgi.linearSampler);
-                }
-                else
-                {
-                    commands.BindUniformBuffer(PLUTO_DDGI_FORWARD_PARAMETERS_SLOT, m_ddgiForwardPlaceholder.Get());
-                    for (const auto slot : {PLUTO_DDGI_FORWARD_STATE_BINDING, PLUTO_DDGI_FORWARD_IRRADIANCE_BINDING,
-                                            PLUTO_DDGI_FORWARD_DISTANCE_SLOT})
-                        commands.BindTexture(std::uint32_t(slot), m_fallbackDataTexture.Get(), m_screenSampler.Get());
-                }
+                const auto ddgi = FrameDdgiForwardResources();
+                commands.BindUniformBuffer(PLUTO_DDGI_FORWARD_PARAMETERS_SLOT, ddgi.parameters);
+                commands.BindTexture(PLUTO_DDGI_FORWARD_STATE_BINDING, ddgi.states, ddgi.pointSampler);
+                commands.BindTexture(PLUTO_DDGI_FORWARD_IRRADIANCE_BINDING, ddgi.irradiance, ddgi.linearSampler);
+                commands.BindTexture(PLUTO_DDGI_FORWARD_DISTANCE_SLOT, ddgi.distance, ddgi.linearSampler);
             };
             const bool hasGlass = std::any_of(transparentDraws.begin(), transparentDraws.end(), [](const auto &draw) { return draw.surfaceType == 1u; });
             const bool glassSsr = hasGlass && transparencyPass.trace.x > 0.0f;
@@ -5971,7 +5977,8 @@ namespace PlutoGE::render
             }
             if (effect.type == BasicPostProcessEffectType::SSR)
             {
-                m_outputColor = RenderSsr(m_outputColor, effect, temporalClipOffset.z > 0.5f, commands);
+                m_outputColor = RenderSsr(m_outputColor, effect, temporalClipOffset.z > 0.5f, lighting,
+                                          giDraws.empty() ? draws : giDraws, commands);
                 continue;
             }
             if (effect.type == BasicPostProcessEffectType::DDGI)
@@ -7791,11 +7798,72 @@ namespace PlutoGE::render
         return guide.get();
     }
 
+    DdgiForwardResources BasicRenderer::FrameDdgiForwardResources() const noexcept
+    {
+        if (m_ddgiLightsTransparency && m_ddgi)
+            if (auto resources = m_ddgi->ForwardResources(); resources.Valid())
+                return resources;
+        return {.parameters = m_ddgiForwardPlaceholder.Get(), .states = m_fallbackDataTexture.Get(),
+                .irradiance = m_fallbackDataTexture.Get(), .distance = m_fallbackDataTexture.Get(),
+                .pointSampler = m_screenSampler.Get(), .linearSampler = m_screenSampler.Get()};
+    }
+
+    rhi::TextureHandle BasicRenderer::RenderRayTracedReflections(rhi::TextureHandle source,
+                                                                 const BasicPostProcessEffect &effect,
+                                                                 const BasicLighting &frameLighting,
+                                                                 std::span<const BasicDraw> draws,
+                                                                 rhi::ICommandContext &commands)
+    {
+        // Effect lanes (RhiPostProcessAdapter AdaptSsr): 5 x enabled, y max roughness, z max distance.
+        if (!m_rayTracedReflections || !m_rayTracingScene || effect.parameters[5].x <= 0.5f || !source ||
+            !m_lightingEnvironmentSpecular)
+            return source;
+        const ScopedGpuTiming timing(commands, "RHI Ray-Traced Reflections");
+        // DDGI's hardware rays may already have updated the scene this frame (it runs earlier in the chain); then its
+        // settings stand. Otherwise trace what lies within reach of the camera, re-centred every so often.
+        if (m_lastRayTracingSceneFrame != m_frameIndex + 1)
+        {
+            constexpr float DefaultReach = 250.0f, Snap = 32.0f;
+            const float reach = effect.parameters[5].z > 0.0f ? effect.parameters[5].z : DefaultReach;
+            m_rayTracingScene->SetSettings({.minimumInstanceRadius = std::max(frameLighting.rayTracedMinimumInstanceRadius, 0.0f),
+                                            .center = glm::round(frameLighting.cameraPosition / Snap) * Snap,
+                                            .range = reach + Snap,
+                                            .detail = frameLighting.rayTracedGeometryDetail,
+                                            .texturedHits = m_rayTracedReflections->TexturedHits()});
+            if (!m_rayTracingScene->Update(commands, draws))
+                return source;
+            m_lastRayTracingSceneFrame = m_frameIndex + 1;
+            m_frameStats.rayTracedInstances = m_rayTracingScene->InstanceCount();
+        }
+        const RayTracedReflections::Settings settings{.intensity = 1.0f,
+                                                      .maxRoughness = effect.parameters[5].y,
+                                                      .maxDistance = effect.parameters[5].z};
+        const RayTracedReflections::Environment environment{
+            .physicalSky = frameLighting.physicalSkyEnabled,
+            .skyExposure = frameLighting.physicalSkyExposure,
+            .skyParameters = frameLighting.physicalSkyParameters,
+            .skyAtlas = m_skyQuadratureTexture ? m_skyQuadratureTexture.Get() : m_fallbackDataTexture.Get(),
+            .skyAtlasFilled = m_skyQuadratureTexture && m_skyEnvironmentValid,
+            .ambientIntensity = frameLighting.ambientIntensity,
+            .clouds = m_frameCloudOcclusion,
+            .ddgi = FrameDdgiForwardResources()};
+        // At the G-buffer's resolution, as the lighting targets it replaces.
+        const auto view = MakeScreenSpaceView(m_width, m_height);
+        const auto lit = m_rayTracedReflections->Record(commands, view, settings, *m_rayTracingScene, frameLighting,
+                                                        environment, {source, m_lightingIndirect,
+                                                                      m_lightingEnvironmentSpecular});
+        m_lightingEnvironmentSpecular = lit.environmentSpecular;
+        return lit.color;
+    }
+
     rhi::TextureHandle BasicRenderer::RenderSsr(rhi::TextureHandle source,
                                                 const BasicPostProcessEffect &effect,
                                                 bool temporalResolve,
+                                                const BasicLighting &frameLighting,
+                                                std::span<const BasicDraw> draws,
                                                 rhi::ICommandContext &commands)
     {
+        source = RenderRayTracedReflections(source, effect, frameLighting, draws, commands);
         if (!m_reflections)
             return source;
         ScreenSpaceReflections::Settings settings{

@@ -50,7 +50,8 @@ namespace PlutoGE::render
                 {.textures = {GuideSlot, TraceDepthSlot, TraceNormalSlot}, .storageImages = {RayImageSlot}},
                 "SSR stochastic trace");
             m_reuse = CreateScreenSpacePipeline(device, shaders.reuse,
-                {GuideSlot, TraceMaterialSlot, SceneSlot, TraceAlbedoSlot, TraceEnvironmentSlot, RaysSlot},
+                {GuideSlot, TraceNormalSlot, TraceMaterialSlot, SceneSlot, TraceAlbedoSlot, TraceEnvironmentSlot,
+                 RaysSlot},
                 ColorFormat, "SSR ray reuse");
             m_temporal = CreateScreenSpacePipeline(device, shaders.temporal,
                 {GuideSlot, MotionSlot, ResolvedSlot, HistorySlot, PreviousGuideSlot}, ColorFormat,
@@ -191,9 +192,9 @@ namespace PlutoGE::render
         const auto resolved = m_traceTargets[0].Get();
         commands.BeginGpuScope("RHI SSR / Ray reuse");
         DrawScreenSpacePass(commands, resolved, width, height, m_reuse.Get(), uniforms,
-                            {{GuideSlot, guide.Guide()}, {TraceMaterialSlot, view.material}, {SceneSlot, source},
-                             {TraceAlbedoSlot, view.albedo}, {TraceEnvironmentSlot, view.environmentSpecular},
-                             {RaysSlot, rays}}, sampler);
+                            {{GuideSlot, guide.Guide()}, {TraceNormalSlot, view.normal},
+                             {TraceMaterialSlot, view.material}, {SceneSlot, source}, {TraceAlbedoSlot, view.albedo},
+                             {TraceEnvironmentSlot, view.environmentSpecular}, {RaysSlot, rays}}, sampler);
         commands.EndGpuScope();
 
         auto &previous = m_history[m_historyIndex];

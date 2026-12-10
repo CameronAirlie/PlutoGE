@@ -21,6 +21,17 @@ static const float BakedReflectionMinimumElevation = 0.2;
 
 float bakedLuminance(float3 color) { return dot(color, float3(0.2126, 0.7152, 0.0722)); }
 
+// iblSettings[index].x: 0 without a capture, otherwise these bits (BasicRenderer packs them from BasicIblCapture).
+static const uint IblCaptureEnabled = 1u;
+// Looked up by direction alone, not projected onto the box (scene::IblCaptureVolume::infiniteProjection).
+static const uint IblCaptureInfiniteProjection = 2u;
+// Reflections only: no irradiance, so diffuse light under the capture stays the other ambient terms (realtime captures).
+static const uint IblCaptureSpecularOnly = 4u;
+
+uint iblCaptureFlags(int index) { return uint(max(iblSettings[index].x, 0.0) + 0.5); }
+bool iblInfiniteProjection(int index) { return (iblCaptureFlags(index) & IblCaptureInfiniteProjection) != 0u; }
+bool iblSpecularOnly(int index) { return (iblCaptureFlags(index) & IblCaptureSpecularOnly) != 0u; }
+
 // 1 inside capture `index`'s box, fading to 0 at its faces over the blend distance.
 float iblWeight(int index, float3 position)
 {

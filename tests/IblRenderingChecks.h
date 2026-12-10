@@ -11,7 +11,9 @@
 #include "PlutoGE/scene/components/AmbientLightVolumeComponent.h"
 #include "PlutoGE/scene/Entity.h"
 #include <cmath>
+#include <array>
 #include <functional>
+#include <iostream>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -498,4 +500,98 @@ inline void CheckBakedEnvironmentRendering(PlutoGE::render::rhi::IRenderDevice &
     lighting.requiredGeometryInputs = BasicPostProcessInput::None;
     scene.ClearBakedProbeVolume();
     renderer.Shutdown();
+}
+
+// Realtime reflection captures (RealtimeReflectionCaptures.h): a smooth metal pane reflects an emitter the camera does
+// not see, through a capture re-rendered every frame. The capture sits behind the pane, so it sees the emitter only
+// with the pane's entity excluded; it follows the emitter's colour on the next frame; and it leaves diffuse light alone
+// (reflections only).
+inline void CheckRealtimeReflectionCaptures(PlutoGE::render::rhi::IRenderDevice &device,
+                                           PlutoGE::render::BasicRendererShaderPackage shaders)
+{
+    using namespace PlutoGE;
+    using namespace render;
+    const auto require = [](bool ok, const std::string &message) { if (!ok) throw std::runtime_error(message); };
+    Material paneMaterial({.castsShadow = false, .twoSided = true});
+    paneMaterial.SetMetallic(1); paneMaterial.SetRoughness(0.05f);
+    MeshConfig paneConfig;
+    paneConfig.data.vertices = {{{-1,-1,.5f},{0,0,1},{0,0},{1,0,0,1}},
+        {{3,-1,.5f},{0,0,1},{0,0},{1,0,0,1}}, {{-1,3,.5f},{0,0,1},{0,0},{1,0,0,1}}};
+    paneConfig.data.indices = {0,1,2};
+    Mesh pane(paneConfig);
+    // Behind the camera's clip volume, facing the pane.
+    Material emitterMaterial({.castsShadow = false, .twoSided = true});
+    emitterMaterial.SetColor({0, 0, 0, 1});
+    emitterMaterial.SetEmission({0, 2, 0});
+    MeshConfig emitterConfig;
+    emitterConfig.data.vertices = {{{-20,-20,-5},{0,0,1},{0,0},{1,0,0,1}},
+        {{40,-20,-5},{0,0,1},{0,0},{1,0,0,1}}, {{-20,40,-5},{0,0,1},{0,0},{1,0,0,1}}};
+    emitterConfig.data.indices = {0,1,2};
+    Mesh emitter(emitterConfig);
+    constexpr std::uint32_t PaneEntity = 7, EmitterEntity = 8;
+    std::array<RenderCommand, 2> commands{};
+    commands[0].mesh = &pane; commands[0].material = &paneMaterial; commands[0].ownerEntity = PaneEntity;
+    commands[1].mesh = &emitter; commands[1].material = &emitterMaterial; commands[1].ownerEntity = EmitterEntity;
+    for (auto &command : commands)
+    {
+        command.castsShadow = false;
+        command.worldBounds = command.previousWorldBounds = command.mesh->GetBounds();
+    }
+    shaders.virtualShadows = {};
+    RhiSceneRenderer renderer;
+    require(renderer.Initialize(device, shaders), "Cannot initialize the realtime capture renderer");
+    BasicLighting lighting; lighting.shadowsEnabled = false; lighting.directionalIntensity = 0; lighting.ambientIntensity = 0;
+    CameraData camera{glm::mat4(1), glm::mat4(1)};
+    scene::Scene scene;
+    scene::IblCaptureVolume capture;
+    capture.origin = {-2, -2, -1}; capture.size = {4, 4, 4}; capture.blendDistance = 0;
+    capture.relightFromAmbient = false;
+    capture.infiniteProjection = true;
+    capture.realtime = scene::IblCaptureVolume::Realtime{.source = &capture, .center = {0, 0, 1}, .resolution = 32,
+                                                         .farPlane = 20, .facesPerFrame = 6,
+                                                         .excludedEntities = {PaneEntity}};
+    const auto frame = [&] {
+        require(renderer.Render(32, 32, camera, lighting, std::span(commands), std::span(commands), {}, {}, {},
+            PostProcessDebugView::None, true, &scene, std::nullopt, {}, true), "Realtime capture render failed");
+        const auto image = device.ReadTextureRgbaFloat(renderer.GetColorTexture());
+        require(image.size() == 32*32*4, "Realtime capture readback dimensions differ");
+        const auto center = (16*32+16)*4;
+        return glm::vec3(image[center], image[center+1], image[center+2]);
+    };
+    const auto withCapture = [&](const scene::IblCaptureVolume &volume) {
+        scene.ClearIblCaptureVolumes();
+        scene.AddIblCaptureVolume(volume);
+        return frame();
+    };
+
+    scene.ClearIblCaptureVolumes();
+    const auto plain = frame();
+    const auto reflected = withCapture(capture);
+    std::cout << "Realtime capture: pane " << plain.g << " -> " << reflected.g << "\n";
+    require(reflected.g > plain.g + 0.5f && reflected.g > 4.0f * reflected.r,
+            "A smooth pane did not reflect the off-screen emitter through a realtime capture");
+
+    auto unexcluded = capture;
+    unexcluded.realtime->excludedEntities.clear();
+    const auto blocked = withCapture(unexcluded);
+    require(blocked.g < 0.5f * reflected.g, "A realtime capture did not leave its excluded entity out");
+
+    emitterMaterial.SetEmission({2, 0, 0});
+    const auto recoloured = withCapture(capture);
+    require(recoloured.r > 4.0f * recoloured.g && recoloured.r > 0.5f * reflected.g,
+            "A realtime capture did not follow the scene's change on the next frame");
+    emitterMaterial.SetEmission({0, 2, 0});
+
+    // Reflections only: a rough dielectric's diffuse ambient is unchanged under the capture.
+    paneMaterial.SetMetallic(0); paneMaterial.SetRoughness(1); paneMaterial.SetColor({1, 1, 1, 1});
+    lighting.ambientIntensity = 1;
+    scene.ClearIblCaptureVolumes();
+    const auto diffuse = frame();
+    const auto diffuseCaptured = withCapture(capture);
+    require(diffuse.g > 0.1f && std::abs(diffuseCaptured.r - diffuse.r) < 0.1f * diffuse.r,
+            "A realtime capture replaced diffuse light: " + std::to_string(diffuse.r) + " -> " +
+            std::to_string(diffuseCaptured.r));
+    scene.ClearIblCaptureVolumes();
+    renderer.Shutdown();
+    std::cout << "Realtime reflection captures: off-screen reflection, exclusion, live update and diffuse passed\n";
 }

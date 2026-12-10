@@ -66,6 +66,7 @@ Inspector. Other code blocks are explicitly identified as fragments.
 | Surface lighting | [BRDF, area lights, specular occlusion, contact shadows, tone mapping](SURFACE_LIGHTING.md) |
 | Baked global illumination (low-end GPUs) | [Ambient probe grids](ambient-probe-grids.md), [live sky, reflection occlusion and capture relighting](BAKED_ENVIRONMENT_LIGHTING.md) |
 | Dynamic global illumination | [DDGI probes](DDGI.md), [screen-space GI](SSGI.md) |
+| Reflections | [Reflection layers, ray-traced reflections, realtime captures](REFLECTIONS.md) |
 | Voxel global illumination | [World cache](vct-world-cache.md), [secondary bounce](vct-secondary-bounce.md) |
 | Water | [Ocean waves, foam, ripples and caustics](OCEAN_WATER_EFFECTS.md), [Water interaction, splashes, sound and habitats](WATER.md) |
 | Stylized rendering | [Toon shaders](ToonShaders.md), [outlines](OutlineShaders.md) |

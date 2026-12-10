@@ -2736,17 +2736,26 @@ namespace PlutoGE::ui
                         {
                             properties = iblCaptureComponent->SerializeEditableProperties();
                             propertiesProvided = true;
-                            const bool hasCapture = iblCaptureComponent->GetCaptureTexture() != nullptr;
-                            ImGui::Text("Captured HDRI: %s", hasCapture ? "ready" : "not captured");
-                            if (ImGui::Button("Capture Scene"))
+                            if (iblCaptureComponent->IsRealtime())
                             {
-                                EditorShell::GetInstance().RequestIblCapture(iblCaptureComponent);
+                                // Rendered by the renderer while the scene draws (RealtimeReflectionCaptures).
+                                ImGui::TextWrapped("Realtime: re-rendered a few faces every frame; reflections only. "
+                                                   "Resolution is rounded down to a power of two (32-512).");
                             }
-
-                            ImGui::SameLine();
-                            if (ImGui::Button("Mark Dirty"))
+                            else
                             {
-                                iblCaptureComponent->MarkDirty();
+                                const bool hasCapture = iblCaptureComponent->GetCaptureTexture() != nullptr;
+                                ImGui::Text("Captured HDRI: %s", hasCapture ? "ready" : "not captured");
+                                if (ImGui::Button("Capture Scene"))
+                                {
+                                    EditorShell::GetInstance().RequestIblCapture(iblCaptureComponent);
+                                }
+
+                                ImGui::SameLine();
+                                if (ImGui::Button("Mark Dirty"))
+                                {
+                                    iblCaptureComponent->MarkDirty();
+                                }
                             }
                             if (iblCaptureComponent->IsAutomaticallyPlaced())
                             {

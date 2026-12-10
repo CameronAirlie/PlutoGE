@@ -8,6 +8,7 @@
 #include "PostProcessParameters.slang"
 #include "ScreenSpaceCommon.slang"
 #include "ScreenSpaceGuideCommon.slang"
+#include "ReflectionLobes.slang"
 
 [[vk::binding(0, 0)]] cbuffer Parameters : register(b0, space0) { PostProcessParameterBlock pass; };
 [[vk::binding(1, 0)]] [format("rgba32f")] RWTexture2D<float4> guide : register(u1, space0);
@@ -26,8 +27,10 @@ static const uint GroupQuads = 16;
 
 void writeGuide(int2 pixel, int2 guidePixel, float depth)
 {
-    const float3 normal = decodeNormal(normalTexture.Load(int3(pixel, 0)).xyz);
-    const float roughness = saturate(materialTexture.Load(int3(pixel, 0)).g);
+    const float4 encodedNormal = normalTexture.Load(int3(pixel, 0));
+    const float3 normal = decodeNormal(encodedNormal.xyz);
+    // Reflections trace the sharpest lobe (ReflectionLobes.slang): a clear coat's over a rougher base.
+    const float roughness = reflectionTraceRoughness(materialTexture.Load(int3(pixel, 0)), encodedNormal.a);
     guide[guidePixel] = encodeGuide(depth, normal, roughness);
 }
 

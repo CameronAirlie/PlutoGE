@@ -22,6 +22,7 @@
 #include "ScreenSpaceCommon.slang"
 #include "ScreenSpaceGuideCommon.slang"
 #include "EnvironmentBRDF.slang"
+#include "ReflectionLobes.slang"
 
 [[vk::binding(0, 0)]] cbuffer Parameters : register(b0, space0) { PostProcessParameterBlock pass; };
 [[vk::binding(2, 0)]] [format("rgba16f")] RWTexture2D<float4> rayOutput : register(u2, space0);
@@ -172,8 +173,12 @@ float4 reuseMain(FullscreenVertexOutput input) : SV_Target
     const Receiver receiver = loadReceiver(guideTexture, pixel);
     if (!receiver.traced) return 0.0;
     const int2 surfacePixel = guideRepresentativePixel(pixel, traceSize(), fullSize());
-    const float metallic = saturate(materialTexture.Load(int3(surfacePixel, 0)).r);
-    const float3 f0 = lerp(float3(0.04), albedoTexture.Load(int3(surfacePixel, 0)).rgb, metallic);
+    const float4 material = materialTexture.Load(int3(surfacePixel, 0));
+    const float3 baseF0 = lerp(float3(0.04), albedoTexture.Load(int3(surfacePixel, 0)).rgb, saturate(material.r));
+    // The guide holds the traced lobe's roughness (ReflectionLobes.slang); rays are weighted by its Fresnel.
+    const ReflectionLobes lobes = reflectionLobes(baseF0, material.g,
+        reflectionLayerCode(material, normalTexture.Load(int3(surfacePixel, 0)).a), receiver.ndotv);
+    const float3 f0 = reflectionTraceF0(lobes, baseF0);
     const float alpha = receiver.roughness * receiver.roughness;
     const float a2 = alpha * alpha;
     const float start = max(pass.parameters[0].w, 0.001);
@@ -235,9 +240,10 @@ float4 reuseMain(FullscreenVertexOutput input) : SV_Target
     if (all(totalResponse <= 0.0)) return 0.0;
     const float3 inverseResponse = 1.0 / max(totalResponse, float3(0.000001));
     const float2 surfaceUv = (float2(surfacePixel) + 0.5) * pass.inverseResolution;
-    const float3 fallback = environmentSpecularTexture.SampleLevel(surfaceUv, 0.0).rgb;
+    // Only the share of the environment reflection the traced lobe stands for is replaced.
+    const float3 fallback = reflectionTracedEnvironment(lobes, environmentSpecularTexture.SampleLevel(surfaceUv, 0.0).rgb);
     const float3 coveredFraction = saturate(coveredResponse * inverseResponse);
-    const float3 reflected = reflection * inverseResponse * iblSpecularResponse(f0, receiver.roughness, receiver.ndotv);
+    const float3 reflected = reflection * inverseResponse * lobes.traced;
     const float3 correction = saturate(pass.parameters[0].x) * (reflected - fallback * coveredFraction);
     return float4(correction, hitWeight > 0.0 ? hitDistance / hitWeight : 0.0);
 }
@@ -324,12 +330,13 @@ float4 compositeMain(FullscreenVertexOutput input) : SV_Target
     const float4 scene = sceneTexture.Load(int3(pixel, 0));
     const float depth = linearViewDepth(depthTexture.Load(int3(pixel, 0)).r, pass.projection, pass.zeroToOneDepth);
     if (depth <= 0.0 || pass.parameters[0].x <= 0.0) return scene;
-    const float roughness = clamp(materialTexture.Load(int3(pixel, 0)).g, 0.04, 1.0);
+    const float4 encodedNormal = normalTexture.Load(int3(pixel, 0));
+    const float roughness = reflectionTraceRoughness(materialTexture.Load(int3(pixel, 0)), encodedNormal.a);
     const float fade = reflectionRoughnessFade(roughness);
     if (fade <= 0.0) return scene;
     const float2 uv = (float2(pixel) + 0.5) * pass.inverseResolution;
     const float3 position = viewPositionFromLinearDepth(uv, depth, pass);
-    const float3 normal = decodeNormal(normalTexture.Load(int3(pixel, 0)).xyz);
+    const float3 normal = decodeNormal(encodedNormal.xyz);
     const float3 viewNormal = mul((float3x3)pass.view, normal);
     const float thickness = max(pass.parameters[0].z, 0.01);
     const float2 coordinate = uv * float2(traceSize()) - 0.5;

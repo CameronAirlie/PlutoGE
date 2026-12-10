@@ -6,6 +6,7 @@
 #include "PlutoGE/render/HeightFog.h"
 
 #include "BasicDrawBatching.h"
+#include "reflections/RealtimeReflectionCaptures.h"
 #include "CanonicalGeometry.h"
 #include "PreparedMeshUpload.h"
 #include "DirectionalShadowCascades.h"
@@ -418,6 +419,7 @@ namespace PlutoGE::render
     void RhiSceneRenderer::Shutdown()
     {
         m_drawPreparation.reset();
+        m_realtimeReflectionCaptures.reset();
         m_skinningExecutor.reset();
         m_particleDraws.clear();
         m_orderedParticleDraws.clear();
@@ -2160,6 +2162,18 @@ namespace PlutoGE::render
             {
                 if (index == effectiveLighting.iblCaptures.size()) break;
                 if (!capture.IsValid()) continue;
+                if (capture.realtime)
+                {
+                    // Rendered by RealtimeReflectionCaptures before this frame; absent until every face exists.
+                    const auto atlas = m_realtimeReflectionCaptures
+                        ? m_realtimeReflectionCaptures->Find(capture.realtime->source) : std::nullopt;
+                    if (!atlas) continue;
+                    effectiveLighting.iblCaptures[index++] = {.atlas = atlas->texture, .origin = capture.origin,
+                        .size = capture.size, .intensity = capture.intensity, .blendDistance = capture.blendDistance,
+                        .resolution = atlas->resolution, .relightFromAmbient = false,
+                        .infiniteProjection = capture.infiniteProjection, .specularOnly = true};
+                    continue;
+                }
                 const auto *source = capture.environmentMapTexture;
                 const auto pixels = source->GetCubemapPixels();
                 const int resolution = source->GetWidth();
@@ -2235,7 +2249,7 @@ namespace PlutoGE::render
                 while (atlasResolution < static_cast<unsigned>(resolution)) atlasResolution *= 2;
                 effectiveLighting.iblCaptures[index++] = {cached.atlas.Get(), capture.origin, capture.size,
                     capture.intensity, capture.blendDistance, static_cast<float>(atlasResolution), cached.irradiance,
-                    capture.relightFromAmbient};
+                    capture.relightFromAmbient, capture.infiniteProjection};
                 effectiveLighting.diffuseProbeReflections = effectiveLighting.diffuseProbeReflections ||
                     (capture.relightFromAmbient && !volumes.empty());
             }
@@ -3023,11 +3037,32 @@ namespace PlutoGE::render
                                   std::optional<glm::vec2> sharedClipJitter,
                                   BasicRenderer::RecordingMode recordingMode)
     {
+        // Realtime reflection captures first, in the same recording, so this frame's surfaces reflect this frame's
+        // faces. Only a view that begins the recording renders them (overlays and nested views do not).
+        bool capturesBegan = false;
+        if (m_realtimeReflectionCapturesEnabled && scene && sourceLighting.localIblEnabled &&
+            recordingMode == BasicRenderer::RecordingMode::Begin &&
+            RealtimeReflectionCaptures::Any(scene->GetIblCaptureVolumes()))
+        {
+            if (!m_realtimeReflectionCaptures)
+                m_realtimeReflectionCaptures = std::make_unique<RealtimeReflectionCaptures>(*m_device);
+            auto &context = m_device->GetImmediateContext();
+            context.BeginFrame(m_submissionLabel);
+            capturesBegan = true;
+            recordingMode = BasicRenderer::RecordingMode::Append;
+            m_realtimeReflectionCaptures->Update(context, *scene, scene->GetIblCaptureVolumes(), commands, shadowCommands,
+                                                 sourceLighting, atmosphereEffects, texturePixelReader);
+        }
         auto frame = Prepare(width, height, cameraData, sourceLighting, commands, shadowCommands, postProcessEffects,
                              atmosphereEffects, texturePixelReader, debugView, submit, scene, lights, beforeTemporalResolve,
                              linearOutput, sharedClipJitter, recordingMode);
         if (!frame)
+        {
+            // The recording the captures began must still end where the frame would have.
+            if (capturesBegan && submit)
+                m_device->GetImmediateContext().Submit();
             return false;
+        }
         Record(*frame);
         return true;
     }

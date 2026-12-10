@@ -107,6 +107,10 @@ namespace PlutoGE::render
         result.ssrStages[3] = {Load("SSRTraceReduced", "vertex"), Load("SSRTraceReduced", "fragment")};
         result.ssrStages[4] = {Load("SSRFilterVertical", "vertex"), Load("SSRFilterVertical", "fragment")};
         result.ssrTrace = Load("SSRStochasticTrace", "compute");
+        result.rayTracedReflections = Load("RayTracedReflections", "compute");
+        result.rayTracedReflectionsTextured = Load("RayTracedReflectionsTextured", "compute");
+        result.reflectionCaptureCopy = Load("ReflectionCaptureCopy", "compute");
+        result.reflectionCapturePrefilter = Load("ReflectionCapturePrefilter", "compute");
         result.ssrReuse = {Load("SSRReuse", "vertex"), Load("SSRReuse", "fragment")};
         result.ssrTemporal = {Load("SSRTemporal", "vertex"), Load("SSRTemporal", "fragment")};
         result.ssrComposite = {Load("SSRComposite", "vertex"), Load("SSRComposite", "fragment")};

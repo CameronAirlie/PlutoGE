@@ -1502,6 +1502,8 @@ add_test(NAME PlutoGEVulkanSsaoTests COMMAND PlutoGEVulkanRhiTests --ssao-only)
 add_test(NAME PlutoGEVulkanSsgiTests COMMAND PlutoGEVulkanRhiTests --ssgi-only)
 add_test(NAME PlutoGEVulkanDdgiTests COMMAND PlutoGEVulkanRhiTests --ddgi-only)
 add_test(NAME PlutoGEVulkanRayTracedSceneTests COMMAND PlutoGEVulkanRhiTests --ray-traced-scene)
+add_test(NAME PlutoGEVulkanRayTracedReflectionTests COMMAND PlutoGEVulkanRhiTests --ray-traced-reflections)
+add_test(NAME PlutoGEVulkanRealtimeCaptureTests COMMAND PlutoGEVulkanRhiTests --realtime-captures)
 add_test(NAME PlutoGEVulkanDdgiCloudBounceTests COMMAND PlutoGEVulkanRhiTests --ddgi-cloud-bounce)
 add_test(NAME PlutoGEVulkanTracedShadowTests COMMAND PlutoGEVulkanRhiTests --traced-shadows)
 

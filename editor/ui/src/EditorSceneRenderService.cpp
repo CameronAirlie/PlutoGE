@@ -326,7 +326,8 @@ namespace PlutoGE::ui
             if (debug.reflections) {
                 int index=0;
                 for (const auto &capture : scene->GetIblCaptureVolumes()) {
-                    if (!capture.IsValid() || capture.environmentMapTexture->GetCubemapPixels().empty()) continue;
+                    // Realtime captures have no baked map: the renderer captures them itself.
+                    if (!capture.IsValid() || (capture.environmentMapTexture && capture.environmentMapTexture->GetCubemapPixels().empty())) continue;
                     append(capture.origin+capture.size*0.5f,std::clamp(debug.reflectionRadius,0.1f,3.0f),2,index++);
                     if (index==scene::kMaxIblCaptureVolumes) break;
                 }

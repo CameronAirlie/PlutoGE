@@ -9,6 +9,9 @@ add_library(PlutoGERender
     src/OcclusionCulling.cpp
     src/LightClusterGrid.cpp
     src/LtcTable.cpp
+    src/reflections/RealtimeReflectionCaptures.cpp
+    src/raytracing/RayTracedLighting.cpp
+    src/raytracing/RayTracedReflections.cpp
     src/raytracing/RayTracedSurface.cpp
     src/surfacecache/AtlasAllocator.cpp
     src/surfacecache/CardLayout.cpp
@@ -251,6 +254,9 @@ if (PLUTO_SLANGC_EXECUTABLE)
         if (MODULE MATCHES "^DDGI")
             list(APPEND vct_dependencies "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGICommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VoxelSceneSampling.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGIReflection.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/EnvironmentBRDF.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/DdgiConfig.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DiffuseResponse.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/AmbientOcclusion.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PhysicalSkyEnvironment.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/EnvironmentSampling.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/SkyEnvironmentConfig.h")
         endif()
+        if (MODULE MATCHES "^ReflectionCapture")
+            list(APPEND vct_dependencies "${CMAKE_CURRENT_SOURCE_DIR}/shaders/EnvironmentSampling.slang")
+        endif()
         if (MODULE MATCHES "^LightVisibility")
             list(APPEND vct_dependencies "${CMAKE_CURRENT_SOURCE_DIR}/shaders/LightVisibilityCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/LightVisibilityPass.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VoxelSceneSampling.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ScreenSpaceCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ScreenSpaceGuideCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PostProcessParameters.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/LightVisibilityConfig.h")
         endif()
@@ -462,6 +468,9 @@ if (PLUTO_SLANGC_EXECUTABLE)
     pluto_add_slang_graphics_shader(SSGIFilter "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SSGI.slang" vertexMain filterMain)
     pluto_add_slang_graphics_shader(SSGITemporal "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SSGI.slang" vertexMain temporalMain)
     pluto_add_slang_graphics_shader(SSGIComposite "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SSGI.slang" vertexMain compositeMain)
+    # Realtime reflection captures (RealtimeReflectionCaptures.h): face copy and GGX prefilter.
+    pluto_add_slang_compute_shader(ReflectionCaptureCopy "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ReflectionCapturePrefilter.slang" copyFaceMain)
+    pluto_add_slang_compute_shader(ReflectionCapturePrefilter "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ReflectionCapturePrefilter.slang" prefilterMain)
     pluto_add_slang_compute_shader(DDGIVoxelTrace "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGIVoxelTrace.slang" traceMain)
     pluto_add_slang_compute_shader(DDGIVoxelVisibility "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGIVoxelTrace.slang" visibilityMain)
     set(pluto_ddgi_ray_query_dependencies
@@ -471,7 +480,8 @@ if (PLUTO_SLANGC_EXECUTABLE)
         "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/SkyEnvironmentConfig.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/PhysicalSkyLayout.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/RayTracingConfig.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/RayTracedScene.slang"
-        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/CloudOcclusion.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/CloudOcclusionLayout.h")
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/CloudOcclusion.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/CloudOcclusionLayout.h"
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/RayTracedHitShading.slang")
     pluto_add_slang_ray_query_shader(DDGIRayQueryTrace "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGIRayQueryTrace.slang" traceMain
         ${pluto_ddgi_ray_query_dependencies})
     # Textured hits (rhi::RayTracingSupport::texturedHits): base colour and emission sampled through the bindless table.
@@ -481,6 +491,16 @@ if (PLUTO_SLANGC_EXECUTABLE)
         ${pluto_ddgi_ray_query_dependencies} DEFINES PLUTO_RT_TEXTURED_HITS)
     pluto_add_slang_ray_query_shader(DDGIRayQueryVisibility "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGIRayQueryTrace.slang" visibilityMain
         ${pluto_ddgi_ray_query_dependencies})
+    # Ray-traced reflections (RayTracedReflections.h): the plain build, and textured hits (DEFINES last, as above).
+    set(pluto_rt_reflection_dependencies ${pluto_ddgi_ray_query_dependencies}
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGIForward.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGIReflection.slang"
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ReflectionLobes.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/EnvironmentBRDF.slang"
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SurfaceNormalMarks.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ScreenSpaceCommon.slang"
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PostProcessParameters.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/PostProcessLayout.h")
+    pluto_add_slang_ray_query_shader(RayTracedReflections "${CMAKE_CURRENT_SOURCE_DIR}/shaders/RayTracedReflections.slang" traceMain
+        ${pluto_rt_reflection_dependencies})
+    pluto_add_slang_ray_query_shader(RayTracedReflectionsTextured "${CMAKE_CURRENT_SOURCE_DIR}/shaders/RayTracedReflections.slang" traceMain
+        ${pluto_rt_reflection_dependencies} DEFINES PLUTO_RT_TEXTURED_HITS)
     pluto_add_slang_ray_query_shader(LightVisibilityRayQuery "${CMAKE_CURRENT_SOURCE_DIR}/shaders/LightVisibilityRayQuery.slang" computeMain
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/RayTracedScene.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/LightVisibilityCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/LightVisibilityPass.slang"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ScreenSpaceCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ScreenSpaceGuideCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PostProcessParameters.slang"

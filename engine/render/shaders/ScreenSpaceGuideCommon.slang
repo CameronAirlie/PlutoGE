@@ -1,7 +1,8 @@
 // Shared encoding of the screen-space surface guide (ScreenSpaceGuide.slang) and helpers for its consumers.
 // A guide texel describes one representative G-buffer pixel: linear view depth (zero where nothing was drawn),
-// the world-space normal (octahedral) and perceptual roughness. Reduced-resolution guides pick the same pixel for
-// a texel that SSR's trace and SSAO's reconstruction use, so every stage agrees on which surface it describes.
+// the world-space normal (octahedral) and the perceptual roughness reflections trace (ReflectionLobes.slang).
+// Reduced-resolution guides pick the same pixel for a texel that SSR's trace and SSAO's reconstruction use, so every
+// stage agrees on which surface it describes.
 #ifndef PLUTO_SCREEN_SPACE_GUIDE_COMMON
 #define PLUTO_SCREEN_SPACE_GUIDE_COMMON
 

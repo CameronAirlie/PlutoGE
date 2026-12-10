@@ -81,6 +81,7 @@ namespace PlutoGE::render
     class VoxelLightOcclusionSource;
     class RayQueryLightOcclusionSource;
     struct DdgiVoxelScene;
+    struct DdgiForwardResources;
     class DirectionalShadowMask;
     class DeferredSurfaceLighting;
     class OutlinePass;
@@ -89,6 +90,7 @@ namespace PlutoGE::render
     class SurfaceCacheRenderer;
     struct SurfaceCacheLightingInputs;
     class RayQueryDdgiRaySource;
+    class RayTracedReflections;
     class RayTracingScene;
     struct ScreenSpaceView;
     struct RhiGpuSkinningSource;
@@ -410,6 +412,12 @@ namespace PlutoGE::render
         // composite. Without them SSR uses the reference technique.
         rhi::ComputePipelineDescriptor::ShaderCode ssrTrace;
         BasicPostProcessShaderPackage ssrReuse, ssrTemporal, ssrComposite;
+        // Ray-traced reflections (RayTracedReflections.slang, SPIR-V only): the plain trace and the one sampling hit
+        // textures (rhi::RayTracingSupport::texturedHits; optional). SSR's Ray Traced option runs them.
+        rhi::ComputePipelineDescriptor::ShaderCode rayTracedReflections, rayTracedReflectionsTextured;
+        // Realtime reflection captures (ReflectionCapturePrefilter.slang): face copy and GGX prefilter. Read by
+        // RealtimeReflectionCaptures from the package it loads for its nested renderer.
+        rhi::ComputePipelineDescriptor::ShaderCode reflectionCaptureCopy, reflectionCapturePrefilter;
         // Surface guide shared by screen-space effects, and its variant that also builds a depth hierarchy.
         rhi::ComputePipelineDescriptor::ShaderCode screenSpaceGuide, screenSpaceGuideHierarchy;
         rhi::GraphicsPipelineDescriptor::ShaderCode shadowVertex;
@@ -1083,6 +1091,11 @@ namespace PlutoGE::render
         std::array<glm::vec4, 9> irradiance{};
         // Scale reflections by the ambient volume's irradiance relative to the capture's own.
         bool relightFromAmbient = false;
+        // Look the capture up by direction alone rather than projecting it onto its box (scene::IblCaptureVolume).
+        bool infiniteProjection = false;
+        // Reflections only (realtime captures, which have no irradiance): diffuse light under the capture stays the
+        // scene's other ambient terms.
+        bool specularOnly = false;
     };
 
     struct alignas(16) AmbientProbeVolumeParameters
@@ -1849,7 +1862,20 @@ namespace PlutoGE::render
         [[nodiscard]] rhi::TextureHandle RenderSsr(rhi::TextureHandle source,
                                                    const BasicPostProcessEffect &effect,
                                                    bool temporalResolve,
+                                                   const BasicLighting &frameLighting,
+                                                   std::span<const BasicDraw> draws,
                                                    rhi::ICommandContext &commands);
+        // SSR's Ray Traced option: replaces `source`'s environment reflection on smooth surfaces with hardware rays
+        // (RayTracedReflections), updating the traced scene first when no other pass did this frame. Returns the new
+        // colour, and sets m_lightingEnvironmentSpecular to what it holds.
+        [[nodiscard]] rhi::TextureHandle RenderRayTracedReflections(rhi::TextureHandle source,
+                                                                    const BasicPostProcessEffect &effect,
+                                                                    const BasicLighting &frameLighting,
+                                                                    std::span<const BasicDraw> draws,
+                                                                    rhi::ICommandContext &commands);
+        // The DDGI volume as forward lookups read it (DDGIForward.slang): this frame's, or placeholders with a zero
+        // parameter block when no volume ran, so every lookup reports no coverage.
+        [[nodiscard]] DdgiForwardResources FrameDdgiForwardResources() const noexcept;
         [[nodiscard]] rhi::TextureHandle RenderSsgi(rhi::TextureHandle source,
                                                     const BasicPostProcessEffect &effect,
                                                     rhi::ICommandContext &commands);
@@ -1962,9 +1988,12 @@ namespace PlutoGE::render
         std::optional<std::vector<rhi::Scissor>> m_realtimeShadowRectangles;
         std::unique_ptr<DdgiVolume> m_ddgi;
         std::unique_ptr<VoxelDdgiRaySource> m_ddgiRays;
-        // Hardware ray tracing (DdgiRaySource::Hardware): the traced scene and its DDGI source, when the device has it.
+        // Hardware ray tracing, when the device has it: the traced scene, shared by DDGI's hardware source, traced light
+        // occlusion and ray-traced reflections. Whichever runs first in a frame updates it (m_lastRayTracingSceneFrame).
         std::unique_ptr<RayTracingScene> m_rayTracingScene;
         std::unique_ptr<RayQueryDdgiRaySource> m_rayQueryDdgiRays;
+        // SSR's Ray Traced option; traces m_rayTracingScene.
+        std::unique_ptr<RayTracedReflections> m_rayTracedReflections;
         const void *m_ddgiOwner = nullptr;
         // The ray source DDGI's probe history was traced with; another one starts it again.
         const void *m_ddgiHistoryRays = nullptr;

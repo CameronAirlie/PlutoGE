@@ -12,9 +12,17 @@
 
 namespace PlutoGE::scene
 {
+    // A reflection capture: a cube map of the surroundings that surfaces inside its box reflect (docs/REFLECTIONS.md).
+    // Baked captures are rendered once in the editor and saved with the scene (with their diffuse light); realtime
+    // captures are re-rendered by the renderer while the scene runs, a few faces a frame, and hold reflections only.
     class IblCaptureComponent : public TypedComponent<IblCaptureComponent>
     {
     public:
+        enum class UpdateMode { Baked, Realtime };
+        // How reflections look the capture up: projected onto its box (a room), or by direction alone, as if the
+        // surroundings were at infinity (a capture travelling with an object).
+        enum class Projection { Box, Infinite };
+
         IblCaptureComponent() = default;
         ~IblCaptureComponent() override = default;
 
@@ -59,6 +67,18 @@ namespace PlutoGE::scene
         // follow a live sky (BakedEnvironment.slang).
         bool RelightsFromAmbient() const { return m_relightFromAmbient; }
         void SetRelightFromAmbient(bool relight) { m_relightFromAmbient = relight; }
+        UpdateMode GetUpdateMode() const { return m_updateMode; }
+        void SetUpdateMode(UpdateMode mode) { m_updateMode = mode; }
+        bool IsRealtime() const { return m_updateMode == UpdateMode::Realtime; }
+        Projection GetProjection() const { return m_projection; }
+        void SetProjection(Projection projection) { m_projection = projection; }
+        // Realtime: cube faces re-rendered per frame (1-6).
+        int GetFacesPerFrame() const { return m_facesPerFrame; }
+        void SetFacesPerFrame(int faces);
+        // Realtime: leave the owner entity and its descendants out of the capture, so an object does not reflect
+        // itself from the inside.
+        bool ExcludesOwnHierarchy() const { return m_excludeOwnHierarchy; }
+        void SetExcludeOwnHierarchy(bool exclude) { m_excludeOwnHierarchy = exclude; }
         bool IsDirty() const { return m_dirty; }
         render::Texture *GetCaptureTexture() const { return m_captureTexture.get(); }
         void DiscardCaptureResult();
@@ -77,6 +97,10 @@ namespace PlutoGE::scene
         bool m_automaticallyPlaced = false;
         bool m_keepPlacement = false;
         bool m_relightFromAmbient = true;
+        UpdateMode m_updateMode = UpdateMode::Baked;
+        Projection m_projection = Projection::Box;
+        int m_facesPerFrame = 2;
+        bool m_excludeOwnHierarchy = true;
         bool m_hasAutomaticPlacement = false;
         glm::vec3 m_automaticPosition{0.0f};
         glm::vec3 m_automaticSize{10.0f};

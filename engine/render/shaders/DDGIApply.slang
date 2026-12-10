@@ -38,6 +38,7 @@
 #define PLUTO_DDGI_RADIANCE_ATLAS
 #include "DDGICommon.slang"
 #include "DDGIReflection.slang"
+#include "ReflectionLobes.slang"
 
 float3 worldAt(int2 pixel, float depth)
 {
@@ -68,14 +69,18 @@ struct DdgiSurfaceLight
 DdgiSurfaceLight gatherSurfaceLight(int2 pixel, float depth, uint view)
 {
     const float3 position = worldAt(pixel, depth);
-    const float3 normal = decodeNormal(normalTexture.Load(int3(pixel, 0)).xyz);
+    const float4 encodedNormal = normalTexture.Load(int3(pixel, 0));
+    const float3 normal = decodeNormal(encodedNormal.xyz);
     const float3 viewDirection = normalize(pass.cameraPosition.xyz - position);
     const float4 albedoTexel = albedoTexture.Load(int3(pixel, 0));
     const float4 material = saturate(materialTexture.Load(int3(pixel, 0)));
     DdgiSurfaceLight light;
+    // Reflections are looked up along the sharpest lobe: a clear coat's over a rougher base (ReflectionLobes.slang).
     if (ddgiReflectionOcclusionEnabled() || view == PLUTO_DDGI_VIEW_SKY_VISIBILITY)
         light.probes = ddgiSample(position, normal, viewDirection,
-                                  ddgiReflectionLookup(reflect(-viewDirection, normal), normal, material.y), light.coverage);
+                                  ddgiReflectionLookup(reflect(-viewDirection, normal), normal,
+                                                       reflectionTraceRoughness(material, encodedNormal.a)),
+                                  light.coverage);
     else
         light.probes = ddgiIrradianceOnly(ddgiIrradiance(position, normal, viewDirection, light.coverage));
     light.farIrradiance = 0.0;
@@ -95,7 +100,8 @@ ApplyOutput composeApply(int2 pixel, float depth, uint view, DdgiSurfaceLight li
     output.indirect = indirectTexture.Load(int3(pixel, 0));
     output.environmentSpecular = environmentSpecularTexture.Load(int3(pixel, 0));
     const float3 position = worldAt(pixel, depth);
-    const float3 normal = decodeNormal(normalTexture.Load(int3(pixel, 0)).xyz);
+    const float4 encodedNormal = normalTexture.Load(int3(pixel, 0));
+    const float3 normal = decodeNormal(encodedNormal.xyz);
     const float3 viewDirection = normalize(pass.cameraPosition.xyz - position);
     const float4 albedoTexel = albedoTexture.Load(int3(pixel, 0));
     const float3 albedo = albedoTexel.rgb;
@@ -114,12 +120,14 @@ ApplyOutput composeApply(int2 pixel, float depth, uint view, DdgiSurfaceLight li
     float occlusion = 0.0;
     if (ddgiReflectionOcclusionEnabled())
     {
-        // The geometry pass's split-sum response, occluded by the material's cavities as it occludes the reflection
-        // it wrote (BasicLit.slang): the probes' light must not reach into creases the reflection it replaces did not.
+        // The geometry pass's split-sum response, both lobes of a clear-coated surface included (ReflectionLobes.slang),
+        // occluded by the material's cavities as it occludes the reflection it wrote (BasicLit.slang): the probes' light
+        // must not reach into creases the reflection it replaces did not.
         const float ndotv = max(saturate(dot(normal, viewDirection)), 0.0001);
         const float3 f0 = lerp(float3(0.04), albedo, metallicRoughness.x);
-        const float3 specularResponse = iblSpecularResponse(f0, metallicRoughness.y, ndotv) *
-                                        specularOcclusion(material.a, ndotv, metallicRoughness.y);
+        const ReflectionLobes lobes = reflectionLobes(f0, metallicRoughness.y,
+                                                      reflectionLayerCode(material, encodedNormal.a), ndotv);
+        const float3 specularResponse = lobes.total * specularOcclusion(material.a, ndotv, metallicRoughness.y);
         specular = ddgiOccludeEnvironmentSpecular(output.environmentSpecular, probes, coverage, specularResponse,
                                                   occlusion);
     }

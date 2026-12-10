@@ -2,6 +2,7 @@
 #include "PostProcessParameters.slang"
 #include "ScreenSpaceCommon.slang"
 #include "EnvironmentBRDF.slang"
+#include "ReflectionLobes.slang"
 [[vk::binding(0, 0)]] cbuffer Parameters : register(b0, space0) { PostProcessParameterBlock pass; };
 [[vk::binding(1, 0)]] Sampler2D sceneTexture : register(t1, space0);
 [[vk::binding(2, 0)]] Sampler2D depthTexture : register(t2, space0);
@@ -88,10 +89,12 @@ float4 fragmentMain(FullscreenVertexOutput input) : SV_Target
     const float4 scene = signedOutput ? float4(0.0) : sceneTexture.SampleLevel(uv, 0.0);
     const float depth = depthTexture.SampleLevel(uv, 0.0).r;
     if (depth <= 0.000001 || pass.parameters[0].x <= 0.0) return scene;
-    const float3 normal = decodeNormal(normalTexture.SampleLevel(uv, 0.0).xyz);
+    const float4 encodedNormal = normalTexture.SampleLevel(uv, 0.0);
+    const float3 normal = decodeNormal(encodedNormal.xyz);
     const float4 material = materialTexture.SampleLevel(uv, 0.0);
     const float metallic = saturate(material.r);
-    const float roughness = clamp(material.g, 0.04, 1.0);
+    // The sharpest lobe the pixel reflects with: a clear coat's over a rougher base (ReflectionLobes.slang).
+    const float roughness = reflectionTraceRoughness(material, encodedNormal.a);
     // Rough surfaces gain almost nothing from screen tracing: the correction
     // is scaled by (1 - roughness) and then blurred over a wide footprint, yet
     // every traced pixel paid for 16 rays and the widest resolve filter. Fade
@@ -159,7 +162,10 @@ float4 fragmentMain(FullscreenVertexOutput input) : SV_Target
     const float3 view = normalize(pass.cameraPosition.xyz - position);
     const float ndotv = dot(normal, view);
     if (ndotv <= 0.0) return scene;
-    const float3 f0 = lerp(float3(0.04), albedoTexture.SampleLevel(uv, 0.0).rgb, metallic);
+    const float3 baseF0 = lerp(float3(0.04), albedoTexture.SampleLevel(uv, 0.0).rgb, metallic);
+    const ReflectionLobes lobes = reflectionLobes(baseF0, material.g, reflectionLayerCode(material, encodedNormal.a), ndotv);
+    // Rays are weighted by the traced lobe's Fresnel.
+    const float3 f0 = reflectionTraceF0(lobes, baseF0);
     const float alpha = roughness * roughness;
     const float a2 = alpha * alpha;
     const ReflectionLobe lobe = makeReflectionLobe(normal, view, ndotv, alpha);
@@ -267,9 +273,10 @@ float4 fragmentMain(FullscreenVertexOutput input) : SV_Target
     // A constant on-screen environment therefore matches the capture exactly,
     // independent of finite GGX sample variance. Misses retain the fallback.
     const float3 inverseResponse = 1.0 / max(totalResponse, float3(0.000001));
-    const float3 fallback = environmentSpecularTexture.SampleLevel(uv, 0.0).rgb;
+    // Only the share of the environment reflection the traced lobe stands for is replaced (ReflectionLobes.slang).
+    const float3 fallback = reflectionTracedEnvironment(lobes, environmentSpecularTexture.SampleLevel(uv, 0.0).rgb);
     const float3 coveredFraction = saturate(coveredResponse * inverseResponse);
-    const float3 reflected = reflection * inverseResponse * iblSpecularResponse(f0, roughness, ndotv);
+    const float3 reflected = reflection * inverseResponse * lobes.traced;
     const float3 correction = saturate(pass.parameters[0].x) * (reflected - fallback * coveredFraction);
     if (traceOnly) return float4(correction, 0.0);
     return float4(max(scene.rgb + roughnessFade * correction, 0.0), scene.a);

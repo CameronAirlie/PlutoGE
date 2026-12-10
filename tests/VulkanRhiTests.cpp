@@ -78,6 +78,7 @@
 #include "PrepassedCoverageChecks.h"
 #include "VctWorldCacheRenderingChecks.h"
 #include "GlobalIlluminationRenderingChecks.h"
+#include "RayTracedReflectionChecks.h"
 #include "LightOcclusionRenderingChecks.h"
 #include "VctPublicationChecks.h"
 #include "VirtualShadowPerformanceChecks.h"
@@ -156,6 +157,8 @@ int main(int argc, char **argv)
         shaders.ssrStages[4] = {{.spirv = ReadSpirv("SSRFilterVertical.vertex.spv")}, {.spirv = ReadSpirv("SSRFilterVertical.fragment.spv")}};
         shaders.ssrStages[3] = {{.spirv = ReadSpirv("SSRTraceReduced.vertex.spv")}, {.spirv = ReadSpirv("SSRTraceReduced.fragment.spv")}};
         shaders.ssrTrace.spirv = ReadSpirv("SSRStochasticTrace.compute.spv");
+        shaders.rayTracedReflections.spirv = ReadSpirv("RayTracedReflections.compute.spv");
+        shaders.rayTracedReflectionsTextured.spirv = ReadSpirv("RayTracedReflectionsTextured.compute.spv");
         shaders.ssrReuse = {{.spirv = ReadSpirv("SSRReuse.vertex.spv")}, {.spirv = ReadSpirv("SSRReuse.fragment.spv")}};
         shaders.ssrTemporal = {{.spirv = ReadSpirv("SSRTemporal.vertex.spv")}, {.spirv = ReadSpirv("SSRTemporal.fragment.spv")}};
         shaders.ssrComposite = {{.spirv = ReadSpirv("SSRComposite.vertex.spv")}, {.spirv = ReadSpirv("SSRComposite.fragment.spv")}};
@@ -439,6 +442,11 @@ int main(int argc, char **argv)
             CheckRayTracedSceneReuse(renderer, device);
             return 0;
         }
+        if (argc > 1 && std::string_view(argv[1]) == "--ray-traced-reflections")
+        {
+            CheckRayTracedReflections(renderer, device);
+            return 0;
+        }
         if (argc > 1 && std::string_view(argv[1]) == "--ddgi-cloud-bounce")
         {
             CheckDdgiCloudShadedBounce(renderer, device);
@@ -493,6 +501,12 @@ int main(int argc, char **argv)
                             {.spirv = ReadSpirv((std::string(name) + ".fragment.spv").c_str())}};
             CheckBakedEnvironmentRendering(device, resolveShaders, [&](rhi::TextureHandle texture) {
                 return std::to_integer<unsigned>(device.ReadTextureRgba8(texture).at((16*32+16)*4+3)) / 255.0f; });
+            CheckRealtimeReflectionCaptures(device, shaders);
+            return 0;
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "--realtime-captures")
+        {
+            CheckRealtimeReflectionCaptures(device, shaders);
             return 0;
         }
         if (argc > 1 && (std::string_view(argv[1]) == "--transparency-only" ||

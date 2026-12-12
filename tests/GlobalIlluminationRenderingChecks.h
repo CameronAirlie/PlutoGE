@@ -307,7 +307,9 @@ inline void CheckDdgiCloudShadedBounce(PlutoGE::render::BasicRenderer &renderer,
 
     DdgiSettings settings;
     settings.raySource = DdgiRaySource::Hardware;
-    settings.grid.counts = {16, 6, 24};
+    // Tall enough that the finest cascade lights the ceiling, 1.6 cells above the camera (ddgiCellCoverage): the next one
+    // out cannot resolve the sunlit strip.
+    settings.grid.counts = {16, 10, 24};
     settings.grid.spacing = 0.75f;
     settings.grid.blendedRays = 64;
     settings.grid.probesPerFrame = DdgiGridSettings::MaxProbesPerFrame;
@@ -357,6 +359,79 @@ inline void CheckDdgiCloudShadedBounce(PlutoGE::render::BasicRenderer &renderer,
               << ", cloud over the camera " << cameraClouded << '\n';
     Require(floorClouded < 0.5 * clear, "DDGI kept bouncing sunlight that clouds over the floor block");
     Require(cameraClouded > 0.6 * clear, "A cloud over the camera took DDGI's bounce light away from sunlit ground");
+}
+
+// A camera travelling along a street must see its light change gradually. The cascades follow it in whole cells, and the
+// probes that enter hold no history: a hand-over between cascades that steps with the grid, or new probes counting fully
+// at once, makes the ground ahead pop. Follows fixed points of the ground and measures their change per frame.
+inline void CheckDdgiMovingCamera(PlutoGE::render::BasicRenderer &renderer, PlutoGE::render::rhi::IRenderDevice &device)
+{
+    using namespace GlobalIlluminationChecks;
+    Require(renderer.Resize(384, 256), "DDGI moving-camera viewport resize failed");
+    auto cube = MakeCube(renderer);
+    // Blocks of different heights along both sides vary the sky the ground sees over about a fine probe spacing.
+    std::vector<BasicDraw> draws{Box(cube, {-12, -1, -40}, {12, 0, 12})};
+    for (int block = 0; block < 18; ++block)
+    {
+        const float z = 8.0f - 2.5f * float(block);
+        draws.push_back(Box(cube, {1.0f, 0, z - 1.3f}, {2.4f, 1.0f + float(block * 7 % 5), z}));
+        draws.push_back(Box(cube, {-2.4f, 0, z - 2.3f}, {-1.0f, 1.0f + float(block * 3 % 5), z - 1.0f}));
+    }
+    Scene scene{renderer, device};
+    scene.lighting.shadowsEnabled = false;
+    scene.lighting.directionalIntensity = 0;
+    scene.lighting.ambientIntensity = 1;
+
+    DdgiSettings settings;
+    settings.grid.counts = {16, 10, 16};
+    settings.grid.spacing = 0.75f;
+    settings.grid.blendedRays = 96;
+    settings.grid.probesPerFrame = 1200;
+    const auto ddgi = EncodeDdgiPacket(settings, &settings);
+    constexpr float Step = 0.06f; // twelve frames and a half per cell
+    constexpr int SettleFrames = 160, Frames = 150;
+    const auto eye = [](int frame) { return glm::vec3(0, 1.2f, 4.0f - Step * float(frame)); };
+    const auto look = [&](int frame) { scene.Look(eye(frame), eye(frame) + glm::vec3(0, -0.25f, -1)); };
+    look(0);
+    (void)scene.Render(draws, std::span(&ddgi, 1), SettleFrames);
+
+    std::array<double, 60> previous{};
+    previous.fill(-1.0);
+    std::vector<double> changes;
+    double largestFrame = 0.0;
+    for (int frame = 1; frame <= Frames; ++frame)
+    {
+        look(frame);
+        const auto image = scene.Render(draws, std::span(&ddgi, 1), 1);
+        double frameSum = 0.0;
+        int frameCount = 0;
+        for (std::size_t point = 0; point < previous.size(); ++point)
+        {
+            const glm::vec3 position(0, 0, 2.0f - 0.25f * float(point));
+            const float ahead = eye(frame).z - position.z;
+            const glm::vec4 clip = scene.projection * scene.lighting.view * glm::vec4(position, 1);
+            if (ahead < 2.5f || ahead > 7.0f) { previous[point] = -1.0; continue; }
+            const int x = int((clip.x / clip.w * 0.5f + 0.5f) * float(renderer.GetWidth()));
+            const int row = int((0.5f - clip.y / clip.w * 0.5f) * float(renderer.GetHeight()));
+            const int y = device.UsesZeroToOneClipDepth() ? row : int(renderer.GetHeight()) - 1 - row;
+            const double light = image[(std::size_t(y) * renderer.GetWidth() + std::size_t(x)) * 4 + 1];
+            if (previous[point] > 0.0)
+            {
+                changes.push_back(std::abs(light - previous[point]) / previous[point]);
+                frameSum += changes.back();
+                ++frameCount;
+            }
+            previous[point] = light;
+        }
+        if (frameCount != 0) largestFrame = std::max(largestFrame, frameSum / frameCount);
+    }
+    Require(changes.size() > 1000, "The moving camera followed too few points");
+    std::sort(changes.begin(), changes.end());
+    const double high = changes[changes.size() * 99 / 100];
+    std::cout << "DDGI moving camera: change per frame p99 " << high * 100.0 << "%, largest " << changes.back() * 100.0
+              << "%, largest of the whole ground " << largestFrame * 100.0 << "%\n";
+    // 1.7% and 0.6%; fading over the grid's outermost cell, with new probes counting at once, gave 14% and 4.6%.
+    Require(high < 0.05 && largestFrame < 0.02, "DDGI popped on the ground ahead of a moving camera");
 }
 
 inline void CheckDdgiRendering(PlutoGE::render::BasicRenderer &renderer, PlutoGE::render::rhi::IRenderDevice &device)

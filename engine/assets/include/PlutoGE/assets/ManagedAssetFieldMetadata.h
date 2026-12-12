@@ -57,6 +57,25 @@ namespace PlutoGE::assets
         }
         return encoded;
     }
+    // Calls `visit` with each element of a script string whose field type is unknown (projects without typed asset
+    // metadata): an encoded asset array, a script's own list joined with '|', or a single value. Elements are trimmed and
+    // empty ones skipped; whether one is a reference is the caller's to judge.
+    template <typename Visit>
+    void ForEachUntypedManagedValue(std::string_view value, Visit &&visit)
+    {
+        constexpr std::string_view Separators{"|\n"}, Spaces{" \t\r"};
+        static_assert(Separators.back() == kAssetReferenceArrayTerminator);
+        for (std::size_t start = 0; start <= value.size();)
+        {
+            const auto end = std::min(value.find_first_of(Separators, start), value.size());
+            auto element = value.substr(start, end - start);
+            element.remove_prefix(std::min(element.find_first_not_of(Spaces), element.size()));
+            element.remove_suffix(element.size() - (element.find_last_not_of(Spaces) + 1));
+            if (!element.empty())
+                visit(element);
+            start = end + 1;
+        }
+    }
     // nullopt when `text` is not an encoded array (it does not end with a terminator).
     inline std::optional<std::vector<std::string>> DecodeAssetReferenceArray(std::string_view text)
     {

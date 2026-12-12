@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("Wind_Fields.Scripts")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+8fef458a036777245046188886a6b153d82c7043")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+4893286bf83ed4e47f331bab26c4449940384e08")]
 [assembly: System.Reflection.AssemblyProductAttribute("Wind_Fields.Scripts")]
 [assembly: System.Reflection.AssemblyTitleAttribute("Wind_Fields.Scripts")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

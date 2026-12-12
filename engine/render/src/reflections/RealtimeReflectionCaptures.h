@@ -23,8 +23,9 @@ namespace PlutoGE::render
     // docs/REFLECTIONS.md): the GTA/Forza-style cube map around a moving object, re-rendered while the scene runs.
     //
     // Each frame renders a few of a capture's six faces with a nested scene renderer (scene effects off, cascaded
-    // shadows, captures off so none reflects itself), leaving out its owner's render commands, into the same command
-    // recording as the frame that reads it. A compute pass copies each face into the capture's face strip and, once all
+    // sun shadows, no local-light shadows, captures off so none reflects itself), leaving out its owner's render
+    // commands, into the same command recording as the frame that reads it. A face draws only what it can resolve
+    // (ReflectionCaptureCulling.h), so its cost follows its small image rather than the scene. A compute pass copies each face into the capture's face strip and, once all
     // six exist, a GGX prefilter (ReflectionCapturePrefilter.slang) rebuilds the reflection atlas in the layout baked
     // captures use (IblPrefilter.h), so surface shaders read realtime and baked captures alike.
     //
@@ -48,12 +49,13 @@ namespace PlutoGE::render
 
         [[nodiscard]] static bool Any(std::span<const scene::IblCaptureVolume> captures) noexcept;
         // Records this frame's faces of every realtime capture among `captures`, and their prefilter, into `commands`'
-        // open recording, outside a rendering pass. `renderCommands`, `shadowCommands`, `atmosphere` and `reader` are
-        // the frame's; `lighting` is the frame's lighting, which captures adapt.
+        // open recording, outside a rendering pass. `sceneCommands` are the whole scene's, not those the frame's camera
+        // sees: captures look every way. `atmosphere` and `reader` are the frame's; `lighting` is the frame's lighting,
+        // which captures adapt.
         void Update(rhi::ICommandContext &commands, const scene::Scene &scene,
-                    std::span<const scene::IblCaptureVolume> captures, RenderCommandView renderCommands,
-                    RenderCommandView shadowCommands, const BasicLighting &lighting,
-                    std::span<const BasicPostProcessEffect> atmosphere, const TexturePixelReader &reader);
+                    std::span<const scene::IblCaptureVolume> captures, RenderCommandView sceneCommands,
+                    const BasicLighting &lighting, std::span<const BasicPostProcessEffect> atmosphere,
+                    const TexturePixelReader &reader);
 
         // A capture's reflection atlas and its face resolution, once every face has been captured.
         struct Atlas
@@ -79,9 +81,8 @@ namespace PlutoGE::render
 
         bool EnsureRenderer();
         void RenderFace(rhi::ICommandContext &commands, const scene::Scene &scene, const scene::IblCaptureVolume &volume,
-                        Capture &capture, int face, RenderCommandView renderCommands, RenderCommandView shadowCommands,
-                        const BasicLighting &lighting, std::span<const BasicPostProcessEffect> atmosphere,
-                        const TexturePixelReader &reader);
+                        Capture &capture, int face, RenderCommandView sceneCommands, const BasicLighting &lighting,
+                        std::span<const BasicPostProcessEffect> atmosphere, const TexturePixelReader &reader);
         void Prefilter(rhi::ICommandContext &commands, Capture &capture);
 
         rhi::IRenderDevice &m_device;
@@ -93,5 +94,7 @@ namespace PlutoGE::render
         std::unordered_map<const void *, Capture> m_captures;
         std::uint64_t m_frame = 0;
         std::uint32_t m_facesRendered = 0;
+        // Scratch of RenderFace: the commands a face draws and those that shadow it.
+        std::vector<const RenderCommand *> m_faceCommands, m_faceShadowCommands;
     };
 }

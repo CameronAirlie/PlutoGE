@@ -85,6 +85,33 @@ namespace
         scheduler.Enqueue(std::array{1u, 2u, 3u});
         scheduler.Next(2, probes);
         Check(probes.size() == 2 && scheduler.Pending() == 1, "queue beyond the budget waits");
+
+        // Probes that scroll in are updated every frame until their history counts as settled, while the sweep goes on.
+        scheduler.Reset(100);
+        scheduler.Enqueue(std::array{7u, 42u});
+        for (int frame = 0; frame < PLUTO_DDGI_MATURE_UPDATES; ++frame)
+        {
+            scheduler.Next(10, probes);
+            const std::set<std::uint32_t> listed(probes.begin(), probes.end());
+            Check(listed.contains(7) && listed.contains(42), "an entered probe was not updated until it settled");
+            Check(listed.size() == 10 && probes.size() == 10, "settling repeated a probe or stopped the sweep");
+        }
+        Check(scheduler.Settling() == 0, "settled probes must leave the queue");
+        // More than the share covers: the sweep keeps its part, and every probe settles in turn.
+        std::vector<std::uint32_t> slab(40);
+        for (std::uint32_t probe = 0; probe < slab.size(); ++probe) slab[probe] = probe;
+        scheduler.Enqueue(slab);
+        std::array<int, 100> updates{};
+        int frames = 0;
+        for (; frames < 200 && (frames == 0 || scheduler.Pending() + scheduler.Settling() != 0); ++frames)
+        {
+            scheduler.Next(20, probes);
+            Check(probes.size() == 20, "settling left budget unused");
+            for (const auto probe : probes) ++updates[probe];
+        }
+        Check(frames < 30, "a slab took too long to settle");
+        for (const auto probe : slab) Check(updates[probe] >= PLUTO_DDGI_MATURE_UPDATES, "a probe of the slab did not settle");
+        Check(std::all_of(updates.begin() + 40, updates.end(), [](int count) { return count > 0; }), "settling stalled the sweep");
     }
 
     void CheckSettings()

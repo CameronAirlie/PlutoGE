@@ -37,6 +37,10 @@
 // fade so: a single cascade is a local volume, which a fade by distance would leave lit only in its middle.
 #define PLUTO_DDGI_REACH_FADE 0.35
 
+// Where a cascade hands over to the next one out (DDGICommon.slang ddgiCellCoverage): the outer share, per axis, of the
+// half-extent it always keeps around the camera, at least one cell.
+#define PLUTO_DDGI_CASCADE_FADE 0.35
+
 // Rays traced in fixed (unrotated) directions, used only for probe relocation and classification. Inactive probes
 // trace just these; the blended rays follow them in the ray buffer.
 #define PLUTO_DDGI_FIXED_RAYS 16
@@ -65,6 +69,10 @@
 // noisy estimate does not linger. The highest flag value stays below 2048, which half precision holds exactly.
 #define PLUTO_DDGI_HISTORY_SHIFT 6
 #define PLUTO_DDGI_MAX_HISTORY 15
+// Updates after which a probe counts fully in lookups: until then the next cascade out supplies the rest (DDGICommon.slang
+// DdgiCascadeWalk). Probes that scroll in are updated this many times as soon as the budget allows, rather than once per
+// sweep (DdgiProbeScheduler).
+#define PLUTO_DDGI_MATURE_UPDATES 8
 // A fallback probe (DdgiSettings::fallbackProbeStride) that is active only because it lies on the fallback lattice:
 // nothing is near enough to classify it active. Ordinary lookups skip it, so coverage near surfaces is exactly what it
 // was without fallbacks; ddgiFallbackSample reads it where no cascade covers a lookup. With it the flags reach 2047.

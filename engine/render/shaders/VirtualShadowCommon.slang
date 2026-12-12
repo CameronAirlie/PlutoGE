@@ -11,7 +11,7 @@ struct VirtualShadowParameters
     float4 settings; // softness, enabled, reset cache, resolution scale
     float4 camera;
     uint4 pool; // capacity, atlas tiles per axis, atlas pixels per axis, spot fine grid
-    uint4 scheduling; // maximum preferred dirty age, allow oversized page, unused
+    uint4 scheduling; // maximum preferred dirty age, allow oversized page, batched page draws, motion page budget
     float4 culling; // minimum coarse caster radius in texels, shadow sway distance (0 = everywhere), shadow sway minimum texels, unused
     uint4 levels; // directional root level (= active fine levels), static layer generation (0 = none), unused
     uint4 transition; // incoming clipmap active, incoming clipmap promoted this frame, unused, unused
@@ -33,17 +33,30 @@ bool virtualLevelInMask(uint mask, uint level) { return ((mask >> virtualPresent
 struct VirtualShadowPage
 {
     int4 address; // absolute page XY, level, projection epoch
-    uint4 state; // current virtual key, selected frame, valid depth, scheduled dirty
-    uint4 signature; // cached hash low/high, historical dirty start, last publish
+    uint4 state; // current virtual key, selected frame, valid depth, scheduled (VSM_UPDATE_*)
+    uint4 signature; // hash low/high of the content drawn, historical dirty start, last publish
     uint4 pending; // candidate hash low/high, triangle cost, membership generation
     // Continuously requested dirty start; this frame's static-layer hash low/high; 1 when this update redraws the static
     // layer (always without one).
     uint4 freshness;
-    uint4 layer; // static layer: hash low/high and static layer generation it was drawn under, unused
+    uint4 layer; // static layer: hash low/high and static layer generation it was drawn under; dynamic casters' triangles
 };
+// state.w: a page scheduled for this frame redraws everything that changed, or (motion) only its dynamic casters over
+// the static layer it has, whether or not that layer is still current.
+#define VSM_UPDATE_FULL 1u
+#define VSM_UPDATE_MOTION 2u
+// Page hashes are sums over the casters, and the static casters' hash is summed from the same seed, so their difference
+// identifies the dynamic casters a page holds: the ones drawn, and the ones planned this frame.
+uint2 virtualDrawnMotion(VirtualShadowPage page) { return page.signature.xy - page.layer.xy; }
+uint2 virtualPlannedMotion(VirtualShadowPage page) { return page.pending.xy - page.freshness.yz; }
 // With a static layer (levels.y, its generation, nonzero) each page keeps the static casters' depth apart: an update
 // whose static casters are unchanged restores it and draws the dynamic casters only.
 bool virtualStaticLayer(VirtualShadowParameters p) { return p.levels.y != 0; }
+// Whether a page's depth can be refreshed for motion alone: it holds depth and a static layer of this generation.
+bool virtualMotionRefreshable(VirtualShadowParameters p, VirtualShadowPage page)
+{
+    return virtualStaticLayer(p) && p.scheduling.w != 0 && page.state.z != 0 && page.layer.z == p.levels.y;
+}
 // Casters per physical page in the page-major caster/page membership records (levels.z, the caster capacity).
 uint virtualMembershipStride(VirtualShadowParameters p) { return p.levels.z; }
 bool virtualRedrawsStatic(VirtualShadowParameters p, VirtualShadowPage page) { return !virtualStaticLayer(p) || page.freshness.w != 0; }

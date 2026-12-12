@@ -40,6 +40,9 @@ namespace PlutoGE::render
         const MeshImpostor *impostor = nullptr;
         bool impostorOwner = false;
         bool isStatic = false;
+        // The object has moved since it was first drawn (a vehicle, a door). Sticky, so an object that stops and starts
+        // does not change class: virtual shadow maps keep such casters apart from the ones that stand still.
+        bool hasMoved = false;
         // Where the draw's secondary UVs land in the scene's lightmap atlas; invalid when it is not lightmapped.
         LightmapRect lightmap;
         bool castsShadow = true;

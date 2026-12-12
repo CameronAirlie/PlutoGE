@@ -50,6 +50,9 @@ namespace PlutoGE
         std::filesystem::path project, output;
         // Optional PNG of the final measured frame (Vulkan).
         std::filesystem::path capture;
+        // --capture-sequence=<count>: also saves each of the last <count> measured frames as <capture>_0001.png onwards,
+        // so popping, lag and flicker can be compared frame by frame. Those frames wait for the GPU: do not time them.
+        std::size_t captureSequence = 0;
         std::size_t frames = 600, warmup = 120;
         bool frozenRender = false;
         // Records, submits and presents on the calling thread instead of the render thread (for comparisons).
@@ -118,7 +121,7 @@ namespace PlutoGE
             // Project, output, two counts and the switches; --quality-setting repeats, so the bound is generous.
             if (args.size() < 2 || args.size() > 64)
                 throw std::invalid_argument("Usage: --benchmark-project <project> <output.csv> [frames=600] [warmup=120] [--frozen-render] "
-                                            "[--geometry-diagnostic=<mode>|--scalar-shadows] [--capture=<frame.png>] [--serial-render] [--cpu-instance-binning] [--no-instance-batching] [--window=<W>x<H>] [--upscaler=<none|dlss|fsr2>[:<quality>]] "
+                                            "[--geometry-diagnostic=<mode>|--scalar-shadows] [--capture=<frame.png> [--capture-sequence=<count>]] [--serial-render] [--cpu-instance-binning] [--no-instance-batching] [--window=<W>x<H>] [--upscaler=<none|dlss|fsr2>[:<quality>]] "
                                             "[--quality=low|medium|high|ultra] [--quality-setting=<id>=<value>]... [--foliage-detail=<0.25..2>] [--camera-pan=<degrees>] [--camera-travel=<metres>] "
                                             "[--disable-effects=<Type>[,<Type>...]|all] [--toggle-components=<Type>[,<Type>...][:<period>]] "
                                             "[--scene=<scene>] [--arg=<name>=<value>]... [--record-audio=<file.wav>]");
@@ -138,6 +141,7 @@ namespace PlutoGE
                 const std::string_view value(args[i]);
                 constexpr std::string_view diagnosticPrefix = "--geometry-diagnostic=";
                 constexpr std::string_view capturePrefix = "--capture=";
+                constexpr std::string_view captureSequencePrefix = "--capture-sequence=";
                 constexpr std::string_view qualityPrefix = "--quality=";
                 constexpr std::string_view panPrefix = "--camera-pan=";
                 constexpr std::string_view travelPrefix = "--camera-travel=";
@@ -197,6 +201,8 @@ namespace PlutoGE
                     if (result.capture.extension() != ".png")
                         throw std::invalid_argument("Benchmark capture must have a .png extension");
                 }
+                else if (value.starts_with(captureSequencePrefix) && result.captureSequence == 0)
+                    result.captureSequence = count(value.substr(captureSequencePrefix.size()), false);
                 else if (value.starts_with(qualityPrefix) && !result.quality)
                 {
                     constexpr std::array tiers{std::pair{"low", render::GraphicsPreset::Low}, std::pair{"medium", render::GraphicsPreset::Medium},
@@ -301,6 +307,8 @@ namespace PlutoGE
             }
             if (!result.qualityOverrides.empty() && !result.quality)
                 throw std::invalid_argument("--quality-setting and --foliage-detail replace a tier's values and require --quality");
+            if (result.captureSequence > 0 && result.capture.empty())
+                throw std::invalid_argument("--capture-sequence names its frames after --capture and requires it");
             if (result.output.extension() != ".csv")
                 throw std::invalid_argument("Benchmark output must have a .csv extension");
             return result;
@@ -323,10 +331,11 @@ namespace PlutoGE
             "vsm_updated_pages", "vsm_caster_chunks", "vsm_clustered_chunks", "vsm_max_dirty_page_triangles", "vsm_requested_pages",
             "vsm_dirty_fine_triangles", "vsm_dirty_root_triangles", "vsm_fine_levels", "vsm_resolution_scale",
             "vsm_new_dirty_pages", "vsm_changed_dirty_pages", "vsm_evicted_pages", "vsm_cache_hits",
-            "vsm_static_dirty_pages", "vsm_dynamic_chunks", "vsm_static_layer", "vsm_chunking", "vsm_lod_variant_chunks",
+            "vsm_static_dirty_pages", "vsm_dynamic_chunks", "vsm_static_layer", "vsm_chunking", "vsm_lod_variant_chunks", "vsm_motion_pages",
             "gpu_cull_instances", "gpu_cull_outside", "gpu_cull_occluded", "gpu_cull_recovered", "gpu_cull_drawn", "gpu_cull_triangles",
             "ray_traced_rebuilt", "opaque_batch_groups_rebuilt", "opaque_batch_draws_rebuilt", "visible_packets", "gpu_binned_draws", "gpu_binned_batches",
-            "deferred_capture_pixels", "gpu_observation_id"};
+            "deferred_capture_pixels", "camera_x", "camera_y", "camera_z", "camera_forward_x", "camera_forward_y", "camera_forward_z",
+            "camera_focal_y", "gpu_observation_id"};
         std::array<double, DetailNames.size()> details{};
         double frameMs = 0, updateMs = 0, renderPresentMs = 0;
         float gpuMs = 0, skinningMs = 0, uiMs = 0, shadowRequestMs = 0;

@@ -854,6 +854,11 @@ namespace PlutoGE::scene
                     return;
                 }
             }
+            // Components leave out properties at their default (a mesh's material slot showing the model's own material,
+            // for one), so the prefab may not list what its instance overrides. The instance had it when the value was
+            // captured: add it.
+            properties.push_back({std::string(propertyName), PropertyType::String, std::string(value)});
+            component->Deserialize(properties);
         }
 
         void CollectPrefabRoots(Entity *entity, std::vector<Entity *> &roots, std::string_view prefabReference)

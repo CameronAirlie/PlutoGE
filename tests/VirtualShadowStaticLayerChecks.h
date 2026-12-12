@@ -1,6 +1,7 @@
 #pragma once
 #include "PlutoGE/render/BasicRenderer.h"
 #include <glm/gtc/matrix_transform.hpp>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <stdexcept>
@@ -101,6 +102,48 @@ void CheckVirtualShadowStaticLayer(PlutoGE::render::BasicRenderer &renderer, Rea
     const auto reference = readPixels(renderer.GetColorTexture());
     if (layered.size() != reference.size() || std::memcmp(layered.data(), reference.data(), layered.size()) != 0)
         throw std::runtime_error("VSM static layer restore differs from drawing every caster");
+
+    // A moving caster must not queue behind static pages. With one page update per frame and static casters that change
+    // every frame, a caster that has moved still has its pages refreshed in the frame it moves; one treated as static
+    // waits in the queue and its shadow trails. Straight-down light: changing the static casters' height keeps the image.
+    lighting.virtualShadowPageBudget = 1;
+    std::uint32_t revision = 200;
+    const auto trail = [&](bool hasMoved)
+    {
+        dynamic.hasMoved = hasMoved;
+        std::uint64_t refreshed = 0, deferred = 0;
+        const auto step = [&](float x)
+        {
+            for (std::size_t index = 0; index < 4; ++index)
+            {
+                casters[index].model[3].z = (revision & 1) != 0 ? .4f : .41f;
+                casters[index].preparationRevision = ++revision;
+            }
+            dynamic.model[3].x = x;
+            dynamic.preparationRevision = ++revision;
+            render();
+            refreshed += renderer.GetFrameStats().virtualShadows.motionUpdated;
+            deferred += renderer.GetFrameStats().virtualShadows.deferred;
+        };
+        for (int frame = 0; frame < 60; ++frame) step(-1.5f + float(frame % 20) * 0.05f);
+        step(1.0f);
+        if (deferred == 0) throw std::runtime_error("The VSM motion check did not saturate the page budget");
+        if (hasMoved && refreshed < 60) throw std::runtime_error("The moving VSM caster refreshed only " + std::to_string(refreshed) + " pages");
+        const auto image = readPixels(renderer.GetColorTexture());
+        lighting.virtualShadowPageBudget = 64;
+        for (int frame = 0; frame < 60; ++frame) render();
+        const auto settled = readPixels(renderer.GetColorTexture());
+        lighting.virtualShadowPageBudget = 1;
+        std::size_t different = 0;
+        for (std::size_t index = 0; index < image.size(); index += 4)
+            different += std::abs(int(image[index]) - int(settled[index])) > 24;
+        return different;
+    };
+    const auto queuedError = trail(false), refreshedError = trail(true);
+    std::cout << "VSM motion refresh: " << refreshedError << " pixels behind, " << queuedError << " when queued\n";
+    if (refreshedError != 0 || queuedError == 0)
+        throw std::runtime_error("A moving VSM caster's shadow trailed it: " + std::to_string(refreshedError) +
+                                 " pixels with motion refresh, " + std::to_string(queuedError) + " without");
     std::cout << "VSM static layer: dynamic motion updated " << moving << " pages without static casters\n";
     renderer.Resize(previousWidth, previousHeight);
 }

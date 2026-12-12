@@ -1113,6 +1113,9 @@ namespace PlutoGE::scene
             {"MeshAssetReference", PropertyType::String, m_sourceMeshPath},
             {"UseGeneratedLods", PropertyType::Bool, m_useGeneratedLods ? "true" : "false"},
             {"MinShadowLod", PropertyType::Int, std::to_string(m_minShadowLod)},
+            {"Cast Shadows", PropertyType::Bool, m_castShadows ? "true" : "false"},
+            {"Draw Distance", PropertyType::Float, std::to_string(m_drawDistance)},
+            {"Shadow Distance", PropertyType::Float, std::to_string(m_shadowDistance)},
             {"MeshPositionOffset", PropertyType::Vec3, SerializeVec3(m_meshPositionOffset)},
             {"PivotOffset", PropertyType::Vec3, SerializeVec3(m_pivotOffset)},
             {"MeshRotationOffset", PropertyType::Vec3, SerializeVec3(m_meshRotationOffset)},
@@ -1286,6 +1289,18 @@ namespace PlutoGE::scene
             else if (property.name == "MinShadowLod")
             {
                 m_minShadowLod = std::clamp(std::stoi(property.value), 0, MaxMinShadowLod);
+            }
+            else if (property.name == "Cast Shadows")
+            {
+                SetCastShadows(property.value == "true" || property.value == "1");
+            }
+            else if (property.name == "Draw Distance")
+            {
+                try { SetDrawDistance(std::stof(property.value)); } catch (...) { SetDrawDistance(0.0f); }
+            }
+            else if (property.name == "Shadow Distance")
+            {
+                try { SetShadowDistance(std::stof(property.value)); } catch (...) { SetShadowDistance(0.0f); }
             }
             else if (property.name == "PivotOffset")
             {
@@ -2052,6 +2067,8 @@ namespace PlutoGE::scene
                 command.previousModel = previous != m_previousSubmeshModels.end()
                                             ? previous->second : submeshModelMatrix;
                 m_previousSubmeshModels[submeshIndex] = submeshModelMatrix;
+                m_hasMoved |= command.previousModel != command.model;
+                command.hasMoved = m_hasMoved;
                 command.material = material;
                 command.mesh = drawnMesh;
                 // A skinned primitive's source vertices are stored in bind space,
@@ -2069,6 +2086,11 @@ namespace PlutoGE::scene
                 command.skinningPoseChanged = skinningPoseChanged;
                 command.submeshIndex = static_cast<uint32_t>(submeshIndex);
                 command.minShadowLodIndex = static_cast<uint32_t>(m_minShadowLod);
+                command.castsShadow = m_castShadows;
+                if (m_drawDistance > 0.0f)
+                    command.maxDrawDistance = m_drawDistance;
+                if (m_shadowDistance > 0.0f)
+                    command.maxShadowDistance = m_shadowDistance;
                 command.isStatic = m_isStatic;
                 if (m_isStatic && bakedLighting)
                     command.lightmap = bakedLighting->FindRect(entity->GetID(), static_cast<std::uint32_t>(submeshIndex));
@@ -2086,7 +2108,8 @@ namespace PlutoGE::scene
                 {
                     // The full pose only casts the shadow; cameras draw the pose with the hidden joints collapsed.
                     command.shadowOnly = true;
-                    renderScene.SubmitRenderCommand(command);
+                    if (m_castShadows)
+                        renderScene.SubmitRenderCommand(command);
                     command.shadowOnly = false;
                     command.castsShadow = false;
                     command.jointMatrices = cameraPalette;

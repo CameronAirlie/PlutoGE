@@ -99,6 +99,15 @@ int main() try
         catch (const std::invalid_argument &) { rejected = true; }
         if (!rejected) throw std::runtime_error("Invalid camera pan or travel accepted");
     }
+    {
+        const std::array sequence{"game.plutoproject", "results.csv", "--capture=frame.png", "--capture-sequence=12"};
+        if (options.captureSequence != 0 || ProjectBenchmarkOptions::Parse(sequence).captureSequence != 12)
+            throw std::runtime_error("Capture sequence option wrong");
+        bool rejected = false;
+        try { const std::array args{"game.plutoproject", "results.csv", "--capture-sequence=12"}; ProjectBenchmarkOptions::Parse(args); }
+        catch (const std::invalid_argument &) { rejected = true; }
+        if (!rejected) throw std::runtime_error("A capture sequence was accepted without --capture");
+    }
     if (options.noInstanceBatching) throw std::runtime_error("Instance batching is off by default");
     const std::array unbatched{"game.plutoproject", "results.csv", "--serial-render", "--no-instance-batching"};
     if (!ProjectBenchmarkOptions::Parse(unbatched).noInstanceBatching) throw std::runtime_error("--no-instance-batching ignored");

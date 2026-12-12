@@ -7,6 +7,7 @@
 
 #include <glm/glm.hpp>
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -125,6 +126,36 @@ namespace PlutoGE::scene
             MarkRenderCommandsDirty();
         }
         int GetMinShadowLod() const { return m_minShadowLod; }
+        // Off, the mesh casts no shadow of any kind. For lenses, decal-like panels and other parts whose shadow nobody
+        // sees: every caster costs shadow preparation each frame.
+        void SetCastShadows(bool castShadows)
+        {
+            if (m_castShadows == castShadows)
+                return;
+            m_castShadows = castShadows;
+            MarkRenderCommandsDirty();
+        }
+        bool GetCastShadows() const { return m_castShadows; }
+        // Metres from the camera to the mesh's bounds past which it is not drawn, and past which it casts no shadow; 0 is
+        // unlimited. Quality tiers scale the draw distance (render/QualityDetail.h). Small repeated props want both.
+        void SetDrawDistance(float distance)
+        {
+            distance = SanitizeDistance(distance);
+            if (m_drawDistance == distance)
+                return;
+            m_drawDistance = distance;
+            MarkRenderCommandsDirty();
+        }
+        float GetDrawDistance() const { return m_drawDistance; }
+        void SetShadowDistance(float distance)
+        {
+            distance = SanitizeDistance(distance);
+            if (m_shadowDistance == distance)
+                return;
+            m_shadowDistance = distance;
+            MarkRenderCommandsDirty();
+        }
+        float GetShadowDistance() const { return m_shadowDistance; }
         // How the mesh bends in the scene's wind, as a foliage type does (render/FoliageWind.h, heights in mesh units);
         // off by default. Saved only when on. A foliage proxy's meshes take their type's response when it is promoted
         // (FoliageProxies.h), so a swaying bush keeps swaying as it becomes an entity.
@@ -367,6 +398,8 @@ namespace PlutoGE::scene
         std::vector<std::string> m_materialAssetReferences;
         std::vector<std::string> m_submeshMaterialAssetReferences;
         std::unordered_map<size_t, glm::mat4> m_previousSubmeshModels;
+        // Whether any submesh has been drawn at two transforms (RenderCommand::hasMoved).
+        bool m_hasMoved = false;
         // Joints hidden from cameras, resolved against the skeleton they were last resolved for, and the camera's copy
         // of the skinning palette with them collapsed (stable storage: the renderer keys skinned results by it).
         std::vector<std::string> m_cameraHiddenJoints;
@@ -421,6 +454,9 @@ namespace PlutoGE::scene
         bool m_generateLightmapUvs = false;
         float m_lightmapScale = 1.0f;
         int m_minShadowLod = 0;
+        static float SanitizeDistance(float distance) { return std::isfinite(distance) ? std::max(distance, 0.0f) : 0.0f; }
+        bool m_castShadows = true;
+        float m_drawDistance = 0.0f, m_shadowDistance = 0.0f;
         render::FoliageWindResponse m_wind{};
         bool m_hasAnimatedNodeSubmeshes = false;
         std::uint64_t m_lastSubmittedJointPoseRevision = 0;

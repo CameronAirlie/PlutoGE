@@ -305,6 +305,9 @@ namespace PlutoGE::scene
                         mesh->SetMaterialAssetForMaterialSlot(slot, source.materialAssets[slot]);
                 mesh->ShareMaterialOwnership(*source.component);
                 mesh->SetMinShadowLod(source.component->GetMinShadowLod());
+                mesh->SetCastShadows(source.component->GetCastShadows());
+                mesh->SetDrawDistance(source.component->GetDrawDistance());
+                mesh->SetShadowDistance(source.component->GetShadowDistance());
                 mesh->SetStatic(false);
                 if (!mesh->SetRuntimeGeometry(std::move(piece.mesh), std::move(piece.submeshes)))
                     continue;

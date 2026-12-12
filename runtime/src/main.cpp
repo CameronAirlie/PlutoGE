@@ -725,6 +725,8 @@ int RunRuntime(int argc, char **argv)
     std::vector<PlutoGE::ProjectBenchmarkSample> projectBenchmarkSamples;
     PlutoGE::ProjectBenchmarkGpuScopes projectBenchmarkGpuScopes, projectBenchmarkCpuScopes;
     std::uint64_t lastBenchmarkGpuObservation = 0;
+    glm::mat4 benchmarkView{1.0f};
+    float benchmarkFocalY = 0.0f;
     if (projectBenchmark) projectBenchmarkSamples.reserve(benchmarkFrameCount);
     if (benchmarkEnabled)
         benchmarkFrameTimes.reserve(benchmarkFrameCount);
@@ -898,6 +900,8 @@ int RunRuntime(int argc, char **argv)
                                               projectBenchmark->CameraTravelOffset(benchmarkFrameIndex));
                 }
             const auto cameraData = cameraComponent->GetCameraData(windowExtents.width, windowExtents.height);
+            benchmarkView = cameraData.view;
+            benchmarkFocalY = cameraData.projection[1][1];
             const auto cameraLights = PlutoGE::scene::CollectCameraLights(*scene, *cameraComponent);
             auto lighting = PlutoGE::render::BuildSceneLighting(cameraData, scene.get(), cameraLights);
             if (projectBenchmark)
@@ -1002,6 +1006,7 @@ int RunRuntime(int argc, char **argv)
                     const auto &render = engine.GetRhiRenderService().GetTimingStats();
                     const auto &ui = PlutoGE::render::RmlUiRuntime::Get().GetCpuTiming();
                     const auto rhiDevice = engine.GetRenderDevice()->GetTimingStats("Scene");
+                    const glm::vec3 benchmarkEye = glm::inverse(benchmarkView)[3];
                     double scriptsMs = 0, animationMs = 0;
                     for (const auto &timing : update.scriptUpdateTimings) scriptsMs += timing.totalMs;
                     for (const auto &timing : update.componentTimings)
@@ -1046,13 +1051,16 @@ int RunRuntime(int argc, char **argv)
                         render.virtualShadows.staticLayer ? 1.0 : 0.0,
                         static_cast<double>(render.virtualShadows.chunking),
                         static_cast<double>(render.virtualShadows.lodVariantChunks),
+                        static_cast<double>(render.virtualShadows.motionUpdated),
                         static_cast<double>(render.instanceCulling.instances), static_cast<double>(render.instanceCulling.outside),
                         static_cast<double>(render.instanceCulling.occluded), static_cast<double>(render.instanceCulling.recovered),
                         static_cast<double>(render.instanceCulling.drawn), static_cast<double>(render.instanceCulling.triangles),
                         render.rayTracedSceneRebuilt ? 1.0 : 0.0, static_cast<double>(render.rebuiltOpaqueBatchGroups),
                         static_cast<double>(render.rebuiltOpaqueBatchDraws), static_cast<double>(render.visibleDrawCount),
                         static_cast<double>(render.gpuBinnedDraws), static_cast<double>(render.gpuBinnedBatches),
-                        static_cast<double>(render.deferredCapturePixels), 0};
+                        static_cast<double>(render.deferredCapturePixels),
+                        benchmarkEye.x, benchmarkEye.y, benchmarkEye.z,
+                        -benchmarkView[0][2], -benchmarkView[1][2], -benchmarkView[2][2], benchmarkFocalY, 0};
                     const auto addCpuScopes = [&](std::string_view group, const auto &timings)
                     {
                         for (const auto &timing : timings)
@@ -1092,6 +1100,19 @@ int RunRuntime(int argc, char **argv)
                 benchmarkFrameTimes.push_back(
                     std::chrono::duration<double, std::milli>(
                         std::chrono::high_resolution_clock::now() - currentFrameTime).count());
+            }
+            if (projectBenchmark && projectBenchmark->captureSequence > 0 && !benchmarkFrameTimes.empty() &&
+                benchmarkFrameTimes.size() + projectBenchmark->captureSequence > benchmarkFrameCount &&
+                engine.GetRhiRenderService().WaitForFrame())
+            {
+                const auto size = engine.GetRhiRenderService().GetTimingStats().outputSize;
+                std::ostringstream name;
+                name << projectBenchmark->capture.stem().string() << '_' << std::setw(4) << std::setfill('0')
+                     << benchmarkFrameTimes.size() + projectBenchmark->captureSequence - benchmarkFrameCount << ".png";
+                std::string error;
+                if (!PlutoGE::WriteFrameCapture(engine.GetRenderDevice(), engine.GetRhiRenderService().GetPresentedSceneTexture(),
+                                                size.width, size.height, projectBenchmark->capture.parent_path() / name.str(), error))
+                    std::cerr << error << std::endl;
             }
             ++benchmarkFrameIndex;
             if (benchmarkFrameTimes.size() >= benchmarkFrameCount)

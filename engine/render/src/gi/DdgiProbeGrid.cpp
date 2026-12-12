@@ -179,6 +179,8 @@ namespace PlutoGE::render
         m_queueHead = 0;
         m_listedFrame.assign(probeCount, ~0u);
         m_queued.assign(probeCount, 0);
+        m_settling.clear();
+        m_updatesDue.assign(probeCount, 0);
         // A stride coprime with the count visits every probe once per sweep; near the golden ratio it scatters them.
         m_stride = std::max(1u, static_cast<std::uint32_t>(probeCount * 0.6180339887)) | 1u;
         while (probeCount > 1 && std::gcd(m_stride, probeCount) != 1)
@@ -213,11 +215,30 @@ namespace PlutoGE::render
             const auto probe = m_queue[m_queueHead++];
             m_queued[probe] = 0;
             list(probe);
+            // One scrolled back in while still settling starts over, in its existing place.
+            if (m_updatesDue[probe] == 0)
+                m_settling.push_back(probe);
+            m_updatesDue[probe] = PLUTO_DDGI_MATURE_UPDATES - 1;
         }
         if (m_queueHead == m_queue.size())
         {
             m_queue.clear();
             m_queueHead = 0;
+        }
+        // Round robin, so that when more probes settle than the share covers they all advance.
+        const std::size_t settlingLimit = std::min<std::size_t>(budget, probes.size() + static_cast<std::size_t>(budget * SettlingShare));
+        for (std::size_t waiting = m_settling.size(); waiting > 0 && probes.size() < settlingLimit; --waiting)
+        {
+            const auto probe = m_settling.front();
+            m_settling.pop_front();
+            // A probe first listed above keeps its updates for the coming frames.
+            if (m_listedFrame[probe] != m_frame)
+            {
+                list(probe);
+                --m_updatesDue[probe];
+            }
+            if (m_updatesDue[probe] != 0)
+                m_settling.push_back(probe);
         }
         for (std::uint32_t step = 0; probes.size() < budget && step < m_count; ++step)
         {

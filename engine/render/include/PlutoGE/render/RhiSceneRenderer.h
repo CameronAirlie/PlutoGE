@@ -271,6 +271,8 @@ namespace PlutoGE::render
         // Realtime reflection captures (IblCaptureComponent::UpdateMode::Realtime) are rendered by the view that
         // begins a frame's recording, before it. Views that render captures themselves turn them off.
         void SetRealtimeReflectionCapturesEnabled(bool enabled) noexcept { m_realtimeReflectionCapturesEnabled = enabled; }
+        // BasicRenderer::SetAsyncComputeEnabled, for the renderer Initialize created.
+        void SetAsyncComputeEnabled(bool enabled) noexcept;
         void SetTransparentBackground(bool enabled) noexcept { m_transparentBackground = enabled; }
         // Screen-space outlines for the following frames: visible commands owned by each layer's entities are
         // outlined in that layer's style, later layers on top. Layers without entities and past MaxOutlineLayers are
@@ -324,6 +326,8 @@ namespace PlutoGE::render
         // and, when the frame asked for it, submits; it reads only the PreparedFrame, this renderer and its device
         // resources. A PreparedFrame borrows this renderer's preparation caches: record it before the next Prepare,
         // and do not call this renderer from another thread while Record runs. Render is Prepare then Record.
+        // Realtime reflection captures are the exception: Prepare records them, so a frame with captures has begun its
+        // recording by the time Prepare returns (PreparedFrame::recordingMode is then Append).
         struct PreparedFrame
         {
             glm::mat4 viewProjection{1.0f};
@@ -385,6 +389,17 @@ namespace PlutoGE::render
         }
 
     private:
+        // Prepare without the realtime reflection captures before it.
+        std::optional<PreparedFrame> PrepareView(
+            std::uint32_t width, std::uint32_t height, const CameraData &cameraData, const BasicLighting &lighting,
+            RenderCommandView commands, RenderCommandView shadowCommands,
+            std::span<IPostProcessEffect *const> postProcessEffects,
+            std::span<const BasicPostProcessEffect> atmosphereEffects, const TexturePixelReader &texturePixelReader,
+            PostProcessDebugView debugView, bool submit, const scene::Scene *scene,
+            std::optional<std::span<scene::Light *const>> lights,
+            const BasicRenderer::BeforeTemporalResolve &beforeTemporalResolve, bool linearOutput,
+            std::optional<glm::vec2> sharedClipJitter, BasicRenderer::RecordingMode recordingMode);
+
         GraphicsQuality m_graphicsQuality;
         // Set when the quality changes; the next Prepare applies it to the device's shared texture cache.
         std::optional<TextureResolutionPolicy> m_pendingTextureResolution;

@@ -83,13 +83,22 @@ namespace PlutoGE::render
             bounds.extents += glm::vec4(pad, pad, pad, 0.0f);
         }
         // Casters whose draws have no preparation revision may change behind the same packet every frame (skinned and
-        // other transient draws). With a static layer, their pages restore the other casters' cached depth and redraw
-        // only these.
-        bool IsDynamicCaster(const BasicDraw &draw) noexcept { return draw.preparationRevision == 0; }
+        // other transient draws), and objects that have moved are expected to move again. With a static layer, their
+        // pages restore the other casters' cached depth and redraw only these, on a budget of their own
+        // (MotionPageBudget).
+        bool IsDynamicCaster(const BasicDraw &draw) noexcept { return draw.preparationRevision == 0 || draw.hasMoved; }
         // Pages updated per frame at most (parameters.limits.z); caster page lists are sized by it.
         std::uint32_t PageUpdateBudget(const BasicLighting &lighting, std::uint32_t poolCapacity) noexcept
         {
             return std::clamp(lighting.virtualShadowPageBudget, 1u, poolCapacity);
+        }
+        // Pages whose dynamic casters may be refreshed per frame beyond that budget (parameters.scheduling.w). A caster's
+        // page list holds listEntries; full updates and motion updates together must fit it for the dynamic chunk with
+        // the most entries per page.
+        std::uint32_t MotionPageBudget(std::uint32_t pageBudget, std::uint32_t entriesPerPage, std::uint32_t poolCapacity) noexcept
+        {
+            const auto listed = pageBudget * PLUTO_VSM_MASKED_INSTANCES / std::max(entriesPerPage, 1u);
+            return std::min(listed - std::min(listed, pageBudget), poolCapacity);
         }
         // Whether a chunk of `models` models plans and sways each model separately (VirtualShadowCommon's masked casters).
         constexpr bool MaskedModels(std::size_t models) noexcept { return models > 1 && models <= PLUTO_VSM_MASKED_INSTANCES; }
@@ -721,10 +730,12 @@ namespace PlutoGE::render
                 }
             }
             std::size_t casterCursor = 0, staticCasterCount = 0;
+            std::uint32_t dynamicEntriesPerPage = 1;
             const auto emitChunk = [&](std::size_t index, const CasterPacket &packet, const CasterChunk &part)
             {
                 const auto &draw = casters[index];
                 const bool dynamic = IsDynamicCaster(draw);
+                if (dynamic && MaskedModels(part.instances)) dynamicEntriesPerPage = std::max(dynamicEntriesPerPage, part.instances);
                 const auto texture = draw.baseColorTexture ? draw.baseColorTexture : m_white.Get();
                 const glm::vec4 alpha(draw.uvScale, draw.alphaCutoff, draw.baseColor.a);
                 // Pages beyond the shadow sway distance zero these per entry (VirtualShadowCompute's swayingMask).
@@ -789,6 +800,7 @@ namespace PlutoGE::render
             changed |= receiverCursor != m_receiverCount || casterCursor != m_casterCount;
             m_receiverCount = receiverCursor; m_casterCount = casterCursor;
             m_staticCasterCount = staticCasterCount;
+            m_dynamicEntriesPerPage = dynamicEntriesPerPage;
             // The static layer exists from the first frame with both static and dynamic casters until the pool is
             // replaced; with only one kind it would hold nothing worth restoring.
             if (hasDynamic && m_staticCasterCount != 0 && !m_staticDepth) CreateStaticLayer(device);
@@ -889,6 +901,7 @@ namespace PlutoGE::render
         m_stats->rootLevel = parameters.levels.x;
         m_stats->effectiveTriangleBudget = m_budgetPolicy.Budget(std::clamp(lighting.virtualShadowTriangleBudget, 1u, 16000000u));
         parameters.limits = {m_casterCount, m_frame, PageUpdateBudget(lighting, poolCapacity), m_stats->effectiveTriangleBudget};
+        parameters.scheduling.w = MotionPageBudget(parameters.limits.z, m_dynamicEntriesPerPage, poolCapacity);
         parameters.levels.y = m_staticDepth ? m_staticGeneration : 0u;
         parameters.levels.z = static_cast<std::uint32_t>(m_capacity);
         parameters.settings = {lighting.shadowSoftness, 1, m_frame == 1 ? 1 : 0, m_resolutionPolicy.Scale()};
@@ -1189,6 +1202,7 @@ namespace PlutoGE::render
                 stats->newDirty = values[PLUTO_VSM_STATS_NEW_DIRTY]; stats->changedDirty = values[PLUTO_VSM_STATS_CHANGED_DIRTY];
                 stats->staticDirty = values[PLUTO_VSM_STATS_STATIC_DIRTY];
                 stats->incomingPending = values[PLUTO_VSM_STATS_INCOMING_PENDING];
+                stats->motionUpdated = values[PLUTO_VSM_STATS_MOTION_UPDATED];
                 stats->gpuFrame = frame; stats->gpuCountersAvailable = true;
             }
         });

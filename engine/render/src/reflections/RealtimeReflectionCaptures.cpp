@@ -1,5 +1,7 @@
 #include "RealtimeReflectionCaptures.h"
+#include "ReflectionCaptureCulling.h"
 #include "PlutoGE/render/RhiSceneRenderer.h"
+#include "PlutoGE/core/CpuTrace.h"
 #include "PlutoGE/render/ShaderArtifacts.h"
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -20,10 +22,10 @@ namespace PlutoGE::render
         constexpr glm::vec3 FaceDirections[] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
         constexpr glm::vec3 FaceUps[] = {{0, -1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}, {0, -1, 0}};
         constexpr std::uint32_t AllFaces = 0x3Fu;
-        // Shadows in a capture: cascades (complete every frame, unlike virtual pages), no farther than this, at no
-        // more than this resolution. Captures are small; their shadows need not match the frame's.
+        // Sun shadows in a capture: cascades (complete every frame, unlike virtual pages), no farther than this, at no
+        // more than this resolution and count. Captures are small; their shadows need not match the frame's.
         constexpr float CaptureShadowDistance = 80.0f;
-        constexpr std::uint32_t CaptureShadowResolution = 1024;
+        constexpr std::uint32_t CaptureShadowResolution = 1024, CaptureShadowCascades = 2;
 
         struct alignas(16) PrefilterParameters
         {
@@ -75,6 +77,7 @@ namespace PlutoGE::render
         }
         renderer->SetSceneEffectsEnabled(false);
         renderer->SetRealtimeReflectionCapturesEnabled(false);
+        renderer->SetAsyncComputeEnabled(false);
         renderer->SetSubmissionLabel("Reflection captures");
         m_renderer = std::move(renderer);
         m_sampler = rhi::Sampler(m_device, m_device.CreateSampler({false, false, "Reflection capture face sampler"}));
@@ -84,8 +87,7 @@ namespace PlutoGE::render
 
     void RealtimeReflectionCaptures::Update(rhi::ICommandContext &commands, const scene::Scene &scene,
                                             std::span<const scene::IblCaptureVolume> captures,
-                                            RenderCommandView renderCommands, RenderCommandView shadowCommands,
-                                            const BasicLighting &lighting,
+                                            RenderCommandView sceneCommands, const BasicLighting &lighting,
                                             std::span<const BasicPostProcessEffect> atmosphere,
                                             const TexturePixelReader &reader)
     {
@@ -94,6 +96,7 @@ namespace PlutoGE::render
         std::erase_if(m_captures, [&](const auto &entry) { return m_frame - entry.second.lastUsed > RetainFrames; });
         if (!Any(captures) || !EnsureRenderer())
             return;
+        core::CpuScope cpuScope("Realtime reflection captures", core::CpuCategory::Rendering);
         m_uniforms.BeginFrame();
         commands.BeginGpuScope("Realtime reflection captures");
         for (const auto &volume : captures)
@@ -119,8 +122,7 @@ namespace PlutoGE::render
             const int faces = std::clamp(volume.realtime->facesPerFrame, 1, 6);
             for (int count = 0; count < faces; ++count)
             {
-                RenderFace(commands, scene, volume, capture, capture.nextFace, renderCommands, shadowCommands, lighting,
-                           atmosphere, reader);
+                RenderFace(commands, scene, volume, capture, capture.nextFace, sceneCommands, lighting, atmosphere, reader);
                 capture.capturedFaces |= 1u << capture.nextFace;
                 capture.nextFace = (capture.nextFace + 1) % 6;
                 ++m_facesRendered;
@@ -137,8 +139,7 @@ namespace PlutoGE::render
 
     void RealtimeReflectionCaptures::RenderFace(rhi::ICommandContext &commands, const scene::Scene &scene,
                                                 const scene::IblCaptureVolume &volume, Capture &capture, int face,
-                                                RenderCommandView renderCommands, RenderCommandView shadowCommands,
-                                                const BasicLighting &lighting,
+                                                RenderCommandView sceneCommands, const BasicLighting &lighting,
                                                 std::span<const BasicPostProcessEffect> atmosphere,
                                                 const TexturePixelReader &reader)
     {
@@ -156,24 +157,35 @@ namespace PlutoGE::render
         faceLighting.shadowMethod = ShadowMethod::Cascaded;
         faceLighting.shadowDistance = std::min(std::max(faceLighting.shadowDistance, 1.0f), CaptureShadowDistance);
         faceLighting.shadowResolution = std::min(faceLighting.shadowResolution, CaptureShadowResolution);
+        faceLighting.shadowCascadeCount = std::min(faceLighting.shadowCascadeCount, CaptureShadowCascades);
+        faceLighting.localShadowsEnabled = false;
 
         // The capture's own object stays out of it: a car must not see its own body from the inside.
         const std::unordered_set<scene::EntityID> excluded(realtime.excludedEntities.begin(), realtime.excludedEntities.end());
-        const auto filter = [&](RenderCommandView view)
-        {
-            std::vector<const RenderCommand *> kept;
-            kept.reserve(view.size());
-            for (const auto &command : view)
-                if (excluded.empty() || !excluded.contains(command.ownerEntity))
-                    kept.push_back(&command);
-            return kept;
-        };
-        const auto keptCommands = filter(renderCommands);
-        const auto keptShadows = filter(shadowCommands);
         const auto resolution = static_cast<std::uint32_t>(capture.resolution);
+        const ReflectionCaptureFaceCulling culling(realtime.center, FaceDirections[face], FaceUps[face], camera.farPlane,
+                                                   resolution);
+        const auto shadowReach = faceLighting.shadowsEnabled
+            ? DirectionalShadowReach::Create(realtime.center, camera.projection, faceLighting.directionalDirection,
+                                             faceLighting.shadowDistance, faceLighting.shadowDistance)
+            : std::nullopt;
+        m_faceCommands.clear();
+        m_faceShadowCommands.clear();
+        for (const auto &command : sceneCommands)
+        {
+            if (!excluded.empty() && excluded.contains(command.ownerEntity))
+                continue;
+            if (!command.shadowOnly && culling.Draws(command))
+                m_faceCommands.push_back(&command);
+            if (faceLighting.shadowsEnabled && culling.Shadows(command, shadowReach))
+                m_faceShadowCommands.push_back(&command);
+        }
+        // Prepare takes an empty caster list for "the same as the view's".
+        if (m_faceShadowCommands.empty())
+            faceLighting.shadowsEnabled = false;
         m_renderer->ResetTemporalHistory();
-        if (!m_renderer->Render(resolution, resolution, camera, faceLighting, RenderCommandView(keptCommands),
-                                RenderCommandView(keptShadows), {}, atmosphere, reader, PostProcessDebugView::None, false,
+        if (!m_renderer->Render(resolution, resolution, camera, faceLighting, RenderCommandView(m_faceCommands),
+                                RenderCommandView(m_faceShadowCommands), {}, atmosphere, reader, PostProcessDebugView::None, false,
                                 &scene, std::nullopt, {}, true, std::nullopt, BasicRenderer::RecordingMode::Append))
             return;
         commands.BindPipeline(m_copy.Get());

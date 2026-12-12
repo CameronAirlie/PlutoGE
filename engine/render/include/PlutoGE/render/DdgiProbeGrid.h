@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <span>
 #include <vector>
 
@@ -111,17 +112,24 @@ namespace PlutoGE::render
         bool m_placed = false;
     };
 
-    // Chooses the probes traced each frame: queued probes first (those without history), then a sweep that visits
-    // every probe once per FramesPerSweep in a scattered order, so refreshed probes spread through the volume instead
-    // of advancing as a visible plane. A probe appears at most once per frame.
+    // Chooses the probes traced each frame: queued probes first (those without history), then the recently queued ones
+    // again until each has had PLUTO_DDGI_MATURE_UPDATES updates (settling), then a sweep that visits every probe once per
+    // FramesPerSweep in a scattered order, so refreshed probes spread through the volume instead of advancing as a visible
+    // plane. Settling takes at most SettlingShare of the budget, so the sweep always moves on. Without it a probe that
+    // scrolled in kept its first noisy estimate, or sat inside geometry, for several sweeps, while the camera drove tens
+    // of metres towards it. A probe appears at most once per frame.
     class DdgiProbeScheduler
     {
     public:
+        static constexpr float SettlingShare = 0.75f;
+
         void Reset(std::uint32_t probeCount);
         void Enqueue(std::span<const std::uint32_t> probes);
         // Replaces `probes` with at most `budget` storage indices for this frame.
         void Next(std::uint32_t budget, std::vector<std::uint32_t> &probes);
         [[nodiscard]] std::size_t Pending() const noexcept { return m_queue.size() - m_queueHead; }
+        // Probes due further updates before their history counts as settled.
+        [[nodiscard]] std::size_t Settling() const noexcept { return m_settling.size(); }
 
     private:
         std::uint32_t m_count = 0, m_stride = 1, m_cursor = 0, m_frame = 0;
@@ -129,6 +137,9 @@ namespace PlutoGE::render
         std::size_t m_queueHead = 0;
         std::vector<std::uint32_t> m_listedFrame;
         std::vector<std::uint8_t> m_queued;
+        std::deque<std::uint32_t> m_settling;
+        // Updates each probe is still due in m_settling; nonzero exactly for the probes it holds.
+        std::vector<std::uint8_t> m_updatesDue;
     };
 
     // The rotation applied to this frame's blended ray directions: uniformly distributed, deterministic per frame.

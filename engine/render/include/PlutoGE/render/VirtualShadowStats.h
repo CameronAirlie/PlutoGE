@@ -35,6 +35,9 @@ namespace PlutoGE::render
         std::uint32_t maxDirtyPageTriangles = 0, triangleBudgetDeferred = 0, pageBudgetDeferred = 0;
         // Dirty pages split by cause: new coverage without depth, and resident pages whose casters changed.
         std::uint32_t newDirty = 0, changedDirty = 0, staticDirty = 0;
+        // Of `updated`, the pages that only redrew dynamic casters over their static layer: these have a budget of their
+        // own, so moving casters' shadows keep up however many static pages wait.
+        std::uint32_t motionUpdated = 0;
         // A light turn in progress (VirtualShadowLightTransition): the frames since it started, and the incoming
         // clipmap's requested pages not yet resident (a GPU-frame observation).
         bool lightTurnInProgress = false;

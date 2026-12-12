@@ -76,8 +76,8 @@ void fogCornerVisibility(uint cascade, DdgiCell cell, out float visibility[8])
         visibility[corner] = float((packed >> ddgiOcclusionShift(uint(corner))) & 15u) / 15.0;
 }
 
-// The mean radiance at `position` from one cascade's eight probes around it. `coverage` falls from one to zero over the
-// cascade's outermost cell and while less than a quarter of the interpolation weight lies on probes with data; it is
+// The mean radiance at `position` from one cascade's eight probes around it. `coverage` falls from one to zero
+// towards the cascade's edge (ddgiCellCoverage) and while less than a quarter of the interpolation weight lies on probes with data; it is
 // zero where none has data, which leaves the point to the next cascade out.
 float3 fogCascadeProbeLight(uint cascade, float3 position, out float coverage)
 {
@@ -106,7 +106,7 @@ float3 fogCascadeProbeLight(uint cascade, float3 position, out float coverage)
     }
     if (dataWeight <= 0.0)
         return 0.0;
-    coverage = ddgiCellCoverage(cell) * saturate(dataWeight * 4.0);
+    coverage = ddgiCellCoverage(cascade, cell) * saturate(dataWeight * 4.0);
     if (weightSum <= 0.0)
         return 0.0; // probes with data, none of them visible: the point is dark, not uncovered
     // Below Leak Reduction's share of visible weight the light fades with that share, as on surfaces

@@ -545,13 +545,20 @@ void signatureMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
         const uint cost = redrawStatic ? staticTotal + min(dynamicTotal, 0xffffffffu - staticTotal) : dynamicTotal;
         p.pending = uint4(pageHash, cost, p.pending.w);
         p.freshness.yzw = uint3(pageStaticHash, redrawStatic ? 1u : 0u);
+        p.layer.w = dynamicTotal;
         pages[group.x] = p;
     }
 }
 // Sort compact candidates cooperatively: overdue pages first, then new coarse
 // coverage, dirty resident shadows, and new refinement. Age breaks ties, so a
 // constantly changing caster does not reset its place in the queue.
+//
+// Pages whose dynamic casters moved do not queue with them: redrawing a few casters over a kept static layer is cheap,
+// and a shadow that waits its turn trails its caster visibly (at 100 km/h, half a metre per frame). They have a page and a
+// triangle allowance of their own, and one whose static layer is also stale still refreshes its motion while it waits.
 groupshared uint4 budgetCandidates[PLUTO_VSM_CAPACITY];
+groupshared uint motionCandidates[PLUTO_VSM_CAPACITY]; // dynamic triangles + 1 of pages to refresh; 0 none
+groupshared uint motionOnly[PLUTO_VSM_CAPACITY]; // 1 where nothing but the dynamic casters changed
 bool precedes(uint4 a, uint4 b)
 {
     return a.x != b.x ? a.x > b.x : a.y != b.y ? a.y > b.y : a.w < b.w;
@@ -563,6 +570,7 @@ void budgetMain(uint lane : SV_GroupIndex)
     for (uint index = lane; index < sortCapacity; index += VSM_PLANNING_LANES)
     {
         uint4 candidate = 0;
+        uint motion = 0, onlyMotion = 0;
         if (index < vsm.pool.x)
         {
             uint slot = (index + vsm.limits.y * 13) % vsm.pool.x;
@@ -590,7 +598,12 @@ void budgetMain(uint lane : SV_GroupIndex)
                     uint priority = age >= vsm.scheduling.x ? 6u
                         : virtualIncomingLevel(p.address.z) ? (coarse ? 2u : 1u)
                         : p.state.z == 0 && coarse ? 5u : p.state.z != 0 ? 4u : 3u;
-                    candidate = uint4(priority, age, p.pending.z, index);
+                    if (virtualMotionRefreshable(vsm, p) && any(virtualDrawnMotion(p) != virtualPlannedMotion(p)))
+                    {
+                        motion = min(p.layer.w, 0xfffffffeu) + 1;
+                        onlyMotion = p.freshness.w == 0 ? 1u : 0u;
+                    }
+                    if (onlyMotion == 0) candidate = uint4(priority, age, p.pending.z, index);
                     InterlockedAdd(stats[2], 1);
                     InterlockedAdd(stats[p.state.z != 0 ? PLUTO_VSM_STATS_CHANGED_DIRTY : PLUTO_VSM_STATS_NEW_DIRTY], 1);
                     if (p.freshness.w != 0) InterlockedAdd(stats[PLUTO_VSM_STATS_STATIC_DIRTY], 1);
@@ -600,6 +613,8 @@ void budgetMain(uint lane : SV_GroupIndex)
             }
         }
         budgetCandidates[index] = candidate;
+        motionCandidates[index] = motion;
+        motionOnly[index] = onlyMotion;
     }
     GroupMemoryBarrierWithGroupSync();
     for (uint width = 2; width <= sortCapacity; width *= 2)
@@ -631,7 +646,8 @@ void budgetMain(uint lane : SV_GroupIndex)
             vsm.scheduling.y != 0 && updates == 0;
         if (updates < vsm.limits.z && (candidate.z <= remaining || oversized))
         {
-            pages[slot].state.w = 1;
+            pages[slot].state.w = VSM_UPDATE_FULL;
+            motionCandidates[candidate.w] = 0; // a full update draws the dynamic casters too
             remaining = oversized ? 0 : remaining - candidate.z;
             triangles += min(candidate.z, 0xffffffffu - triangles);
             stats[PLUTO_VSM_STATS_UPDATED_TRIANGLES_BASE + pages[slot].address.z] += candidate.z;
@@ -645,6 +661,32 @@ void budgetMain(uint lane : SV_GroupIndex)
             else ++stats[PLUTO_VSM_STATS_TRIANGLE_DEFERRED];
         }
     }
+    // Candidates start at a slot that moves every frame, so a scene with more motion than the allowance shares it.
+    uint motionUpdates = 0, motionRemaining = vsm.limits.w;
+    for (uint index = 0; index < vsm.pool.x; ++index)
+    {
+        if (motionCandidates[index] == 0) continue;
+        const uint cost = motionCandidates[index] - 1;
+        // The first always fits, so a caster heavier than the allowance still moves.
+        if (motionUpdates < vsm.scheduling.w && (cost <= motionRemaining || motionUpdates == 0))
+        {
+            const uint slot = (index + vsm.limits.y * 13) % vsm.pool.x;
+            pages[slot].state.w = VSM_UPDATE_MOTION;
+            pages[slot].freshness.w = 0; // restore the static layer it has
+            motionRemaining -= min(cost, motionRemaining);
+            triangles += min(cost, 0xffffffffu - triangles);
+            stats[PLUTO_VSM_STATS_UPDATED_TRIANGLES_BASE + pages[slot].address.z] += cost;
+            requests[PLUTO_VSM_UPDATE_LIST_OFFSET + updates++] = slot;
+            ++motionUpdates;
+        }
+        else if (motionOnly[index] != 0)
+        {
+            ++stats[8];
+            if (motionUpdates >= vsm.scheduling.w) ++stats[PLUTO_VSM_STATS_PAGE_DEFERRED];
+            else ++stats[PLUTO_VSM_STATS_TRIANGLE_DEFERRED];
+        }
+    }
+    stats[PLUTO_VSM_STATS_MOTION_UPDATED] = motionUpdates;
     stats[7] = triangles;
     stats[9] = updates;
 }
@@ -657,7 +699,8 @@ void binMain(uint3 id : SV_DispatchThreadID)
     const bool masked = virtualMaskedCaster(caster);
     // With a static layer, static casters draw into it only where it is redrawn; dynamic casters draw every update.
     const bool layered = virtualStaticLayer(vsm) && caster.still.w == 0;
-    // Updates never exceed the page budget (limits.z), and a masked chunk lists each page at most once per model.
+    // Full updates never exceed the page budget (limits.z), and a masked chunk lists each page at most once per model.
+    // Motion updates draw dynamic casters only, and their budget keeps those casters' entries within the list too.
     const uint list = index * virtualListStride(vsm.limits);
     uint count = 0;
     for (uint update = 0; update < stats[9]; ++update)
@@ -692,10 +735,18 @@ void publishMain(uint3 id : SV_DispatchThreadID)
     if (id.x >= vsm.pool.x) return;
     VirtualShadowPage p = pages[id.x];
     if (p.state.y != vsm.limits.y) return;
-    if (p.state.w != 0)
+    if (p.state.w == VSM_UPDATE_MOTION)
+    {
+        // The page now holds this frame's dynamic casters over the static layer it already had. Where that layer is
+        // stale the page stays dirty, keeping its age in the queue.
+        p.signature.xy = p.layer.xy + virtualPlannedMotion(p);
+        p.signature.w = vsm.limits.y;
+        if (all(p.signature.xy == p.pending.xy)) { p.signature.z = 0; p.freshness.x = 0; }
+    }
+    else if (p.state.w != 0)
     {
         p.signature = uint4(p.pending.xy, 0, vsm.limits.y); p.state.z = 1; p.freshness.x = 0;
-        if (virtualStaticLayer(vsm) && p.freshness.w != 0) p.layer = uint4(p.freshness.yz, vsm.levels.y, 0);
+        if (virtualStaticLayer(vsm) && p.freshness.w != 0) p.layer.xyz = uint3(p.freshness.yz, vsm.levels.y);
     }
     if (p.state.z != 0)
         pageTable[virtualPageCoordinate(p.state.x) + uint2(0, p.address.z * PLUTO_VSM_GRID)] = float(id.x + 1);

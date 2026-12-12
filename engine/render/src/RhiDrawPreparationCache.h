@@ -63,6 +63,7 @@ namespace PlutoGE::render
                        input.material == command.material && input.submeshIndex == command.submeshIndex &&
                        lod == listLod && input.minShadowLodIndex == command.minShadowLodIndex &&
                        input.castsShadow == command.castsShadow && input.isStatic == command.isStatic &&
+                       input.hasMoved == command.hasMoved &&
                        input.probeDebug == command.probeDebug &&
                        input.foliageWind == command.foliageWind && input.lodDistanceScale == command.lodDistanceScale &&
                        input.foliageCrownNormals == command.foliageCrownNormals;

@@ -183,6 +183,8 @@ namespace PlutoGE::render
         std::uint32_t m_staticGeneration = 0;
         // Caster chunks [0, m_staticCasterCount) are static, the rest dynamic; m_casterOrder lists casters so.
         std::size_t m_staticCasterCount = 0;
+        // The most page list entries one page takes in a dynamic chunk (its models when planned per model).
+        std::uint32_t m_dynamicEntriesPerPage = 1;
         std::vector<std::size_t> m_casterOrder;
         // m_receiverDepth, or the scene depth Prepare was given (then no receiver depth pass is recorded).
         rhi::TextureHandle m_planningDepth;

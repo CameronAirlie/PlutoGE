@@ -128,7 +128,8 @@ Verdant at 400 m (a scratch copy with the canopy's shadow distance also at 400 m
 ## Static layer for dynamic casters
 
 Casters whose draws have no preparation revision are dynamic (`IsDynamicCaster`): skinned characters and other
-transient draws. Once a frame has both static and dynamic casters, the static layer is created and kept until the pool
+transient draws. So are objects that have moved since they were first drawn (`RenderCommand::hasMoved`): vehicles, doors,
+physics props. Once a frame has both static and dynamic casters, the static layer is created and kept until the pool
 is replaced:
 
 - **Storage.** `m_staticDepth` is a second D32 atlas in the same page layout, and a new generation starts
@@ -150,9 +151,28 @@ Chunks are ordered static first, so each pass draws one contiguous range (`m_sta
 
 Scenes without dynamic casters do not allocate it.
 
-`--vsm-static-layer` (both backends) checks two things:
+### Motion updates
+
+Driving a car through a city left 400-800 pages dirty each frame against a budget of 64, so the car's own pages waited
+their turn and its shadow trailed it by 7 to 12 frames. Redrawing a few dynamic casters over a kept static layer is
+cheap, so those pages no longer queue:
+
+- A resident page whose dynamic casters changed (`virtualDrawnMotion` against `virtualPlannedMotion`) is refreshed in the
+  same frame (`VSM_UPDATE_MOTION`), on a page allowance of its own (`MotionPageBudget`, `scheduling.w`) and a triangle
+  allowance equal to the triangle budget. **VSM Page Updates per Frame** covers only full updates.
+- A page whose static casters changed as well is refreshed over the static layer it has, stays dirty, and keeps its
+  place and age in the queue for the full update.
+- The allowance is what a caster's page list can hold beyond the full updates. A dynamic chunk of many instances
+  lists a page once per instance, so scenes with such chunks get less, down to none at 32 instances per chunk.
+
+`vsm_motion_pages` counts them. In CityDriving about 70 pages are refreshed per frame for the player's car and traffic,
+for 0.3 ms.
+
+`--vsm-static-layer` checks three things:
 - moving a dynamic quad over static grids redraws no static caster and submits fewer triangles than one of them;
-- the result is byte-identical to the frame after the quad becomes static.
+- the result is byte-identical to the frame after the quad becomes static;
+- with a budget of one page and static casters that change every frame, a caster that has moved is shadowed where it is
+  now, and one without `hasMoved` is not.
 
 ## Second pass: page reuse, planning cost and caster LODs
 
@@ -268,6 +288,7 @@ These are recommended scene changes; this work does not apply them.
 | `vsm_new_dirty_pages`, `vsm_changed_dirty_pages`, `vsm_static_dirty_pages` | Dirty pages that are new coverage, that changed content, and that need a static redraw |
 | `vsm_evicted_pages`, `vsm_cache_hits` | Evictions and cache hits |
 | `vsm_dynamic_chunks`, `vsm_static_layer` | Dynamic caster chunks, and whether the static layer exists |
+| `vsm_motion_pages` | Pages refreshed for moving casters alone, beyond the page budget |
 | `vsm_chunking`, `vsm_lod_variant_chunks` | The chunking used (`VirtualShadowChunking`: 0 clusters with LOD variants, 1 clusters, 2 masked models, 3 whole draws), and chunks serving only some levels |
 
 ## Remaining work

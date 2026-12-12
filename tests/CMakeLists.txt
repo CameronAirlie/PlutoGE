@@ -1505,6 +1505,7 @@ add_test(NAME PlutoGEVulkanRayTracedSceneTests COMMAND PlutoGEVulkanRhiTests --r
 add_test(NAME PlutoGEVulkanRayTracedReflectionTests COMMAND PlutoGEVulkanRhiTests --ray-traced-reflections)
 add_test(NAME PlutoGEVulkanRealtimeCaptureTests COMMAND PlutoGEVulkanRhiTests --realtime-captures)
 add_test(NAME PlutoGEVulkanDdgiCloudBounceTests COMMAND PlutoGEVulkanRhiTests --ddgi-cloud-bounce)
+add_test(NAME PlutoGEVulkanDdgiMovingCameraTests COMMAND PlutoGEVulkanRhiTests --ddgi-moving-camera)
 add_test(NAME PlutoGEVulkanTracedShadowTests COMMAND PlutoGEVulkanRhiTests --traced-shadows)
 
 add_executable(PlutoGELightVisibilityTests LightVisibilityTests.cpp)
@@ -1571,6 +1572,7 @@ set(PLUTO_GPU_TESTS
     PlutoGEVulkanCameraUiVisibility PlutoGESourceTextureRefreshVulkanTests PlutoGEVulkanTextureStreamingTests PlutoGEMeshReplacementVulkanTests
     PlutoGEVulkanSsaoTests PlutoGEVulkanSsgiTests PlutoGEVulkanRayTracedSceneTests PlutoGEVulkanTracedShadowTests
     PlutoGEVulkanDdgiCloudBounceTests
+    PlutoGEVulkanDdgiMovingCameraTests
 )
 # "known-failure": failing on main's development branch before CI existed (docs/dev/ci.md says why). The hosted runner
 # skips them so CI reports new failures; remove a test from this list when it is fixed.

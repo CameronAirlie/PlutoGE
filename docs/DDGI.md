@@ -125,10 +125,11 @@ The frame runs in this order: geometry pass, DDGI, SSGI, SSAO.
    (`DdgiProbeGrid`). A probe's data lives at its world cell modulo the grid size, so scrolling moves no data. Probes
    that enter a cascade lose their history and are traced first. A cascade only scrolls once the camera is more than a
    cell from its centre, so small motion does not discard the edge slabs. All cascades share the atlases: a probe's
-   global index is cascade x probes per cascade + its index in the cascade.
+   global index is cascade x probes per cascade + its index in the cascade. What lookups read changes gradually all
+   the same ([Moving cameras](#moving-cameras)).
 2. **Scheduling.** Each frame traces each cascade's share of **Probes Per Frame** (`DdgiProbeScheduler`): new probes
-   first, then a sweep that visits every probe once in a scattered order, so refreshes do not travel through the grid
-   as a plane. All cascades' probes are traced, relocated, classified and blended in the same dispatches.
+   first, then recently entered ones again until they have settled (at most three quarters of the share), then a sweep
+   that visits every probe once in a scattered order, so refreshes do not travel through the grid as a plane. All cascades' probes are traced, relocated, classified and blended in the same dispatches.
 3. **Tracing.** A ray source fills a buffer of (radiance, hit distance) per ray (`IDdgiRaySource`). The current
    source, `VoxelDdgiRaySource`, marches near-ray cones through the VCT voxel cascades (voxelized, relit, with one
    secondary bounce). Transmission that leaves the scene picks up the physical sky (or the flat ambient term), exactly
@@ -165,9 +166,42 @@ The frame runs in this order: geometry pass, DDGI, SSGI, SSAO.
    geometry pass wrote: sky, reflection-capture or baked-grid irradiance times the surface's diffuse response. It fades
    out by distance from the camera ([Reach fade](#reach-fade)), or over the grid's outermost cell with one cascade. Unlit surfaces keep their own ambient light; glass and transparent surfaces
    take the probes in their own shader ([Transparent surfaces](#transparent-surfaces)).
-   A pixel uses the finest cascade that contains it and blends into the next one out over that cascade's outermost
-   cell; biases scale with each cascade's spacing. The same pass occludes the pixel's environment reflection (below)
+   A pixel uses the finest cascade that contains it and blends into the next one out towards that cascade's edge and
+   while its probes are young ([Moving cameras](#moving-cameras)); biases scale with each cascade's spacing. The same pass occludes the pixel's environment reflection (below)
    and writes the result where SSR reads its miss fallback.
+
+### Moving cameras
+
+The cascades follow the camera in whole cells, and a slab of probes without history enters at each step: ten times a
+second for the finest cascade at 70 km/h. Two things made that visible as popping, and both are handled in the lookup
+and the scheduler:
+
+- **Blend by the camera's distance.** A cascade used to fade over the outermost cell of its grid, so the band it faded
+  over jumped a whole cell with the grid, and the ground there switched from the coarse cascade's light to the fine
+  one's within a frame. `ddgiCellCoverage` fades by the distance from the camera itself, over the outer 35%
+  (`PLUTO_DDGI_CASCADE_FADE`) of the half-extent the grid always keeps around it. At Medium the finest cascade hands
+  over between 14 and 21 units horizontally, and between 6 and 9 vertically. The widest cascade keeps the
+  [reach fade](#reach-fade), or its outermost cell when it is the only one.
+- **Maturity.** A probe's first update is one noisy sample, possibly taken from inside a wall it has yet to leave.
+  Each probe counts in proportion to its updates until it has had eight (`PLUTO_DDGI_MATURE_UPDATES`), and the next
+  cascade out, whose probes have been in range much longer, supplies the rest (`DdgiCascadeWalk`). Coverage ignores
+  maturity, so young probes never let the geometry pass's unoccluded ambient light in: where every cascade is young
+  (the first frames, a teleport) the lookup is what it was before.
+- **Settling.** The scheduler updates entered probes every frame until they are mature, where they used to wait a
+  sweep (eight frames or more) for each update, and three sweeps to appear at all if they started inside geometry.
+  **Probes Per Frame** does not change: the sweep slows down while the camera moves fast, and always keeps a quarter of
+  the share.
+
+Measured in CityDriving at 60-100 km/h, following fixed points of the road ahead through **Irradiance** captures
+(`--capture-sequence`, `rendering-performance.md`): points whose light changed by more than 5% in one frame fell from
+3.7% to 1.0%, and the largest change of the whole visible road in one frame from 4.7% to 1.3%. It costs about 0.07 ms
+at Medium (1920 x 1080, RTX 4070 SUPER), as more pixels read two cascades.
+`PlutoGEVulkanRhiTests --ddgi-moving-camera` follows ground points along a small street the same way and limits the
+change per frame (99th percentile 14% before, 1.7% after).
+
+The price is reach: the finest cascade lights less of its own box, above all in height, where grids have few probes
+(Medium hands over between 6 and 9 units above the camera instead of at 9 to 11). Where fine detail high up matters,
+raise **Probe Count Y**.
 
 ### Reach fade
 

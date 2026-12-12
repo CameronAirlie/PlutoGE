@@ -310,7 +310,6 @@ bool ddgiCell(uint cascade, float3 position, float3 normal, float3 viewDirection
     return all(cell.local >= 0.0) && all(cell.local <= float3(ddgiCounts.xyz - 1));
 }
 
-// Falls from one to zero over the cascade's outermost cell, so its edge does not show as a seam.
 // How many cells the lookup lies inside its cascade's outer face.
 float ddgiCellEdgeDistance(DdgiCell cell)
 {
@@ -318,9 +317,23 @@ float ddgiCellEdgeDistance(DdgiCell cell)
     return min(min(edge.x, edge.y), edge.z);
 }
 
-float ddgiCellCoverage(DdgiCell cell)
+// How much of `cascade` a lookup reads, the rest coming from the next one out. It falls over the outer share
+// (PLUTO_DDGI_CASCADE_FADE) of the half-extent the cascade always keeps around the camera, by the distance from the
+// camera itself. The grid follows the camera in whole cells, so a fade measured from its faces moved a cell at a time:
+// the band at the edge went from the coarse cascade to the fine one within a frame at every step, which popped across
+// the view at speed. A wide fade by the camera's distance changes a surface's light gradually, and by the time a probe
+// that has just scrolled in counts for much, its history has settled. The widest cascade has nothing to blend into: its
+// light ends with the reach fade, or over its outermost cell when it is the only one.
+float ddgiCellCoverage(uint cascade, DdgiCell cell)
 {
-    return saturate(ddgiCellEdgeDistance(cell));
+    if (ddgiReach.w <= 0.0 || cascade + 1 >= ddgiCascades())
+        return saturate(ddgiCellEdgeDistance(cell));
+    // The camera is at most a cell from the grid's centre (DdgiProbeGrid::Recenter).
+    const float3 reach = max(float3(ddgiCounts.xyz - 1) * 0.5 - 1.0, 1.0);
+    const float3 edge = reach - abs(cell.biasedPosition - ddgiReach.xyz) / ddgiSpacing(cascade);
+    const float3 inside = saturate(edge / max(reach * PLUTO_DDGI_CASCADE_FADE, 1.0));
+    const float coverage = min(min(inside.x, inside.y), inside.z);
+    return coverage * coverage * (3.0 - 2.0 * coverage);
 }
 
 // How much of the volume's light a receiver at `position` keeps at its far edge (1 inside, 0 beyond): a smooth fade
@@ -387,15 +400,19 @@ void ddgiCornerVisibility(uint cascade, DdgiCell cell, out float visibility[8])
 // `biasedPosition` with interpolation weight `trilinear`: that, a smooth backface term, the probe's `visibility` from
 // the occlusion volume and Chebyshev visibility from its distance moments. Zero for probes without data and for those
 // carrying any of `skippedFlags`; `storage` returns the probe's global index and `unoccluded` the weight from position
-// and orientation alone (trilinear and backface), which ddgiConfidence compares with what is visible.
+// and orientation alone (trilinear and backface), which ddgiConfidence compares with what is visible. `maturity` is how
+// far the probe's history has settled: 0 before its first update, 1 after PLUTO_DDGI_MATURE_UPDATES.
 float ddgiProbeWeight(uint cascade, int3 gridCoordinate, float trilinear, float3 biasedPosition, float3 position,
-                      float3 normal, float visibility, uint skippedFlags, out uint storage, out float unoccluded)
+                      float3 normal, float visibility, uint skippedFlags, out uint storage, out float unoccluded,
+                      out float maturity)
 {
     unoccluded = 0.0;
+    maturity = 0.0;
     storage = ddgiStorageIndex(cascade, ddgiStorageCoordinate(cascade, gridCoordinate));
     const float4 state = probeStateTexture.Load(int3(ddgiTile(storage), 0));
     if (ddgiHasFlag(state, PLUTO_DDGI_PROBE_INACTIVE | PLUTO_DDGI_PROBE_FRESH | skippedFlags))
         return 0.0;
+    maturity = saturate(float(ddgiHistory(state)) / float(PLUTO_DDGI_MATURE_UPDATES));
     const float3 probePosition = ddgiProbePosition(cascade, gridCoordinate, state);
     // Smooth backface: probes behind the surface contribute little but never exactly zero.
     const float3 toProbe = normalize(probePosition - position);
@@ -427,14 +444,14 @@ float ddgiProbeWeight(uint cascade, int3 gridCoordinate, float trilinear, float3
 // The weight of corner probe `corner` (0-7) of `cell` (ddgiProbeWeight). Fallback-only probes are left to
 // ddgiFallbackSample: within the cascades, lookups see exactly the probes they would without fallbacks.
 float ddgiCornerWeight(uint cascade, DdgiCell cell, int corner, float3 position, float3 normal, float visibility,
-                       out uint storage, out float unoccluded)
+                       out uint storage, out float unoccluded, out float maturity)
 {
     const int3 offset = int3(corner & 1, (corner >> 1) & 1, (corner >> 2) & 1);
     const float3 alpha = saturate(cell.local - float3(cell.base));
     const float3 trilinear3 = lerp(1.0 - alpha, alpha, float3(offset));
     return ddgiProbeWeight(cascade, cell.base + offset, max(0.001, trilinear3.x * trilinear3.y * trilinear3.z),
                            cell.biasedPosition, position, normal, visibility, PLUTO_DDGI_PROBE_FALLBACK, storage,
-                           unoccluded);
+                           unoccluded, maturity);
 }
 
 // How much of a lookup's weighted mean to keep, given the share of its probes' unoccluded weight that the occlusion
@@ -479,11 +496,13 @@ float ddgiProbeSkyVisibility(uint storage, float3 direction)
 
 // Irradiance at a surface (cosine-weighted mean radiance) from one cascade's eight surrounding probes, arriving around
 // `lightDirection`: the surface's normal, or the opposite for the far side of a thin surface (ddgiIrradianceToward).
-// `coverage` falls from one to zero over the cascade's outermost cell and is zero where no surrounding probe has data.
+// `coverage` falls from one to zero towards the cascade's edge (ddgiCellCoverage) and is zero where no surrounding probe
+// has data. `maturity` is the mean maturity of the probes read, by their weight from position and orientation.
 float3 ddgiCascadeIrradiance(uint cascade, float3 position, float3 normal, float3 viewDirection, float3 lightDirection,
-                             out float coverage)
+                             out float coverage, out float maturity)
 {
     coverage = 0.0;
+    maturity = 0.0;
     DdgiCell cell;
     if (!ddgiCell(cascade, position, normal, viewDirection, cell))
         return 0.0;
@@ -494,10 +513,11 @@ float3 ddgiCascadeIrradiance(uint cascade, float3 position, float3 normal, float
     [ForceUnroll] for (int corner = 0; corner < 8; ++corner)
     {
         uint storage;
-        float unoccluded;
+        float unoccluded, probeMaturity;
         const float weight = ddgiCornerWeight(cascade, cell, corner, position, normal, visibility[corner], storage,
-                                              unoccluded);
+                                              unoccluded, probeMaturity);
         unoccludedSum += unoccluded;
+        maturity += unoccluded * probeMaturity;
         visibleSum += unoccluded * visibility[corner];
         if (weight <= 0.0)
             continue;
@@ -507,8 +527,9 @@ float3 ddgiCascadeIrradiance(uint cascade, float3 position, float3 normal, float
     // No probe here has data yet: leave the lookup to the next cascade out.
     if (unoccludedSum <= 0.0)
         return 0.0;
+    maturity /= unoccludedSum;
     // Probes with data that none can see: the surface is dark, not uncovered.
-    coverage = ddgiCellCoverage(cell);
+    coverage = ddgiCellCoverage(cascade, cell);
     if (weightSum <= 0.0)
         return 0.0;
     return irradiance / weightSum * ddgiConfidence(visibleSum, unoccludedSum);
@@ -589,10 +610,11 @@ DdgiSample ddgiFallbackSample(float3 position, float3 normal, float3 viewDirecti
             const int3 offset = int3(corner & 1, (corner >> 1) & 1, (corner >> 2) & 1);
             const float3 trilinear3 = lerp(1.0 - alpha, alpha, float3(offset));
             uint storage;
-            float unoccluded;
+            float unoccluded, maturity;
             const float weight = ddgiProbeWeight(cascade, base + offset * stride,
                                                  max(0.001, trilinear3.x * trilinear3.y * trilinear3.z),
-                                                 cell.biasedPosition, position, normal, 1.0, 0u, storage, unoccluded);
+                                                 cell.biasedPosition, position, normal, 1.0, 0u, storage, unoccluded,
+                                                 maturity);
             if (weight <= 0.0)
                 continue;
             DdgiSample probe = ddgiIrradianceOnly(ddgiProbeIrradiance(storage, lightDirection));
@@ -612,6 +634,39 @@ DdgiSample ddgiFallbackSample(float3 position, float3 normal, float3 viewDirecti
     return ddgiZeroSample();
 }
 
+// The walk over the cascades, finest first. Each takes its coverage of what the finer ones left, scaled by its probes'
+// maturity: a probe that has just scrolled in (or been reactivated) holds a first noisy estimate, so until its history
+// settles the next cascade out, whose probes have been in range much longer, supplies the difference. `uncovered` ignores
+// maturity: young probes shift weight between cascades and never let the geometry pass's unoccluded ambient light in.
+struct DdgiCascadeWalk
+{
+    float remaining;   // weight left for the next cascade
+    float uncovered;   // share of the lookup outside every cascade so far
+    float weightSum;
+};
+
+DdgiCascadeWalk ddgiBeginWalk()
+{
+    DdgiCascadeWalk walk;
+    walk.remaining = 1.0;
+    walk.uncovered = 1.0;
+    walk.weightSum = 0.0;
+    return walk;
+}
+
+// The weight of a cascade's light, after which the walk has moved past it.
+float ddgiWalkWeight(inout DdgiCascadeWalk walk, float coverage, float maturity)
+{
+    const float weight = walk.remaining * coverage * max(maturity, 0.001);
+    walk.remaining -= weight;
+    walk.uncovered *= 1.0 - coverage;
+    walk.weightSum += weight;
+    return weight;
+}
+
+// Scales the walk's weighted sum to the share of the lookup the cascades cover.
+float ddgiWalkScale(DdgiCascadeWalk walk) { return walk.weightSum > 0.0 ? (1.0 - walk.uncovered) / walk.weightSum : 0.0; }
+
 // Irradiance arriving around `lightDirection` at a surface placed and facing as `position`, `normal` and
 // `viewDirection` describe. The far side of a thin surface (leaves) reads -normal here while keeping its near side's
 // lookup: the probes the near side sees, in the air on the viewer's side. Looking up from the far side instead pushes
@@ -620,15 +675,16 @@ DdgiSample ddgiFallbackSample(float3 position, float3 normal, float3 viewDirecti
 float3 ddgiIrradianceToward(float3 position, float3 normal, float3 viewDirection, float3 lightDirection, out float coverage)
 {
     float3 irradiance = 0.0;
-    float remaining = 1.0;
-    for (uint cascade = 0; cascade < ddgiCascades() && remaining > 0.001; ++cascade)
+    DdgiCascadeWalk walk = ddgiBeginWalk();
+    for (uint cascade = 0; cascade < ddgiCascades() && walk.remaining > 0.001; ++cascade)
     {
-        float cascadeCoverage;
+        float cascadeCoverage, maturity;
         const float3 cascadeIrradiance = ddgiCascadeIrradiance(cascade, position, normal, viewDirection, lightDirection,
-                                                               cascadeCoverage);
-        irradiance += cascadeIrradiance * cascadeCoverage * remaining;
-        remaining *= 1.0 - cascadeCoverage;
+                                                               cascadeCoverage, maturity);
+        irradiance += cascadeIrradiance * ddgiWalkWeight(walk, cascadeCoverage, maturity);
     }
+    irradiance *= ddgiWalkScale(walk);
+    float remaining = walk.uncovered;
 #ifndef PLUTO_DDGI_HIT_LOOKUPS
     if (remaining > 0.001)
     {
@@ -648,7 +704,7 @@ float3 ddgiIrradianceToward(float3 position, float3 normal, float3 viewDirection
 }
 
 // Irradiance from the finest cascade that covers the surface, blending into the next one out where the finer fades
-// over its outermost cell; the fallback lattice fills what they leave. `coverage` is how much of the result the volume
+// towards its edge; the fallback lattice fills what they leave. `coverage` is how much of the result the volume
 // supplies (zero beyond the widest cascade, and where no probe covers the lookup).
 float3 ddgiIrradiance(float3 position, float3 normal, float3 viewDirection, out float coverage)
 {
@@ -657,9 +713,10 @@ float3 ddgiIrradiance(float3 position, float3 normal, float3 viewDirection, out 
 
 // ddgiCascadeIrradiance, also reading each probe along `reflection`.
 DdgiSample ddgiCascadeSample(uint cascade, float3 position, float3 normal, float3 viewDirection, float3 reflection,
-                             out float coverage)
+                             out float coverage, out float maturity)
 {
     coverage = 0.0;
+    maturity = 0.0;
     DdgiCell cell;
     if (!ddgiCell(cascade, position, normal, viewDirection, cell))
         return ddgiZeroSample();
@@ -670,10 +727,11 @@ DdgiSample ddgiCascadeSample(uint cascade, float3 position, float3 normal, float
     [ForceUnroll] for (int corner = 0; corner < 8; ++corner)
     {
         uint storage;
-        float unoccluded;
+        float unoccluded, probeMaturity;
         const float weight = ddgiCornerWeight(cascade, cell, corner, position, normal, visibility[corner], storage,
-                                              unoccluded);
+                                              unoccluded, probeMaturity);
         unoccludedSum += unoccluded;
+        maturity += unoccluded * probeMaturity;
         visibleSum += unoccluded * visibility[corner];
         if (weight <= 0.0)
             continue;
@@ -686,8 +744,9 @@ DdgiSample ddgiCascadeSample(uint cascade, float3 position, float3 normal, float
     }
     if (unoccludedSum <= 0.0)
         return ddgiZeroSample();
+    maturity /= unoccludedSum;
     // Dark and without sky where no probe sees the surface (ddgiCascadeIrradiance).
-    coverage = ddgiCellCoverage(cell);
+    coverage = ddgiCellCoverage(cascade, cell);
     if (weightSum <= 0.0)
         return ddgiZeroSample();
     return ddgiAccumulate(ddgiZeroSample(), result, ddgiConfidence(visibleSum, unoccludedSum) / weightSum);
@@ -697,15 +756,16 @@ DdgiSample ddgiCascadeSample(uint cascade, float3 position, float3 normal, float
 DdgiSample ddgiSample(float3 position, float3 normal, float3 viewDirection, float3 reflection, out float coverage)
 {
     DdgiSample result = ddgiZeroSample();
-    float remaining = 1.0;
-    for (uint cascade = 0; cascade < ddgiCascades() && remaining > 0.001; ++cascade)
+    DdgiCascadeWalk walk = ddgiBeginWalk();
+    for (uint cascade = 0; cascade < ddgiCascades() && walk.remaining > 0.001; ++cascade)
     {
-        float cascadeCoverage;
+        float cascadeCoverage, maturity;
         const DdgiSample cascadeSample = ddgiCascadeSample(cascade, position, normal, viewDirection, reflection,
-                                                           cascadeCoverage);
-        result = ddgiAccumulate(result, cascadeSample, cascadeCoverage * remaining);
-        remaining *= 1.0 - cascadeCoverage;
+                                                           cascadeCoverage, maturity);
+        result = ddgiAccumulate(result, cascadeSample, ddgiWalkWeight(walk, cascadeCoverage, maturity));
     }
+    result = ddgiAccumulate(ddgiZeroSample(), result, ddgiWalkScale(walk));
+    float remaining = walk.uncovered;
     if (remaining > 0.001)
     {
         float fallbackCoverage;

@@ -1,5 +1,6 @@
 #include "PlutoGE/assets/AssetCatalog.h"
 #include "PlutoGE/assets/ProjectValidation.h"
+#include "PlutoGE/assets/AssetReferences.h"
 #include "PlutoGE/assets/SceneModelInstanceRecord.h"
 #include <algorithm>
 #include <chrono>
@@ -233,6 +234,22 @@ int main()
                 result.diagnostics[0].message.find("Items/Missing.plutoscriptable") != std::string::npos &&
                 result.diagnostics[0].message.find('|') == std::string::npos,
                 "A missing element of a '|'-joined list was not reported on its own");
+        // An asset array field, as a project without typed asset fields saves it: every element ends with a newline.
+        input.currentScene = rack("project://Items/Sight.plutoscriptable\\nproject://Items/Suppressor.plutoscriptable\\n");
+        Require(ValidateProject(input).diagnostics.empty(), "An array of existing assets was reported invalid");
+        {
+            Write(scratch.root / "Array.plutoscene", *input.currentScene);
+            const auto scan = ScanAssetReferences(scratch.root / "Array.plutoscene", {}, scratch.root);
+            for (const auto *item : {"project://Items/Sight.plutoscriptable", "project://Items/Suppressor.plutoscriptable"})
+                Require(std::any_of(scan.occurrences.begin(), scan.occurrences.end(), [&](const auto &r) { return r.reference == item; }),
+                        "The reference scan missed an element of an asset array: exports would leave it out");
+            std::filesystem::remove(scratch.root / "Array.plutoscene");
+        }
+        input.currentScene = rack("project://Items/Sight.plutoscriptable\\nproject://Items/Missing.plutoscriptable\\n");
+        result = ValidateProject(input);
+        Require(result.diagnostics.size() == 1 && Has(result, "asset.missing", 1) &&
+                result.diagnostics[0].message.find("Items/Missing.plutoscriptable") != std::string::npos,
+                "A missing element of an asset array was not reported on its own");
         input.currentScene = "SCENE\t1\n" + entity + camera + "COMPONENT\t1\tScriptComponent\t1\nPROPERTY\tSource\t2\tMissing.Class\t0\nEND_COMPONENT\n";
         Require(Has(ValidateProject(input), "script.missing", 1), "Missing script class not reported");
         input.scriptClasses.reset();

@@ -2,6 +2,7 @@
 #include "PlutoGE/scene/Scene.h"
 #include "PlutoGE/scene/SceneSerializer.h"
 #include "PlutoGE/scene/components/ColliderComponent.h"
+#include "PlutoGE/scene/components/MeshComponent.h"
 #include "PlutoGE/scene/components/ParticleSystemComponent.h"
 #include "PlutoGE/scene/components/ScriptComponent.h"
 #include "PlutoGE/platform/ContentPack.h"
@@ -112,6 +113,26 @@ int main()
                 Require(!loaded->FindEntityByID(localId) && !loaded->FindEntityByID(nestedId),
                         "Revert did not discard added children");
             }
+        }
+        {
+            // A component leaves a property at its default out of what it saves, so the prefab may not list what an
+            // instance overrides. The override still has to survive a refresh.
+            scene::Scene meshScene;
+            auto *meshRoot = meshScene.AddEntity(std::make_unique<scene::Entity>());
+            meshRoot->CreateComponent<scene::MeshComponent>(scene::MeshComponentConfig{});
+            Require(scene::Prefab::SaveFromEntity(*meshRoot, assetsPath / "Prop.plutoprefab", &error), error);
+            auto *prop = scene::Prefab::Instantiate(meshScene, "project://Prop.plutoprefab", nullptr, &error);
+            Require(prop != nullptr, error);
+            prop->GetComponent<scene::MeshComponent>()->SetLightmapScale(0.5f);
+            prop->AddPrefabOverride("Component:MeshComponent:Lightmap Scale");
+            prop->GetComponent<scene::MeshComponent>()->SetShadowDistance(40.0f);
+            prop->GetComponent<scene::MeshComponent>()->SetCastShadows(false);
+            prop->AddPrefabOverride("Component:MeshComponent:Shadow Distance");
+            Require(scene::Prefab::UpdateInstance(*prop, &error), error);
+            const auto *refreshed = prop->GetComponent<scene::MeshComponent>();
+            Require(refreshed->GetLightmapScale() == 0.5f, "A refresh dropped an override the prefab leaves at its default");
+            Require(refreshed->GetShadowDistance() == 40.0f && refreshed->GetCastShadows(),
+                    "A refresh did not keep the overridden shadow distance, or kept a setting that is not overridden");
         }
         {
             scene::Scene sourceScene;

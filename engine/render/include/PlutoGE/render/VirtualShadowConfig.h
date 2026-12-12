@@ -47,7 +47,9 @@
 #define PLUTO_VSM_STATS_STATIC_DIRTY (PLUTO_VSM_STATS_MAX_DIRTY_TRIANGLES + 5)
 // Requested pages of the incoming clipmap without depth after this frame's updates: zero once it can be presented.
 #define PLUTO_VSM_STATS_INCOMING_PENDING (PLUTO_VSM_STATS_MAX_DIRTY_TRIANGLES + 6)
-#define PLUTO_VSM_COUNTER_COUNT (((PLUTO_VSM_STATS_INCOMING_PENDING + 64) / 64) * 64)
+// Updates that only redrew dynamic casters over a page's static layer (VirtualShadowParameters::scheduling.w).
+#define PLUTO_VSM_STATS_MOTION_UPDATED (PLUTO_VSM_STATS_MAX_DIRTY_TRIANGLES + 7)
+#define PLUTO_VSM_COUNTER_COUNT (((PLUTO_VSM_STATS_MOTION_UPDATED + 64) / 64) * 64)
 #define PLUTO_VSM_PAGE_METADATA_BYTES 96
 #define PLUTO_VSM_CAPACITY (PLUTO_VSM_ATLAS_TILES * PLUTO_VSM_ATLAS_TILES)
 #define PLUTO_VSM_RESOLUTION (PLUTO_VSM_GRID * PLUTO_VSM_PAGE_SIZE)

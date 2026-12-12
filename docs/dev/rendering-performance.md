@@ -10,7 +10,7 @@ changed. Numbers are from the ThirdPersonProject startup view at 1280×720
 
 ```
 PlutoGERuntime --benchmark-project <project> <out.csv> [frames] [warmup] --frozen-render
-               [--geometry-diagnostic=<mode>] [--capture=<frame.png>] [--serial-render]
+               [--geometry-diagnostic=<mode>] [--capture=<frame.png> [--capture-sequence=<count>]] [--serial-render]
                [--quality=low|medium|high|ultra] [--camera-pan=<degrees>] [--camera-travel=<metres>]
                [--disable-effects=<Type>[,<Type>...]|all] [--cpu-instance-binning] [--no-instance-batching]
                [--toggle-components=<Type>[,<Type>...][:<period>]]
@@ -45,6 +45,11 @@ PlutoGERuntime --benchmark-project <project> <out.csv> [frames] [warmup] --froze
 * `--camera-travel` moves the base camera +/- that many metres along its horizontal forward axis over a
   600-frame cycle. Use it to measure costs that only appear as the camera travels, which panning alone does not
   exercise: LOD changes, producer shadow distances, VSM page churn and the ray-traced GI scene.
+* `--capture-sequence` also saves each of the last `<count>` measured frames (`<frame>_0001.png` onwards), to compare
+  popping, lag and flicker frame by frame. The run advances 1/60 s per frame whatever a frame costs, so two builds
+  show the same moments. Captured frames wait for the GPU: take timings from a run without it. The `camera_*` columns
+  (position, forward axis and vertical focal length, `projection[1][1]`) map a captured pixel to the world, so a change
+  can be followed at a fixed point of a surface rather than on the screen.
 * `--cpu-instance-binning` bins instanced draws on the CPU, without occlusion, instead of with GPU instance culling
   (the default; `PLUTO_GPU_INSTANCE_CULLING=0` does the same outside benchmarks). Use it to A/B the culling. The
   `gpu_cull_instances`, `gpu_cull_outside`, `gpu_cull_occluded`, `gpu_cull_recovered` and `gpu_cull_drawn` columns are

@@ -493,7 +493,7 @@ namespace PlutoGE::render
         baked.directionalityLayer = m_lightmapDirectionalityLayer;
     }
 
-    std::optional<RhiSceneRenderer::PreparedFrame> RhiSceneRenderer::Prepare(std::uint32_t width, std::uint32_t height, const CameraData &cameraData,
+    std::optional<RhiSceneRenderer::PreparedFrame> RhiSceneRenderer::PrepareView(std::uint32_t width, std::uint32_t height, const CameraData &cameraData,
                                   const BasicLighting &sourceLighting, RenderCommandView commands,
                                   RenderCommandView shadowCommands,
                                   std::span<IPostProcessEffect *const> postProcessEffects,
@@ -1220,13 +1220,13 @@ namespace PlutoGE::render
             return entry;
         };
 
-        const bool localShadows = hasSceneLights
+        const bool localShadows = lighting.localShadowsEnabled && (hasSceneLights
             ? std::ranges::any_of(sceneLights, [](const auto *light) {
                 return light && light->type != scene::LightType::Directional && light->type != scene::LightType::Rect &&
                        light->castsShadows;
             })
             : std::ranges::any_of(lighting.spotLights, [](const auto &spot) { return spot.light.castsShadows; }) ||
-              std::ranges::any_of(lighting.pointLights, [](const auto &light) { return light.castsShadows; });
+              std::ranges::any_of(lighting.pointLights, [](const auto &light) { return light.castsShadows; }));
         // A borrowed directional VSM already contains this frame's casters.
         const bool prepareShadowCasters = (lighting.shadowsEnabled && !reuseDirectionalShadows) || localShadows;
         // Skinned casters pay a full deformation before any shadow culling.
@@ -1719,6 +1719,7 @@ namespace PlutoGE::render
                 if (command.probeDebug.x > 0) draw.contributesToGi = false;
                 draw.castsShadow = draw.castsShadow && command.castsShadow;
                 draw.staticGeometry = command.isStatic;
+                draw.hasMoved = command.hasMoved;
                 draw.foliageWind = command.foliageWind;
                 // Only leaves lean on the crown: two-sided and alpha-masked. Imported trees often mark their trunks and
                 // branches two-sided too; on the crown's axis a trunk's crown direction is straight up or down, so its
@@ -1997,7 +1998,8 @@ namespace PlutoGE::render
                                                                        : LocalLightCandidate::Type::Rect;
                 localSceneLights.push_back(light);
                 candidates.push_back({reinterpret_cast<std::uintptr_t>(light), type, light->position, light->GetRange(),
-                                      light->EffectiveIntensity(), light->castsShadows && type != LocalLightCandidate::Type::Rect});
+                                      light->EffectiveIntensity(),
+                                      lighting.localShadowsEnabled && light->castsShadows && type != LocalLightCandidate::Type::Rect});
             }
             const auto lightOrder = m_localLightSelector.Order(candidates, glm::vec3(glm::inverse(cameraData.view)[3]),
                                                                cameraData.projection * cameraData.view);
@@ -2005,12 +2007,12 @@ namespace PlutoGE::render
             {
                 const auto *light = localSceneLights[index];
                 BasicPointLight local{light->position, light->GetRange(), light->color,
-                                      light->EffectiveIntensity(), light->castsShadows};
+                                      light->EffectiveIntensity(), lighting.localShadowsEnabled && light->castsShadows};
                 local.sourceRadius = light->sourceRadius;
                 local.sourceLength = light->type == scene::LightType::Point ? light->sourceLength : 0.0f;
                 local.sourceAxis = light->direction;
                 local.contactShadowLength = m_graphicsQuality.AllowsContactShadows() ? light->contactShadowLength : 0.0f;
-                local.tracedShadows = light->tracedShadows && m_graphicsQuality.AllowsTracedShadows();
+                local.tracedShadows = lighting.localShadowsEnabled && light->tracedShadows && m_graphicsQuality.AllowsTracedShadows();
                 local.volumetricScattering = light->volumetricScattering;
                 // Nadir along the light's forward axis (a spot's beam), horizontal 0 along its x axis.
                 if (light->type != scene::LightType::Rect)
@@ -3026,8 +3028,50 @@ namespace PlutoGE::render
         m_timingStats.totalMs = frame.preparationMs + millisecondsBetween(recordStart, renderEnd);
     }
 
+    std::optional<RhiSceneRenderer::PreparedFrame> RhiSceneRenderer::Prepare(
+        std::uint32_t width, std::uint32_t height, const CameraData &cameraData, const BasicLighting &lighting,
+        RenderCommandView commands, RenderCommandView shadowCommands,
+        std::span<IPostProcessEffect *const> postProcessEffects, std::span<const BasicPostProcessEffect> atmosphereEffects,
+        const TexturePixelReader &texturePixelReader, PostProcessDebugView debugView, bool submit, const scene::Scene *scene,
+        std::optional<std::span<scene::Light *const>> lights,
+        const BasicRenderer::BeforeTemporalResolve &beforeTemporalResolve, bool linearOutput,
+        std::optional<glm::vec2> sharedClipJitter, BasicRenderer::RecordingMode recordingMode)
+    {
+        // Realtime reflection captures first, in the same recording, so this frame's surfaces reflect this frame's
+        // faces. Only a view that begins the recording renders them (overlays and nested views do not). They are
+        // recorded here rather than by Record because each face is prepared and recorded in turn by one nested renderer.
+        bool capturesBegan = false;
+        if (m_device && m_realtimeReflectionCapturesEnabled && scene && lighting.localIblEnabled &&
+            recordingMode == BasicRenderer::RecordingMode::Begin &&
+            RealtimeReflectionCaptures::Any(scene->GetIblCaptureVolumes()))
+        {
+            if (!m_realtimeReflectionCaptures)
+                m_realtimeReflectionCaptures = std::make_unique<RealtimeReflectionCaptures>(*m_device);
+            auto &context = m_device->GetImmediateContext();
+            context.BeginFrame(m_submissionLabel);
+            capturesBegan = true;
+            recordingMode = BasicRenderer::RecordingMode::Append;
+            m_realtimeReflectionCaptures->Update(context, *scene, scene->GetIblCaptureVolumes(),
+                                                 shadowCommands.empty() ? commands : shadowCommands, lighting,
+                                                 atmosphereEffects, texturePixelReader);
+        }
+        auto frame = PrepareView(width, height, cameraData, lighting, commands, shadowCommands, postProcessEffects,
+                                 atmosphereEffects, texturePixelReader, debugView, submit, scene, lights,
+                                 beforeTemporalResolve, linearOutput, sharedClipJitter, recordingMode);
+        // Without a frame to record, nothing else would end the recording the captures began.
+        if (!frame && capturesBegan)
+            m_device->GetImmediateContext().Submit();
+        return frame;
+    }
+
+    void RhiSceneRenderer::SetAsyncComputeEnabled(bool enabled) noexcept
+    {
+        if (m_renderer)
+            m_renderer->SetAsyncComputeEnabled(enabled);
+    }
+
     bool RhiSceneRenderer::Render(std::uint32_t width, std::uint32_t height, const CameraData &cameraData,
-                                  const BasicLighting &sourceLighting, RenderCommandView commands,
+                                  const BasicLighting &lighting, RenderCommandView commands,
                                   RenderCommandView shadowCommands,
                                   std::span<IPostProcessEffect *const> postProcessEffects,
                                   std::span<const BasicPostProcessEffect> atmosphereEffects,
@@ -3038,32 +3082,11 @@ namespace PlutoGE::render
                                   std::optional<glm::vec2> sharedClipJitter,
                                   BasicRenderer::RecordingMode recordingMode)
     {
-        // Realtime reflection captures first, in the same recording, so this frame's surfaces reflect this frame's
-        // faces. Only a view that begins the recording renders them (overlays and nested views do not).
-        bool capturesBegan = false;
-        if (m_realtimeReflectionCapturesEnabled && scene && sourceLighting.localIblEnabled &&
-            recordingMode == BasicRenderer::RecordingMode::Begin &&
-            RealtimeReflectionCaptures::Any(scene->GetIblCaptureVolumes()))
-        {
-            if (!m_realtimeReflectionCaptures)
-                m_realtimeReflectionCaptures = std::make_unique<RealtimeReflectionCaptures>(*m_device);
-            auto &context = m_device->GetImmediateContext();
-            context.BeginFrame(m_submissionLabel);
-            capturesBegan = true;
-            recordingMode = BasicRenderer::RecordingMode::Append;
-            m_realtimeReflectionCaptures->Update(context, *scene, scene->GetIblCaptureVolumes(), commands, shadowCommands,
-                                                 sourceLighting, atmosphereEffects, texturePixelReader);
-        }
-        auto frame = Prepare(width, height, cameraData, sourceLighting, commands, shadowCommands, postProcessEffects,
+        auto frame = Prepare(width, height, cameraData, lighting, commands, shadowCommands, postProcessEffects,
                              atmosphereEffects, texturePixelReader, debugView, submit, scene, lights, beforeTemporalResolve,
                              linearOutput, sharedClipJitter, recordingMode);
         if (!frame)
-        {
-            // The recording the captures began must still end where the frame would have.
-            if (capturesBegan && submit)
-                m_device->GetImmediateContext().Submit();
             return false;
-        }
         Record(*frame);
         return true;
     }

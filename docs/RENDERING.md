@@ -110,6 +110,18 @@ boundaries use the same sampling convention. This avoids undefined helper-lane
 texture LOD at primitive edges, which can otherwise reveal triangulation as
 speckled diagonal lines. Mipmapping and minification filtering remain enabled.
 
+## Per-mesh draw limits
+
+Every Mesh component has three limits, for scenes with many small props:
+
+- **Cast Shadows** turns the mesh's shadow off in every shadow pass.
+- **Draw Distance** is the furthest distance, in metres, at which the mesh is drawn.
+- **Shadow Distance** is the furthest distance at which it casts a shadow. Its default and that of Draw Distance is 0,
+  which means no limit.
+
+Set them on the prefab so that every instance shares them. A small object's shadow stops being visible long before the
+object does, so a short Shadow Distance usually saves the most.
+
 ## Directional shadow behavior
 
 New lights and lights without an explicit saved method use VSM. Saved Cascaded

@@ -5247,7 +5247,7 @@ namespace PlutoGE::render
         RenderGraph sceneGraph;
         const auto masks = m_lightClusters->Masks();
         if (m_lightClusters->Pending())
-            sceneGraph.AddPass({"Light clusters", PassQueue::AsyncCompute,
+            sceneGraph.AddPass({"Light clusters", m_asyncComputeEnabled ? PassQueue::AsyncCompute : PassQueue::Graphics,
                                 {{masks, rhi::BarrierAccess::ComputeShaderWrite}},
                                 [&](rhi::ICommandContext &context)
                                 {

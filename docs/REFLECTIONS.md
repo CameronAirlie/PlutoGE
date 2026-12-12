@@ -91,8 +91,11 @@ Set an `IblCaptureComponent`'s **Update Mode** to **Realtime** and attach it to 
 | Size, Blend Distance, Priority, Intensity | As for baked captures: the box where surfaces use it |
 
 `RealtimeReflectionCaptures`, owned by `RhiSceneRenderer`, renders the faces before the view that begins the frame's
-command recording, in the same recording. Each face goes through a nested scene renderer with scene effects off,
-cascaded shadows of up to 80 m at up to 1024 texels, and captures off, so no capture reflects another. A compute pass
+command recording, in the same recording (`RhiSceneRenderer::Prepare`, so games that record on the render thread get
+them too). Each face goes through a nested scene renderer with scene effects off, two cascades of sun shadows up to 80 m
+at up to 1024 texels, no local-light shadows, and captures off, so no capture reflects another. A face starts from the
+whole scene, not what the camera sees, and keeps what lies in its own view and spans at least a texel
+(`ReflectionCaptureCulling.h`). A compute pass
 copies each face into a strip. Once all six faces exist, a GGX prefilter (`ReflectionCapturePrefilter.slang`) rebuilds
 the atlas in the layout baked captures use (`IblPrefilter.h`), so surfaces read both kinds the same way.
 
@@ -102,7 +105,8 @@ from ambient volumes either: they show the live scene already.
 
 Costs and limitations:
 
-- Every face is a full scene render at the face resolution. The nested renderer and its shader package load the first
+- Every face is a scene render at the face resolution, recorded on the main thread. Its CPU cost follows the number of
+  objects in its view, so a shorter Far Plane helps in dense scenes. The nested renderer and its shader package load the first
   time a scene has a realtime capture, which can cause a one-off hitch.
 - Faces do not run DDGI or other scene effects, so interiors seen in a capture are lit by the sky and lights only.
 - The nested renderer keeps its own copies of scene-wide GPU data it draws with, such as lightmap and probe atlases.

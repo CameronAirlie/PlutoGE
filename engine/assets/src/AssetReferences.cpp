@@ -212,7 +212,12 @@ namespace PlutoGE::assets
             { scan.errors.push_back("Typed managed asset fields require scene format 3."); return; }
             for (const auto &property : context.properties)
             {
-                if (!metadata.declared) { Add(scan, property.value, property.line); continue; }
+                if (!metadata.declared)
+                {
+                    ForEachUntypedManagedValue(property.value, [&](std::string_view element)
+                    { Add(scan, std::string(element), property.line); });
+                    continue;
+                }
                 const auto role = metadata.fields.find(property.name);
                 if (role == metadata.fields.end()) continue;
                 for (auto reference : ManagedAssetFieldReferences(role->second, property.value))

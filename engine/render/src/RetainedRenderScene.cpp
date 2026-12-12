@@ -265,6 +265,7 @@ namespace PlutoGE::render
                     auto &command = producer.expanded[i];
                     const auto &source = producer.source[producer.expandedSources[i]];
                     command.model = source.model; command.previousModel = source.previousModel;
+                    command.hasMoved = source.hasMoved;
                     command.worldBounds = source.worldBounds; command.previousWorldBounds = source.previousWorldBounds;
                     command.sourceRevision = producer.revision;
                 }

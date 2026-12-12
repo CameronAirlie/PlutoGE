@@ -3796,6 +3796,26 @@ namespace PlutoGE::ui
         }
         ImGui::SetItemTooltip("Coarsest-first floor for shadow casters, clamped to the mesh's LOD count.\n"
                               "Use 1 on dense skinned characters to cut shadow-page rendering.");
+        renderFlag("Cast Shadows", meshComponent.GetCastShadows(), [&](bool value) { meshComponent.SetCastShadows(value); },
+                   "Cast Shadows");
+        ImGui::SetItemTooltip("Turn off for parts whose shadow nobody sees, such as lamp lenses: each caster costs time every frame.");
+        const auto renderDistance = [&](const char *label, float value, auto &&apply, const char *tooltip)
+        {
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
+            if (ImGui::DragFloat(label, &value, 1.0f, 0.0f, 10000.0f, value > 0.0f ? "%.0f m" : "Unlimited"))
+            {
+                apply(value);
+                entity.AddPrefabOverride(std::string("Component:MeshComponent:") + label);
+                editorShell.MarkSceneDirty();
+            }
+            ImGui::SetItemTooltip("%s", tooltip);
+        };
+        renderDistance("Draw Distance", meshComponent.GetDrawDistance(), [&](float value) { meshComponent.SetDrawDistance(value); },
+                       "Distance from the camera past which this mesh is not drawn. 0 is unlimited.\n"
+                       "Quality tiers scale it. Its shadow has its own distance.");
+        renderDistance("Shadow Distance", meshComponent.GetShadowDistance(), [&](float value) { meshComponent.SetShadowDistance(value); },
+                       "Distance from the camera past which this mesh casts no shadow. 0 is unlimited.\n"
+                       "Set it on small repeated props: distant shadows of bins and benches cost time and are not seen.");
         if (meshComponent.IsStatic())
         {
             float lightmapScale = meshComponent.GetLightmapScale();

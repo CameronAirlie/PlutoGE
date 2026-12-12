@@ -903,6 +903,8 @@ namespace PlutoGE::render
         // Static geometry (RenderCommand::isStatic): an occluder in lighting bakes, so under shadowmask its sun shadow
         // is already baked (BakedLightingFrame::shadowmask).
         bool staticGeometry = false;
+        // The object has moved since it was first drawn (RenderCommand::hasMoved): a dynamic caster in virtual shadow maps.
+        bool hasMoved = false;
         glm::vec3 shadowBoundsCenter{0.0f};
         float shadowBoundsRadius = -1.0f;
         // World bounding-sphere radius of the draw's largest instance (of the draw itself when not instanced), for
@@ -1217,6 +1219,9 @@ namespace PlutoGE::render
         glm::vec3 directionalColor{1.0f};
         bool shadowsEnabled = false;
         ShadowMethod shadowMethod = ShadowMethod::Virtual;
+        // Whether local lights cast shadows, shadow maps and traced ones alike. Small secondary views (realtime
+        // reflection captures) turn them off.
+        bool localShadowsEnabled = true;
         std::uint32_t virtualShadowPoolPages = PLUTO_VSM_DEFAULT_POOL_PAGES;
         std::uint32_t virtualShadowSpotResolution = 2048;
         std::uint32_t virtualShadowMaxPageAge = 8;
@@ -1586,6 +1591,10 @@ namespace PlutoGE::render
         // waits for driver compiles. Off by default here, so render checks compare the exact variants they name;
         // RhiSceneRenderer turns it on.
         void SetPipelineStandIns(bool enabled);
+        // Whether passes may run on the device's async compute queue (RenderGraph.h PassQueue::AsyncCompute), else inline.
+        // Forking the queue submits what is recorded so far, so a small view recorded ahead of a frame turns it off:
+        // the GPU would otherwise start, then idle until the rest of the frame is recorded.
+        void SetAsyncComputeEnabled(bool enabled) noexcept { m_asyncComputeEnabled = enabled; }
         // Pipeline keys the last frame drew with a stand-in, for checks and diagnostics.
         [[nodiscard]] std::size_t PipelineStandInsInUse() const noexcept
         {
@@ -1753,6 +1762,7 @@ namespace PlutoGE::render
         bool m_compactGeometry = true, m_depthPrepass = true, m_materialCulling = true;
         bool m_surfaceSpecialization = true;
         bool m_pipelineStandIns = false;
+        bool m_asyncComputeEnabled = true;
         bool m_shadowLods = true;
         bool m_cloudTraceInterleave = true;
         bool m_shadowMaskEnabled = true;

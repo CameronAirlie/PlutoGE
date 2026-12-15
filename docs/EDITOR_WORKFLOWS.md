@@ -35,7 +35,8 @@ handler each frame with `Bind(id, handler, enabled)`; the palette and shortcut l
 
 Scene shortcuts act on the scene only while you are working in it: when the Scene Hierarchy or Editor Viewport
 has focus, when the pointer is over the Editor Viewport, or when no panel has focus. This covers Esc (clear
-selection), Ctrl+C / Ctrl+V / Ctrl+D, Delete and Ctrl+G. In the Inspector, Console or an asset editor those keys
+selection), Ctrl+C / Ctrl+V / Ctrl+D, Delete, Ctrl+G, Ctrl+Shift+N (create an empty entity at the scene root) and
+Alt+Shift+N (create an empty child of the selection). In the Inspector, Console or an asset editor those keys
 belong to that panel.
 
 - Gizmo keys (W, E, R) and F (frame selection) work while the pointer is over the Editor Viewport or it has

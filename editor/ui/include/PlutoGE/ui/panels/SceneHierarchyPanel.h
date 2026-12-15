@@ -37,6 +37,9 @@ namespace PlutoGE::ui
         void Shutdown() override;
 
         void ContextMenu();
+        // Queues an empty entity at the scene root, or as a child of the primary selection, then starts renaming
+        // it. Used by the Create Empty commands (Ctrl+Shift+N, Alt+Shift+N).
+        void CreateEmptyEntity(bool asChildOfSelection);
 
     private:
         using EntityId = std::uint32_t;
@@ -59,7 +62,13 @@ namespace PlutoGE::ui
         void HandleRowInteraction(scene::Entity &entity);
         void HandleRowDragDrop(scene::Entity &entity, const RowLayout &row, bool expanded);
         void RenderEntityContextMenu(scene::Entity &entity);
+        // Create entries for presets, at the root (null) or inside `parent`.
         void RenderCreateMenu(scene::Entity *parent);
+        // The menu for empty space and the Scene Root row: create at the root, paste, expand and collapse.
+        void RenderRootContextMenuItems();
+        // The space below the last row: always at least a few rows tall, so there is somewhere to right-click,
+        // click to deselect, or drop entities and assets onto the scene root however full the tree is.
+        void RenderTrailingSpace(float rowHeight);
         void HandleKeyboardNavigation();
         void RevealSelectionChanges();
         void RunDeferredEdits();
@@ -78,7 +87,10 @@ namespace PlutoGE::ui
         void SelectEntity(scene::Entity *entity, bool additive, bool rangeToggle);
         // Mirrors the shell's selection and the ancestors that contain it.
         void SyncSelectionFromShell();
-        void GroupSelectedEntities();
+        // Parents the selection under a new entity at its centre. Group needs two or more entities; Create Empty
+        // Parent wraps a single one too.
+        void GroupSelectedEntities(std::size_t minimumCount = 2, const char *groupName = "New Group",
+                                   const char *editLabel = "Group Selected Entities");
         void SetSelectedPivotsToMeshBounds(bool combined, bool bottomCenter);
         void SetAllExpanded(bool expanded);
         [[nodiscard]] std::vector<EntityId> VisibleEntityIds() const;

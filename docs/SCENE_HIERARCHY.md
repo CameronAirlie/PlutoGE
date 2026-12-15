@@ -28,6 +28,21 @@
   in viewports while keeping them selectable in the hierarchy. Locks belong to
   the editor session: they are not saved and reset when another scene opens.
   Non-default toggles stay visible without hovering.
+- Creating at the scene root never needs a gap in a full tree. There are four
+  ways, after Unity's hierarchy, Unreal's outliner and Godot's scene dock: the
+  **+** button left of the search field; right-clicking the **Scene Root** row;
+  right-clicking the space below the last row, which always stays at least
+  three rows tall (past the end of the scroll range when the tree overflows);
+  and Ctrl+Shift+N for an empty entity. The space below the rows is also a drop
+  target for the end of the root list, and clicking it clears the selection.
+- The Create menu lists Empty Entity and Camera first, then submenus: 3D Object
+  (primitives, physics primitives, ground), Light, Environment, Terrain & Water,
+  Effects, Physics & AI, Audio, Templates (outdoor environment, basic scene, car)
+  and UI. Hover an entry for what it makes. New roots appear where you are
+  looking, except world-level objects (sun, sky, fog, terrain, ocean).
+- A row's context menu starts with Create Empty Child (Alt+Shift+N), Create
+  Child (the same menu, inside that entity) and Create Empty Parent, which puts
+  a new entity in the selection's place and moves the selection beneath it.
 - Search and component filtering show matches plus the ancestors leading to
   them (muted). Results are cached and refresh when the criteria change, after
   hierarchy edits, and every 0.25 s to pick up edits made in other panels.
@@ -70,13 +85,16 @@ on every selection change), `GetEntityLocks()` and `FrameSelectedEntity()`.
 
 To add an icon, append a rule to `kRules` in `HierarchyEntityIcons.cpp` (and the
 glyph to `EditorIcons.h` and its `Ranges`). To add a preset, append a
-definition to `kPresets` in `HierarchyEntityPresets.cpp`.
+definition to `kPresets` in `HierarchyEntityPresets.cpp`; its `category` names
+the submenu (null for the top of the menu). Presets that add components should
+use `AddAuthoredComponent`, which applies the same defaults as Add Component.
 
 ## Verification
 
 `PlutoGESceneHierarchyTests` covers sibling ordering, drop zones and placement
 (including expanded parents, cycles and block moves), keyboard navigation,
-expansion, filter caching, selection revisions, locks and icon rules.
+expansion, filter caching, selection revisions, locks, icon rules and the
+create presets (every preset but the terrain ones runs under a parent).
 
 Interactive checks (OpenGL and Vulkan, each density): collapse a parent of the
 selection and confirm the marker; pick a nested entity in the viewport and

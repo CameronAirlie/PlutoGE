@@ -3,31 +3,31 @@ NAME	Visual Fidelity Lab
 ASSET_DIR	Assets
 STARTUP_SCENE	project://Scenes/VisualFidelityLab.plutoscene
 BUILD_USED_ASSETS_ONLY	0
+BUILD_PROFILE	Development
 SERVER_SCENE	
 SERVER_OUTPUT	Build/Server/GameServer.exe
 SERVER_TICK_RATE	60
 SCRIPT_ASSEMBLY	project://Managed/Visual_Fidelity_Lab.Scripts.dll
-LOADING_ACCENT	0.65	0.68	0.72
-QUALITY_PRESET	0	1	512	1	40	1	0	0	0	0	0	0	0
-QUALITY_PRESET	1	1	1024	2	80	1	1	0	0	0	1	0	0
-QUALITY_PRESET	2	1	2048	4	150	0	1	1	1	1	1	0	0
-QUALITY_PRESET	3	1	4096	4	300	0	1	1	1	1	1	1	1
+QUALITY_TIER	0	enabled=1	textureDetail=0.5	anisotropicFiltering=2	meshDetail=0.5	drawDistance=0.6	decalDistance=40	shadowResolution=512	shadowCascades=1	shadowDistance=40	cascadedShadows=1	spotShadowResolution=512	pointShadowResolution=256	contactShadows=0	contactHardeningShadows=0	distantShadows=1	tracedShadows=0	foliageShadowSway=0	ambientOcclusion=0	ambientOcclusionSamples=8	globalIllumination=0	giRays=64	ssgiSteps=8	ssgiRays=1	vctCones=3	vctTraceResolution=0.25	reflections=0	reflectionSteps=16	volumetrics=0	cloudSteps=16	cloudResolution=0.25	fogSteps=8	fogResolution=0.25	fogFroxelDetail=0.5	particleDensity=0.5	bloom=0	bloomPasses=3	depthOfField=0	depthOfFieldQuality=0	motionBlur=0	motionBlurQuality=0	terrainAntiTiling=0	foliageDetail=0.6	grassDensity=0.4	grassDistance=0.5
+QUALITY_TIER	1	enabled=1	textureDetail=1	anisotropicFiltering=4	meshDetail=0.75	drawDistance=0.8	decalDistance=80	shadowResolution=1024	shadowCascades=2	shadowDistance=80	cascadedShadows=1	spotShadowResolution=1024	pointShadowResolution=512	contactShadows=1	contactHardeningShadows=0	distantShadows=1	tracedShadows=1	foliageShadowSway=1	ambientOcclusion=1	ambientOcclusionSamples=16	globalIllumination=0	giRays=96	ssgiSteps=12	ssgiRays=1	vctCones=4	vctTraceResolution=0.25	reflections=0	reflectionSteps=32	volumetrics=0	cloudSteps=24	cloudResolution=0.5	fogSteps=12	fogResolution=0.5	fogFroxelDetail=0.5	particleDensity=0.75	bloom=1	bloomPasses=4	depthOfField=0	depthOfFieldQuality=0	motionBlur=0	motionBlurQuality=0	terrainAntiTiling=1	foliageDetail=0.75	grassDensity=0.7	grassDistance=0.75
+QUALITY_TIER	2	enabled=1	textureDetail=1	anisotropicFiltering=8	meshDetail=1	drawDistance=1	decalDistance=10000	shadowResolution=2048	shadowCascades=4	shadowDistance=150	cascadedShadows=0	spotShadowResolution=2048	pointShadowResolution=512	contactShadows=1	contactHardeningShadows=1	distantShadows=1	tracedShadows=1	foliageShadowSway=1	ambientOcclusion=1	ambientOcclusionSamples=32	globalIllumination=1	giRays=256	ssgiSteps=32	ssgiRays=4	vctCones=6	vctTraceResolution=1	reflections=1	reflectionSteps=128	volumetrics=1	cloudSteps=128	cloudResolution=1	fogSteps=64	fogResolution=1	fogFroxelDetail=1	particleDensity=1	bloom=1	bloomPasses=8	depthOfField=0	depthOfFieldQuality=1	motionBlur=0	motionBlurQuality=1	terrainAntiTiling=1	foliageDetail=1	grassDensity=1	grassDistance=1
+QUALITY_TIER	3	enabled=1	textureDetail=1	anisotropicFiltering=16	meshDetail=1	drawDistance=1	decalDistance=10000	shadowResolution=4096	shadowCascades=4	shadowDistance=300	cascadedShadows=0	spotShadowResolution=2048	pointShadowResolution=512	contactShadows=1	contactHardeningShadows=1	distantShadows=1	tracedShadows=1	foliageShadowSway=1	ambientOcclusion=1	ambientOcclusionSamples=32	globalIllumination=1	giRays=256	ssgiSteps=32	ssgiRays=4	vctCones=6	vctTraceResolution=1	reflections=1	reflectionSteps=128	volumetrics=1	cloudSteps=128	cloudResolution=1	fogSteps=64	fogResolution=1	fogFroxelDetail=1	particleDensity=1	bloom=1	bloomPasses=8	depthOfField=1	depthOfFieldQuality=2	motionBlur=1	motionBlurQuality=2	terrainAntiTiling=1	foliageDetail=1	grassDensity=1	grassDistance=1
 WINDOW_TITLE	PlutoGE Visual Fidelity Lab
 WINDOW_SIZE	1600	900
 VSYNC	0
+MAX_FRAME_RATE	0
 GRAPHICS_API	Vulkan
 RUNTIME_UPSCALER	None
 RUNTIME_UPSCALER_QUALITY	Quality
+OCCLUSION_CULLING	Off
+RETAIN_SHADOW_CASCADES	1
+SHADOW_CASTER_MIN_TEXELS	1
+RAY_TRACED_MIN_INSTANCE_RADIUS	0.5
+TRACED_SHADOW_LIGHTS	8
+TEXTURE_STREAMING	0	0
+RAY_TRACED_GEOMETRY_DETAIL	CoarsestLod
 RUNTIME_RENDER_SCALE	1
 RUNTIME_UPSCALE_SHARPNESS	0.25
-EDITOR_FONT_SIZE	15
-EDITOR_FONT	Martian Mono
-EDITOR_CAMERA_POSITION	-6.93164	3.89933	28.0346
-EDITOR_CAMERA_SPEED	12
-EDITOR_CAMERA_RUNTIME_UI	0
-EDITOR_CAMERA_ROTATION	389.759	-11.8623
-EDITOR_CAMERA_LENS	55	0.1	250
-EDITOR_CAMERA_POST_PROCESS_PRESET	project://PostProcessing/Reference.plutopostprocess
 ASSET	engine://builtin/material/default	0	Material
 ASSET	engine://builtin/material/default-shaded	0	Material
 ASSET	engine://builtin/mesh/cube	0	Mesh
@@ -35,6 +35,7 @@ ASSET	engine://builtin/mesh/cylinder	0	Mesh
 ASSET	engine://builtin/mesh/plane	0	Mesh
 ASSET	engine://builtin/mesh/quad	0	Mesh
 ASSET	engine://builtin/mesh/sphere	0	Mesh
+ASSET	engine://builtin/particles/water-splash	0	Particle System
 ASSET	engine://builtin/shadergraph/default-lit	0	Shader Graph
 ASSET	engine://builtin/shadergraph/default-unlit	0	Shader Graph
 ASSET	project://Materials/BLACK_M0.5_R0.04.plutomaterial	177	Material
@@ -265,7 +266,7 @@ ASSET	project://Materials/Studio3.plutomaterial	169	Material
 ASSET	project://Materials/Subsurface0.plutomaterial	231	Material
 ASSET	project://Materials/Subsurface1.plutomaterial	233	Material
 ASSET	project://Materials/Subsurface2.plutomaterial	231	Material
-ASSET	project://Materials/Texture_ALBEDO.plutomaterial	213	Material
+ASSET	project://Materials/Texture_ALBEDO.plutomaterial	688	Material
 ASSET	project://Materials/Texture_MASK.plutomaterial	225	Material
 ASSET	project://Materials/Texture_NORMAL.plutomaterial	217	Material
 ASSET	project://Materials/Texture_ROUGHNESS.plutomaterial	222	Material
@@ -300,12 +301,12 @@ ASSET	project://Materials/White.plutomaterial	168	Material
 ASSET	project://PostProcessing/GI.plutopostprocess	989	Post Process Preset
 ASSET	project://PostProcessing/NoSSR.plutopostprocess	989	Post Process Preset
 ASSET	project://PostProcessing/Presentation.plutopostprocess	989	Post Process Preset
-ASSET	project://PostProcessing/Reference.plutopostprocess	989	Post Process Preset
-ASSET	project://Scenes/VisualFidelityLab.plutoscene	513224	Scene
+ASSET	project://PostProcessing/Reference.plutopostprocess	2806	Post Process Preset
+ASSET	project://Scenes/VisualFidelityLab.plutoscene	10068003	Scene
 ASSET	project://Scenes/VisualFidelityLab_LocalOnly.plutoscene	408306	Scene
 ASSET	project://Scenes/VisualFidelityLab_Night.plutoscene	408304	Scene
 ASSET	project://Scenes/VisualFidelityLab_Sunset.plutoscene	408302	Scene
-ASSET	project://Textures/Checker.png	1385	Texture
+ASSET	project://Textures/Checker.png	1234	Texture
 ASSET	project://Textures/Cutout.png	1383	Texture
 ASSET	project://Textures/Label_0f3fcd6f7f9f.png	1015	Texture
 ASSET	project://Textures/Label_1d464f4ecc27.png	254	Texture

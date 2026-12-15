@@ -14,6 +14,7 @@
 #include "PlutoGE/ui/panels/PostProcessEditorPanel.h"
 #include "PlutoGE/ui/panels/ProfilerPanel.h"
 #include "PlutoGE/ui/panels/RmlDocumentEditorPanel.h"
+#include "PlutoGE/ui/panels/SceneHierarchyPanel.h"
 #include "PlutoGE/ui/panels/UIThemeEditorPanel.h"
 #include "PlutoGE/ui/panels/ViewportPanel.h"
 
@@ -59,6 +60,9 @@ namespace PlutoGE::ui
         add("scene.delete", "Delete Entity", "Edit", ImGuiKey_Delete, Scope::Scene);
         add("scene.deselect", "Clear Selection", "Edit", ImGuiKey_Escape, Scope::Scene);
         add("scene.dropToGround", "Drop Selection onto Ground...", "Edit", ImGuiKey_None);
+        // Unity's bindings for the same commands.
+        add("scene.createEmpty", "Create Empty Entity", "Edit", CtrlShift(ImGuiKey_N), Scope::Scene);
+        add("scene.createEmptyChild", "Create Empty Child Entity", "Edit", ImGuiMod_Alt | ImGuiMod_Shift | ImGuiKey_N, Scope::Scene);
 
         add("play.play", "Play", "Play", ImGuiKey_F5, Scope::Editor);
         add("play.stop", "Stop", "Play", ImGuiMod_Shift | ImGuiKey_F5, Scope::Editor);
@@ -112,6 +116,11 @@ namespace PlutoGE::ui
         m_commands.Bind("scene.delete", [this] { DeleteSelectedEntity(); }, editing && hasSelection && !foliageToolHandledKey);
         m_commands.Bind("scene.deselect", [this] { SetSelectedEntity(nullptr); }, editing && hasSelection && !foliageToolHandledKey);
         m_commands.Bind("scene.dropToGround", [this] { m_showGroundPlacement = true; }, editing && hasSelection && !m_activeBakeTask);
+        if (m_sceneHierarchyPanel)
+        {
+            m_commands.Bind("scene.createEmpty", [this] { m_sceneHierarchyPanel->CreateEmptyEntity(false); }, editing && m_scene);
+            m_commands.Bind("scene.createEmptyChild", [this] { m_sceneHierarchyPanel->CreateEmptyEntity(true); }, editing && hasSelection);
+        }
         if (m_gameViewportPanel)
             m_commands.Bind("view.gameViewportFullscreen", [this] { m_gameViewportPanel->ToggleFullscreen(); });
         m_commands.Bind("build.scripts", [this] { BuildProjectScripts(); }, m_project && !IsRuntimeExportProject());

@@ -21,6 +21,7 @@
 #include "PlutoGE/ui/panels/ContentBrowserPanel.h"
 
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include <algorithm>
 #include <cctype>
@@ -524,15 +525,63 @@ namespace PlutoGE::ui
         {
             SelectEntity(&entity, false, false);
         }
-        ImGui::BeginDisabled(m_selectedEntityIds.size() < 2);
+        const bool multiple = m_selectedEntityIds.size() > 1;
+        // Creation first, as in Unity and Godot: it is what the menu is opened for most often.
+        const std::string emptyChildShortcut = shell.GetCommands().GetShortcutText("scene.createEmptyChild");
+        if (ImGui::MenuItem("Create Empty Child", emptyChildShortcut.c_str()))
+        {
+            Defer([this, id]() { CreatePresetEntity(GetEmptyEntityPreset(), id); });
+        }
+        if (ImGui::BeginMenu("Create Child"))
+        {
+            RenderCreateMenu(&entity);
+            ImGui::EndMenu();
+        }
+        if (ImGui::MenuItem(multiple ? "Create Empty Parent for Selection" : "Create Empty Parent"))
+        {
+            Defer([this]() { GroupSelectedEntities(1, "New Parent", "Create Empty Parent"); });
+        }
+        ImGui::SetItemTooltip("Puts a new entity in this one's place and moves the selection beneath it.");
+        ImGui::Separator();
+        if (ImGui::MenuItem("Rename", "F2"))
+        {
+            BeginRename(&entity);
+        }
+        if (ImGui::MenuItem("Duplicate", "Ctrl+D"))
+        {
+            Defer([]() { EditorShell::GetInstance().DuplicateSelectedEntity(); });
+        }
+        if (ImGui::MenuItem("Copy", "Ctrl+C"))
+        {
+            shell.CopySelectedEntity();
+        }
+        ImGui::BeginDisabled(!shell.HasCopiedEntity());
+        if (ImGui::MenuItem("Paste", "Ctrl+V"))
+        {
+            Defer([]() { EditorShell::GetInstance().PasteCopiedEntity(); });
+        }
+        ImGui::EndDisabled();
+        if (ImGui::MenuItem(multiple ? "Delete Selected" : "Delete", "Del"))
+        {
+            Defer([this, id]() { DeleteEntity(id); });
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem("Frame Selected", "F"))
+        {
+            shell.FrameSelectedEntity();
+        }
+        ImGui::BeginDisabled(!multiple);
         if (ImGui::MenuItem("Group Selected", "Ctrl+G"))
         {
             Defer([this]() { GroupSelectedEntities(); });
         }
         ImGui::EndDisabled();
+        if (entity.GetParent() && ImGui::MenuItem("Move to Scene Root"))
+        {
+            QueueMove(id, 0, HierarchyDropZone::Inside, false);
+        }
         if (ImGui::BeginMenu("Set Pivot"))
         {
-            const bool multiple = m_selectedEntityIds.size() > 1;
             if (ImGui::MenuItem(multiple ? "Individual Centres" : "Bounds Centre"))
             {
                 SetSelectedPivotsToMeshBounds(false, false);
@@ -550,32 +599,6 @@ namespace PlutoGE::ui
                     SetSelectedPivotsToMeshBounds(true, true);
             }
             ImGui::EndMenu();
-        }
-        ImGui::Separator();
-        if (ImGui::MenuItem("Rename", "F2"))
-        {
-            BeginRename(&entity);
-        }
-        if (ImGui::MenuItem("Frame Selected", "Enter"))
-        {
-            shell.FrameSelectedEntity();
-        }
-        if (ImGui::MenuItem("Copy", "Ctrl+C"))
-        {
-            shell.CopySelectedEntity();
-        }
-        if (ImGui::MenuItem("Duplicate", "Ctrl+D"))
-        {
-            Defer([]() { EditorShell::GetInstance().DuplicateSelectedEntity(); });
-        }
-        if (ImGui::BeginMenu("Create Child"))
-        {
-            RenderCreateMenu(&entity);
-            ImGui::EndMenu();
-        }
-        if (entity.GetParent() && ImGui::MenuItem("Unparent"))
-        {
-            QueueMove(id, 0, HierarchyDropZone::Inside, false);
         }
         if (!entity.GetChildren().empty())
         {
@@ -641,32 +664,63 @@ namespace PlutoGE::ui
             }
         }
         ImGui::Separator();
+        ImGui::BeginDisabled(EditorShell::GetInstance().GetProject() == nullptr);
         if (ImGui::MenuItem("Save As Prefab"))
         {
             SaveEntityAsPrefab(entity);
         }
-        if (ImGui::MenuItem("Delete Entity", "Del"))
-        {
-            Defer([this, id]() { DeleteEntity(id); });
-        }
+        ImGui::EndDisabled();
     }
 
     void SceneHierarchyPanel::RenderCreateMenu(scene::Entity *parent)
     {
         const EntityId parentId = parent ? parent->GetID() : 0;
-        for (const auto &preset : GetEntityPresets())
+        const auto presets = GetEntityPresets();
+        const auto item = [&](const EntityPresetDefinition &preset, bool firstInMenu)
         {
-            if (preset.separatorBefore)
-            {
+            // A separator at the top of a submenu would be an empty gap.
+            if (preset.separatorBefore && !firstInMenu)
                 ImGui::Separator();
-            }
-            if (ImGui::MenuItem(preset.menuLabel))
-            {
-                // Presets live in a static table, so the reference outlives the edit.
+            const std::string shortcut = &preset == &GetEmptyEntityPreset()
+                                             ? EditorShell::GetInstance().GetCommands().GetShortcutText(parent ? "scene.createEmptyChild" : "scene.createEmpty")
+                                             : std::string();
+            // Presets live in a static table, so the reference outlives the edit.
+            if (ImGui::MenuItem(preset.menuLabel, shortcut.empty() ? nullptr : shortcut.c_str()))
                 Defer([this, &preset, parentId]() { CreatePresetEntity(preset, parentId); });
-            }
+            if (preset.tooltip)
+                ImGui::SetItemTooltip("%s", preset.tooltip);
+        };
+
+        if (parent)
+        {
+            ImGui::TextDisabled("Inside %s", parent->GetName().empty() ? "Entity" : parent->GetName().c_str());
+            ImGui::Separator();
         }
+        for (const auto &preset : presets)
+            if (!preset.category)
+                item(preset, false);
         ImGui::Separator();
+
+        // Submenus in the order their first preset appears.
+        std::vector<std::string_view> categories;
+        for (const auto &preset : presets)
+            if (preset.category && std::find(categories.begin(), categories.end(), preset.category) == categories.end())
+                categories.emplace_back(preset.category);
+        for (const auto category : categories)
+        {
+            if (!ImGui::BeginMenu(category.data()))
+                continue;
+            bool first = true;
+            for (const auto &preset : presets)
+            {
+                if (preset.category && category == preset.category)
+                {
+                    item(preset, first);
+                    first = false;
+                }
+            }
+            ImGui::EndMenu();
+        }
         if (ImGui::BeginMenu("UI"))
         {
             for (const auto &preset : GetUIWidgetPresets())
@@ -1054,10 +1108,10 @@ namespace PlutoGE::ui
     // ---------------------------------------------------------------------
     // Group and pivots
 
-    void SceneHierarchyPanel::GroupSelectedEntities()
+    void SceneHierarchyPanel::GroupSelectedEntities(std::size_t minimumCount, const char *groupName, const char *editLabel)
     {
         auto *scene = EditorShell::GetInstance().GetEngine().GetScene();
-        if (!scene || m_selectedEntityIds.size() < 2)
+        if (!scene || m_selectedEntityIds.size() < minimumCount)
         {
             return;
         }
@@ -1071,7 +1125,7 @@ namespace PlutoGE::ui
                 entities.push_back(entity);
             }
         }
-        if (entities.size() < 2)
+        if (entities.empty() || entities.size() < minimumCount)
         {
             return;
         }
@@ -1081,7 +1135,7 @@ namespace PlutoGE::ui
                         { return entity->GetParent() != commonParent; }))
         {
             EditorShell::GetInstance().Log(EditorShell::ConsoleSeverity::Warning,
-                                           "Group Selected requires all selected entities to have the same parent.");
+                                           std::string(editLabel) + " requires all selected entities to have the same parent.");
             return;
         }
 
@@ -1109,10 +1163,10 @@ namespace PlutoGE::ui
         std::vector<scene::EntityID> groupedIds;
         groupedIds.reserve(entities.size());
         for (const auto *entity : entities) groupedIds.push_back(entity->GetID());
-        EditorShell::GetInstance().ExecuteSceneEdit("Group Selected Entities",
-                                                    [scene, commonParent, entities, pivot, &group]()
+        EditorShell::GetInstance().ExecuteSceneEdit(editLabel,
+                                                    [scene, commonParent, entities, pivot, groupName, &group]()
                                                     {
-                                                        auto groupEntity = std::make_unique<scene::Entity>(scene::EntityConfig{.name = "New Group"});
+                                                        auto groupEntity = std::make_unique<scene::Entity>(scene::EntityConfig{.name = groupName});
                                                         group = scene->AddEntity(std::move(groupEntity), commonParent);
                                                         if (!group)
                                                         {
@@ -1169,7 +1223,13 @@ namespace PlutoGE::ui
         }
 
         PinnedRow(icons::SceneAsset, "Scene Root##HierarchyRootTarget", false);
-        ImGui::SetItemTooltip("Drop entities or assets here to place them at the scene root");
+        ImGui::SetItemTooltip("Drop entities or assets here to place them at the scene root.\nRight-click to create at the root.");
+        // Unity's scene header row works the same way: its menu creates at the root.
+        if (ImGui::BeginPopupContextItem("##SceneRootMenu"))
+        {
+            RenderRootContextMenuItems();
+            ImGui::EndPopup();
+        }
         if (ImGui::BeginDragDropTarget())
         {
             if (const ImGuiPayload *payload = ImGui::AcceptDragDropPayload(kHierarchyDragDropPayload))
@@ -1188,6 +1248,19 @@ namespace PlutoGE::ui
     {
         const ImGuiStyle &style = ImGui::GetStyle();
         const float buttonWidth = ImGui::GetFrameHeight();
+        // The "+" create button, as in Unity's hierarchy and Godot's scene dock: creating at the root never
+        // depends on finding empty space in a full tree.
+        if (ImGui::Button(icons::Plus, ImVec2(buttonWidth, 0.0f)))
+        {
+            ImGui::OpenPopup("##HierarchyCreatePopup");
+        }
+        ImGui::SetItemTooltip("Create an entity at the scene root");
+        if (ImGui::BeginPopup("##HierarchyCreatePopup"))
+        {
+            RenderCreateMenu(nullptr);
+            ImGui::EndPopup();
+        }
+        ImGui::SameLine(0.0f, style.ItemInnerSpacing.x);
         ImGui::SetNextItemWidth(std::max(1.0f, ImGui::GetContentRegionAvail().x - (buttonWidth + style.ItemInnerSpacing.x) * 2.0f));
         if (ImGui::InputTextWithHint("##HierarchySearch", "Search entities...", m_searchBuffer.data(), m_searchBuffer.size()))
         {
@@ -1230,6 +1303,33 @@ namespace PlutoGE::ui
             m_filter.ClearCriteria();
         }
         m_filter.Refresh(&scene, ImGui::GetTime());
+    }
+
+    void SceneHierarchyPanel::RenderTrailingSpace(float rowHeight)
+    {
+        // Like Unity's hierarchy and Unreal's outliner, the tree keeps empty space below its last row: it fills
+        // the rest of the panel, and when the rows overflow it adds a few rows' worth past the end of the scroll
+        // range. Right-clicking there opens the panel menu (Create at root, Paste), clicking deselects, and
+        // dropping an entity there moves it to the end of the scene root.
+        constexpr float kMinimumRows = 3.0f;
+        const float height = std::max(ImGui::GetContentRegionAvail().y, rowHeight * kMinimumRows);
+        const ImVec2 min = ImGui::GetCursorScreenPos();
+        const ImVec2 max(min.x + std::max(ImGui::GetContentRegionAvail().x, 1.0f), min.y + height);
+        // Not hoverable, so the panel's context menu and click-to-deselect treat it as empty space.
+        ImGui::Dummy(ImVec2(max.x - min.x, height));
+
+        if (!ImGui::BeginDragDropTargetCustom(ImRect(min, max), ImGui::GetID("##HierarchyTrailingSpace")))
+            return;
+        if (const ImGuiPayload *payload = ImGui::AcceptDragDropPayload(kHierarchyDragDropPayload, ImGuiDragDropFlags_AcceptBeforeDelivery |
+                                                                                                    ImGuiDragDropFlags_AcceptNoDrawDefaultRect))
+        {
+            DrawDropLine(*ImGui::GetWindowDrawList(), min.x + ImGui::GetStyle().FramePadding.x, max.x, min.y);
+            if (payload->IsDelivery())
+                QueueMove(*static_cast<const EntityId *>(payload->Data), 0, HierarchyDropZone::Inside, false);
+        }
+        if (const ImGuiPayload *payload = ImGui::AcceptDragDropPayload(kContentBrowserAssetDragDropPayload))
+            QueueAssetDrop(ReadAssetPayload(*payload), 0);
+        ImGui::EndDragDropTarget();
     }
 
     void SceneHierarchyPanel::RenderTree(scene::Scene &scene)
@@ -1287,6 +1387,7 @@ namespace PlutoGE::ui
                         ImGui::Dummy(ImVec2(0.0f, rowHeight)); // Removed since the list was built: keep the layout.
                 }
             }
+            RenderTrailingSpace(rowHeight);
         }
         ImGui::PopStyleColor(3);
         m_scrollToEntityId = 0;
@@ -1352,28 +1453,47 @@ namespace PlutoGE::ui
     {
         if (ImGui::BeginPopupContextWindow("PanelContextMenu", ImGuiPopupFlags_NoOpenOverItems))
         {
-            ImGui::BeginDisabled(!EditorShell::GetInstance().HasCopiedEntity());
-            if (ImGui::MenuItem("Paste", "Ctrl+V"))
-            {
-                Defer([]() { EditorShell::GetInstance().PasteCopiedEntity(); });
-            }
-            ImGui::EndDisabled();
-            ImGui::Separator();
-            if (ImGui::BeginMenu("Create"))
-            {
-                RenderCreateMenu(nullptr);
-                ImGui::EndMenu();
-            }
-            ImGui::Separator();
-            if (ImGui::MenuItem("Expand All"))
-            {
-                SetAllExpanded(true);
-            }
-            if (ImGui::MenuItem("Collapse All"))
-            {
-                SetAllExpanded(false);
-            }
+            RenderRootContextMenuItems();
             ImGui::EndPopup();
         }
+    }
+
+    void SceneHierarchyPanel::RenderRootContextMenuItems()
+    {
+        // The create entries sit directly in the menu, as in Unity's hierarchy: one click fewer for the most
+        // common reason to right-click empty space.
+        ImGui::TextDisabled("Create at scene root");
+        RenderCreateMenu(nullptr);
+        ImGui::Separator();
+        ImGui::BeginDisabled(!EditorShell::GetInstance().HasCopiedEntity());
+        if (ImGui::MenuItem("Paste", "Ctrl+V"))
+        {
+            Defer([]() { EditorShell::GetInstance().PasteCopiedEntity(); });
+        }
+        ImGui::EndDisabled();
+        ImGui::Separator();
+        if (ImGui::MenuItem("Expand All"))
+        {
+            SetAllExpanded(true);
+        }
+        if (ImGui::MenuItem("Collapse All"))
+        {
+            SetAllExpanded(false);
+        }
+    }
+
+    void SceneHierarchyPanel::CreateEmptyEntity(bool asChildOfSelection)
+    {
+        EntityId parentId = 0;
+        if (asChildOfSelection)
+        {
+            const auto *selected = EditorShell::GetInstance().GetSelectedEntity();
+            if (!selected)
+                return;
+            parentId = selected->GetID();
+        }
+        // Commands run between frames' panel rendering, never during the row walk, so this need not be deferred
+        // (and still works while the hierarchy tab is hidden).
+        CreatePresetEntity(GetEmptyEntityPreset(), parentId);
     }
 }

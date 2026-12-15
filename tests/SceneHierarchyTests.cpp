@@ -1,6 +1,14 @@
+#include "PlutoGE/assets/AssetManager.h"
 #include "PlutoGE/scene/Entity.h"
 #include "PlutoGE/scene/Scene.h"
+#include "PlutoGE/scene/components/CameraComponent.h"
+#include "PlutoGE/scene/components/ColliderComponent.h"
 #include "PlutoGE/scene/components/LightComponent.h"
+#include "PlutoGE/scene/components/MeshComponent.h"
+#include "PlutoGE/scene/components/RigidbodyComponent.h"
+#include "PlutoGE/scene/components/RiverComponent.h"
+#include "PlutoGE/scene/components/SplineComponent.h"
+#include "PlutoGE/ui/hierarchy/HierarchyEntityPresets.h"
 #include "PlutoGE/ui/EditorIcons.h"
 #include "PlutoGE/ui/EntityLocks.h"
 #include "PlutoGE/ui/EntitySelection.h"
@@ -207,6 +215,58 @@ namespace
                     icon(*lamp) == ui::icons::EntityPointLight,
                 "Icons must follow the most specific matching rule");
     }
+
+    const ui::EntityPresetDefinition &FindPreset(std::string_view label)
+    {
+        for (const auto &preset : ui::GetEntityPresets())
+            if (label == preset.menuLabel) return preset;
+        throw std::runtime_error("Missing create preset: " + std::string(label));
+    }
+
+    void TestCreatePresets()
+    {
+        const auto presets = ui::GetEntityPresets();
+        Require(&presets.front() == &ui::GetEmptyEntityPreset() && !presets.front().category,
+                "Empty Entity must lead the Create menu, outside any submenu");
+        for (const auto &preset : presets)
+        {
+            Require(preset.create && preset.menuLabel && preset.editLabel, "Every preset needs labels and a create function");
+            for (const auto &other : presets)
+                Require(&other == &preset || std::string_view(other.menuLabel) != preset.menuLabel,
+                        "Preset labels must be unique");
+        }
+
+        // Terrain presets write project files through the editor shell, so they are covered by the terrain tests.
+        assets::AssetManager assets;
+        scene::Scene scene;
+        auto *parent = Add(scene, "Parent");
+        const ui::EntityPresetContext context{.scene = scene, .parent = parent, .assets = assets, .sceneHasCamera = false};
+        for (const auto &preset : presets)
+        {
+            const std::string_view label = preset.menuLabel;
+            if (label == "Terrain" || label == "Terrain World") continue;
+            auto *created = preset.create(context);
+            Require(created && created->GetParent() == parent, "Create Child presets must create under the parent");
+        }
+
+        const auto *spot = FindPreset("Spot Light").create(context);
+        Require(spot->GetComponent<scene::LightComponent>()->GetLight().type == scene::LightType::Spot, "Spot Light must be a spot light");
+        const auto *physicsCube = FindPreset("Physics Cube").create(context);
+        Require(physicsCube->HasComponent<scene::ColliderComponent>() && physicsCube->HasComponent<scene::RigidbodyComponent>() &&
+                    physicsCube->HasComponent<scene::MeshComponent>(),
+                "Physics Cube must have a mesh, collider and rigidbody");
+        const auto *trigger = FindPreset("Trigger Volume").create(context);
+        Require(trigger->GetComponent<scene::ColliderComponent>()->IsTrigger(), "Trigger Volume must be a trigger");
+        const auto *river = FindPreset("River").create(context);
+        Require(river->HasComponent<scene::RiverComponent>() && river->GetComponent<scene::SplineComponent>()->GetPoints().size() >= 2,
+                "River needs its spline points and River component");
+        const auto *outdoor = FindPreset("Outdoor Environment").create(context);
+        Require(Names(outdoor->GetChildren()) == "SunSkyHeight Fog", "Outdoor Environment must hold a sun, sky and fog");
+        const auto *basic = FindPreset("Basic Scene").create(context);
+        bool hasCamera = false;
+        for (const auto *child : basic->GetChildren()) hasCamera |= child->HasComponent<scene::CameraComponent>();
+        Require(hasCamera, "Basic Scene must include a camera");
+    }
 }
 
 int main()
@@ -219,6 +279,7 @@ try
     TestFilter();
     TestSelectionAndLocks();
     TestIcons();
+    TestCreatePresets();
     std::cout << "Scene hierarchy tests passed\n";
     return 0;
 }

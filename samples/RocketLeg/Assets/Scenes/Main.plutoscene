@@ -11,6 +11,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -78,6 +81,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cube	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -194,6 +200,9 @@ PROPERTY	ModelObjectId	2	8304543162605655381	0
 PROPERTY	MeshAssetReference	2	asset://32d301b41b6eb97004e870f5183a0164#8304543162605655381	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -211,6 +220,9 @@ PROPERTY	ModelObjectId	2	2560507712007002891	0
 PROPERTY	MeshAssetReference	2	asset://9770612b26a1e7c61c174e942be062ef#2560507712007002891	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -228,6 +240,9 @@ PROPERTY	ModelObjectId	2	82335095761038921	0
 PROPERTY	MeshAssetReference	2	asset://9e8e5ddebb7597de2165e62cb02f76d9#82335095761038921	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -245,6 +260,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -272,6 +290,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -289,6 +310,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -306,6 +330,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -323,6 +350,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -340,6 +370,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -357,6 +390,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -374,6 +410,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -391,6 +430,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -418,6 +460,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cube	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -534,6 +579,9 @@ PROPERTY	ModelObjectId	2	8304543162605655381	0
 PROPERTY	MeshAssetReference	2	asset://32d301b41b6eb97004e870f5183a0164#8304543162605655381	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -551,6 +599,9 @@ PROPERTY	ModelObjectId	2	2560507712007002891	0
 PROPERTY	MeshAssetReference	2	asset://9770612b26a1e7c61c174e942be062ef#2560507712007002891	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -568,6 +619,9 @@ PROPERTY	ModelObjectId	2	82335095761038921	0
 PROPERTY	MeshAssetReference	2	asset://9e8e5ddebb7597de2165e62cb02f76d9#82335095761038921	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -585,6 +639,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -612,6 +669,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -629,6 +689,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -646,6 +709,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -663,6 +729,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -680,6 +749,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -697,6 +769,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -714,6 +789,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -731,6 +809,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -784,6 +865,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/sphere	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -801,6 +885,9 @@ PROPERTY	ModelObjectId	2	17490262567002479447	0
 PROPERTY	MeshAssetReference	2	asset://f2b8bd99296a725a08bc9e60add30e68#17490262567002479447	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -818,6 +905,9 @@ PROPERTY	ModelObjectId	2	1044871682649168551	0
 PROPERTY	MeshAssetReference	2	asset://8dd3c430cd221d4ed83b487322f76dc8#1044871682649168551	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -1141,6 +1231,9 @@ PROPERTY	ModelObjectId	2	1	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/plane	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -1168,6 +1261,10 @@ PROPERTY	Priority	1	0	0
 PROPERTY	Resolution	1	128	0
 PROPERTY	Far Plane	0	246.55942	0
 PROPERTY	Relight From Ambient Volume	4	true	0
+PROPERTY	Update Mode	6	0	2	Baked	Realtime
+PROPERTY	Projection	6	0	2	Box	Infinite
+PROPERTY	Faces Per Frame	1	2	0
+PROPERTY	Exclude Own Hierarchy	4	true	0
 PROPERTY	Dirty	4	false	0
 PROPERTY	Automatically Placed	4	true	0
 PROPERTY	Keep Placement	4	false	0
@@ -1198,6 +1295,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cube	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -1215,6 +1315,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cube	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -1232,6 +1335,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cube	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -1249,6 +1355,9 @@ PROPERTY	ModelObjectId	2	6189393579368786982	0
 PROPERTY	MeshAssetReference	2	asset://8a41292dfededcf853cd8d26709a6548#6189393579368786982	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -1277,6 +1386,9 @@ PROPERTY	ModelObjectId	2	11878177363532187811	0
 PROPERTY	MeshAssetReference	2	asset://5767150a46c3a136d3d6cdfdd6d1d8bb#11878177363532187811	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -1305,6 +1417,9 @@ PROPERTY	ModelObjectId	2	5454700918482814286	0
 PROPERTY	MeshAssetReference	2	asset://ced5d715f340732b2ce83e28d85f270a#5454700918482814286	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -1332,6 +1447,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cube	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -1349,6 +1467,9 @@ PROPERTY	ModelObjectId	2	5435276673855391956	0
 PROPERTY	MeshAssetReference	2	asset://1120db5ee47715627116ae0facab877f#5435276673855391956	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -1367,6 +1488,9 @@ PROPERTY	ModelObjectId	2	9485455208190425586	0
 PROPERTY	MeshAssetReference	2	asset://dd02083e023f4f325133e25f11405774#9485455208190425586	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -1395,6 +1519,9 @@ PROPERTY	ModelObjectId	2	15281666519337725344	0
 PROPERTY	MeshAssetReference	2	asset://5e705bddbe1975dd50eb21c845236e1d#15281666519337725344	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -1424,6 +1551,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cube	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -1451,6 +1581,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cube	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -1478,6 +1611,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cube	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -1505,6 +1641,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cube	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -1532,6 +1671,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cube	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -1566,6 +1708,9 @@ PROPERTY	ModelObjectId	2	16476723722154038399	0
 PROPERTY	MeshAssetReference	2	asset://7c4870b17c9c8b16b11c73717cd5cbf0#16476723722154038399	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -1595,6 +1740,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cube	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -1622,6 +1770,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cube	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -1649,6 +1800,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cube	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -1676,6 +1830,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cube	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -1703,6 +1860,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cube	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -1737,6 +1897,9 @@ PROPERTY	ModelObjectId	2	171320202724916534	0
 PROPERTY	MeshAssetReference	2	asset://8fa63f9817f27df2275414bc321a072d#171320202724916534	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -1757,6 +1920,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -1785,6 +1951,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/sphere	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -1802,6 +1971,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -1830,6 +2002,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/sphere	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -1847,6 +2022,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -1875,6 +2053,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/sphere	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -1892,6 +2073,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -1920,6 +2104,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/sphere	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -1937,6 +2124,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -1965,6 +2155,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/sphere	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -1982,6 +2175,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2010,6 +2206,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/sphere	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2028,6 +2227,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2056,6 +2258,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2084,6 +2289,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2112,6 +2320,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2140,6 +2351,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2168,6 +2382,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2196,6 +2413,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2224,6 +2444,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2252,6 +2475,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2280,6 +2506,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2308,6 +2537,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2336,6 +2568,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2364,6 +2599,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2392,6 +2630,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2420,6 +2661,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2448,6 +2692,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2476,6 +2723,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2504,6 +2754,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2532,6 +2785,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2560,6 +2816,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2588,6 +2847,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2616,6 +2878,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2644,6 +2909,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2672,6 +2940,9 @@ PROPERTY	ModelObjectId	2	0	0
 PROPERTY	MeshAssetReference	2	engine://builtin/mesh/cylinder	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2720,6 +2991,9 @@ PROPERTY	ModelObjectId	2	15446485884464061616	0
 PROPERTY	MeshAssetReference	2	asset://284e3ae0c451ec216b3d5b7da24d9ae8#15446485884464061616	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2739,6 +3013,9 @@ PROPERTY	ModelObjectId	2	12675636591278191614	0
 PROPERTY	MeshAssetReference	2	asset://13cf9de8aa3af06a1140b9d421708487#12675636591278191614	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2758,6 +3035,9 @@ PROPERTY	ModelObjectId	2	8739093815253240629	0
 PROPERTY	MeshAssetReference	2	asset://b1c2124020f568e6cf7a38e4068e533c#8739093815253240629	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2777,6 +3057,9 @@ PROPERTY	ModelObjectId	2	14262089832581723218	0
 PROPERTY	MeshAssetReference	2	asset://cef5754407e85fd5e4588dd19858ccb3#14262089832581723218	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2796,6 +3079,9 @@ PROPERTY	ModelObjectId	2	2578894497161290863	0
 PROPERTY	MeshAssetReference	2	asset://284a9d57f85b46c3b3fb1e5657d23ab6#2578894497161290863	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2815,6 +3101,9 @@ PROPERTY	ModelObjectId	2	16114159346001379587	0
 PROPERTY	MeshAssetReference	2	asset://cc680d592c05e3d65737fc501f1381f7#16114159346001379587	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2834,6 +3123,9 @@ PROPERTY	ModelObjectId	2	5722806834554775550	0
 PROPERTY	MeshAssetReference	2	asset://0f20f069c745b1304bdf896b3f47fbdb#5722806834554775550	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2853,6 +3145,9 @@ PROPERTY	ModelObjectId	2	12743578757432445487	0
 PROPERTY	MeshAssetReference	2	asset://3da319f0eb6b19adee845bd975374d86#12743578757432445487	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2872,6 +3167,9 @@ PROPERTY	ModelObjectId	2	11470999060524393843	0
 PROPERTY	MeshAssetReference	2	asset://faa3cd7c79686da67a2b18a245734cd4#11470999060524393843	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2891,6 +3189,9 @@ PROPERTY	ModelObjectId	2	1168027945214517758	0
 PROPERTY	MeshAssetReference	2	asset://de907c50964a96abb1945ce9f953011f#1168027945214517758	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2910,6 +3211,9 @@ PROPERTY	ModelObjectId	2	4700690214392374042	0
 PROPERTY	MeshAssetReference	2	asset://61cc2210bff234a35ecb17df1c9f9e46#4700690214392374042	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2929,6 +3233,9 @@ PROPERTY	ModelObjectId	2	5179777052171392482	0
 PROPERTY	MeshAssetReference	2	asset://ee90033c96d081eea0c604ab9f52b1b4#5179777052171392482	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2948,6 +3255,9 @@ PROPERTY	ModelObjectId	2	7828453371433729812	0
 PROPERTY	MeshAssetReference	2	asset://54b9c48f1dde0b75d0e7f1befe7954b7#7828453371433729812	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2966,6 +3276,9 @@ PROPERTY	ModelObjectId	2	6328532932035314955	0
 PROPERTY	MeshAssetReference	2	asset://d755ce044137f7b677a4af2fef8cd3b5#6328532932035314955	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -2985,6 +3298,9 @@ PROPERTY	ModelObjectId	2	17187533441275222336	0
 PROPERTY	MeshAssetReference	2	asset://d5b357ca98427868269b2585141307bb#17187533441275222336	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -3003,6 +3319,9 @@ PROPERTY	ModelObjectId	2	12299950444591774102	0
 PROPERTY	MeshAssetReference	2	asset://4d883d53e7483aab3bd30ae9c7816014#12299950444591774102	0
 PROPERTY	UseGeneratedLods	4	false	0
 PROPERTY	MinShadowLod	1	0	0
+PROPERTY	Cast Shadows	4	true	0
+PROPERTY	Draw Distance	0	0	0
+PROPERTY	Shadow Distance	0	0	0
 PROPERTY	MeshPositionOffset	3	0,0,0	0
 PROPERTY	PivotOffset	3	0,0,0	0
 PROPERTY	MeshRotationOffset	3	0,0,0	0
@@ -3059,6 +3378,8 @@ PROPERTY	Anisotropy	0	0.08	0
 PROPERTY	Ambient Contribution	0	0.3	0
 PROPERTY	Directional Contribution	0	6	0
 PROPERTY	Local Light Contribution	0	6	0
+PROPERTY	Sky Occlusion	0	1	0
+PROPERTY	Shadow Sky Occlusion	0	0	0
 PROPERTY	Horizon Haze	0	0.13	0
 PROPERTY	Haze Height	0	82.131966	0
 PROPERTY	Haze Distance	0	750	0
@@ -3081,6 +3402,10 @@ PROPERTY	Priority	1	0	0
 PROPERTY	Resolution	1	128	0
 PROPERTY	Far Plane	0	246.55942	0
 PROPERTY	Relight From Ambient Volume	4	true	0
+PROPERTY	Update Mode	6	0	2	Baked	Realtime
+PROPERTY	Projection	6	0	2	Box	Infinite
+PROPERTY	Faces Per Frame	1	2	0
+PROPERTY	Exclude Own Hierarchy	4	true	0
 PROPERTY	Dirty	4	false	0
 PROPERTY	Automatically Placed	4	true	0
 PROPERTY	Keep Placement	4	false	0
@@ -3097,6 +3422,10 @@ PROPERTY	Priority	1	0	0
 PROPERTY	Resolution	1	128	0
 PROPERTY	Far Plane	0	246.55942	0
 PROPERTY	Relight From Ambient Volume	4	true	0
+PROPERTY	Update Mode	6	0	2	Baked	Realtime
+PROPERTY	Projection	6	0	2	Box	Infinite
+PROPERTY	Faces Per Frame	1	2	0
+PROPERTY	Exclude Own Hierarchy	4	true	0
 PROPERTY	Dirty	4	false	0
 PROPERTY	Automatically Placed	4	true	0
 PROPERTY	Keep Placement	4	false	0
@@ -3113,6 +3442,10 @@ PROPERTY	Priority	1	0	0
 PROPERTY	Resolution	1	128	0
 PROPERTY	Far Plane	0	246.55942	0
 PROPERTY	Relight From Ambient Volume	4	true	0
+PROPERTY	Update Mode	6	0	2	Baked	Realtime
+PROPERTY	Projection	6	0	2	Box	Infinite
+PROPERTY	Faces Per Frame	1	2	0
+PROPERTY	Exclude Own Hierarchy	4	true	0
 PROPERTY	Dirty	4	false	0
 PROPERTY	Automatically Placed	4	true	0
 PROPERTY	Keep Placement	4	false	0

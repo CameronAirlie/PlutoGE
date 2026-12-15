@@ -34,10 +34,16 @@ namespace PlutoGE::ui
         // New scene roots appear where the user is looking. World-level objects (sky, terrain, ocean, sun)
         // keep their authored position instead.
         bool placeInView = true;
+        // Submenu the preset is listed in; null lists it at the top of the Create menu. Submenus appear in the
+        // order their first preset does.
+        const char *category = nullptr;
+        const char *tooltip = nullptr;
     };
 
     // Menu order. Add a preset by appending a definition in HierarchyEntityPresets.cpp.
     [[nodiscard]] std::span<const EntityPresetDefinition> GetEntityPresets();
+    // The "Empty Entity" preset, also used by the hierarchy's create shortcuts.
+    [[nodiscard]] const EntityPresetDefinition &GetEmptyEntityPreset();
 
     [[nodiscard]] bool SceneHasAnyCamera(const scene::Scene &scene);
 }

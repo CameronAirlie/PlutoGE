@@ -1,13 +1,69 @@
-PostProcessPresetVersion 1 6
-Effect "SSR" 1 7
+PostProcessPresetVersion 1 9
+Effect "DDGI" 1 37
+Parameter 4 "Quality" "1" 5 "Low" "Medium" "High" "Ultra" "Custom"
 Parameter 0 "Intensity" "1.000000" 0
-Parameter 0 "Max Ray Distance" "60.000000" 0
-Parameter 0 "Thickness" "0.200000" 0
-Parameter 0 "Start Offset" "0.030000" 0
-Parameter 1 "Steps" "96" 0
-Parameter 1 "Binary Search Steps" "6" 0
-Parameter 0 "Edge Fade" "0.080000" 0
-Effect "SSAO" 1 11
+Parameter 1 "Probe Count X" "24" 0
+Parameter 1 "Probe Count Y" "12" 0
+Parameter 1 "Probe Count Z" "24" 0
+Parameter 0 "Probe Spacing" "2.000000" 0
+Parameter 1 "Probe Cascades" "4" 0
+Parameter 1 "Rays Per Probe" "96" 0
+Parameter 1 "Probes Per Frame" "1728" 0
+Parameter 0 "Hysteresis" "0.970000" 0
+Parameter 0 "Stable Hysteresis" "0.980000" 0
+Parameter 0 "Normal Bias" "0.200000" 0
+Parameter 0 "View Bias" "0.300000" 0
+Parameter 0 "Leak Reduction" "0.300000" 0
+Parameter 3 "Probe Relocation" "true" 0
+Parameter 3 "Relocate From Thin Surfaces" "true" 0
+Parameter 3 "Probe Classification" "true" 0
+Parameter 4 "Ray Source" "0" 3 "Auto" "Voxels" "Hardware"
+Parameter 3 "Multiple Bounces" "true" 0
+Parameter 0 "Brightness Clamp" "32.000000" 0
+Parameter 0 "Reflection Occlusion" "1.000000" 0
+Parameter 3 "Glossy Reflections" "true" 0
+Parameter 1 "Fallback Probe Stride" "4" 0
+Parameter 3 "Light Transparent Surfaces" "true" 0
+Parameter 4 "Voxel Resolution" "0" 2 "64" "128"
+Parameter 1 "Voxel Cascades" "3" 0
+Parameter 0 "Voxel Volume Size" "48.000000" 0
+Parameter 0 "Voxel Update Speed" "1.000000" 0
+Parameter 3 "Inject Local Lights" "true" 0
+Parameter 0 "Local Light Bounce" "1.000000" 0
+Parameter 0 "Secondary Bounce" "1.000000" 0
+Parameter 1 "Voxelization Budget" "64" 0
+Parameter 3 "Surface Cache" "false" 0
+Parameter 0 "Surface Cache Distance" "0.000000" 0
+Parameter 0 "Surface Cache Minimum Radius" "0.200000" 0
+Parameter 4 "Debug View" "0" 9 "None" "Irradiance" "Indirect Lighting" "Probes" "Sky Visibility" "Reflections" "Surface Cache Atlas" "Surface Cache Coverage" "Surface Cache Radiance"
+Parameter 0 "Probe Debug Radius" "0.150000" 0
+Effect "SSGI" 1 11
+Parameter 0 "Intensity" "1.000000" 0
+Parameter 0 "Ray Distance" "4.000000" 0
+Parameter 0 "Thickness" "0.450000" 0
+Parameter 1 "Samples" "2" 0
+Parameter 1 "Steps" "16" 0
+Parameter 1 "Blur Radius" "2" 0
+Parameter 0 "Temporal Blend" "0.970000" 0
+Parameter 0 "History Depth Threshold" "0.030000" 0
+Parameter 0 "History Normal Threshold" "0.900000" 0
+Parameter 3 "Half Resolution" "true" 0
+Parameter 3 "Indirect Only" "false" 0
+Effect "SSR" 1 13
+Parameter 0 "Intensity" "0.800000" 0
+Parameter 0 "Max Ray Distance" "30.000000" 0
+Parameter 0 "Thickness" "0.350000" 0
+Parameter 0 "Start Offset" "0.080000" 0
+Parameter 1 "Steps" "48" 0
+Parameter 1 "Binary Search Steps" "5" 0
+Parameter 1 "Rays per Pixel" "16" 0
+Parameter 3 "Adaptive Rays" "true" 0
+Parameter 0 "Edge Fade" "0.120000" 0
+Parameter 0 "Max Roughness" "0.600000" 0
+Parameter 4 "Technique" "0" 2 "Stochastic" "Reference"
+Parameter 3 "Ray Traced" "false" 0
+Parameter 0 "Ray Traced Max Distance" "0.000000" 0
+Effect "SSAO" 1 12
 Parameter 0 "Radius" "0.800000" 0
 Parameter 0 "Bias" "0.030000" 0
 Parameter 0 "Intensity" "1.000000" 0
@@ -18,41 +74,18 @@ Parameter 0 "History Normal Threshold" "0.850000" 0
 Parameter 1 "Samples" "32" 0
 Parameter 1 "Blur Radius" "2" 0
 Parameter 3 "Half Resolution" "true" 0
+Parameter 0 "Specular Occlusion" "1.000000" 0
 Parameter 3 "AO Only" "false" 0
-Effect "VCTGI" 1 24
-Parameter 4 "Resolution" "0" 2 "64" "128"
-Parameter 1 "Cascade Count" "3" 0
-Parameter 0 "Volume Size" "100.000000" 0
-Parameter 3 "World Cache" "true" 0
-Parameter 0 "Cache Size" "432.000000" 0
-Parameter 0 "Update Speed" "1.000000" 0
-Parameter 1 "Cache Updates" "64" 0
-Parameter 0 "Intensity" "1.000000" 0
-Parameter 1 "Cone Count" "4" 0
-Parameter 4 "Trace Quality" "0" 2 "Balanced" "High"
-Parameter 3 "Inject Local Lights" "false" 0
-Parameter 0 "Local Light Bounce" "1.000000" 0
-Parameter 0 "Secondary Bounce" "1.000000" 0
-Parameter 1 "Voxelization LOD Bias" "0" 0
-Parameter 1 "Voxelization Command Budget" "8" 0
-Parameter 0 "Cone Aperture" "0.550000" 0
-Parameter 0 "Max Distance" "24.000000" 0
-Parameter 0 "Normal Bias" "0.350000" 0
-Parameter 1 "Refresh Interval (frames)" "1" 0
-Parameter 0 "Temporal Blend" "0.920000" 0
-Parameter 0 "History Depth Threshold" "0.250000" 0
-Parameter 0 "History Normal Threshold" "0.900000" 0
-Parameter 4 "Debug View" "0" 9 "Final Composite" "Raw Cone Trace" "Temporal Result" "History Validation" "Voxel Radiance" "Voxel Opacity" "Upsample Classification" "Voxel Sample Count" "Cascade Coverage"
-Parameter 3 "Indirect Only" "false" 0
-Effect "Bloom" 0 5
+Effect "Bloom" 1 5
 Parameter 0 "Intensity" "0.080000" 0
 Parameter 0 "Threshold" "2.000000" 0
 Parameter 0 "Soft Knee" "0.500000" 0
 Parameter 0 "Radius" "0.700000" 0
 Parameter 1 "Iterations" "5" 0
-Effect "ToneMapping" 1 2
+Effect "ToneMapping" 1 3
 Parameter 0 "Exposure" "1.000000" 0
 Parameter 0 "Gamma" "2.200000" 0
+Parameter 4 "Curve" "1" 3 "ACES" "AgX" "PBR Neutral"
 Effect "TAA" 1 11
 Parameter 4 "Quality" "0" 2 "Balanced" "High"
 Parameter 0 "History Weight" "0.900000" 0
@@ -65,3 +98,30 @@ Parameter 0 "Velocity Rejection Scale" "80.000000" 0
 Parameter 0 "Jitter Strength" "1.000000" 0
 Parameter 3 "Jitter Enabled" "true" 0
 Parameter 3 "Jitter Debug" "false" 0
+Effect "AutoExposure" 1 7
+Parameter 0 "Key Value" "0.150000" 0
+Parameter 0 "Min Exposure" "1.000000" 0
+Parameter 0 "Max Exposure" "8.000000" 0
+Parameter 0 "Adapt Up" "0.180000" 0
+Parameter 0 "Adapt Down" "0.060000" 0
+Parameter 0 "Low Light EV" "0.000000" 0
+Parameter 0 "Low Light Darkening" "0.000000" 0
+Effect "ColorGrading" 1 18
+Parameter 4 "Preset" "0" 9 "Custom" "Neutral" "Filmic" "Cinematic" "Teal & Orange" "Vintage" "Bleach Bypass" "Noir" "Dreamy"
+Parameter 0 "Brightness" "0.000000" 0
+Parameter 0 "Contrast" "1.000000" 0
+Parameter 0 "Saturation" "1.000000" 0
+Parameter 0 "Temperature" "0.000000" 0
+Parameter 0 "Tint" "0.000000" 0
+Parameter 0 "Vibrance" "0.000000" 0
+Parameter 0 "Lift" "0.000000" 0
+Parameter 0 "Gamma" "1.000000" 0
+Parameter 0 "Gain" "1.000000" 0
+Parameter 0 "Fade" "0.000000" 0
+Parameter 0 "Vignette" "0.000000" 0
+Parameter 0 "Film Grain" "0.000000" 0
+Parameter 5 "Shadow Color" "0.000000,0.550000,0.480000,1.0" 0
+Parameter 0 "Shadow Color Strength" "0.000000" 0
+Parameter 5 "Highlight Color" "1.000000,0.360000,0.080000,1.0" 0
+Parameter 0 "Highlight Color Strength" "0.000000" 0
+Parameter 0 "Split Balance" "0.500000" 0

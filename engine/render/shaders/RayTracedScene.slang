@@ -52,8 +52,9 @@ float foliageRandom(float3 origin, float3 direction, float t)
     return float(state >> 8u) * (1.0 / 16777216.0);
 }
 
-// Whether anything blocks the ray between `tMin` and `tMax`: solid surfaces, and leaves with their instance's chance.
-bool segmentOccludedThroughFoliage(float3 origin, float3 direction, float tMin, float tMax)
+// Whether anything of the instances in `mask` (PLUTO_RT_MASK_*) blocks the ray between `tMin` and `tMax`: solid
+// surfaces, and leaves with their instance's chance.
+bool segmentOccludedThroughFoliageMasked(float3 origin, float3 direction, float tMin, float tMax, uint mask)
 {
     RayDesc ray;
     ray.Origin = origin;
@@ -61,7 +62,7 @@ bool segmentOccludedThroughFoliage(float3 origin, float3 direction, float tMin, 
     ray.TMin = tMin;
     ray.TMax = tMax;
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> query;
-    query.TraceRayInline(scene, RAY_FLAG_NONE, 0xFF, ray);
+    query.TraceRayInline(scene, RAY_FLAG_NONE, mask, ray);
     while (query.Proceed())
     {
         if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&
@@ -69,6 +70,12 @@ bool segmentOccludedThroughFoliage(float3 origin, float3 direction, float tMin, 
             query.CommitNonOpaqueTriangleHit();
     }
     return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+}
+
+// The static scene: solid surfaces, and leaves with their chance.
+bool segmentOccludedThroughFoliage(float3 origin, float3 direction, float tMin, float tMax)
+{
+    return segmentOccludedThroughFoliageMasked(origin, direction, tMin, tMax, PLUTO_RT_MASK_STATIC);
 }
 
 // Whether a ray reaches `distance`, stopped by solid surfaces and by leaves with their chance.

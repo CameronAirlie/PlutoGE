@@ -1,7 +1,7 @@
 // The light visibility mask with world tests against the ray-traced scene (RayQueryLightOcclusionSource): one inline
 // ray query per traced slot and pixel, from the receiver to a point on its light's emitter, against the triangles
-// DDGI's hardware ray source keeps (RayTracedScene.slang). Leaves stop a ray with their instance's chance. Vulkan with
-// ray queries only.
+// DDGI's hardware ray source keeps (RayTracedScene.slang) and the moving rigid casters added for these tests
+// (PLUTO_RT_MASK_MOVING). Leaves stop a ray with their instance's chance. Vulkan with ray queries only.
 #include "LightVisibilityCommon.slang"
 #include "RayTracedScene.slang"
 
@@ -20,7 +20,7 @@ float worldVisibility(float3 position, float3 normal, float viewDepth, uint slot
     const float end = distance - max(slotSettings[slot].z, FixtureClearance);
     if (end <= start)
         return 1.0;
-    return segmentOccludedThroughFoliage(origin, delta / distance, start, end) ? 0.0 : 1.0;
+    return segmentOccludedThroughFoliageMasked(origin, delta / distance, start, end, 0xFF) ? 0.0 : 1.0;
 }
 
 #include "LightVisibilityPass.slang"

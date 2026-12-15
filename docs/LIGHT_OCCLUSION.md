@@ -97,9 +97,29 @@ shadows cover that stretch. Tests stop short of the emitter by its radius, at le
 lamp's own fixture does not block it. The target point is jittered over the emitter's disc (**Source Radius**; half
 the smaller side of a rectangle) per pixel and frame, so TAA resolves a penumbra.
 
+### Moving casters
+
+DDGI's scene holds only meshes marked **Static** once a scene has any (`VctSceneSelection.h`), so cars, doors and props
+that move would cast no traced shadow. With hardware rays, the renderer adds this frame's moving rigid shadow casters
+(not Static, opaque, not skinned, not foliage) to the same top-level structure under `PLUTO_RT_MASK_MOVING`
+(`RayTracingConfig.h`). Only the light visibility mask traces that mask; DDGI's probe rays and ray-traced reflections
+trace `PLUTO_RT_MASK_STATIC`, so moving objects cannot make GI flicker or reflections ghost.
+
+- **Same frame:** the mask is traced before DDGI updates the scene, so `BasicRenderer::Render` updates it first (the
+  static scene list with last frame's settings, plus the moving draws) before recording the coverage depth. DDGI's
+  update later in the frame finds it current. A car's shadow therefore follows it exactly, without a frame's lag
+  that would let it shade its own body at speed.
+- **Cost:** `RayTracingScene` caches the static instances. When only moving casters moved, it rebuilds the top level
+  over the cache and the moving instances and uploads just their records, at most once a frame (`BeginFrame`): a
+  build's instances live in a per-frame region of the device's instance buffer. Nothing is rebuilt when nothing moved.
+  Moving records hold surface means only, without textures.
+- Only collected while some light gets a traced slot from the hardware source; the voxel source has no moving casters.
+  Frame stats report `rayTracedMovingInstances`.
+
 ## Limitations
 
-- What DDGI's scene leaves out casts no traced shadow: GPU-skinned characters, transparent geometry, instances below
+- What DDGI's scene leaves out casts no traced shadow, apart from moving rigid meshes (below): GPU-skinned characters,
+  transparent geometry, foliage that is not marked Static, instances below
   **Smallest ray-traced instance** (0.5 m by default) and draws beyond the probe volume's reach. Contact shadows and
   shadow maps still cover them.
 - Hardware tests trace each instanced draw's coarsest LOD (**Ray-traced geometry**), so foliage shadows are those of
@@ -119,6 +139,8 @@ the smaller side of a rectangle) per pixel and frame, so TAA resolves a penumbra
   --traced-shadows` (voxels): a point light behind a 0.3 m wall must leave the floor behind it at under 35% of the
   light that leaked through. A light with **Traced Shadows** off must keep its light, and open floor must stay within
   5% (no self-shadowing).
+- `--traced-shadows` with hardware rays also gives a moving (non-Static) wall outside GI's scene: it must stop the light
+  as a static wall does, and sinking it for a single frame must let the light through that frame (no lag).
 - `--contact-shadows` covers contact shadows through the mask on both backends.
 - `PlutoGEGraphicsQualityTests` and `PlutoGEGraphicsQualityProjectTests`: the quality ceiling, tier round trips and
   older tier records taking their tier's default.

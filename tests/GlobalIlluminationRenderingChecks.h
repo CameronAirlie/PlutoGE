@@ -105,13 +105,14 @@ namespace GlobalIlluminationChecks
                                          : 2 * farPlane * nearPlane / (farPlane - nearPlane);
         }
 
-        // Linear HDR scene colour after `frames` frames of the effects (GI before tone mapping).
+        // Linear HDR scene colour after `frames` frames of the effects (GI before tone mapping). GI's scene is `draws`
+        // unless `giDraws` names one (as the scene renderer passes its static geometry).
         std::vector<float> Render(std::span<const BasicDraw> draws, std::span<const BasicPostProcessEffect> effects,
-                                  int frames)
+                                  int frames, std::span<const BasicDraw> giDraws = {})
         {
             for (int frame = 0; frame < frames; ++frame)
                 renderer.Render(projection * lighting.view, lighting, draws, effects, {}, PostProcessDebugView::None,
-                                nullptr, nullptr, true, draws, {}, {}, true);
+                                nullptr, nullptr, true, giDraws.empty() ? draws : giDraws, {}, {}, true);
             auto image = device.ReadTextureRgbaFloat(renderer.GetColorTexture());
             for (const float value : image)
                 Require(std::isfinite(value) && value >= 0.0f, "GI produced a negative or non-finite colour");

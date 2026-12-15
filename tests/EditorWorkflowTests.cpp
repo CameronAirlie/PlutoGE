@@ -322,7 +322,9 @@ namespace
         Check(firstLine == "mine", "An existing .gitignore was overwritten");
         Check(std::filesystem::exists(root / ".gitattributes") && std::filesystem::exists(root / ".vscode" / "launch.json"),
               "Version control and debugger files written");
-        Check(BuildGitAttributesText().find("*.plutometa text -filter") != std::string::npos, "plutometa kept out of LFS");
+        Check(BuildGitAttributesText().find("*.plutometa -text -filter") != std::string::npos, "plutometa kept out of LFS");
+        Check(BuildGitAttributesText().find("*.plutoscene -text") != std::string::npos, "scene bytes kept as written");
+        Check(BuildGitAttributesText().find("*.plutomesh filter=lfs") != std::string::npos, "binary meshes in LFS");
         Check(BuildGitIgnoreText().find("*.engine.props") != std::string::npos, "engine props ignored");
         Check(BuildGitIgnoreText().find("/*.sln") != std::string::npos, "per-machine solution ignored");
         std::filesystem::remove_all(root.parent_path());

@@ -245,7 +245,8 @@ namespace PlutoGE::ui
         auto &shell = EditorShell::GetInstance();
         auto *scene = shell.GetScene();
         auto *device = core::Engine::GetInstance().GetRenderDevice();
-        if (!IsOpen() || !scene || !device)
+        // A docked tab behind another one is open but not drawn: keep its last image.
+        if (!IsOpen() || !WasVisibleLastFrame() || !scene || !device)
             return;
         auto *canvasRoot = ActiveCanvas(shell.GetSelectedEntity());
         const auto *canvas = canvasRoot ? canvasRoot->GetComponent<scene::CanvasComponent>() : nullptr;

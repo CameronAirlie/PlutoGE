@@ -163,6 +163,44 @@ void CheckVirtualShadowPerformance(PlutoGE::render::BasicRenderer &renderer,
     if (!renderer.GetFrameStats().virtualShadows.reusedPreparation)
         throw std::runtime_error("Restored caster did not return to immutable VSM reuse");
     casters = originalCasters;
+    // The clipmaps' placement follows the camera but preparation does not read it: a moving camera keeps it.
+    render(0);
+    render(3.0f);
+    if (!renderer.GetFrameStats().virtualShadows.reusedPreparation)
+        throw std::runtime_error("A camera move discarded the immutable VSM preparation");
+    render(0);
+    if (!receiversPrepared)
+    {
+        // A moving caster prepares alone: the static casters keep their chunks and records.
+        casters.front().hasMoved = true;
+        render(0);
+        for (int frame = 1; frame <= 8; ++frame)
+        {
+            casters.front().model[3].x = originalX + float(frame) * 0.01f;
+            // A moved draw takes a new revision, as RhiDrawPreparationCache issues them.
+            casters.front().preparationRevision = nextRevision++;
+            render(0);
+            const auto &stats = renderer.GetFrameStats().virtualShadows;
+            if (!stats.incrementalPreparation || stats.rebuiltPackets != 1 || stats.reusedPackets != casters.size() - 1)
+                throw std::runtime_error("A moving VSM caster did not prepare alone: " + std::to_string(stats.rebuiltPackets) +
+                    " rebuilt, " + std::to_string(stats.reusedPackets) + " reused");
+        }
+        for (int frame = 0; frame < 80; ++frame) render(0);
+        const auto incrementalImage = readPixels(renderer.GetColorTexture());
+        // New revisions for every caster force a full preparation of the same scene.
+        for (auto &draw : casters) draw.preparationRevision = nextRevision++;
+        render(0);
+        if (renderer.GetFrameStats().virtualShadows.incrementalPreparation)
+            throw std::runtime_error("Changed static VSM casters prepared incrementally");
+        for (int frame = 0; frame < 80; ++frame) render(0);
+        const auto fullImage = readPixels(renderer.GetColorTexture());
+        if (incrementalImage.size() != fullImage.size() ||
+            std::memcmp(incrementalImage.data(), fullImage.data(), fullImage.size()) != 0)
+            throw std::runtime_error("Incremental VSM preparation differs from a full preparation");
+        casters.front().hasMoved = false;
+        casters.front().model[3].x = originalX;
+    }
+    else std::cout << "VSM incremental preparation check skipped: planning draws its own receivers\n";
     receivers[0].preparationRevision = 0;
     for (auto &draw : casters) draw.preparationRevision = 0;
     // The shared draw table must preserve output and reduce CPU calls. Force

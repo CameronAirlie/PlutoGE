@@ -106,7 +106,7 @@ ReflectionHit traceReflection(float3 origin, float3 direction, float footprintSp
     ray.TMin = 0.0;
     ray.TMax = pass.parameters[7].x > 0.0 ? pass.parameters[7].x : PLUTO_RT_MAX_DISTANCE;
     RayQuery<RAY_FLAG_NONE> query;
-    query.TraceRayInline(scene, RAY_FLAG_NONE, 0xFF, ray);
+    query.TraceRayInline(scene, RAY_FLAG_NONE, PLUTO_RT_MASK_STATIC, ray);
     while (query.Proceed())
     {
         if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&

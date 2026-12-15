@@ -110,6 +110,8 @@ namespace PlutoGE::render
         std::vector<Load> m_loads;
         std::unordered_map<const Mesh *, MeshExtent> m_meshExtents;
         std::optional<Clock::time_point> m_lastSelection;
+        std::optional<Clock::time_point> m_lastApply;
+        static constexpr float ApplySeconds = 0.25f;
         Stats m_stats;
     };
 }

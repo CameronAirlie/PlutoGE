@@ -107,7 +107,7 @@ namespace PlutoGE::ui
             m_preview.Rebuild(engine, m_session);
             m_previewRevision = m_seenRevision;
         }
-        if (m_preview.Render(engine, m_width, m_height, m_background))
+        if (WasVisibleLastFrame() && m_preview.Render(engine, m_width, m_height, m_background))
         {
             const EditorTextureDescriptor descriptor{.device = engine.GetRenderDevice(),
                 .texture = m_preview.GetTexture(), .width = static_cast<unsigned>(m_width), .height = static_cast<unsigned>(m_height)};

@@ -71,7 +71,7 @@ float4 traceRay(float3 origin, float3 direction, float reach)
     ray.TMax = reach;
     RayQuery<RAY_FLAG_NONE> query;
     // Fixed rays place and classify probes, which leaves must not move or switch off: they see solid instances only.
-    query.TraceRayInline(scene, RAY_FLAG_NONE, fixedRay ? PLUTO_RT_MASK_SOLID : 0xFF, ray);
+    query.TraceRayInline(scene, RAY_FLAG_NONE, fixedRay ? PLUTO_RT_MASK_SOLID : PLUTO_RT_MASK_STATIC, ray);
     while (query.Proceed())
     {
         if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE &&

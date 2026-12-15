@@ -24,6 +24,11 @@ namespace PlutoGE::render
     // vertex and index buffer addresses and bindless base colour and emission textures, for ray sources that sample
     // them (RayTracedTextureTable). Draws with diffuse transmission are foliage: non-opaque instances under their own
     // mask that stop a ray by chance (docs/FOLIAGE_TRANSMISSION.md).
+    //
+    // Moving draws (rigid, not marked Static) can join under PLUTO_RT_MASK_MOVING, which only local light shadows trace
+    // (docs/LIGHT_OCCLUSION.md). The static instances stay cached; the top level is rebuilt over them and the moving
+    // instances whenever those moved, at most once a frame (BeginFrame), since a build's instances live in a per-frame
+    // region of the device's instance buffer.
     class RayTracingScene
     {
     public:
@@ -65,11 +70,22 @@ namespace PlutoGE::render
         [[nodiscard]] const Settings &GetSettings() const noexcept { return m_settings; }
         // Builds the bottom levels `draws` need (within the budget) and, when the traced draws changed, the top level
         // over every traced instance whose bottom level exists, recording the builds outside rendering. False when
-        // nothing can be traced.
-        bool Update(rhi::ICommandContext &commands, std::span<const BasicDraw> draws);
+        // nothing can be traced. `movingDraws` join under the moving mask (see UpdateMoving).
+        bool Update(rhi::ICommandContext &commands, std::span<const BasicDraw> draws,
+                    std::span<const BasicDraw> movingDraws = {});
+        // Rebuilds the top level over the cached static instances and `movingDraws` when those moved, changed or
+        // left since the last build; the static draws are not revisited. Draws with diffuse transmission are left
+        // out, and records hold surface means only. Does nothing (and returns whether a top level exists) before
+        // the first Update, or when the top level was already built this frame.
+        bool UpdateMoving(rhi::ICommandContext &commands, std::span<const BasicDraw> movingDraws);
+        // Starts a frame: the top level is built at most once between calls. A static change arriving after a build
+        // in the same frame waits for the next one.
+        void BeginFrame() noexcept { ++m_currentFrame; }
         [[nodiscard]] rhi::AccelerationStructureHandle TopLevel() const noexcept { return m_topLevel.Get(); }
         [[nodiscard]] rhi::BufferHandle Instances() const noexcept { return m_instanceRecords.Get(); }
         [[nodiscard]] std::size_t InstanceCount() const noexcept { return m_instanceCount; }
+        // Of InstanceCount, the moving instances of the last top-level build.
+        [[nodiscard]] std::size_t MovingInstanceCount() const noexcept { return m_instanceCount - m_staticInstanceCount; }
         // Instances of traceable draws the settings left out at the last top-level build: too small, or out of range.
         [[nodiscard]] std::size_t SkippedInstanceCount() const noexcept { return m_skippedInstanceCount; }
         [[nodiscard]] std::size_t OutOfRangeInstanceCount() const noexcept { return m_outOfRangeInstanceCount; }
@@ -106,6 +122,19 @@ namespace PlutoGE::render
         [[nodiscard]] bool SamplesTextures() const noexcept { return m_settings.texturedHits && m_textures.Available(); }
         // `draw`'s record over its traced range starting at `firstIndex` (mesh-relative).
         [[nodiscard]] RayTracedInstance RecordOf(const BasicDraw &draw, std::uint32_t firstIndex);
+        // Identifies the moving input: each traced moving draw's geometry, range and transforms.
+        [[nodiscard]] std::uint64_t MovingSignature(std::span<const BasicDraw> movingDraws) const;
+        [[nodiscard]] static bool TraceableMoving(const BasicDraw &draw) noexcept;
+        enum class Appended { Yes, Empty, Deferred };
+        // Appends `draw`'s instances and record, building its bottom level within `built` of BuildBudget.
+        Appended Append(rhi::ICommandContext &commands, const BasicDraw &draw, bool moving, std::size_t &built);
+        // Collects the static instances and records of `draws`.
+        void CollectStatic(rhi::ICommandContext &commands, std::span<const BasicDraw> draws,
+                           std::optional<std::uint64_t> signature, std::size_t &built);
+        // Appends the moving instances to the static ones, uploads records from `firstRecord` (or all when buffers
+        // were recreated) and builds the top level.
+        bool BuildTopLevel(rhi::ICommandContext &commands, std::span<const BasicDraw> movingDraws,
+                           std::size_t firstRecord, std::size_t built);
 
         rhi::IRenderDevice *m_device = nullptr;
         Settings m_settings;
@@ -115,6 +144,15 @@ namespace PlutoGE::render
         rhi::Buffer m_instanceRecords;
         std::size_t m_recordCapacity = 0;
         std::size_t m_instanceCount = 0, m_skippedInstanceCount = 0, m_outOfRangeInstanceCount = 0;
+        // The static part of m_instances and m_records, which moving instances follow.
+        std::size_t m_staticInstanceCount = 0, m_staticRecordCount = 0;
+        // The moving input of the last top level, when it held every moving draw.
+        std::optional<std::uint64_t> m_movingSignature;
+        std::uint64_t m_currentFrame = 0, m_topLevelFrame = ~std::uint64_t{0};
+        // The scene list and settings Update last checked, and in which frame.
+        std::uint64_t m_updateFrame = ~std::uint64_t{0};
+        std::span<const BasicDraw> m_updateDraws;
+        Settings m_updateSettings;
         std::vector<rhi::AccelerationStructureInstance> m_instances;
         std::vector<RayTracedInstance> m_records;
         RayTracedTextureTable m_textures;

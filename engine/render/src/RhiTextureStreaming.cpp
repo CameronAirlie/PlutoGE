@@ -99,9 +99,18 @@ namespace PlutoGE::render
                                                                          const CurrentLevels &current)
     {
         std::vector<Change> changes;
-        // Finished reloads, applied when their upload is still the one they were started for.
+        // Each applied batch re-prepares the materials sampling it, then their packets and the ray-traced scene built
+        // over them. Reloads finish one at a time, so hand them over together: when every pending reload is done, or
+        // at most every ApplySeconds while some are still loading.
+        const auto ready = [](const Load &load) {
+            return load.result.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+        };
+        const bool apply = std::ranges::all_of(m_loads, ready) || !m_lastApply ||
+                           now - *m_lastApply >= std::chrono::duration<float>(ApplySeconds);
+        // Finished reloads, applied when their upload is still the one they were started for. Waiting ones stay in
+        // m_loads, so the selection below does not start them again.
         std::erase_if(m_loads, [&](Load &load) {
-            if (load.result.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+            if (!apply || !ready(load))
                 return false;
             auto texture = load.result.get();
             const auto found = m_entries.find(load.key);
@@ -113,6 +122,8 @@ namespace PlutoGE::render
             changes.push_back({load.key.source, load.key.kind, load.droppedLevels, std::move(*texture)});
             return true;
         });
+        if (!changes.empty())
+            m_lastApply = now;
 
         if (m_lastSelection && now - *m_lastSelection < std::chrono::duration<float>(m_settings.updateSeconds))
             return changes;

@@ -85,6 +85,7 @@ Set an `IblCaptureComponent`'s **Update Mode** to **Realtime** and attach it to 
 | --- | --- |
 | Projection | **Infinite** for a capture that moves with an object (reflections look it up by direction); **Box** for a room whose lighting changes |
 | Faces Per Frame | 1-6 cube faces re-rendered each frame; the default 2 refreshes the whole capture every three frames |
+| Face Interval | Seconds between face updates once all six faces exist (0, the default, updates every frame). Each face re-records a scene pass on the CPU, so 1/30 s keeps a car's reflections live at a fraction of the cost on fast machines |
 | Exclude Own Hierarchy | Leaves the owner entity and its descendants out of the capture, so the car does not see its own body from inside |
 | Resolution | Face size, rounded down to a power of two between 32 and 512; 128 suits a car |
 | Far Plane | How far each face renders |

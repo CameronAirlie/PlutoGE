@@ -6,6 +6,7 @@
 #include "PlutoGE/render/rhi/Resource.h"
 #include "PlutoGE/scene/Scene.h"
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -77,6 +78,7 @@ namespace PlutoGE::render
             std::uint32_t capturedFaces = 0; // bit per face rendered at least once
             bool ready = false;
             std::uint64_t lastUsed = 0;
+            std::optional<std::chrono::steady_clock::time_point> lastFaces; // when faces were last rendered
         };
 
         bool EnsureRenderer();

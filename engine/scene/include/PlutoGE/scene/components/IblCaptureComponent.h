@@ -75,6 +75,9 @@ namespace PlutoGE::scene
         // Realtime: cube faces re-rendered per frame (1-6).
         int GetFacesPerFrame() const { return m_facesPerFrame; }
         void SetFacesPerFrame(int faces);
+        // Realtime: seconds between face updates once the capture is complete (0: every frame).
+        float GetFaceInterval() const { return m_faceInterval; }
+        void SetFaceInterval(float seconds);
         // Realtime: leave the owner entity and its descendants out of the capture, so an object does not reflect
         // itself from the inside.
         bool ExcludesOwnHierarchy() const { return m_excludeOwnHierarchy; }
@@ -100,6 +103,7 @@ namespace PlutoGE::scene
         UpdateMode m_updateMode = UpdateMode::Baked;
         Projection m_projection = Projection::Box;
         int m_facesPerFrame = 2;
+        float m_faceInterval = 0.0f;
         bool m_excludeOwnHierarchy = true;
         bool m_hasAutomaticPlacement = false;
         glm::vec3 m_automaticPosition{0.0f};

@@ -7,8 +7,12 @@
 // How far probe rays look for surfaces; rays that reach it see the sky.
 #define PLUTO_RT_MAX_DISTANCE 2000.0
 // Top-level instance masks. Foliage is non-opaque (docs/FOLIAGE_TRANSMISSION.md); rays that place probes skip it.
+// Moving rigid geometry (not marked Static) is traced only by local light shadows (docs/LIGHT_OCCLUSION.md): GI
+// and reflections trace the static scene, which moving objects would make flicker or ghost.
 #define PLUTO_RT_MASK_SOLID 1
 #define PLUTO_RT_MASK_FOLIAGE 2
+#define PLUTO_RT_MASK_MOVING 4
+#define PLUTO_RT_MASK_STATIC (PLUTO_RT_MASK_SOLID | PLUTO_RT_MASK_FOLIAGE)
 
 // Textured hits (RayTracedInstance's geometry and surface members; DDGIRayQueryTrace.slang with
 // PLUTO_RT_TEXTURED_HITS): where a hit triangle's texture coordinates lie in BasicVertex, in bytes, checked against

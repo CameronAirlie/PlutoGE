@@ -94,6 +94,35 @@ inline bool CheckTracedLightShadows(PlutoGE::render::BasicRenderer &renderer, Pl
     Require(behindRatio < 0.35, "Traced shadows did not stop a light at a wall");
     Require(optedOutRatio > 0.95, "A light with traced shadows off lost its light");
     Require(openRatio > 0.95 && openRatio < 1.05, "Traced shadows darkened open floor (self-shadowing)");
+
+    if (hardware)
+    {
+        // A moving wall (not Static) is no part of GI's static scene, yet traced shadows must still stop at it, and
+        // must follow it the frame it moves (the moving instances are placed before the mask is traced).
+        auto staticFloor = floor;
+        staticFloor.staticGeometry = true;
+        auto movingWall = wall;
+        movingWall.staticGeometry = false;
+        movingWall.preparationRevision = 0x9003;
+        const std::array movingDraws{staticFloor, movingWall};
+        const std::array giDraws{staticFloor};
+        scene.Look({-3.0f, 2.2f, 2.5f}, {-1.8f, 0.0f, 0.0f});
+        scene.lighting.tracedShadowLights = 8;
+        scene.lighting.pointLights[0].tracedShadows = true;
+        const double movingBehind = meanLuminance(scene.Render(movingDraws, effects, Frames, giDraws));
+        const auto moving = renderer.GetFrameStats().rayTracedMovingInstances;
+        // Sink the wall under the floor for a single frame: the lamp must reach the floor behind it at once.
+        auto sunkWall = movingWall;
+        sunkWall.model = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -20.0f, 0.0f)) * movingWall.model;
+        const std::array sunkDraws{staticFloor, sunkWall};
+        const double sunk = meanLuminance(scene.Render(sunkDraws, effects, 1, giDraws));
+        const double movingRatio = movingBehind / leak, sunkRatio = sunk / leak;
+        std::cout << "Traced shadows (moving wall): " << moving << " moving instances, floor behind it " << movingRatio
+                  << " of its leaked light, " << sunkRatio << " the frame it sank\n";
+        Require(moving == 1, "The moving wall was not traced");
+        Require(movingRatio < 0.35, "Traced shadows did not stop a light at a moving wall");
+        Require(sunkRatio > 0.9, "Traced shadows lagged a moving wall");
+    }
     scene.lighting.pointLights.clear();
     return true;
 }

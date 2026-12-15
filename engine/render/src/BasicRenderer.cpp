@@ -2791,6 +2791,8 @@ namespace PlutoGE::render
         ++m_renderCount;
         m_frameStats = {};
         m_timingStats = {};
+        if (m_rayTracingScene)
+            m_rayTracingScene->BeginFrame();
         const bool automaticSweep = lighting.geometryDiagnosticMode == GeometryDiagnosticMode::AutomaticSweep;
         auto geometryMode = lighting.geometryDiagnosticMode;
         if (automaticSweep)
@@ -3635,6 +3637,33 @@ namespace PlutoGE::render
                         HashVctValue(m_shadowDrawSignatures[index],
                                      glm::uvec4(run.firstInstance, run.instanceCount, run.firstIndex, run.indexCount));
             }
+        // Traced local light shadows test moving rigid casters too (docs/LIGHT_OCCLUSION.md). The mask records with the
+        // coverage depth below, before DDGI updates the traced scene, so the moving instances are placed here with
+        // this frame's transforms; DDGI's update later this frame then finds them current.
+        core::CpuScope movingCollectScope("Traced moving casters", core::CpuCategory::Rendering);
+        m_movingTracedDraws.clear();
+        if (lightVisibilityActive && m_rayTracingScene && m_lightVisibility->TracedSlots() != 0 &&
+            m_lightVisibility->OcclusionSource() == m_rayQueryLightOcclusion.get())
+        {
+            // Only when GI's scene is the static geometry (VctSceneSelection.h): a scene with nothing marked Static
+            // puts every rigid draw in it already.
+            const bool staticGiScene = !giDraws.empty() && std::ranges::none_of(giDraws, [](const BasicDraw &draw)
+                { return !draw.staticGeometry && RayTracingScene::Traceable(draw); });
+            if (staticGiScene)
+                for (const auto &draw : shadowDraws.empty() ? draws : shadowDraws)
+                    if (!draw.staticGeometry && draw.castsShadow && draw.diffuseTransmission <= 0.0f &&
+                        RayTracingScene::Traceable(draw))
+                        m_movingTracedDraws.push_back(draw);
+        }
+        movingCollectScope.End();
+        core::CpuScope tracedSceneScope("Traced scene update", core::CpuCategory::Rendering);
+        // The whole scene, as DDGI and reflections update it (their scene list, last frame's settings): a static
+        // change must not wait behind a moving update that already took this frame's top-level build.
+        if (m_rayQueryLightOcclusion && m_rayTracingScene && m_lightVisibility &&
+            m_lightVisibility->OcclusionSource() == m_rayQueryLightOcclusion.get())
+            (void)m_rayTracingScene->Update(commands, giDraws.empty() ? draws : giDraws, m_movingTracedDraws);
+        tracedSceneScope.End();
+        m_frameStats.rayTracedMovingInstances = m_rayTracingScene ? m_rayTracingScene->MovingInstanceCount() : 0;
         // Shadows and geometry record into their own command contexts, on worker threads when the device allows,
         // and execute on the GPU in that order. Inside each job `commands` is the job's context. A job writes only
         // its own caches and statistics; everything both read is prepared before Run.
@@ -7837,7 +7866,7 @@ namespace PlutoGE::render
                                             .range = reach + Snap,
                                             .detail = frameLighting.rayTracedGeometryDetail,
                                             .texturedHits = m_rayTracedReflections->TexturedHits()});
-            if (!m_rayTracingScene->Update(commands, draws))
+            if (!m_rayTracingScene->Update(commands, draws, m_movingTracedDraws))
             {
                 status = "Skipped: the traced scene failed to build";
                 return nullptr;
@@ -7953,7 +7982,7 @@ namespace PlutoGE::render
             auto sceneSettings = RayTracedSceneSettings(settings.grid, lighting);
             sceneSettings.texturedHits = m_rayQueryDdgiRays->TexturedHits();
             m_rayTracingScene->SetSettings(sceneSettings);
-            if (m_rayTracingScene->Update(commands, draws))
+            if (m_rayTracingScene->Update(commands, draws, m_movingTracedDraws))
             {
                 m_rayQueryDdgiRays->SetScene(*m_rayTracingScene, frameLighting,
                                              m_skyQuadratureTexture ? m_skyQuadratureTexture.Get() : m_fallbackDataTexture.Get(),

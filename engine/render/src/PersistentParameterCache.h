@@ -67,6 +67,16 @@ namespace PlutoGE::render
                 {
                     entry.lastUse = m_frame; ++hits; return entry.buffer.Get();
                 }
+            // A stable key names one record whose contents change (a moving
+            // instance range, say). Drop its older contents now, rather than
+            // keeping one record per frame until a sweep frees thousands at
+            // once. The device retires a buffer only after in-flight frames.
+            if (stableKey)
+                std::erase_if(bucket, [&](const Entry &entry) {
+                    const bool remove = entry.lastUse + 2 < m_frame;
+                    if (remove) m_bytes -= entry.bytes.size();
+                    return remove;
+                });
             auto buffer = rhi::Buffer(device, device.CreateBuffer(
                 {bytes.size(), rhi::BufferUsage::Uniform, "Persistent geometry parameters", true}, bytes));
             const auto handle = buffer.Get();

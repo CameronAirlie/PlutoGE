@@ -442,6 +442,9 @@ int main(int argc, char **argv) try
                   << status.renderSize.width << 'x' << status.renderSize.height << '\n';
     std::cout << "Ray-traced reflections: " << stats.rayTracedReflectionStatus << " (" << stats.rayTracedInstances
               << " traced instances)\n";
+    std::cout << "Light visibility: " << stats.lightVisibilitySlots << " slots, " << stats.tracedShadowLights
+              << " traced (" << (stats.lightOcclusionSource.empty() ? "no world source" : stats.lightOcclusionSource)
+              << "; " << stats.rayTracedMovingInstances << " moving instances)\n";
     std::cout << "Deferred probe resolve: " << stats.deferredProbePixels << " pixels\n";
     std::cout << "Shadowmask: " << (stats.shadowmask ? "on" : "off");
     if (stats.shadowmask)

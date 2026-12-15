@@ -252,8 +252,14 @@ namespace PlutoGE::render
             for (const auto *command : references) keys.push_back(RenderCommandKey(*command));
             std::vector<std::size_t> permutation(references.size());
             std::iota(permutation.begin(), permutation.end(), std::size_t{0});
-            std::sort(permutation.begin(), permutation.end(), [&](std::size_t a, std::size_t b) {
-                return keys[a] < keys[b];
+            // Equal draw states keep a fixed order (owner, submesh, then the order they had): an unstable sort
+            // shuffled them on every re-sort, and lists retained by position (GI's scene packets, the ray-traced
+            // scene's signature) then rebuilt although nothing had changed.
+            std::stable_sort(permutation.begin(), permutation.end(), [&](std::size_t a, std::size_t b) {
+                if (keys[a] < keys[b]) return true;
+                if (keys[b] < keys[a]) return false;
+                const auto &left = *references[a], &right = *references[b];
+                return std::tie(left.ownerEntity, left.submeshIndex) < std::tie(right.ownerEntity, right.submeshIndex);
             });
             std::vector<Reference> sorted;
             sorted.reserve(permutation.size());

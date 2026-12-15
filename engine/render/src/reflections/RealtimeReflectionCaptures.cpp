@@ -119,6 +119,13 @@ namespace PlutoGE::render
                            .atlas = texture(static_cast<std::uint32_t>(resolution) * 2, "Reflection capture atlas"),
                            .lastUsed = m_frame};
             }
+            // A complete capture waits out its face interval; one still filling renders every frame.
+            const auto now = std::chrono::steady_clock::now();
+            const float interval = volume.realtime->faceInterval;
+            if (interval > 0.0f && capture.capturedFaces == AllFaces && capture.lastFaces &&
+                now - *capture.lastFaces < std::chrono::duration<float>(interval))
+                continue;
+            capture.lastFaces = now;
             const int faces = std::clamp(volume.realtime->facesPerFrame, 1, 6);
             for (int count = 0; count < faces; ++count)
             {

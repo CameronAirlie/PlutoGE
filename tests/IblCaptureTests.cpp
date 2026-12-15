@@ -132,6 +132,7 @@ int main(int argc, char **argv) try
         capture->SetUpdateMode(scene::IblCaptureComponent::UpdateMode::Realtime);
         capture->SetProjection(scene::IblCaptureComponent::Projection::Infinite);
         capture->SetFacesPerFrame(9);
+        capture->SetFaceInterval(0.05f);
         capture->SetSize({4,2,6});
         auto *owner = captures.AddEntity(std::move(car));
         auto wheel = std::make_unique<scene::Entity>();
@@ -140,7 +141,7 @@ int main(int argc, char **argv) try
         owner->SetPosition({5,1,-3});
         const auto volume = capture->BuildCaptureVolume();
         if (!volume.IsValid() || !volume.realtime || volume.environmentMapTexture || !volume.infiniteProjection ||
-            volume.relightFromAmbient || volume.realtime->facesPerFrame != 6 ||
+            volume.relightFromAmbient || volume.realtime->facesPerFrame != 6 || volume.realtime->faceInterval != 0.05f ||
             glm::distance(volume.realtime->center, glm::vec3(5,1,-3)) > .0001f)
             throw std::runtime_error("A realtime capture's volume is wrong");
         const auto &excluded = volume.realtime->excludedEntities;
@@ -153,7 +154,8 @@ int main(int argc, char **argv) try
         scene::IblCaptureComponent restored;
         restored.Deserialize(capture->Serialize());
         if (!restored.IsRealtime() || restored.GetProjection() != scene::IblCaptureComponent::Projection::Infinite ||
-            restored.GetFacesPerFrame() != 6 || restored.ExcludesOwnHierarchy())
+            restored.GetFacesPerFrame() != 6 || std::abs(restored.GetFaceInterval() - 0.05f) > 1e-6f ||
+            restored.ExcludesOwnHierarchy())
             throw std::runtime_error("Realtime capture settings do not round-trip");
         captures.ClearIblCaptureVolumes();
         capture->Update(0.0f);

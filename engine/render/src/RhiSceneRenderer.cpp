@@ -2534,6 +2534,13 @@ namespace PlutoGE::render
             core::CpuScope giScope("GI packet preparation", core::CpuCategory::Rendering);
             const auto start = std::chrono::steady_clock::now();
             SelectVctScene(sceneCommands, preparation.giSource);
+            // The scene list's order follows the camera's LODs (the frontend sorts by draw state), but GI's packets are
+            // retained by list position at camera-independent LODs. Keep them in an order of their own, or every LOD
+            // change elsewhere re-prepares the GI scene and rebuilds the ray-traced scene over it.
+            std::ranges::stable_sort(preparation.giSource, [](const RenderCommand *a, const RenderCommand *b) {
+                return std::tie(a->material, a->mesh, a->submeshIndex, a->ownerEntity) <
+                       std::tie(b->material, b->mesh, b->submeshIndex, b->ownerEntity);
+            });
             appendDraws(preparation.giSource, preparation.gi, false, true);
             m_timingStats.giPreparationMs = millisecondsBetween(start, std::chrono::steady_clock::now());
         }
@@ -3005,6 +3012,10 @@ namespace PlutoGE::render
         m_timingStats.rayTracedOutOfRangeInstances = frameStats.rayTracedOutOfRangeInstances;
         m_timingStats.rayTracedSceneRebuilt = frameStats.rayTracedSceneRebuilt;
         m_timingStats.rayTracedReflectionStatus = frameStats.rayTracedReflectionStatus;
+        m_timingStats.lightVisibilitySlots = frameStats.lightVisibilitySlots;
+        m_timingStats.tracedShadowLights = frameStats.tracedShadowLights;
+        m_timingStats.rayTracedMovingInstances = frameStats.rayTracedMovingInstances;
+        m_timingStats.lightOcclusionSource = frameStats.lightOcclusionSource ? frameStats.lightOcclusionSource : "";
         m_timingStats.occlusion = frameStats.occlusion;
         m_timingStats.occlusionActive = frameStats.occlusionActive;
         m_timingStats.instanceCulling = frameStats.gpuBinnedDraws != 0 ? frameStats.instanceCulling : InstanceCullingStats{};

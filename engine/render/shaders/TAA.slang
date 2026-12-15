@@ -207,6 +207,12 @@ TemporalOutput fragmentMain(FullscreenVertexOutput input)
     float maxDepth = currentDepth;
     const float3 centerNormal = normalize(normalTexture.Sample(currentUv).rgb * 2.0 - 1.0);
     float minNormalAgreement = 1.0;
+    // This frame's colour at the pixel centre rather than at its jittered sample: each neighbour's sample lies its
+    // offset plus the jitter from the centre (as reconstructWorldPosition below assumes), weighted by a Blackman-Harris
+    // approximation. Moving pixels resolve towards it (see below).
+    const float2 jitterPixels = currentJitterUv / max(pass.inverseResolution, float2(0.000001));
+    float3 reconstructed = 0.0;
+    float reconstructedWeight = 0.0;
     for (int y = -1; y <= 1; ++y)
     {
         for (int x = -1; x <= 1; ++x)
@@ -228,6 +234,10 @@ TemporalOutput fragmentMain(FullscreenVertexOutput input)
             const float weight = kernelWeight * rangeWeight;
             spatial += sampleColor * weight;
             spatialWeight += weight;
+            const float2 sampleOffset = float2(x, y) + jitterPixels;
+            const float centreWeight = exp(-2.29 * dot(sampleOffset, sampleOffset));
+            reconstructed += sampleColor * centreWeight;
+            reconstructedWeight += centreWeight;
             const float sampleDepth = depthTexture.Sample(sampleUv).r;
             minDepth = min(minDepth, sampleDepth);
             maxDepth = max(maxDepth, sampleDepth);
@@ -367,9 +377,15 @@ TemporalOutput fragmentMain(FullscreenVertexOutput input)
     const float currentSampleWeight = max(pass.parameters[3].y, 0.0);
     const float weightedHistoryWeight = saturate(1.0 - (1.0 - requestedHistoryWeight) * currentSampleWeight);
     const float historyWeight = clamp(weightedHistoryWeight * validity, 0.0, 0.96);
+    // A still pixel keeps its raw jittered sample: history averages the jitter phases on the stable grid, and a
+    // reconstruction would soften every frame. A moving pixel takes less history, so its raw sample would carry the
+    // jitter into the output and the whole moving image would wobble by a fraction of a pixel each frame; it takes
+    // the centred reconstruction instead.
+    const float3 centred = reconstructed / max(reconstructedWeight, 0.0001);
+    const float3 currentColor = lerp(current.rgb, centred, saturate(motionPixels * 0.5));
     // Sharpening runs after the resolve on the output only (UpscalerSharpening),
     // so this history never accumulates it.
-    float3 resolved = lerp(current.rgb, history, historyWeight);
+    float3 resolved = lerp(currentColor, history, historyWeight);
     const float3 hdrExtent = max(maxHdrColor - minHdrColor, 0.001);
     resolved = clamp(resolved, minHdrColor - hdrExtent * 0.35,
                      maxHdrColor + hdrExtent * 0.35);

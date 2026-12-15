@@ -45,7 +45,9 @@ The policy is in `TextureStreaming.h` (pure functions, `PlutoGETextureStreamingT
 3. **Swap.** Each change reloads the stored chain on a worker (`RhiTextureCompression::LoadStored`), at most
    `maxChangesPerUpdate` (16) at a time. Detail additions go first, the most wanted first. When a reload finishes, the
    renderer uploads it without the dropped levels and retires the old upload through the usual residency path
-   (`TextureCache::retired`). Materials re-prepare once per frame that swapped anything.
+   (`TextureCache::retired`). Finished reloads are handed over together: when every pending one is done, or at most
+   every 0.25 s while some still load. Each swap re-prepares the materials sampling it, and with them GI's scene packets
+   and the ray-traced scene, so a trickle of single swaps would rebuild those on most frames.
 
 ## Budget
 

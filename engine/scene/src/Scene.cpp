@@ -1103,8 +1103,32 @@ namespace PlutoGE::scene
             core::CpuScope signatureScope("Physics body signatures", core::CpuCategory::Physics);
             std::vector<uint64_t> signatures;
             signatures.reserve(entities.size());
-            for (auto *entity : entities)
-                signatures.push_back(signatureOf(*entity));
+            // Hashing is cheap, but touching every collider's entity, components and mesh misses the cache:
+            // about 0.25 us per collider, 0.5 ms per pass in a 2000-collider city. Spread it over the workers.
+            // Signatures only read, once the lazily cached world-scale decompositions and surface assets are
+            // filled serially here.
+            auto &pool = core::TaskPool::Shared();
+            constexpr std::size_t grain = 256;
+            if (entities.size() >= 2 * grain && pool.Concurrency() > 1 && !core::TaskPool::InsideTask())
+            {
+                for (auto *entity : entities)
+                {
+                    static_cast<void>(entity->GetWorldScale());
+                    if (const auto *collider = entity->GetComponent<ColliderComponent>();
+                        collider && !collider->GetSurfaceAssetReference().empty())
+                        static_cast<void>(core::Engine::GetInstance().GetAssetManager().LoadSurfaceResponseAsset(
+                            collider->GetSurfaceAssetReference()));
+                }
+                signatures.resize(entities.size());
+                pool.RunRanges(entities.size(), grain, [&](std::size_t, std::size_t begin, std::size_t end)
+                {
+                    for (std::size_t index = begin; index < end; ++index)
+                        signatures[index] = signatureOf(*entities[index]);
+                });
+            }
+            else
+                for (auto *entity : entities)
+                    signatures.push_back(signatureOf(*entity));
             signatureScope.End();
 
             bool unchanged = bodies.size() == entities.size();

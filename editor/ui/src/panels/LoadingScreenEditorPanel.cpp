@@ -162,6 +162,7 @@ h1 { font-size: 36px; margin: 18px 0; }
         auto &engine = shell.GetEngine();
         if (!IsOpen() || !m_previewEnabled || engine.IsRuntimeRunning() || m_reference.empty())
         { ClearPreview(); return; }
+        if (!WasVisibleLastFrame()) return; // hidden tab: keep the last image
         if (m_reloadPreview) { ClearPreview(); m_reloadPreview = false; }
         try
         {

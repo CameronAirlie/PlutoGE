@@ -186,6 +186,14 @@ namespace PlutoGE::render
         // The most page list entries one page takes in a dynamic chunk (its models when planned per model).
         std::uint32_t m_dynamicEntriesPerPage = 1;
         std::vector<std::size_t> m_casterOrder;
+        // Per caster this frame, read once by Prepare: 0 when it casts no directional shadow, 1 when static, 2 when
+        // dynamic (IsDynamicCaster).
+        std::vector<std::uint8_t> m_casterKinds;
+        // The static casters' preparation, kept so a frame whose static casters and projection are unchanged prepares
+        // only its dynamic casters (Prepare's incremental path). Defined with the implementation.
+        struct StaticPreparation;
+        std::unique_ptr<StaticPreparation> m_staticPreparation;
+        std::vector<std::uint64_t> m_staticKeyScratch;
         // m_receiverDepth, or the scene depth Prepare was given (then no receiver depth pass is recorded).
         rhi::TextureHandle m_planningDepth;
         bool m_sceneDepth = false;
@@ -236,6 +244,11 @@ namespace PlutoGE::render
             std::vector<ShadowCasterLodVariant> variants;
             // The largest axis scale of the draw's models, for its variants' world radius (negative until measured).
             float modelScale = -1.0f;
+            // The chunks each chunking needs for this packet, evaluated with its coalescing and variants for countsKey
+            // (the projection revision and cluster culling).
+            VirtualShadowChunkCounts counts;
+            std::uint64_t countsKey = 0;
+            bool countsValid = false;
             // What the chunks were built for.
             bool chunksValid = false, coalesced = false;
             VirtualShadowChunking chunking = VirtualShadowChunking::WholeDraws;
@@ -243,6 +256,12 @@ namespace PlutoGE::render
             std::vector<CasterChunk> chunks;
             // First of this packet's records in m_batchedModels, or ~0u.
             std::uint32_t models = ~0u, modelCount = 0;
+            // The static preparation (m_pinGeneration) holding this packet's chunks: incremental frames do not use it,
+            // and the sweep must not evict it from under them.
+            std::uint64_t pin = 0;
+            // The preparation revision the packet is cached by (0 when transient), and the packet frame
+            // (m_packetFrame) it was last used in.
+            std::uint64_t revision = 0, usedFrame = 0;
         };
         // Splits the packet's draw into page chunks as `chunking` does, one set per LOD variant (packet.variants) with
         // ClusteredLodVariants. `wind` pads swaying chunks' bounds; chunks are rebuilt when its settings change
@@ -260,10 +279,13 @@ namespace PlutoGE::render
         struct CasterPacketCache;
         std::unique_ptr<CasterPacketCache> m_casterPackets;
         std::vector<CasterPacket *> m_casterPacketSlots;
+        // The slots of the last full preparation. Pointers into the cache's stable storage: a slot whose packet was
+        // evicted holds a reset packet (revision 0), never freed memory.
+        std::vector<CasterPacket *> m_previousPacketSlots;
         std::vector<glm::mat4> m_modelScratch;
         // The wind settings the cached caster chunks' sway padding was computed for.
         SceneWindSettings m_chunkWind{};
-        std::uint64_t m_packetFrame = 0, m_projectionRevision = 0;
+        std::uint64_t m_packetFrame = 0, m_projectionRevision = 0, m_pinGeneration = 0;
         struct PreparedPacket
         {
             const void *mesh = nullptr;
@@ -272,6 +294,8 @@ namespace PlutoGE::render
         };
         std::vector<PreparedPacket> m_receiverPackets;
         std::vector<Chunk> m_receiverChunks, m_casterChunks;
+        // Some caster chunk holds its own parameter buffer (unbatched recording), which batched recording releases.
+        bool m_casterChunkUniforms = false;
         std::size_t m_receiverCount = 0, m_casterCount = 0, m_capacity = 0;
         std::uint32_t m_width = 0, m_height = 0, m_frame = 0;
         VirtualShadowParameters m_previousClipmaps{}, m_previousInputs{};

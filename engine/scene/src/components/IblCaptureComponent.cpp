@@ -163,6 +163,11 @@ namespace PlutoGE::scene
         m_facesPerFrame = std::clamp(faces, 1, 6);
     }
 
+    void IblCaptureComponent::SetFaceInterval(float seconds)
+    {
+        m_faceInterval = std::isfinite(seconds) ? std::clamp(seconds, 0.0f, 10.0f) : 0.0f;
+    }
+
     void IblCaptureComponent::SetFarPlane(float farPlane)
     {
         const float clampedFarPlane = std::max(farPlane, 1.0f);
@@ -232,7 +237,8 @@ namespace PlutoGE::scene
                                                 .center = glm::vec3(volumeTransform * glm::vec4(0.0f, 0.0f, 0.0f, 1.0f)),
                                                 .resolution = m_resolution,
                                                 .farPlane = m_farPlane,
-                                                .facesPerFrame = m_facesPerFrame};
+                                                .facesPerFrame = m_facesPerFrame,
+                                                .faceInterval = m_faceInterval};
             if (const auto *owner = GetOwner(); owner && m_excludeOwnHierarchy)
             {
                 std::vector<const Entity *> pending{owner};
@@ -327,6 +333,7 @@ namespace PlutoGE::scene
             {"Update Mode", PropertyType::Enum, std::to_string(static_cast<int>(m_updateMode)), {"Baked", "Realtime"}},
             {"Projection", PropertyType::Enum, std::to_string(static_cast<int>(m_projection)), {"Box", "Infinite"}},
             {"Faces Per Frame", PropertyType::Int, std::to_string(m_facesPerFrame)},
+            {"Face Interval", PropertyType::Float, std::to_string(m_faceInterval)},
             {"Exclude Own Hierarchy", PropertyType::Bool, m_excludeOwnHierarchy ? "true" : "false"},
             {"Dirty", PropertyType::Bool, m_dirty ? "true" : "false"},
         };
@@ -387,6 +394,10 @@ namespace PlutoGE::scene
             else if (property.name == "Faces Per Frame")
             {
                 SetFacesPerFrame(std::stoi(property.value));
+            }
+            else if (property.name == "Face Interval")
+            {
+                SetFaceInterval(std::stof(property.value));
             }
             else if (property.name == "Exclude Own Hierarchy")
             {

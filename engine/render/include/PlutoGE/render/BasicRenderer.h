@@ -1363,6 +1363,8 @@ namespace PlutoGE::render
         // Lights the light visibility mask held this frame, those of them tested against the world, and the world
         // representation that tested them ("Hardware", "Voxels", or empty).
         std::size_t lightVisibilitySlots = 0, tracedShadowLights = 0;
+        // Moving rigid instances in the traced scene for local light shadows (PLUTO_RT_MASK_MOVING).
+        std::size_t rayTracedMovingInstances = 0;
         const char *lightOcclusionSource = "";
         std::size_t geometryDepthDraws = 0;
         std::uint32_t geometryColorOutputs = 0;
@@ -2009,6 +2011,8 @@ namespace PlutoGE::render
         // every frame it traces (m_lastDdgiRayTracingSceneFrame); reflections then reuse that scene, even last frame's
         // when they run first, and build their own only without it, so the two never rebuild it twice a frame.
         std::unique_ptr<RayTracingScene> m_rayTracingScene;
+        // This frame's moving rigid shadow casters, traced by local light shadows only (CollectMovingTracedDraws).
+        std::vector<BasicDraw> m_movingTracedDraws;
         std::unique_ptr<RayQueryDdgiRaySource> m_rayQueryDdgiRays;
         // SSR's Ray Traced option; traces m_rayTracingScene.
         std::unique_ptr<RayTracedReflections> m_rayTracedReflections;

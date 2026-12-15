@@ -18,6 +18,8 @@ namespace PlutoGE::render
         std::uint32_t gpuFrame = 0, submittedIndirectCommands = 0, receiverDraws = 0;
         bool gpuCountersAvailable = false;
         bool reusedFrame = false, reusedPreparation = false;
+        // Only the dynamic casters prepared: the static ones kept their chunks and records (VirtualShadowMaps::Prepare).
+        bool incrementalPreparation = false;
         // How caster draws split into chunks this frame: the finest chunking within PLUTO_VSM_MAX_DRAW_CHUNKS
         // (SelectVirtualShadowChunking). clusteredChunks is whether that chunking uses mesh clusters.
         VirtualShadowChunking chunking = VirtualShadowChunking::WholeDraws;

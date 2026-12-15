@@ -109,6 +109,9 @@ namespace PlutoGE::render
         bool rayTracedSceneRebuilt = false;
         // Whether ray-traced reflections (the SSR effect's Ray Traced option) traced this frame, or why not.
         std::string rayTracedReflectionStatus = "Off";
+        // Local light shadow mask: slots used, how many are traced against the world, and the world source.
+        std::size_t lightVisibilitySlots = 0, tracedShadowLights = 0, rayTracedMovingInstances = 0;
+        std::string lightOcclusionSource;
         std::size_t recordedGeometryDepthDrawCount = 0;
         std::uint32_t geometryColorOutputs = 0;
         std::size_t geometryParameterCreates = 0, geometryParameterReuses = 0;

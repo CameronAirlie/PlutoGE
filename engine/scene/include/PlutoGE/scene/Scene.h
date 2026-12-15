@@ -96,6 +96,9 @@ namespace PlutoGE::scene
             float farPlane = 100.0f;
             // Cube faces re-rendered per frame (1-6): fewer spread the cost over frames.
             int facesPerFrame = 2;
+            // Seconds between face updates once all six exist: 0 renders faces every frame. A car's reflections read
+            // as live at a few dozen updates a second, for a fraction of the CPU.
+            float faceInterval = 0.0f;
             // Render commands of these entities are left out of the capture (the object it is attached to).
             std::vector<EntityID> excludedEntities;
         };

@@ -3,9 +3,11 @@
 #include "ChangedBufferRecords.h"
 #include "Shadowmask.h"
 #include "PlutoGE/core/FrameRetainedCache.h"
+#include "PlutoGE/core/TaskPool.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <optional>
 #include <bit>
 #include <limits>
 #include <stdexcept>
@@ -87,6 +89,8 @@ namespace PlutoGE::render
         // pages restore the other casters' cached depth and redraw only these, on a budget of their own
         // (MotionPageBudget).
         bool IsDynamicCaster(const BasicDraw &draw) noexcept { return draw.preparationRevision == 0 || draw.hasMoved; }
+        // VirtualShadowMaps::m_casterKinds.
+        constexpr std::uint8_t NotCaster = 0, StaticCaster = 1, DynamicCaster = 2;
         // Pages updated per frame at most (parameters.limits.z); caster page lists are sized by it.
         std::uint32_t PageUpdateBudget(const BasicLighting &lighting, std::uint32_t poolCapacity) noexcept
         {
@@ -281,12 +285,33 @@ namespace PlutoGE::render
     {
         CasterPacketCache() : FrameRetainedCache({.retainFrames = 240, .sweepFrames = 64}) {}
     };
+    // What the last full preparation built for the static casters (chunks [0, m_staticCasterCount)). Their packets are
+    // pinned (CasterPacket::pin) while it holds them.
+    struct VirtualShadowMaps::StaticPreparation
+    {
+        // Prepare's static caster key: the preparation settings, then index, revision, mesh, mesh revision and both
+        // signatures of each static caster.
+        std::vector<std::uint64_t> key;
+        VirtualShadowChunkCounts counts;
+        VirtualShadowChunking chunking = VirtualShadowChunking::WholeDraws;
+        // Static entries at the head of m_casterOrder, and the LOD variant chunks among their chunks.
+        std::size_t order = 0;
+        std::uint32_t lodVariantChunks = 0;
+        // A static chunk sways: its records carry the frame's wind time, so they cannot be kept.
+        bool windActive = false;
+        bool valid = false;
+        // This frame's records of every caster chunk, static ones first; kept between frames for the static ones.
+        std::vector<Caster> inputs;
+        std::vector<InstanceBoundsRecord> instanceBounds;
+        std::vector<BatchedDraw> batched;
+    };
 
     VirtualShadowMaps::VirtualShadowMaps()
         : m_batchedDraws(std::make_unique<GpuRecordTable>("VSM batched draw table")),
           m_batchedModels(std::make_unique<GpuRecordHeap>("VSM batched model heap", sizeof(glm::mat4))),
           m_casterPackets(std::make_unique<CasterPacketCache>())
     {
+        m_staticPreparation = std::make_unique<StaticPreparation>();
     }
 
     VirtualShadowMaps::~VirtualShadowMaps() = default;
@@ -460,13 +485,24 @@ namespace PlutoGE::render
         auto parameters = BuildClipmaps(lighting, turn, m_frame != 0 ? &m_previousClipmaps : nullptr, m_resolutionPolicy.Scale());
         m_batchPages = lighting.virtualShadowBatching && device.GetImmediateContext().MaxIndexedIndirectBatchSize() > 0;
         parameters.scheduling.z = m_batchPages ? 1u : 0u;
+        // What preparation reads of the projection: the levels' texel and page sizes (metrics: LOD variants and
+        // coalescing), the root level, the spot projections (FitsShadowPage) and the pool. The directional clipmaps'
+        // placement follows the camera but reaches only GPU planning, so a moving camera keeps the preparation.
         auto preparationProjection = parameters;
         preparationProjection.camera.x = preparationProjection.camera.y = preparationProjection.camera.z = 0;
+        for (std::size_t level = 0; level < PLUTO_VSM_DIRECTIONAL_LEVELS; ++level)
+        {
+            preparationProjection.matrices[level] = glm::mat4(0.0f);
+            preparationProjection.origins[level] = glm::ivec4(0);
+        }
+        preparationProjection.transition = {};
         m_preparationScratch.clear();
         m_preparationScratch.push_back(lighting.virtualShadowClusterCulling);
         m_preparationScratch.push_back(m_batchPages);
         // Sizes the caster page lists, which preparation allocates.
         m_preparationScratch.push_back(PageUpdateBudget(lighting, poolCapacity));
+        m_staticKeyScratch.assign(m_preparationScratch.begin(), m_preparationScratch.end());
+        m_casterKinds.assign(casters.size(), NotCaster);
         bool immutable = m_frame != 0 && m_cacheMembership && !changed;
         const auto appendKey = [&](std::span<const BasicDraw> draws, bool shadow)
         {
@@ -483,8 +519,16 @@ namespace PlutoGE::render
                     continue;
                 }
                 immutable &= draw.preparationRevision != 0;
-                m_preparationScratch.insert(m_preparationScratch.end(), {index, 1, draw.preparationRevision,
+                // A caster's kind orders its chunks (static ones first), so it is part of the key.
+                const auto kind = !shadow ? StaticCaster : IsDynamicCaster(draw) ? DynamicCaster : StaticCaster;
+                m_preparationScratch.insert(m_preparationScratch.end(), {index, kind, draw.preparationRevision,
                     reinterpret_cast<std::uintptr_t>(draw.mesh), draw.mesh->GetRevision(), shadow ? signatures[index] : 0});
+                if (!shadow) continue;
+                m_casterKinds[index] = kind;
+                if (kind == StaticCaster)
+                    m_staticKeyScratch.insert(m_staticKeyScratch.end(), {index, draw.preparationRevision,
+                        reinterpret_cast<std::uintptr_t>(draw.mesh), draw.mesh->GetRevision(), signatures[index],
+                        stillSignatures[index]});
             }
         };
         // Planning that reads the scene's depth draws no receivers, so they neither prepare nor invalidate.
@@ -492,9 +536,16 @@ namespace PlutoGE::render
         const bool sameProjection = std::memcmp(&preparationProjection, &m_preparationProjection, sizeof(preparationProjection)) == 0;
         const bool reusePreparation = immutable && m_capacity != 0 && m_preparationScratch == m_preparationKey && sameProjection;
         m_stats->reusedPreparation = reusePreparation;
+        m_stats->incrementalPreparation = false;
         m_stats->reusedPackets = m_stats->rebuiltPackets = 0;
         m_stats->clusterBoundsBuilds = m_stats->clusterBoundsCacheHits = 0;
         if (!sameProjection) ++m_projectionRevision;
+        auto &prepared = *m_staticPreparation;
+        // Static casters unchanged since the last preparation keep their packets, chunks and records; only the dynamic
+        // casters prepare again (and every caster when the chunking they share changes, below).
+        bool incremental = !reusePreparation && prepared.valid && !prepared.windActive && m_capacity != 0 &&
+            sameProjection && planningReceivers.empty() && m_receiverCount == 0 && wind.wind == m_chunkWind &&
+            m_staticKeyScratch == prepared.key;
         if (!reusePreparation)
         {
             const auto packetFrame = ++m_packetFrame;
@@ -510,15 +561,16 @@ namespace PlutoGE::render
                 for (std::uint32_t level = 0; level <= parameters.levels.x; ++level) levelTexels[level] = parameters.metrics[level].x;
             // The chunks each chunking needs. The capacity contract is kept by stepping down to coarser chunking, and
             // whole draws always fit (CanPrepare), so a fragmented scene keeps its shadows.
-            VirtualShadowChunkCounts chunkCounts;
-            m_casterPacketSlots.assign(casters.size(), nullptr);
-            for (std::size_t index = 0; index < casters.size(); ++index)
+            const auto preparePacket = [&](std::size_t index, VirtualShadowChunkCounts &chunkCounts)
             {
                 const auto &draw = casters[index];
-                if (!IsReceiver(draw) || !CastsRealtimeDirectionalShadow(draw, lighting)) continue;
                 const auto available = draw.firstIndex < draw.mesh->GetIndexCount() ? draw.mesh->GetIndexCount() - draw.firstIndex : 0;
                 const auto count = std::min(draw.indexCount ? draw.indexCount : available, available);
-                auto &packet = m_casterPackets->Use(draw.preparationRevision ? draw.preparationRevision : TransientPacket | index).value;
+                // A revised draw at the list position it held last frame finds its packet without a cache lookup.
+                auto *previous = index < m_previousPacketSlots.size() ? m_previousPacketSlots[index] : nullptr;
+                auto &packet = draw.preparationRevision && previous && previous->revision == draw.preparationRevision
+                    ? *previous : m_casterPackets->Use(draw.preparationRevision ? draw.preparationRevision : TransientPacket | index).value;
+                packet.usedFrame = packetFrame;
                 const auto *instances = draw.instanceModels.get();
                 const auto instanceCount = instances ? instances->size() : 0;
                 if (!draw.preparationRevision || packet.mesh != draw.mesh || packet.meshRevision != draw.mesh->GetRevision() ||
@@ -537,18 +589,43 @@ namespace PlutoGE::render
                     packet.model = draw.model;
                     packet.instances = instances;
                     packet.instanceCount = instanceCount;
+                    packet.revision = draw.preparationRevision;
+                    packet.usedFrame = packetFrame;
                 }
                 m_casterPacketSlots[index] = &packet;
+                const auto add = [&](const VirtualShadowChunkCounts &counts)
+                {
+                    chunkCounts.clusteredLodVariants += counts.clusteredLodVariants;
+                    chunkCounts.clustered += counts.clustered;
+                    chunkCounts.maskedModels += counts.maskedModels;
+                };
+                // A revised packet's counts, coalescing and variants depend only on what preparation reads of the
+                // projection, so they are evaluated once per projection.
+                const auto countsKey = m_projectionRevision * 2 + (lighting.virtualShadowClusterCulling ? 1 : 0);
+                if (draw.preparationRevision && packet.countsValid && packet.countsKey == countsKey)
+                {
+                    if (packet.planned) ++m_stats->clusterBoundsCacheHits;
+                    add(packet.counts);
+                    return;
+                }
+                VirtualShadowChunkCounts counts;
+                const auto finish = [&]
+                {
+                    packet.counts = counts;
+                    packet.countsKey = countsKey;
+                    packet.countsValid = true;
+                    add(counts);
+                };
                 const auto models = draw.instanceModels && !draw.instanceModels->empty() ? draw.instanceModels->size() : 1;
                 const auto modelGroups = (models + PLUTO_VSM_MASKED_INSTANCES - 1) / PLUTO_VSM_MASKED_INSTANCES;
-                chunkCounts.maskedModels += modelGroups;
-                if (!lighting.virtualShadowClusterCulling) continue;
+                counts.maskedModels += modelGroups;
+                if (!lighting.virtualShadowClusterCulling) return finish();
                 // Ranges not starting on a triangle cannot be split into clusters; they keep whole-draw chunks.
                 if (draw.firstIndex % 3 != 0)
                 {
-                    chunkCounts.clustered += (models + 63) / 64;
-                    chunkCounts.clusteredLodVariants += (models + 63) / 64;
-                    continue;
+                    counts.clustered += (models + 63) / 64;
+                    counts.clusteredLodVariants += (models + 63) / 64;
+                    return finish();
                 }
                 const auto ranges = SelectShadowGeometryClusters(draw.mesh->GetShadowClusters(), draw.firstIndex, count);
                 auto rangeCount = std::max<std::size_t>(1, ranges.size());
@@ -573,19 +650,42 @@ namespace PlutoGE::render
                     if (packet.coalesce) rangeCount = 1;
                 }
                 else packet.coalesce = false;
-                chunkCounts.clustered += rangeCount * modelGroups;
+                counts.clustered += rangeCount * modelGroups;
                 SelectCasterVariants(packet, draw, levelTexels);
-                if (packet.variants.empty()) chunkCounts.clusteredLodVariants += rangeCount * modelGroups;
+                if (packet.variants.empty()) counts.clusteredLodVariants += rangeCount * modelGroups;
                 else
                     // As BuildCasterChunks splits them: the draw's own LOD by clusters, coarser ones by models alone.
                     for (const auto &variant : packet.variants)
-                        chunkCounts.clusteredLodVariants += variant.lod == draw.shadowCasterLod ? rangeCount * modelGroups : modelGroups;
+                        counts.clusteredLodVariants += variant.lod == draw.shadowCasterLod ? rangeCount * modelGroups : modelGroups;
+                finish();
+            };
+            // Static casters' packets stay in their slots between incremental frames.
+            if (incremental) m_casterPacketSlots.resize(casters.size(), nullptr);
+            else
+            {
+                m_previousPacketSlots.swap(m_casterPacketSlots);
+                m_casterPacketSlots.assign(casters.size(), nullptr);
             }
+            VirtualShadowChunkCounts staticCounts, dynamicCounts;
+            for (std::size_t index = 0; index < casters.size(); ++index)
+            {
+                const auto kind = m_casterKinds[index];
+                if (kind == NotCaster) m_casterPacketSlots[index] = nullptr;
+                else if (kind == DynamicCaster) preparePacket(index, dynamicCounts);
+                else if (!incremental) preparePacket(index, staticCounts);
+            }
+            if (incremental) staticCounts = prepared.counts;
+            const VirtualShadowChunkCounts chunkCounts{staticCounts.clusteredLodVariants + dynamicCounts.clusteredLodVariants,
+                staticCounts.clustered + dynamicCounts.clustered, staticCounts.maskedModels + dynamicCounts.maskedModels};
             const auto chunking = SelectVirtualShadowChunking(chunkCounts, lighting.virtualShadowClusterCulling);
+            // Dynamic casters can move the scene to another chunking, which every static chunk must follow. Their
+            // packets are still in their slots, pinned, so they only rebuild their chunks.
+            if (incremental && chunking != prepared.chunking) incremental = false;
+            m_stats->incrementalPreparation = incremental;
             const bool useClusters = chunking == VirtualShadowChunking::ClusteredLodVariants || chunking == VirtualShadowChunking::Clustered;
             m_stats->chunking = chunking;
             m_stats->clusteredChunks = useClusters;
-            m_stats->lodVariantChunks = 0;
+            m_stats->lodVariantChunks = incremental ? prepared.lodVariantChunks : 0;
             // Chunk bounds are padded for this wind only (WindPad); other settings may sway geometry further.
             if (!(wind.wind == m_chunkWind))
             {
@@ -686,24 +786,41 @@ namespace PlutoGE::render
             }
             // Casters reuse their packets' chunks wherever they now sit in the list; only list positions (the page
             // lists and indirect commands they address) are rewritten.
-            std::vector<Caster> inputs;
-            inputs.reserve(m_casterCount);
-            std::vector<InstanceBoundsRecord> instanceBounds;
-            instanceBounds.reserve(m_casterCount);
-            std::vector<BatchedDraw> batched;
-            if (m_batchPages) batched.reserve(m_casterCount);
+            // An incremental frame keeps the static chunks' records at their head and rewrites the rest.
+            const std::size_t keptChunks = incremental ? m_staticCasterCount : 0;
+            auto &inputs = prepared.inputs;
+            auto &instanceBounds = prepared.instanceBounds;
+            auto &batched = prepared.batched;
+            inputs.resize(keptChunks);
+            batched.resize(m_batchPages ? keptChunks : 0);
             // Static casters' chunks come first and dynamic ones after them, so the static layer and the main atlas
-            // each draw one contiguous range of chunks (RecordPages).
-            m_casterOrder.clear();
-            for (const bool dynamic : {false, true})
+            // each draw one contiguous range of chunks (RecordPages). The static ones keep their order between
+            // incremental frames.
+            if (incremental) m_casterOrder.resize(prepared.order);
+            else
+            {
+                m_casterOrder.clear();
                 for (std::size_t index = 0; index < casters.size(); ++index)
-                    if (m_casterPacketSlots[index] && IsDynamicCaster(casters[index]) == dynamic) m_casterOrder.push_back(index);
-            bool hasDynamic = false;
-            for (const auto index : m_casterOrder)
+                    if (m_casterKinds[index] == StaticCaster) m_casterOrder.push_back(index);
+                // These packets hold the static chunks now; incremental frames leave them unused.
+                ++m_pinGeneration;
+                for (const auto index : m_casterOrder) m_casterPacketSlots[index]->pin = m_pinGeneration;
+            }
+            const std::size_t staticOrder = m_casterOrder.size();
+            for (std::size_t index = 0; index < casters.size(); ++index)
+                if (m_casterKinds[index] == DynamicCaster) m_casterOrder.push_back(index);
+            const bool hasDynamic = m_casterOrder.size() != staticOrder;
+            if (incremental)
+            {
+                m_stats->reusedPackets += static_cast<std::uint32_t>(staticOrder);
+                // Borrowed packet addresses change even when immutable content does not.
+                for (std::size_t chunk = 0; chunk < keptChunks; ++chunk)
+                    m_casterChunks[chunk].submission.draw = &casters[m_casterChunks[chunk].sourceIndex];
+            }
+            for (const auto index : std::span(m_casterOrder).subspan(incremental ? staticOrder : 0))
             {
                 auto *packet = m_casterPacketSlots[index];
                 const auto &draw = casters[index];
-                hasDynamic |= IsDynamicCaster(draw);
                 const bool coalesced = useClusters && packet->coalesce;
                 const bool variants = chunking == VirtualShadowChunking::ClusteredLodVariants;
                 if (packet->chunksValid && packet->chunking == chunking && packet->coalesced == coalesced &&
@@ -729,73 +846,155 @@ namespace PlutoGE::render
                         m_batchedModels->Write(packet->models, std::as_bytes(models));
                 }
             }
-            std::size_t casterCursor = 0, staticCasterCount = 0;
-            std::uint32_t dynamicEntriesPerPage = 1;
-            const auto emitChunk = [&](std::size_t index, const CasterPacket &packet, const CasterChunk &part)
+            // Chunks are emitted in four runs: static casters' before dynamic ones, so the static layer and the main
+            // atlas each draw one contiguous range (RecordPages); and within each, chunks drawing into any fine level
+            // before those drawing only into coarse ones (LOD variants for the root), so the waves that plan a page
+            // mostly skip whole blocks of chunks that do not serve its level instead of diverging over interleaved ones.
+            // Each caster's run in each is placed first, so the chunks themselves can be written in parallel.
+            const std::uint32_t fineLevels = (1u << parameters.levels.x) - 1u;
+            struct EmitRun { std::size_t index, first; bool coarseOnly; };
+            std::vector<EmitRun> runs;
+            runs.reserve(m_casterOrder.size() + 16);
+            std::size_t casterCursor = keptChunks, staticCasterCount = keptChunks;
+            for (const bool dynamic : {false, true})
             {
+                if (!dynamic && incremental) continue;
+                const auto order = dynamic ? std::span(m_casterOrder).subspan(staticOrder)
+                                           : std::span(m_casterOrder).first(staticOrder);
+                for (const bool coarseOnly : {false, true})
+                    for (const auto index : order)
+                    {
+                        std::size_t count = 0;
+                        for (const auto &part : m_casterPacketSlots[index]->chunks)
+                            count += ((part.levels & fineLevels) == 0) == coarseOnly ? 1 : 0;
+                        if (count) runs.push_back({index, casterCursor, coarseOnly});
+                        casterCursor += count;
+                    }
+                if (!dynamic) staticCasterCount = casterCursor;
+            }
+            if (m_casterChunks.size() < casterCursor) m_casterChunks.resize(casterCursor);
+            inputs.resize(casterCursor);
+            if (m_batchPages) batched.resize(casterCursor);
+            // Only masked chunks' model bounds are read (VirtualShadowCompute's intersectionMask): other positions keep
+            // what they held, so they neither rewrite nor upload 256 bytes a chunk.
+            const bool boundsResized = instanceBounds.size() != casterCursor;
+            instanceBounds.resize(casterCursor);
+            // Batched draws read the shared tables; drop parameters left from unbatched recording (here: a device call).
+            if (m_batchPages && m_casterChunkUniforms)
+            {
+                for (auto &chunk : m_casterChunks)
+                    if (chunk.uniform) { chunk.uniform.Reset(); chunk.uploaded = {}; }
+                m_casterChunkUniforms = false;
+            }
+            struct EmitTotals
+            {
+                bool changed = false, boundsChanged = false, staticWindActive = false;
+                std::uint32_t dynamicEntriesPerPage = 1, staticLodVariants = 0, dynamicLodVariants = 0;
+            };
+            const auto emitRun = [&](const EmitRun &run, EmitTotals &totals)
+            {
+                const auto index = run.index;
                 const auto &draw = casters[index];
-                const bool dynamic = IsDynamicCaster(draw);
-                if (dynamic && MaskedModels(part.instances)) dynamicEntriesPerPage = std::max(dynamicEntriesPerPage, part.instances);
+                const auto &packet = *m_casterPacketSlots[index];
+                const bool dynamic = m_casterKinds[index] == DynamicCaster;
                 const auto texture = draw.baseColorTexture ? draw.baseColorTexture : m_white.Get();
                 const glm::vec4 alpha(draw.uvScale, draw.alphaCutoff, draw.baseColor.a);
                 // Pages beyond the shadow sway distance zero these per entry (VirtualShadowCompute's swayingMask).
                 const FoliageWindParameters chunkWind = wind.Parameters(draw.foliageWind);
-                if (casterCursor == m_casterChunks.size()) m_casterChunks.emplace_back();
-                auto &chunk = m_casterChunks[casterCursor];
-                const auto firstIndex = draw.mesh->BaseIndex() + part.indexOffset;
-                changed |= chunk.mesh != draw.mesh || chunk.meshRevision != draw.mesh->GetRevision() ||
-                    chunk.texture != texture || chunk.submission.indexCount != part.indexCount ||
-                    chunk.submission.firstIndex != firstIndex || chunk.submission.instances != part.instances;
-                chunk.preparationRevision = draw.preparationRevision;
-                chunk.firstInstance = part.firstInstance;
-                if (part.levels != PLUTO_VSM_ALL_LEVELS) ++m_stats->lodVariantChunks;
-                chunk.sourceIndex = index;
-                chunk.mesh = draw.mesh; chunk.meshRevision = draw.mesh->GetRevision();
-                chunk.geometry = draw.mesh->VertexBuffer();
-                chunk.texture = texture;
-                chunk.bounds = part.bounds; chunk.extents = part.extents;
-                chunk.submission = {&draw, part.indexCount, firstIndex, part.instances, {}, casterCursor * 20};
-                if (m_batchPages)
+                totals.staticWindActive |= !dynamic && chunkWind.Active();
+                const auto *mesh = draw.mesh;
+                const auto baseIndex = mesh->BaseIndex();
+                const auto meshRevision = mesh->GetRevision();
+                std::size_t cursor = run.first;
+                for (const auto &part : packet.chunks)
                 {
-                    // Batched draws read the shared tables; drop parameters left from unbatched recording.
-                    if (chunk.uniform) { chunk.uniform.Reset(); chunk.uploaded = {}; }
-                    batched.push_back({glm::uvec4(casterCursor, part.instances, draw.alphaMode, packet.models + part.firstInstance), alpha,
-                                       chunkWind});
-                }
-                else uploadChunk(chunk, casterCursor, draw, part.firstInstance, part.instances, chunkWind);
-                // One identity per chunk geometry, whether its packet was rebuilt or reused this frame. Pages choose
-                // the swaying or the rest-pose one by their distance from the camera (VirtualShadowCompute's swayingMask).
-                const auto geometry = std::uint64_t(part.indexOffset) * 0x9e3779b97f4a7c15ull;
-                const auto signature = signatures[index] ^ geometry, still = stillSignatures[index] ^ geometry;
-                inputs.push_back({part.bounds, {part.indexCount, firstIndex, part.instances, static_cast<std::uint32_t>(index)},
-                    {std::uint32_t(signature), std::uint32_t(signature >> 32) ^ part.firstInstance, 0, part.levels}, part.extents,
-                    {std::uint32_t(still), std::uint32_t(still >> 32) ^ part.firstInstance, PackSwayReach(chunkWind, part.swayReach),
-                     dynamic ? 1u : 0u}});
-                instanceBounds.push_back(part.instanceBounds);
-                ++casterCursor;
-            };
-            // Within each of those ranges, chunks drawing into any fine level precede those drawing only into coarse
-            // ones (LOD variants for the root), so the waves that plan a page mostly skip whole blocks of chunks
-            // that do not serve its level instead of diverging over interleaved ones.
-            const std::uint32_t fineLevels = (1u << parameters.levels.x) - 1u;
-            for (const bool dynamic : {false, true})
-            {
-                for (const bool coarseOnly : {false, true})
-                    for (const auto index : m_casterOrder)
+                    if (((part.levels & fineLevels) == 0) != run.coarseOnly) continue;
+                    if (dynamic && MaskedModels(part.instances))
+                        totals.dynamicEntriesPerPage = std::max(totals.dynamicEntriesPerPage, part.instances);
+                    auto &chunk = m_casterChunks[cursor];
+                    const auto firstIndex = baseIndex + part.indexOffset;
+                    totals.changed |= chunk.mesh != mesh || chunk.meshRevision != meshRevision ||
+                        chunk.texture != texture || chunk.submission.indexCount != part.indexCount ||
+                        chunk.submission.firstIndex != firstIndex || chunk.submission.instances != part.instances;
+                    chunk.preparationRevision = draw.preparationRevision;
+                    chunk.firstInstance = part.firstInstance;
+                    if (part.levels != PLUTO_VSM_ALL_LEVELS) ++(dynamic ? totals.dynamicLodVariants : totals.staticLodVariants);
+                    chunk.sourceIndex = index;
+                    chunk.mesh = mesh; chunk.meshRevision = meshRevision;
+                    chunk.geometry = mesh->VertexBuffer();
+                    chunk.texture = texture;
+                    chunk.bounds = part.bounds; chunk.extents = part.extents;
+                    chunk.submission = {&draw, part.indexCount, firstIndex, part.instances, {}, cursor * 20};
+                    if (m_batchPages)
+                        batched[cursor] = {glm::uvec4(cursor, part.instances, draw.alphaMode, packet.models + part.firstInstance),
+                                           alpha, chunkWind};
+                    else
                     {
-                        if (IsDynamicCaster(casters[index]) != dynamic) continue;
-                        const auto &packet = *m_casterPacketSlots[index];
-                        for (const auto &part : packet.chunks)
-                            if (((part.levels & fineLevels) == 0) == coarseOnly) emitChunk(index, packet, part);
+                        uploadChunk(chunk, cursor, draw, part.firstInstance, part.instances, chunkWind);
+                        m_casterChunkUniforms = true;
                     }
-                if (!dynamic) staticCasterCount = casterCursor;
+                    // One identity per chunk geometry, whether its packet was rebuilt or reused this frame. Pages choose
+                    // the swaying or the rest-pose one by their distance from the camera (VirtualShadowCompute's swayingMask).
+                    const auto geometry = std::uint64_t(part.indexOffset) * 0x9e3779b97f4a7c15ull;
+                    const auto signature = signatures[index] ^ geometry, still = stillSignatures[index] ^ geometry;
+                    inputs[cursor] = {part.bounds, {part.indexCount, firstIndex, part.instances, static_cast<std::uint32_t>(index)},
+                        {std::uint32_t(signature), std::uint32_t(signature >> 32) ^ part.firstInstance, 0, part.levels}, part.extents,
+                        {std::uint32_t(still), std::uint32_t(still >> 32) ^ part.firstInstance, PackSwayReach(chunkWind, part.swayReach),
+                         dynamic ? 1u : 0u}};
+                    if (MaskedModels(part.instances) &&
+                        std::memcmp(instanceBounds[cursor].data(), part.instanceBounds.data(), sizeof(InstanceBoundsRecord)) != 0)
+                    {
+                        instanceBounds[cursor] = part.instanceBounds;
+                        totals.boundsChanged = true;
+                    }
+                    ++cursor;
+                }
+            };
+            // Unbatched chunks upload their own parameters, which only this thread may do.
+            auto &pool = core::TaskPool::Shared();
+            constexpr std::size_t EmitGrain = 128;
+            const bool parallelEmit = m_batchPages && runs.size() >= 2 * EmitGrain && pool.Concurrency() > 1;
+            std::vector<EmitTotals> totals(parallelEmit ? std::max<std::size_t>(1, pool.RangeCount(runs.size(), EmitGrain)) : 1);
+            if (parallelEmit)
+                pool.RunRanges(runs.size(), EmitGrain, [&](std::size_t range, std::size_t begin, std::size_t end)
+                {
+                    for (std::size_t run = begin; run < end; ++run) emitRun(runs[run], totals[range]);
+                });
+            else
+                for (const auto &run : runs) emitRun(run, totals.front());
+            std::uint32_t dynamicEntriesPerPage = 1, staticLodVariants = 0;
+            bool staticWindActive = false, boundsChanged = boundsResized;
+            for (const auto &range : totals)
+            {
+                changed |= range.changed;
+                boundsChanged |= range.boundsChanged;
+                staticWindActive |= range.staticWindActive;
+                dynamicEntriesPerPage = std::max(dynamicEntriesPerPage, range.dynamicEntriesPerPage);
+                staticLodVariants += range.staticLodVariants;
+                m_stats->lodVariantChunks += range.staticLodVariants + range.dynamicLodVariants;
             }
+            if (!incremental)
+            {
+                prepared.order = staticOrder;
+                prepared.counts = staticCounts;
+                prepared.lodVariantChunks = staticLodVariants;
+                prepared.windActive = staticWindActive;
+            }
+            prepared.chunking = chunking;
+            prepared.valid = planningReceivers.empty();
+            prepared.key.swap(m_staticKeyScratch);
             // Transient packets belong to a list position and expire as soon as a frame leaves it unused; revised
-            // packets keep the retention, so casters leaving and re-entering reach keep their chunks.
+            // packets keep the retention, so casters leaving and re-entering reach keep their chunks. Packets holding
+            // the static preparation's chunks stay while it does. Packets found from their list positions are not
+            // marked in the cache, so their own frame (CasterPacket::usedFrame) says when they were last used.
             const auto retainFrames = m_casterPackets->Policy().retainFrames;
             m_casterPackets->Sweep(
-                [&](std::uint64_t key, const CasterPacket &, std::uint64_t unusedFrames)
-                { return (key & TransientPacket) ? unusedFrames > 0 : unusedFrames > retainFrames; },
+                [&](std::uint64_t key, const CasterPacket &packet, std::uint64_t)
+                {
+                    const auto unusedFrames = packetFrame - packet.usedFrame;
+                    return (key & TransientPacket) ? unusedFrames > 0
+                                                   : unusedFrames > retainFrames && packet.pin != m_pinGeneration;
+                },
                 [&](CasterPacket &packet) { ReleaseCasterModels(packet); });
             changed |= receiverCursor != m_receiverCount || casterCursor != m_casterCount;
             m_receiverCount = receiverCursor; m_casterCount = casterCursor;
@@ -830,7 +1029,9 @@ namespace PlutoGE::render
                 m_membership = rhi::Buffer(device, device.CreateBuffer({empty.size() * sizeof(glm::uvec2),
                     rhi::BufferUsage::Storage, "VSM persistent caster/page membership"}, std::as_bytes(std::span(empty))));
             }
-            for (std::size_t index = 0; index < inputs.size(); ++index)
+            // Kept static records were reconciled with their uploads when they were built; the membership buffer is
+            // replaced when it grows, and without membership caching every record takes a new identity.
+            for (std::size_t index = grow || !m_cacheMembership ? 0 : keptChunks; index < inputs.size(); ++index)
             {
                 auto &input = inputs[index];
                 input.identity.z = m_frame + 1;
@@ -840,10 +1041,10 @@ namespace PlutoGE::render
                     std::memcpy(&previous, m_uploadedCasters.data() + index * sizeof(Caster), sizeof(Caster));
                     // Membership depends only on conservative bounds (and, for masked chunks, their models' bounds), not
                     // mesh identity. Reordering equal bounds is therefore safe as well.
-                    const bool sameModels = previous.draw.z == input.draw.z &&
+                    const bool sameModels = previous.draw.z == input.draw.z && (!MaskedModels(input.draw.z) ||
                         ((index + 1) * sizeof(InstanceBoundsRecord) <= m_uploadedInstanceBounds.size()) &&
                         std::memcmp(m_uploadedInstanceBounds.data() + index * sizeof(InstanceBoundsRecord),
-                                    instanceBounds[index].data(), sizeof(InstanceBoundsRecord)) == 0;
+                                    instanceBounds[index].data(), sizeof(InstanceBoundsRecord)) == 0);
                     if (m_cacheMembership && input.bounds == previous.bounds && input.extents == previous.extents && sameModels &&
                         input.identity.w == previous.identity.w)
                         input.identity.z = previous.identity.z;
@@ -851,8 +1052,10 @@ namespace PlutoGE::render
             }
             const auto inputBytes = std::as_bytes(std::span(inputs));
             changed |= UploadChangedRecords(device, m_casters.Get(), inputBytes, sizeof(Caster), m_uploadedCasters);
-            changed |= UploadChangedRecords(device, m_instanceBounds.Get(), std::as_bytes(std::span(instanceBounds)),
-                                            sizeof(InstanceBoundsRecord), m_uploadedInstanceBounds);
+            // Unchanged records still match their upload: only masked chunks' records are rewritten, when they differ.
+            if (boundsChanged || grow || m_uploadedInstanceBounds.size() != instanceBounds.size() * sizeof(InstanceBoundsRecord))
+                changed |= UploadChangedRecords(device, m_instanceBounds.Get(), std::as_bytes(std::span(instanceBounds)),
+                                                sizeof(InstanceBoundsRecord), m_uploadedInstanceBounds);
             for (std::size_t index = 0; index < m_casterCount; ++index) m_casterChunks[index].submission.indirect = m_indirect.Get();
             if (m_batchPages)
             {

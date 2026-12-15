@@ -1377,16 +1377,28 @@ namespace PlutoGE::render::rhi::vulkan
         }
         void FreeUniformRangeLocked(UniformRange range)
         {
-            freeUniformRanges.push_back(range);
-            std::sort(freeUniformRanges.begin(), freeUniformRanges.end(),
-                [](const auto &a, const auto &b) { return a.offset < b.offset; });
-            for (std::size_t i = 1; i < freeUniformRanges.size();)
-                if (freeUniformRanges[i-1].offset + freeUniformRanges[i-1].size == freeUniformRanges[i].offset)
-                {
-                    freeUniformRanges[i-1].size += freeUniformRanges[i].size;
-                    freeUniformRanges.erase(freeUniformRanges.begin() + i);
-                }
-                else ++i;
+            // The list stays sorted and coalesced, so a free only touches its
+            // neighbours. Re-sorting per free made batch retirement quadratic:
+            // parameter caches retire thousands of records at once.
+            auto next = std::lower_bound(freeUniformRanges.begin(), freeUniformRanges.end(), range.offset,
+                [](const UniformRange &free, VkDeviceSize offset) { return free.offset < offset; });
+            const bool joinsPrevious = next != freeUniformRanges.begin() &&
+                std::prev(next)->offset + std::prev(next)->size == range.offset;
+            const bool joinsNext = next != freeUniformRanges.end() && range.offset + range.size == next->offset;
+            if (joinsPrevious && joinsNext)
+            {
+                std::prev(next)->size += range.size + next->size;
+                freeUniformRanges.erase(next);
+            }
+            else if (joinsPrevious)
+                std::prev(next)->size += range.size;
+            else if (joinsNext)
+            {
+                next->offset = range.offset;
+                next->size += range.size;
+            }
+            else
+                freeUniformRanges.insert(next, range);
         }
         std::string deviceName;
         float timestampPeriodNs = 1.0f;

@@ -28,6 +28,8 @@ namespace PlutoGE::scene
 
         void Initialize() override;
         void Update(float deltaTime) override;
+        // Only timed decals age; permanent ones (road markings) skip the per-frame call.
+        bool RequiresFrameUpdate() const override { return m_lifetime > 0.0f; }
         void SubmitRenderCommand() const;
         std::vector<Property> Serialize() const override;
         void Deserialize(const std::vector<Property> &properties) override;

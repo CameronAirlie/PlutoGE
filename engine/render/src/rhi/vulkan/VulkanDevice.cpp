@@ -1149,6 +1149,62 @@ namespace PlutoGE::render::rhi::vulkan
             Check(vkCreateDescriptorPool(device, &descriptors, nullptr, &pool), what);
             return pool;
         }
+
+        // A frame slot's descriptor pools. Sets are cached across frames until the cache's set count reaches its cap,
+        // but the pool's per-type capacities (samplers, storage images...) can run out first, and one heavy frame can
+        // need more than a pool holds: rather than fail the draw, allocation moves on to another pool, created on
+        // demand. Reset and Destroy cover every pool; the owner guarantees the GPU no longer uses them.
+        struct DescriptorPoolChain
+        {
+            std::vector<VkDescriptorPool> pools;
+            std::size_t current = 0;
+            const char *what = "vkCreateDescriptorPool";
+            bool accelerationStructures = false;
+
+            void Create(VkDevice device, const char *operation, bool withAccelerationStructures)
+            {
+                what = operation;
+                accelerationStructures = withAccelerationStructures;
+                pools.push_back(CreateDescriptorPool(device, what, accelerationStructures));
+                current = 0;
+            }
+
+            void Reset(VkDevice device, const char *operation)
+            {
+                for (auto pool : pools)
+                    Check(vkResetDescriptorPool(device, pool, 0), operation);
+                current = 0;
+            }
+
+            void Destroy(VkDevice device)
+            {
+                for (auto pool : pools)
+                    vkDestroyDescriptorPool(device, pool, nullptr);
+                pools.clear();
+                current = 0;
+            }
+
+            [[nodiscard]] VkResult Allocate(VkDevice device, VkDescriptorSetAllocateInfo allocation, VkDescriptorSet *sets)
+            {
+                for (;;)
+                {
+                    if (current == pools.size())
+                    {
+                        pools.push_back(CreateDescriptorPool(device, what, accelerationStructures));
+                        std::cerr << "Vulkan descriptor pool full: " << what << " grew to " << pools.size() << " pools\n";
+                    }
+                    allocation.descriptorPool = pools[current];
+                    const auto result = vkAllocateDescriptorSets(device, &allocation, sets);
+                    if ((result != VK_ERROR_OUT_OF_POOL_MEMORY && result != VK_ERROR_FRAGMENTED_POOL) ||
+                        current + 1 > MaxPools)
+                        return result;
+                    ++current;
+                }
+            }
+
+            // Bounds growth if something allocates without ever resetting (each pool holds 32768 sets).
+            static constexpr std::size_t MaxPools = 16;
+        };
     }
 
     namespace
@@ -2903,10 +2959,9 @@ namespace PlutoGE::render::rhi::vulkan
             {
                 std::array<VkDescriptorSet, MaxDescriptorSets> allocatedSets{};
                 VkDescriptorSetAllocateInfo allocation{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-                allocation.descriptorPool = DescriptorPool();
                 allocation.descriptorSetCount = static_cast<std::uint32_t>(allocationCount);
                 allocation.pSetLayouts = layoutsToAllocate.data();
-                Check(vkAllocateDescriptorSets(m_impl.device, &allocation, allocatedSets.data()),
+                Check(DescriptorPools().Allocate(m_impl.device, allocation, allocatedSets.data()),
                       "vkAllocateDescriptorSets(draw)");
                 ++m_stats.descriptorAllocationCalls;
                 m_stats.descriptorSetsAllocated += allocationCount;
@@ -3065,13 +3120,13 @@ namespace PlutoGE::render::rhi::vulkan
         using DescriptorSetCache = std::unordered_map<DescriptorSetKey, VkDescriptorSet, DescriptorSetKeyHash>;
 
         [[nodiscard]] VkCommandBuffer CommandBuffer() const { return m_commandBuffer; }
-        [[nodiscard]] VkDescriptorPool DescriptorPool() const { return m_descriptorPool; }
+        [[nodiscard]] DescriptorPoolChain &DescriptorPools() const { return *m_descriptorPools; }
 
         VulkanDevice::Impl &m_impl;
         RenderDeviceTimingStats &m_stats;
         VulkanFrameServices &m_frameServices;
         VkCommandBuffer m_commandBuffer = VK_NULL_HANDLE;
-        VkDescriptorPool m_descriptorPool = VK_NULL_HANDLE;
+        DescriptorPoolChain *m_descriptorPools = nullptr;
         PipelineResource *m_pipeline = nullptr;
         // m_pipeline's driver pipeline is not bound to the command buffer yet (BindPipeline, PrepareDraw).
         bool m_pipelineBindPending = false;
@@ -3137,7 +3192,7 @@ namespace PlutoGE::render::rhi::vulkan
                 pool.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
                 pool.queueFamilyIndex = m_impl.queueFamily;
                 Check(vkCreateCommandPool(m_impl.device, &pool, nullptr, &slot.commandPool), "vkCreateCommandPool(segment)");
-                slot.descriptorPool = CreateDescriptorPool(m_impl.device, "vkCreateDescriptorPool(segment)", m_impl.rayTracing);
+                slot.descriptorPools.Create(m_impl.device, "vkCreateDescriptorPool(segment)", m_impl.rayTracing);
             }
         }
 
@@ -3146,8 +3201,7 @@ namespace PlutoGE::render::rhi::vulkan
             UnbindFromCurrentThread();
             for (auto &slot : m_slots)
             {
-                if (slot.descriptorPool)
-                    vkDestroyDescriptorPool(m_impl.device, slot.descriptorPool, nullptr);
+                slot.descriptorPools.Destroy(m_impl.device);
                 if (slot.commandPool)
                     vkDestroyCommandPool(m_impl.device, slot.commandPool, nullptr);
             }
@@ -3171,7 +3225,7 @@ namespace PlutoGE::render::rhi::vulkan
                 if (resources.resetRequested.exchange(false) ||
                     resources.descriptorCache.size() >= MaxCachedDescriptorSetsPerFrame)
                 {
-                    Check(vkResetDescriptorPool(m_impl.device, resources.descriptorPool, 0), "vkResetDescriptorPool(segment)");
+                    resources.descriptorPools.Reset(m_impl.device, "vkResetDescriptorPool(segment)");
                     resources.descriptorCache.clear();
                 }
             }
@@ -3191,7 +3245,7 @@ namespace PlutoGE::render::rhi::vulkan
             m_activeScopes.clear();
             ResetBindingState();
             m_descriptorSetCache = &resources.descriptorCache;
-            m_descriptorPool = resources.descriptorPool;
+            m_descriptorPools = &resources.descriptorPools;
             m_commandBuffer = resources.commandBuffers[resources.nextCommandBuffer++];
             VkCommandBufferInheritanceInfo inheritance{VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO};
             VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -3275,7 +3329,7 @@ namespace PlutoGE::render::rhi::vulkan
             std::vector<VkCommandBuffer> commandBuffers;   // One per parallel section of the frame.
             std::size_t nextCommandBuffer = 0;
             std::uint64_t frameSerial = 0;                // The frame these resources were last recycled for.
-            VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
+            DescriptorPoolChain descriptorPools;
             DescriptorSetCache descriptorCache;
             std::atomic<bool> resetRequested{false};
         };
@@ -3302,7 +3356,7 @@ namespace PlutoGE::render::rhi::vulkan
                 pool.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
                 pool.queueFamilyIndex = m_impl.sharedQueueFamilies[1];
                 Check(vkCreateCommandPool(m_impl.device, &pool, nullptr, &slot.commandPool), "vkCreateCommandPool(async compute)");
-                slot.descriptorPool = CreateDescriptorPool(m_impl.device, "vkCreateDescriptorPool(async compute)", m_impl.rayTracing);
+                slot.descriptorPools.Create(m_impl.device, "vkCreateDescriptorPool(async compute)", m_impl.rayTracing);
             }
         }
 
@@ -3310,8 +3364,7 @@ namespace PlutoGE::render::rhi::vulkan
         {
             for (auto &slot : m_slots)
             {
-                if (slot.descriptorPool)
-                    vkDestroyDescriptorPool(m_impl.device, slot.descriptorPool, nullptr);
+                slot.descriptorPools.Destroy(m_impl.device);
                 if (slot.commandPool)
                     vkDestroyCommandPool(m_impl.device, slot.commandPool, nullptr);
             }
@@ -3332,7 +3385,7 @@ namespace PlutoGE::render::rhi::vulkan
                 Check(vkResetCommandPool(m_impl.device, resources.commandPool, 0), "vkResetCommandPool(async compute)");
                 if (resources.descriptorCache.size() >= MaxCachedDescriptorSetsPerFrame)
                 {
-                    Check(vkResetDescriptorPool(m_impl.device, resources.descriptorPool, 0), "vkResetDescriptorPool(async compute)");
+                    resources.descriptorPools.Reset(m_impl.device, "vkResetDescriptorPool(async compute)");
                     resources.descriptorCache.clear();
                 }
             }
@@ -3350,7 +3403,7 @@ namespace PlutoGE::render::rhi::vulkan
             m_after = after;
             ForgetCommandBufferState();
             m_descriptorSetCache = &resources.descriptorCache;
-            m_descriptorPool = resources.descriptorPool;
+            m_descriptorPools = &resources.descriptorPools;
             m_commandBuffer = resources.commandBuffers[resources.nextCommandBuffer++];
             VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
             begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -3424,7 +3477,7 @@ namespace PlutoGE::render::rhi::vulkan
             std::vector<VkCommandBuffer> commandBuffers;   // One per async section of the frame.
             std::size_t nextCommandBuffer = 0;
             std::uint64_t frameSerial = 0;
-            VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
+            DescriptorPoolChain descriptorPools;
             DescriptorSetCache descriptorCache;
         };
         std::array<Slot, FrameCount> m_slots;
@@ -3448,7 +3501,7 @@ namespace PlutoGE::render::rhi::vulkan
                 command.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
                 command.commandBufferCount = 1;
                 Check(vkAllocateCommandBuffers(m_impl.device, &command, &frame.commandBuffer), "vkAllocateCommandBuffers(frame)");
-                frame.descriptorPool = CreateDescriptorPool(m_impl.device, "vkCreateDescriptorPool(frame)", m_impl.rayTracing);
+                frame.descriptorPools.Create(m_impl.device, "vkCreateDescriptorPool(frame)", m_impl.rayTracing);
                 VkFenceCreateInfo fence{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
                 fence.flags = VK_FENCE_CREATE_SIGNALED_BIT;
                 Check(vkCreateFence(m_impl.device, &fence, nullptr, &frame.fence), "vkCreateFence(frame)");
@@ -3475,8 +3528,7 @@ namespace PlutoGE::render::rhi::vulkan
                     vkDestroyFence(m_impl.device, frame.fence, nullptr);
                 if (frame.queryPool)
                     vkDestroyQueryPool(m_impl.device, frame.queryPool, nullptr);
-                if (frame.descriptorPool)
-                    vkDestroyDescriptorPool(m_impl.device, frame.descriptorPool, nullptr);
+                frame.descriptorPools.Destroy(m_impl.device);
                 if (frame.commandPool)
                     vkDestroyCommandPool(m_impl.device, frame.commandPool, nullptr);
             }
@@ -3529,8 +3581,7 @@ namespace PlutoGE::render::rhi::vulkan
             if (m_descriptorPoolResetPending[m_frameIndex] ||
                 descriptorCache.size() >= MaxCachedDescriptorSetsPerFrame)
             {
-                Check(vkResetDescriptorPool(m_impl.device, frame.descriptorPool, 0),
-                      "vkResetDescriptorPool(cache capacity)");
+                frame.descriptorPools.Reset(m_impl.device, "vkResetDescriptorPool(cache capacity)");
                 descriptorCache.clear();
                 m_descriptorPoolResetPending[m_frameIndex] = false;
             }
@@ -3545,7 +3596,7 @@ namespace PlutoGE::render::rhi::vulkan
             // frame-local and are supplied when the cached sets are bound.
             ResetBindingState();
             m_descriptorSetCache = &descriptorCache;
-            m_descriptorPool = frame.descriptorPool;
+            m_descriptorPools = &frame.descriptorPools;
             m_commandBuffer = frame.commandBuffer;
             frame.nextSplitCommandBuffer = 0;
             m_pendingWaits.clear();
@@ -3979,7 +4030,7 @@ namespace PlutoGE::render::rhi::vulkan
             // Where recording continues after a submission splits the frame (async compute fork and join).
             std::vector<VkCommandBuffer> splitCommandBuffers;
             std::size_t nextSplitCommandBuffer = 0;
-            VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
+            DescriptorPoolChain descriptorPools;
             VkFence fence = VK_NULL_HANDLE;
             VkQueryPool queryPool = VK_NULL_HANDLE;
             std::vector<VulkanTimestampScope> scopes;

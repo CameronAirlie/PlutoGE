@@ -26,6 +26,11 @@ distance inside a shader with high register pressure.
   culling used, not from `SV_Position`, so jitter, upscaling and viewport offsets cannot misassign it. It visits
   lights in ascending index order, the order of the unculled loop, so sums are bit-identical.
 - Unchanged views and light sets reuse the previous masks: no upload and no dispatch.
+- Since 2026-12-16 (renderer parity step 1) surfaces read lights from the local light records, a storage buffer of
+  up to `PLUTO_MAX_LOCAL_LIGHTS` (256) 128-byte records (`LocalLightRecords.slang`, `LightClusterGrid::Records`), so
+  masks hold 8 words per cluster. The frame parameters keep a 32-light subset, the brightest at the camera
+  (`SelectFrameLocalLights`), for fog, glass fog and particles, which loop over lights without clusters. Each record
+  carries its light visibility slot (`extra.x`), so contact and traced shadows reach every light.
 - Clustering is skipped for non-rigid views (the depth bound assumes distances are preserved) and when the
   shader or compute support is missing; the shader then evaluates every light as before.
 

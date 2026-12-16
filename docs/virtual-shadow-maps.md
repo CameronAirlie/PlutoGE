@@ -205,7 +205,7 @@ Read-only inspection of `D:/PlutoProjects/SSS/Assets/Scenes/Main.plutoscene` fou
 
 ## Spotlight shadows
 
-Surface lighting supports up to 16 spotlights alongside 16 point lights, using
+Surface lighting supports up to 256 local lights of any type, spotlights among them, using
 inverse-square attenuation and editable inner/outer cone angles. Their defaults
 preserve the original 0.9–0.975 cosine falloff.
 The first four eligible shadow-casting spots use perspective VSM projections,

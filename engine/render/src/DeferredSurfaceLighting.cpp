@@ -34,7 +34,7 @@ namespace PlutoGE::render
             case rhi::ResourceBindingType::UniformBuffer:
                 return binding.slot == 0 || binding.slot == 1;
             case rhi::ResourceBindingType::StorageBuffer:
-                return binding.slot == LightClusterGrid::MasksSlot;
+                return binding.slot == LightClusterGrid::MasksSlot || binding.slot == LightClusterGrid::RecordsSlot;
             case rhi::ResourceBindingType::SampledTexture:
                 return (binding.slot >= 13 && binding.slot <= 16) || binding.slot == 19 || binding.slot == 20 ||
                        binding.slot == 21 || binding.slot == BasicRenderer::LightVisibilitySlot ||

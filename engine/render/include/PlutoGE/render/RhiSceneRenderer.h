@@ -111,6 +111,8 @@ namespace PlutoGE::render
         std::string rayTracedReflectionStatus = "Off";
         // Local light shadow mask: slots used, how many are traced against the world, and the world source.
         std::size_t lightVisibilitySlots = 0, tracedShadowLights = 0, rayTracedMovingInstances = 0;
+        // Local lights shaded, and those that light the view but missed the PLUTO_MAX_LOCAL_LIGHTS budget.
+        std::size_t shadedLocalLights = 0, droppedLocalLights = 0;
         std::string lightOcclusionSource;
         std::size_t recordedGeometryDepthDrawCount = 0;
         std::uint32_t geometryColorOutputs = 0;

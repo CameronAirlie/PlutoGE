@@ -30,6 +30,7 @@ cbuffer VirtualShadowData : register(b1, space0) { VirtualShadowParameters vsm; 
 #define PLUTO_SKY_LIGHTING_ATLAS skyQuadratureTexture
 
 #include "SceneLightingParameters.slang"
+#include "LocalLightRecords.slang"
 #include "LightClusters.slang"
 #include "SurfaceSunOcclusion.slang"
 #include "LightProfileSampling.slang"
@@ -39,7 +40,7 @@ cbuffer VirtualShadowData : register(b1, space0) { VirtualShadowParameters vsm; 
 // The share of local light `light`'s intensity it sends along `fromLight` (unit, from the light): 1 without a profile.
 float localLightProfile(uint light, float3 fromLight)
 {
-    return sampleLightProfile(lightProfileAtlas, pointProfileAxis[light], pointProfileRight[light].xyz, fromLight);
+    return sampleLightProfile(lightProfileAtlas, localLightRecords[light].profileAxis, localLightRecords[light].profileRight.xyz, fromLight);
 }
 
 #ifndef PLUTO_GLASS
@@ -54,17 +55,14 @@ float localLightProfile(uint light, float3 fromLight)
 // The light visibility mask's id for the directional light (local lights use their index).
 static const uint LightVisibilityDirectional = PLUTO_LIGHT_VISIBILITY_DIRECTIONAL;
 
-// How much of light `lightId` reaches this fragment past contact occluders and, for traced lights, the world: its mask
-// slot where the mask was traced for this surface, else 1 (lights without a slot, draws absent from the coverage depth,
-// transparent surfaces, no mask).
-float lightVisibility(float4 fragmentPosition, bool transparentPass, uint lightId)
+// The level held in light visibility mask slot `slot` plus one for this fragment, else 1 (no slot, draws absent from
+// the coverage depth, transparent surfaces, no mask).
+float lightVisibilitySlot(float4 fragmentPosition, bool transparentPass, uint slot)
 {
 #ifdef PLUTO_GLASS
     return 1.0;
 #else
-    if (transparentPass || lightVisibilityParameters.x < 0.5 || lightId >= uint(PLUTO_LIGHT_VISIBILITY_IDS)) return 1.0;
-    const uint slot = lightVisibilitySlots[lightId / 4u][lightId % 4u];
-    if (slot == 0u) return 1.0;
+    if (transparentPass || lightVisibilityParameters.x < 0.5 || slot == 0u) return 1.0;
     const float4 mask = lightVisibilityMask.Load(int3(int2(fragmentPosition.xy), 0));
     if (abs(mask.a - fragmentPosition.z) > 0.0001 * fragmentPosition.z + 1.e-7) return 1.0;
     // Slot s is level (s % 4) of channel s / 4: an exact integer of PLUTO_LIGHT_VISIBILITY_BITS-bit fields.
@@ -74,6 +72,20 @@ float lightVisibility(float4 fragmentPosition, bool transparentPass, uint lightI
     const uint shift = (index % uint(PLUTO_LIGHT_VISIBILITY_SLOTS_PER_CHANNEL)) * uint(PLUTO_LIGHT_VISIBILITY_BITS);
     return float((packed >> shift) & uint(PLUTO_LIGHT_VISIBILITY_LEVELS)) / float(PLUTO_LIGHT_VISIBILITY_LEVELS);
 #endif
+}
+
+// How much of light `lightId` reaches this fragment past contact occluders and, for traced lights, the world: its mask
+// slot where the mask was traced for this surface, else 1. Local lights carry their slot in their record instead
+// (localLightVisibility); the id table holds the directional light's.
+float lightVisibility(float4 fragmentPosition, bool transparentPass, uint lightId)
+{
+    if (lightId >= uint(PLUTO_LIGHT_VISIBILITY_IDS)) return 1.0;
+    return lightVisibilitySlot(fragmentPosition, transparentPass, lightVisibilitySlots[lightId / 4u][lightId % 4u]);
+}
+
+float localLightVisibility(float4 fragmentPosition, bool transparentPass, uint light)
+{
+    return lightVisibilitySlot(fragmentPosition, transparentPass, uint(localLightRecords[light].extra.x + 0.5));
 }
 
 struct VertexInput
@@ -1793,27 +1805,27 @@ void accumulateLocalLights(LocalLightReceiver receiver, BrdfSurface brdf, Surfac
     uint light;
     while (kSurfaceLocalLights && (transparentPass || pointParameters.w != 6.0) && localLightIterator.next(light))
     {
-        const float3 offset = pointPositionRange[light].xyz - receiver.position;
+        const float3 offset = localLightRecords[light].positionRange.xyz - receiver.position;
         const float distance = length(offset);
-        const float range = pointPositionRange[light].w;
+        const float range = localLightRecords[light].positionRange.w;
         if (range <= 0.0 || distance >= range) continue;
         if (localLightType(light) == LocalLightRect)
         {
             // A one-sided rectangle facing pointDirectionSpot.xyz (LtcAreaLights.slang). Its intensity is along the
             // normal, so its radiance is intensity over area; corners are relative to the surface.
-            const float3 forward = pointDirectionSpot[light].xyz;
-            const float3 rightHalf = pointShape[light].yzw;
-            const float3 upHalf = normalize(cross(rightHalf, forward)) * pointShape[light].x;
+            const float3 forward = localLightRecords[light].directionSpot.xyz;
+            const float3 rightHalf = localLightRecords[light].shape.yzw;
+            const float3 upHalf = normalize(cross(rightHalf, forward)) * localLightRecords[light].shape.x;
             const float3 corners[4] = {offset - rightHalf - upHalf, offset + rightHalf - upHalf,
                                        offset + rightHalf + upHalf, offset - rightHalf + upHalf};
             float3 diffuseRect, specularRect;
             ltcRectLight(brdf, layers, corners, diffuseRect, specularRect);
-            const float area = max(4.0 * length(rightHalf) * pointShape[light].x, 1e-6);
+            const float area = max(4.0 * length(rightHalf) * localLightRecords[light].shape.x, 1e-6);
             const float window = 1.0 - smoothstep(range * 0.9, range, distance);
             const float3 toCentre = offset / max(distance, 0.0001);
             const float rectVisibility = microShadowing(receiver.occlusion, dot(receiver.normal, toCentre)) *
-                                         lightVisibility(receiver.screenPosition, transparentPass, light);
-            const float3 intensity = pointColorIntensity[light].rgb * pointColorIntensity[light].w;
+                                         localLightVisibility(receiver.screenPosition, transparentPass, light);
+            const float3 intensity = localLightRecords[light].colorIntensity.rgb * localLightRecords[light].colorIntensity.w;
             const float3 rectRadiance = intensity / area * window * rectVisibility;
             if (customLighting)
                 // Graph lighting takes one direction: the rectangle as a cosine emitter at its centre.
@@ -1828,10 +1840,10 @@ void accumulateLocalLights(LocalLightReceiver receiver, BrdfSurface brdf, Surfac
             continue;
         }
         // Source shape (SceneLightingParameters.slang): sphere radius, tube axis times length.
-        const float tubeLength = length(pointShape[light].yzw);
+        const float tubeLength = length(localLightRecords[light].shape.yzw);
         float3 l;
-        const BrdfLight shape = brdfAreaLight(brdf, offset, pointShape[light].x,
-            tubeLength > 0.0 ? pointShape[light].yzw / tubeLength : float3(0.0), tubeLength, l);
+        const BrdfLight shape = brdfAreaLight(brdf, offset, localLightRecords[light].shape.x,
+            tubeLength > 0.0 ? localLightRecords[light].shape.yzw / tubeLength : float3(0.0), tubeLength, l);
         const float nl = saturate(dot(receiver.normal, l));
         float3 diffusePoint, specularPoint;
         brdfEvaluate(brdf, shape, nl, diffusePoint, specularPoint);
@@ -1844,30 +1856,30 @@ void accumulateLocalLights(LocalLightReceiver receiver, BrdfSurface brdf, Surfac
         const float3 shadowReceiver = farNdotL > 0.0 && dot(receiver.planeNormal, l) < 0.0 ? -receiver.planeNormal : receiver.planeNormal;
         // Standard lighting scales by nl, so surfaces facing away from the
         // light need no shadow lookup. Custom graph lighting receives visibility.
-        if (pointSettings[light].x >= 0.0 && (customLighting || nl > 0.0 || farNdotL > 0.0))
+        if (localLightRecords[light].settings.x >= 0.0 && (customLighting || nl > 0.0 || farNdotL > 0.0))
         {
-            const uint row = uint(pointSettings[light].x);
-            visibility = evaluatePointShadow(row, pointPositionRange[light].xyz, shadowPosition, shadowReceiver, pointSettings[light].yz);
+            const uint row = uint(localLightRecords[light].settings.x);
+            visibility = evaluatePointShadow(row, localLightRecords[light].positionRange.xyz, shadowPosition, shadowReceiver, localLightRecords[light].settings.yz);
         }
         float attenuation = (1.0 - smoothstep(range * 0.9, range, distance)) / max(distance * distance, 0.0001);
         // Its photometric profile towards the receiver, from the emitter's centre (points and spots; rectangles have none).
         attenuation *= localLightProfile(light, -offset / max(distance, 0.0001));
         if (localLightType(light) == LocalLightSpot)
         {
-            attenuation *= smoothstep(pointSettings[light].z, max(pointSettings[light].w, pointSettings[light].z + 0.000001), dot(-l, pointDirectionSpot[light].xyz));
-            if (attenuation > 0 && pointSettings[light].y >= 0)
-                visibility = evaluateSpotVirtualShadow(uint(pointSettings[light].y), shadowPosition,
+            attenuation *= smoothstep(localLightRecords[light].settings.z, max(localLightRecords[light].settings.w, localLightRecords[light].settings.z + 0.000001), dot(-l, localLightRecords[light].directionSpot.xyz));
+            if (attenuation > 0 && localLightRecords[light].settings.y >= 0)
+                visibility = evaluateSpotVirtualShadow(uint(localLightRecords[light].settings.y), shadowPosition,
                     shadowReceiver, l, receiver.worldDx, receiver.worldDy);
         }
         if (farNdotL > 0.0)
-            lighting += receiver.diffuseTransmittance / PI * farNdotL * pointColorIntensity[light].rgb *
-                             pointColorIntensity[light].w * attenuation * visibility;
+            lighting += receiver.diffuseTransmittance / PI * farNdotL * localLightRecords[light].colorIntensity.rgb *
+                             localLightRecords[light].colorIntensity.w * attenuation * visibility;
         visibility *= microShadowing(receiver.occlusion, nl) *
-                      lightVisibility(receiver.screenPosition, transparentPass, light);
-        const float3 pointRadiance = pointColorIntensity[light].rgb * pointColorIntensity[light].w * attenuation * visibility;
+                      localLightVisibility(receiver.screenPosition, transparentPass, light);
+        const float3 pointRadiance = localLightRecords[light].colorIntensity.rgb * localLightRecords[light].colorIntensity.w * attenuation * visibility;
         if(customLighting)
             lighting += evaluateShaderGraphLighting(shaderGraph,graphState,l,
-                pointColorIntensity[light].rgb*pointColorIntensity[light].w,attenuation,visibility);
+                localLightRecords[light].colorIntensity.rgb*localLightRecords[light].colorIntensity.w,attenuation,visibility);
         else lighting += (diffusePoint + specularPoint) * pointRadiance;
         specularLighting += specularPoint * pointRadiance;
     }

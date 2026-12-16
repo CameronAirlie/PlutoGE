@@ -70,6 +70,7 @@ namespace PlutoGE::render
     {
         m_parameters = {};
         m_table = {};
+        m_localSlots.fill(0);
         m_source = nullptr;
         m_tracedSlots = 0;
         if (!Available() || view.width == 0 || view.height == 0)
@@ -117,6 +118,10 @@ namespace PlutoGE::render
         }
         m_parameters = m_uniforms.Push(parameters);
         m_table = MakeLightVisibilitySlotTable(slots);
+        m_localSlots.fill(0);
+        for (std::size_t slot = 0; slot < slots.size() && slot < PLUTO_LIGHT_VISIBILITY_SLOTS; ++slot)
+            if (slots[slot].kind == LightVisibilitySlot::Kind::Local && slots[slot].id < m_localSlots.size())
+                m_localSlots[slots[slot].id] = static_cast<std::uint8_t>(slot + 1);
         m_source = m_tracedSlots > 0 ? source : nullptr;
         return true;
     }
@@ -146,6 +151,7 @@ namespace PlutoGE::render
         m_mask.Reset();
         m_parameters = {};
         m_table = {};
+        m_localSlots.fill(0);
         m_source = nullptr;
         m_tracedSlots = 0;
     }

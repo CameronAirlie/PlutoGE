@@ -51,7 +51,10 @@ namespace PlutoGE::render
         std::uint32_t lights = 0;
         bool glowingLight = false;
         const float contribution = std::max(localLightContribution, 0.0f);
-        ForEachPackedLocalLight(lighting, [&](const BasicPointLight &light, std::uint32_t id, PackedLocalLightType, std::size_t)
+        // Fog reads the frame subset of the local lights (FogLightingParameters.slang), indexed by frame light.
+        const auto frameLights = SelectFrameLocalLights(lighting);
+        ForEachFrameLocalLight(lighting, frameLights, [&](const BasicPointLight &light, std::uint32_t id, std::uint32_t,
+                                                          PackedLocalLightType, std::size_t)
         {
             if (id >= PLUTO_FOG_LIGHT_SCATTERING_ROWS * 4) return;
             parameters.lightScattering[id / 4][id % 4] = contribution > 0.0f ? std::max(light.volumetricScattering, 0.0f) : 0.0f;
@@ -86,8 +89,9 @@ namespace PlutoGE::render
                                              static_cast<float>(s.shape) * 2.0f + static_cast<float>(s.blend)),
                                    glm::vec4(s.albedo, s.anisotropy), glm::vec4(s.emission, s.noiseStrength)}});
         }
-        ForEachPackedLocalLight(lighting, [&](const BasicPointLight &light, std::uint32_t id, PackedLocalLightType type,
-                                              std::size_t index)
+        const auto frameLights = SelectFrameLocalLights(lighting);
+        ForEachFrameLocalLight(lighting, frameLights, [&](const BasicPointLight &light, std::uint32_t id, std::uint32_t,
+                                                          PackedLocalLightType type, std::size_t index)
         {
             if (id >= PLUTO_FOG_LIGHT_SCATTERING_ROWS * 4 || !Glows(light, localLightContribution)) return;
             glm::vec4 shape{0.0f};

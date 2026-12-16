@@ -51,6 +51,7 @@ add_library(PlutoGERender
     src/lighting/LightProfile.cpp
     src/lighting/LightProfileAtlas.cpp
     src/lighting/LocalLightSelection.cpp
+    src/lighting/LocalLightPacking.cpp
     src/lighting/WorldLightOcclusionSources.cpp
     src/gi/DdgiProbeGrid.cpp
     src/gi/DdgiSettings.cpp
@@ -200,6 +201,7 @@ if (PLUTO_SLANGC_EXECUTABLE)
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/TerrainLayers.slang"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SceneLightingParameters.slang"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/LightClusters.slang"
+                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/LocalLightRecords.slang"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/BindlessMaterials.slang"
                 "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/LightClusterConfig.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/LightVisibilityConfig.h"

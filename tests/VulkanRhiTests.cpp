@@ -887,6 +887,7 @@ int main(int argc, char **argv)
         });
         CheckLightClusters(renderer, [&](auto texture) { return device.ReadTextureRgba8(texture); },
                            device.GetImmediateContext().SupportsAsyncCompute());
+        CheckManyLocalLights(renderer, [&](auto texture) { return device.ReadTextureRgba8(texture); });
         if (argc > 1 && std::string_view(argv[1]) == "--light-clusters")
             return 0;
         CheckDeferredLocalLights(renderer, [&](auto texture) { return device.ReadTextureRgba8(texture); });

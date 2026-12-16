@@ -2003,6 +2003,8 @@ namespace PlutoGE::render
             }
             const auto lightOrder = m_localLightSelector.Order(candidates, glm::vec3(glm::inverse(cameraData.view)[3]),
                                                                cameraData.projection * cameraData.view);
+            effectiveLighting.shadedLocalLights = m_localLightSelector.ShadedCounts();
+            effectiveLighting.droppedLocalLights = m_localLightSelector.DroppedCount();
             for (const auto index : lightOrder)
             {
                 const auto *light = localSceneLights[index];
@@ -3014,6 +3016,8 @@ namespace PlutoGE::render
         m_timingStats.rayTracedReflectionStatus = frameStats.rayTracedReflectionStatus;
         m_timingStats.lightVisibilitySlots = frameStats.lightVisibilitySlots;
         m_timingStats.tracedShadowLights = frameStats.tracedShadowLights;
+        m_timingStats.shadedLocalLights = frameStats.shadedLocalLights;
+        m_timingStats.droppedLocalLights = frameStats.droppedLocalLights;
         m_timingStats.rayTracedMovingInstances = frameStats.rayTracedMovingInstances;
         m_timingStats.lightOcclusionSource = frameStats.lightOcclusionSource ? frameStats.lightOcclusionSource : "";
         m_timingStats.occlusion = frameStats.occlusion;

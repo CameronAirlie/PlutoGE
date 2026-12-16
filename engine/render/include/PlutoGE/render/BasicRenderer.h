@@ -108,6 +108,7 @@ namespace PlutoGE::render
     class CascadedShadowLayers;
     class PointShadowLayers;
     class LightClusterGrid;
+    struct LocalLightRecord;
     class LightProfileAtlas;
     class GpuDrivenOpaque;
     class GpuInstanceCulling;
@@ -1145,6 +1146,11 @@ namespace PlutoGE::render
         struct SpotLight { BasicPointLight light; glm::vec3 direction{0,-1,0}; SpotCone cone; };
         std::vector<SpotLight> spotLights;
         std::vector<BasicRectLight> rectLights;
+        // How many of the first lights of each list (points, spots, rectangles) the view shades, when a
+        // LocalLightSelector ordered them (the rest stay listed for GI); the default shades in list order up to
+        // PLUTO_MAX_LOCAL_LIGHTS. `droppedLocalLights` counts lights that would light the view but missed the budget.
+        std::array<std::size_t, 3> shadedLocalLights{SIZE_MAX, SIZE_MAX, SIZE_MAX};
+        std::size_t droppedLocalLights = 0;
         glm::vec3 cameraPosition{0.0f};
         glm::mat4 view{1.0f};
         float ambientIntensity = 0.3f;
@@ -1397,6 +1403,9 @@ namespace PlutoGE::render
         bool occlusionActive = false;
         // Local lights shading culled through the cluster grid; zero when every fragment evaluated every light.
         std::size_t clusteredLocalLights = 0;
+        // Local lights the view shades, and those it leaves out past PLUTO_MAX_LOCAL_LIGHTS (least important first).
+        std::size_t shadedLocalLights = 0;
+        std::size_t droppedLocalLights = 0;
         // Light-cluster culling dispatches; unchanged views and lights reuse the previous masks.
         std::uint32_t lightClusterUpdates = 0;
         // Opaque draws submitted through GPU-driven multi-draw indirect calls, those calls, and live bindless materials.
@@ -1944,6 +1953,7 @@ namespace PlutoGE::render
         VirtualShadowReceivers m_directionalShadowReceivers, m_reusedShadowReceivers;
         std::unique_ptr<OcclusionCulling> m_occlusion;
         std::unique_ptr<LightClusterGrid> m_lightClusters;
+        std::vector<LocalLightRecord> m_localLightRecordScratch;
         std::unique_ptr<LightProfileAtlas> m_lightProfiles;
         bool m_clusteredLighting = true;
         std::unique_ptr<RhiGpuSkinning> m_gpuSkinning;

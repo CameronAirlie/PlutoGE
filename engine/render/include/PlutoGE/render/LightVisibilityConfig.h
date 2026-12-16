@@ -11,7 +11,8 @@
 #define PLUTO_LIGHT_VISIBILITY_SLOTS_PER_CHANNEL 4
 #define PLUTO_LIGHT_VISIBILITY_BITS 6
 #define PLUTO_LIGHT_VISIBILITY_LEVELS 63
-// Light ids: local lights use their packed index (0 to PLUTO_MAX_LOCAL_LIGHTS - 1), the directional light this one.
+// Light ids in the id table: local lights of the frame subset use their packed index (0 to PLUTO_FRAME_LOCAL_LIGHTS - 1),
+// the directional light this one. Every local light also carries its slot in its record (LocalLightRecords.slang).
 #define PLUTO_LIGHT_VISIBILITY_DIRECTIONAL 32
 #define PLUTO_LIGHT_VISIBILITY_IDS 33
 // Rows of four light ids in the frame's id-to-slot table (SceneLightingParameters.slang lightVisibilitySlots).

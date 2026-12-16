@@ -83,8 +83,8 @@ moderate views, up to about 30% at grazing ones, LTC's known weak spot) into `Lt
 uploads as one RGBA16F texture (set 0 binding 8). Clear coat uses a second lookup at its roughness; sheen reflects
 the form factor times its albedo.
 
-Rectangles pack after points and spots in the 32 local-light slots, reusing their lanes (`pointDirectionSpot.w` = 2,
-`pointShape` = half-height and right axis times half-width; `localLightType` decodes them). Limits: no shadow maps
+Rectangles pack after points and spots in the local light records (`LocalLightRecords.slang`), reusing their lanes
+(`directionSpot.w` = 2, `shape` = half-height and right axis times half-width; `localLightType` decodes them). Limits: no shadow maps
 (contact shadows apply); shader-graph custom lighting and voxel GI see a point at the centre with a hemispherical
 cosine; particles and the probe baker treat them as point lights.
 

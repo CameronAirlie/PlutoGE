@@ -2,6 +2,7 @@
 // (SelectLightVisibilitySlots), the surfaces' id-to-slot table, and which scene lights a view shades and gives shadow
 // maps (LocalLightSelector).
 #include "lighting/LightVisibilitySlots.h"
+#include "lighting/LocalLightPacking.h"
 #include "PlutoGE/render/LocalLightSelection.h"
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -180,6 +181,65 @@ namespace
         order = types.Order(mixed, camera, viewProjection);
         Check(mixed[order[0]].key == 3 && mixed[order[1]].key == 2 && mixed[order[2]].key == 1,
               "Light types were interleaved");
+
+        // The budget goes to the most important lights of any type: two bright near spots beat three dim far points.
+        LocalLightSelector shared;
+        std::vector<LocalLightCandidate> contest{
+            {.key = 1, .type = LocalLightCandidate::Type::Point, .position = {0, 1, -40}, .range = 50, .intensity = 1},
+            {.key = 2, .type = LocalLightCandidate::Type::Point, .position = {2, 1, -40}, .range = 50, .intensity = 1},
+            {.key = 3, .type = LocalLightCandidate::Type::Point, .position = {-2, 1, -40}, .range = 50, .intensity = 1},
+            {.key = 4, .type = LocalLightCandidate::Type::Spot, .position = {0, 1, -3}, .range = 10, .intensity = 10},
+            {.key = 5, .type = LocalLightCandidate::Type::Spot, .position = {1, 1, -3}, .range = 10, .intensity = 10}};
+        const LocalLightSelectionBudget two{.points = 256, .spots = 256, .total = 2, .pointShadows = 0, .spotShadows = 0};
+        order = shared.Order(contest, camera, viewProjection, two);
+        Check(order.size() == contest.size(), "The cross-type selection dropped or duplicated lights");
+        const auto counts = shared.ShadedCounts();
+        Check(counts[0] == 0 && counts[1] == 2 && counts[2] == 0, "Points took the budget from brighter spots");
+        Check(shared.DroppedCount() == 3, "Lights past the budget were not counted as dropped");
+    }
+
+    // Packing follows the selector's counts, and the frame subset holds the lights brightest at the camera.
+    void CheckPacking()
+    {
+        BasicLighting lighting;
+        lighting.cameraPosition = {0.0f, 0.0f, 0.0f};
+        for (int index = 0; index < 300; ++index)
+        {
+            BasicPointLight light;
+            light.position = {0.0f, 0.0f, -2.0f - float(index)};
+            light.range = 1.0f;
+            light.intensity = 10.0f;
+            lighting.pointLights.push_back(light);
+        }
+        BasicLighting::SpotLight spot;
+        spot.light.position = {0.0f, 0.0f, -0.5f};
+        spot.light.range = 4.0f; // holds the camera
+        spot.light.intensity = 0.1f;
+        lighting.spotLights.push_back(spot);
+        auto counts = PackLocalLightCounts(lighting);
+        Check(counts.points == PLUTO_MAX_LOCAL_LIGHTS && counts.spots == 0, "List-order packing did not fill the budget");
+        Check(DroppedLocalLights(lighting) == 301 - PLUTO_MAX_LOCAL_LIGHTS, "List-order drops were not counted");
+
+        lighting.shadedLocalLights = {100, 1, 0};
+        counts = PackLocalLightCounts(lighting);
+        Check(counts.points == 100 && counts.spots == 1 && counts.rects == 0, "Packing ignored the selector's counts");
+        Check(DroppedLocalLights(lighting) == 0, "A selector's unlit tail was counted as dropped");
+
+        const auto frame = SelectFrameLocalLights(lighting);
+        Check(frame.count == PLUTO_FRAME_LOCAL_LIGHTS, "The frame subset was not filled");
+        Check(std::is_sorted(frame.ids.begin(), frame.ids.end()), "The frame subset is not in id order");
+        // The spot (id 100) holds the camera, so it is in; then the 31 nearest points (ids 0 to 30).
+        Check(frame.ids.back() == 100, "The light around the camera missed the frame subset");
+        for (std::size_t slot = 0; slot + 1 < frame.count; ++slot)
+            Check(frame.ids[slot] == slot, "The frame subset did not hold the nearest lights");
+        std::size_t visited = 0;
+        ForEachFrameLocalLight(lighting, frame, [&](const BasicPointLight &, std::uint32_t slot, std::uint32_t id,
+                                                    PackedLocalLightType type, std::size_t)
+        {
+            Check(slot == visited++ && id == frame.ids[slot], "Frame lights were visited out of order");
+            Check((type == PackedLocalLightType::Spot) == (id == 100), "A frame light had the wrong type");
+        });
+        Check(visited == PLUTO_FRAME_LOCAL_LIGHTS, "Not every frame light was visited");
     }
 }
 
@@ -189,6 +249,7 @@ int main()
     {
         CheckSlots();
         CheckSelection();
+        CheckPacking();
         std::cout << "PASS: light visibility slots, id table and local light selection\n";
         return 0;
     }

@@ -2,6 +2,7 @@
 
 #include <glm/glm.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -23,11 +24,11 @@ namespace PlutoGE::render
         bool castsShadows = false;
     };
 
-    // How many lights of each type the renderer shades and gives shadow maps (BasicRenderer packs points and spots up
-    // to 16 each, rectangles in the slots left of 32; points have 4 shadow cubes, spots PLUTO_VSM_SPOT_COUNT pages).
+    // How many lights of each type the renderer shades and gives shadow maps (BasicRenderer shades PLUTO_MAX_LOCAL_LIGHTS
+    // of any type; points have 4 shadow cubes, spots PLUTO_VSM_SPOT_COUNT pages).
     struct LocalLightSelectionBudget
     {
-        std::size_t points = 16, spots = 16, total = 32;
+        std::size_t points = 256, spots = 256, total = 256;
         std::size_t pointShadows = 4, spotShadows = 4;
     };
 
@@ -54,6 +55,11 @@ namespace PlutoGE::render
         [[nodiscard]] std::vector<std::size_t> Order(std::span<const LocalLightCandidate> candidates,
                                                      const glm::vec3 &camera, const glm::mat4 &viewProjection,
                                                      const LocalLightSelectionBudget &budget = {});
+        // How many lights of each type (points, spots, rectangles) the last Order chose to shade: the first of each type's
+        // run. The renderer packs no more than these (BasicLighting::selectedLocalLights).
+        [[nodiscard]] const std::array<std::size_t, 3> &ShadedCounts() const noexcept { return m_shaded; }
+        // Lights the last Order left out that light the view or reach it (positive importance): past the budget.
+        [[nodiscard]] std::size_t DroppedCount() const noexcept { return m_dropped; }
         // Forgets earlier selections (another scene, a camera cut).
         void Reset() noexcept;
 
@@ -64,5 +70,7 @@ namespace PlutoGE::render
             std::vector<std::uintptr_t> shadowed, shaded;
         };
         std::unordered_map<std::uint8_t, Memory> m_memory;
+        std::array<std::size_t, 3> m_shaded{};
+        std::size_t m_dropped = 0;
     };
 }

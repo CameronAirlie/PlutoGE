@@ -41,6 +41,9 @@ namespace PlutoGE::render
         m_masks = Buffer(device, device.CreateBuffer(
             {PLUTO_LIGHT_CLUSTER_COUNT * PLUTO_LIGHT_CLUSTER_WORDS * sizeof(std::uint32_t), BufferUsage::Storage,
              "Light cluster masks"}));
+        m_records = Buffer(device, device.CreateBuffer(
+            {PLUTO_MAX_LOCAL_LIGHTS * RecordSize, BufferUsage::Storage, "Local light records"}));
+        m_uploadedRecords.clear();
         if (culling.spirv.empty())
             return;
         m_pipeline = GraphicsPipeline(device, device.CreateComputePipeline(
@@ -112,6 +115,17 @@ namespace PlutoGE::render
         m_preparedParameters = parameters;
         m_pending = true;
         return fitting.shading;
+    }
+
+    bool LightClusterGrid::UploadRecords(rhi::IRenderDevice &device, std::span<const std::byte> records)
+    {
+        records = records.first(std::min<std::size_t>(records.size(), PLUTO_MAX_LOCAL_LIGHTS * RecordSize));
+        if (records.empty() || (records.size() <= m_uploadedRecords.size() &&
+                                std::memcmp(records.data(), m_uploadedRecords.data(), records.size()) == 0))
+            return false;
+        device.UpdateBuffer(m_records.Get(), 0, records);
+        m_uploadedRecords.assign(records.begin(), records.end());
+        return true;
     }
 
     bool LightClusterGrid::Record(rhi::ICommandContext &commands)

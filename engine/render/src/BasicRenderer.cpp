@@ -339,7 +339,7 @@ namespace PlutoGE::render
         };
         static_assert(sizeof(BasicFrameParameters) ==
                       7936 + 16 * PLUTO_LIGHT_VISIBILITY_ID_ROWS + 16 * PLUTO_SKY_LANE_COUNT + sizeof(CloudOcclusionParameters));
-        static_assert(PLUTO_MAX_LOCAL_LIGHTS == 32, "Frame parameters carry 32 local lights");
+        static_assert(PLUTO_FRAME_LOCAL_LIGHTS == 32, "Frame parameters carry 32 local lights");
 
         // The SurfaceFeature bits whose BasicLit paths this frame's parameters can reach (SurfaceFeatures.slang states
         // the test each path makes). Layers depend on the material and are narrowed per draw (DrawSurfaceFeatures).
@@ -973,6 +973,8 @@ namespace PlutoGE::render
                  rhi::ShaderStageMask::Vertex},
                 {1, 0, 1, rhi::ResourceBindingType::UniformBuffer, rhi::ShaderStageMask::Fragment},
                 {LightClusterGrid::MasksSlot, 0, 4, rhi::ResourceBindingType::StorageBuffer, rhi::ShaderStageMask::Fragment},
+                {LightClusterGrid::RecordsSlot, 0, PLUTO_LOCAL_LIGHT_RECORD_BINDING, rhi::ResourceBindingType::StorageBuffer,
+                 rhi::ShaderStageMask::Fragment},
                 // Object parameters stay last: the instanced variant replaces them.
                 {16, 2, 0, rhi::ResourceBindingType::UniformBuffer, rhi::ShaderStageMask::Vertex},
             };
@@ -3273,19 +3275,21 @@ namespace PlutoGE::render
         // LightmapSampling.slang lightmapDebugColor writes these views into the albedo target.
         frameParameters.geometryParameters.y = debugView == PostProcessDebugView::Lightmap ? 1.0f
             : debugView == PostProcessDebugView::LightmapCoverage ? 2.0f : 0.0f;
+        // Local lights: every shaded light's record (LocalLightRecords.slang), then the frame subset's rows of the frame
+        // parameters for the passes without clusters (fog, glass fog, particles).
+        auto &records = m_localLightRecordScratch;
+        records.assign(pointCount + spotCount + rectCount, LocalLightRecord{});
         // Photometric profiles: each profiled point or spot light's atlas layer and orientation.
         auto &profileSlots = m_lightProfiles->Slots();
         profileSlots.BeginFrame();
-        frameParameters.pointProfileAxis.fill(glm::vec4(0.0f, -1.0f, 0.0f, -1.0f));
-        frameParameters.pointProfileRight.fill(glm::vec4(1.0f, 0.0f, 0.0f, 0.0f));
-        const auto packProfile = [&](std::size_t index, const LightProfileBinding &binding)
+        const auto packProfile = [&](LocalLightRecord &record, const LightProfileBinding &binding)
         {
             const int layer = profileSlots.Acquire(binding.profile);
             if (layer < 0)
                 return;
             const auto basis = OrthonormalProfileBasis(binding.axis, binding.right);
-            frameParameters.pointProfileAxis[index] = {basis.first, float(layer)};
-            frameParameters.pointProfileRight[index] = {basis.second, 0.0f};
+            record.profileAxis = {basis.first, float(layer)};
+            record.profileRight = {basis.second, 0.0f};
         };
         std::size_t pointShadowCount = 0;
         constexpr glm::vec3 directions[] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
@@ -3293,17 +3297,18 @@ namespace PlutoGE::render
         for (std::size_t index = 0; index < pointCount; ++index)
         {
             const auto &light = lighting.pointLights[index];
-            frameParameters.pointPositionRange[index] = {light.position, light.range};
-            frameParameters.pointColorIntensity[index] = {light.color, light.intensity};
-            frameParameters.pointShape[index] = PointShape(light);
-            packProfile(index, light.profile);
+            auto &record = records[index];
+            record.positionRange = {light.position, light.range};
+            record.colorIntensity = {light.color, light.intensity};
+            record.shape = PointShape(light);
+            packProfile(record, light.profile);
             // Point matrices use ZO clip depth; a device without zero-to-one
             // clip depth would map it to [.5, 1].
-            frameParameters.pointSettings[index] = {-1.0f, m_device->UsesZeroToOneClipDepth() ? 1.0f : 0.5f,
+            record.settings = {-1.0f, m_device->UsesZeroToOneClipDepth() ? 1.0f : 0.5f,
                 m_device->UsesZeroToOneClipDepth() ? 0.0f : 0.5f, 0.0f};
             if (!light.castsShadows || light.range <= 0.02f || pointShadowCount == 4)
                 continue;
-            frameParameters.pointSettings[index].x = static_cast<float>(pointShadowCount);
+            record.settings.x = static_cast<float>(pointShadowCount);
             for (std::size_t face = 0; face < 6; ++face)
                 frameParameters.pointShadowMatrices[pointShadowCount * 6 + face] =
                     glm::perspectiveRH_ZO(glm::radians(90.0f), 1.0f, 0.01f, light.range) *
@@ -3314,41 +3319,58 @@ namespace PlutoGE::render
         for (std::size_t spotIndex = 0; spotIndex < spotCount; ++spotIndex)
         {
             const auto &spot = lighting.spotLights[spotIndex];
-            const auto index = pointCount + spotIndex;
+            auto &record = records[pointCount + spotIndex];
             auto direction = spot.direction;
             const float lengthSquared = glm::dot(direction, direction);
             direction = std::isfinite(lengthSquared) && lengthSquared > 1.e-8f ? glm::normalize(direction) : glm::vec3(0,-1,0);
-            frameParameters.pointPositionRange[index] = {spot.light.position, spot.light.range};
-            frameParameters.pointColorIntensity[index] = {spot.light.color, spot.light.intensity};
-            frameParameters.pointShape[index] = {PointShape(spot.light).x, 0.0f, 0.0f, 0.0f};
-            frameParameters.pointDirectionSpot[index] = {direction, 1};
-            packProfile(index, spot.light.profile);
+            record.positionRange = {spot.light.position, spot.light.range};
+            record.colorIntensity = {spot.light.color, spot.light.intensity};
+            record.shape = {PointShape(spot.light).x, 0.0f, 0.0f, 0.0f};
+            record.directionSpot = {direction, 1};
+            packProfile(record, spot.light.profile);
             const auto cone = spot.cone.Cosines();
-            frameParameters.pointSettings[index] = {-1, -1, cone.x, cone.y};
+            record.settings = {-1, -1, cone.x, cone.y};
             if (virtualShadowsActive && spot.light.castsShadows && spot.light.range > 0.02f && spotShadowCount < PLUTO_VSM_SPOT_COUNT)
-                frameParameters.pointSettings[index].y = static_cast<float>(PLUTO_VSM_DIRECTIONAL_LEVELS + spotShadowCount++);
+                record.settings.y = static_cast<float>(PLUTO_VSM_DIRECTIONAL_LEVELS + spotShadowCount++);
         }
-        // Rectangles take the slots points and spots leave: forward and type 2 in pointDirectionSpot, half-height
-        // and the right axis times half-width in pointShape (SceneLightingParameters.slang).
+        // Rectangles take the ids after points and spots: forward and type 2 in directionSpot, half-height and the
+        // right axis times half-width in shape (LocalLightRecords.slang).
         for (std::size_t rectIndex = 0; rectIndex < rectCount; ++rectIndex)
         {
             const auto &rect = lighting.rectLights[rectIndex];
-            const auto index = pointCount + spotCount + rectIndex;
+            auto &record = records[pointCount + spotCount + rectIndex];
             const auto basis = RectLightBasis(rect);
-            frameParameters.pointPositionRange[index] = {rect.light.position, rect.light.range};
-            frameParameters.pointColorIntensity[index] = {rect.light.color, rect.light.intensity};
-            frameParameters.pointShape[index] = {0.5f * basis.height, basis.right * (0.5f * basis.width)};
-            frameParameters.pointDirectionSpot[index] = {basis.forward, 2.0f};
-            frameParameters.pointSettings[index] = {-1.0f, -1.0f, 0.0f, 0.0f};
+            record.positionRange = {rect.light.position, rect.light.range};
+            record.colorIntensity = {rect.light.color, rect.light.intensity};
+            record.shape = {0.5f * basis.height, basis.right * (0.5f * basis.width)};
+            record.directionSpot = {basis.forward, 2.0f};
+            record.settings = {-1.0f, -1.0f, 0.0f, 0.0f};
         }
         profileSlots.EndFrame();
         m_lightProfiles->Upload(*m_device);
+        m_frameStats.shadedLocalLights = records.size();
+        m_frameStats.droppedLocalLights = lighting.droppedLocalLights + DroppedLocalLights(lighting);
+        {
+            const auto frameLights = SelectFrameLocalLights(lighting);
+            frameParameters.pointProfileAxis.fill(glm::vec4(0.0f, -1.0f, 0.0f, -1.0f));
+            frameParameters.pointProfileRight.fill(glm::vec4(1.0f, 0.0f, 0.0f, 0.0f));
+            for (std::size_t slot = 0; slot < frameLights.count; ++slot)
+            {
+                const auto &record = records[frameLights.ids[slot]];
+                frameParameters.pointPositionRange[slot] = record.positionRange;
+                frameParameters.pointColorIntensity[slot] = record.colorIntensity;
+                frameParameters.pointSettings[slot] = record.settings;
+                frameParameters.pointDirectionSpot[slot] = record.directionSpot;
+                frameParameters.pointShape[slot] = record.shape;
+                frameParameters.pointProfileAxis[slot] = record.profileAxis;
+                frameParameters.pointProfileRight[slot] = record.profileRight;
+            }
+        }
         {
             std::array<LocalLightBounds, PLUTO_MAX_LOCAL_LIGHTS> localLights;
-            const auto localLightCount = pointCount + spotCount + rectCount;
+            const auto localLightCount = records.size();
             for (std::size_t index = 0; index < localLightCount; ++index)
-                localLights[index] = {glm::vec3(frameParameters.pointPositionRange[index]),
-                                      frameParameters.pointPositionRange[index].w};
+                localLights[index] = {glm::vec3(records[index].positionRange), records[index].positionRange.w};
             const auto clusters = m_clusteredLighting
                 ? m_lightClusters->Prepare(*m_device, lighting.view, viewProjection * glm::inverse(lighting.view),
                                            std::span(localLights).first(localLightCount))
@@ -3362,7 +3384,7 @@ namespace PlutoGE::render
         LocalShadowMapFlags localShadowMaps{};
         ForEachPackedLocalLight(lighting, [&](const BasicPointLight &, std::uint32_t id, PackedLocalLightType type, std::size_t)
         {
-            const auto &settings = frameParameters.pointSettings[id];
+            const auto &settings = records[id].settings;
             localShadowMaps[id] = type == PackedLocalLightType::Point ? settings.x >= 0.0f
                                                                       : type == PackedLocalLightType::Spot && settings.y >= 0.0f;
         });
@@ -3370,6 +3392,8 @@ namespace PlutoGE::render
             PrepareLightVisibility(lighting, localShadowMaps);
         frameParameters.lightVisibilityParameters.x = lightVisibilityActive ? 1.0f : 0.0f;
         frameParameters.lightVisibilitySlots = lightVisibilityActive ? m_lightVisibility->SlotTable() : LightVisibilitySlotTable{};
+        for (std::size_t id = 0; id < records.size(); ++id)
+            records[id].extra.x = lightVisibilityActive ? static_cast<float>(m_lightVisibility->LocalSlot(id)) : 0.0f;
         m_device->UpdateBuffer(m_cameraBuffer.Get(), 0, Bytes(frameParameters));
         m_surfaceFeatures = m_surfaceSpecialization ? FrameSurfaceFeatures(frameParameters) : AllSurfaceFeatures;
         m_frameStats.surfaceFeatures = m_surfaceFeatures;
@@ -4499,6 +4523,7 @@ namespace PlutoGE::render
         {
             commands.BindUniformBuffer(0, drawCameraBuffer);
             commands.BindStorageBuffer(LightClusterGrid::MasksSlot, m_lightClusters->Masks());
+            commands.BindStorageBuffer(LightClusterGrid::RecordsSlot, m_lightClusters->Records());
             commands.BindTexture(31, lighting.diffuseProbeAtlas ? lighting.diffuseProbeAtlas : m_fallbackTexture.Get(), m_vctVolumeSampler.Get());
             commands.BindTexture(LtcTableSlot, m_ltcTable.Get(), m_screenSampler.Get());
             commands.BindTexture(LightProfileSlot, m_lightProfiles->Texture(m_fallbackTexture.Get()), m_screenSampler.Get());
@@ -5283,6 +5308,14 @@ namespace PlutoGE::render
                                     if (m_lightClusters->Record(context))
                                         ++m_frameStats.lightClusterUpdates;
                                 }});
+        // The local light records upload on the frame's own context, ahead of the geometry chains that read them: an
+        // upload queued from frame preparation could land in a parallel recorder that runs after them.
+        sceneGraph.AddPass({"Local light records", PassQueue::Graphics, {},
+                            [&](rhi::ICommandContext &context)
+                            {
+                                if (m_lightClusters->UploadRecords(*m_device, std::as_bytes(std::span(m_localLightRecordScratch))))
+                                    context.PipelineBarrier(rhi::BarrierAccess::TransferWrite, rhi::BarrierAccess::FragmentShaderRead);
+                            }});
         sceneGraph.AddPass({"Shadows and geometry", PassQueue::Graphics,
                             {{masks, rhi::BarrierAccess::FragmentShaderRead}},
                             [&](rhi::ICommandContext &) { m_timingStats.parallelRecording = recording.Run(); }});

@@ -18,6 +18,7 @@
 #include "PlutoGE/assets/Project.h"
 #include "PlutoGE/render/DebugDraw.h"
 #include "PlutoGE/render/RhiRenderService.h"
+#include "PlutoGE/render/LightClusterConfig.h"
 #include "PlutoGE/render/Material.h"
 #include "PlutoGE/render/Texture.h"
 #include "PlutoGE/ui/EditorShell.h"
@@ -1845,6 +1846,22 @@ namespace PlutoGE::ui
                                 ImVec2(statusMin.x + textSize.x + 5, statusMin.y + textSize.y + 3),
                                 IM_COL32(32, 33, 36, 210), 3.0f);
             draw->AddText(statusMin, IM_COL32(166, 170, 178, 255), status.c_str());
+            // Lights past the shading budget go dark without this: name the cost so it is never silent.
+            const auto dropped = m_rhiRenderService->GetTimingStats().droppedLocalLights;
+            if (dropped > 0)
+            {
+                const std::string warning = std::to_string(dropped) + (dropped == 1 ? " light" : " lights") + " over budget";
+                const ImVec2 warningSize = ImGui::CalcTextSize(warning.c_str());
+                const ImVec2 warningMin(statusMin.x + textSize.x + 16.0f, statusMin.y);
+                const ImVec2 warningMax(warningMin.x + warningSize.x + 5, warningMin.y + warningSize.y + 3);
+                draw->AddRectFilled(ImVec2(warningMin.x - 5, warningMin.y - 3), warningMax, IM_COL32(74, 52, 20, 225), 3.0f);
+                draw->AddText(warningMin, IM_COL32(255, 196, 92, 255), warning.c_str());
+                if (ImGui::IsMouseHoveringRect(ImVec2(warningMin.x - 5, warningMin.y - 3), warningMax))
+                    ImGui::SetTooltip("This view shades the %d most important local lights (brightest at the camera,\n"
+                                      "those in view first). %zu more light the view but are left unlit.\n"
+                                      "Lower their Range, turn off distant ones, or bake them (Light Mode: Baked).",
+                                      PLUTO_MAX_LOCAL_LIGHTS, dropped);
+            }
             draw->PopClipRect();
         }
         if (m_config.editorViewport)

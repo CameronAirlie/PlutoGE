@@ -7,7 +7,7 @@
 namespace PlutoGE::render
 {
     static_assert(PLUTO_LIGHT_VISIBILITY_IDS <= PLUTO_LIGHT_VISIBILITY_ID_ROWS * 4, "The id table holds every light id");
-    static_assert(PLUTO_LIGHT_VISIBILITY_DIRECTIONAL == PLUTO_MAX_LOCAL_LIGHTS, "Local ids precede the directional one");
+    static_assert(PLUTO_LIGHT_VISIBILITY_DIRECTIONAL == PLUTO_FRAME_LOCAL_LIGHTS, "Frame local ids precede the directional one");
     static_assert(PLUTO_LIGHT_VISIBILITY_SLOTS <= 3 * PLUTO_LIGHT_VISIBILITY_SLOTS_PER_CHANNEL,
                   "Slots fit the mask's three packed channels");
     static_assert(PLUTO_LIGHT_VISIBILITY_SLOTS_PER_CHANNEL * PLUTO_LIGHT_VISIBILITY_BITS <= 24,
@@ -129,8 +129,11 @@ namespace PlutoGE::render
         LightVisibilitySlotTable table{};
         for (std::size_t slot = 0; slot < slots.size() && slot < PLUTO_LIGHT_VISIBILITY_SLOTS; ++slot)
         {
+            // Local lights past the frame subset read their slot from their record (LocalLightRecord::extra.x), and
+            // their ids would reach the directional light's entry.
             const auto id = slots[slot].id;
-            if (id < PLUTO_LIGHT_VISIBILITY_IDS)
+            const bool tabled = slots[slot].kind == LightVisibilitySlot::Kind::Directional || id < PLUTO_FRAME_LOCAL_LIGHTS;
+            if (tabled && id < PLUTO_LIGHT_VISIBILITY_IDS)
                 table[id / 4][static_cast<glm::length_t>(id % 4)] = static_cast<std::uint32_t>(slot + 1);
         }
         return table;

@@ -1,5 +1,6 @@
 #pragma once
 #include "PlutoGE/render/BasicRenderer.h"
+#include "PlutoGE/render/LightClusterConfig.h"
 #include <glm/gtc/matrix_transform.hpp>
 #include <iostream>
 #include <stdexcept>
@@ -117,4 +118,95 @@ void CheckLightClusters(PlutoGE::render::BasicRenderer &renderer, ReadPixels rea
     lighting.pointLights[5].position += glm::vec3(1.5f, 0.0f, -0.5f);
     compare(perspective, view, "Moved light");
     compare(glm::orthoRH_ZO(-22.0f, 22.0f, -13.0f, 13.0f, 80.0f, -20.0f), view, "Orthographic");
+}
+
+// More local lights than the frame parameters carry (PLUTO_FRAME_LOCAL_LIGHTS): every one shades through the record
+// buffer, clustered or not, the last as well as the first; past PLUTO_MAX_LOCAL_LIGHTS the frame stats count the rest.
+template <class ReadPixels>
+void CheckManyLocalLights(PlutoGE::render::BasicRenderer &renderer, ReadPixels readPixels)
+{
+    using namespace PlutoGE::render;
+    const auto require = [](bool value, const char *message) { if (!value) throw std::runtime_error(message); };
+    constexpr std::uint32_t width = 160, height = 96;
+    require(renderer.Resize(width, height), "Many-light fixture resize failed");
+    std::vector<BasicVertex> vertices;
+    std::vector<std::uint32_t> indices;
+    constexpr unsigned divisions = 32;
+    for (unsigned z = 0; z <= divisions; ++z)
+        for (unsigned x = 0; x <= divisions; ++x)
+        {
+            BasicVertex vertex{};
+            vertex.position = {float(x) / divisions * 40.0f - 20.0f, 0.0f, float(z) / divisions * 40.0f - 30.0f};
+            vertex.normal = {0, 1, 0};
+            vertices.push_back(vertex);
+        }
+    for (unsigned z = 0; z < divisions; ++z)
+        for (unsigned x = 0; x < divisions; ++x)
+        {
+            const auto a = z * (divisions + 1) + x, b = a + divisions + 1;
+            indices.insert(indices.end(), {a, b, a + 1, a + 1, b, b + 1});
+        }
+    auto plane = renderer.CreateMesh({vertices, indices});
+    BasicDraw ground;
+    ground.mesh = &plane;
+    ground.baseColor = {0.8f, 0.8f, 0.8f, 1.0f};
+    ground.roughness = 0.6f;
+
+    // A 20 x 10 grid of small point lights over the floor: 200 lights, each lighting only its own patch.
+    BasicLighting lighting;
+    lighting.directionalIntensity = 0.0f;
+    lighting.ambientIntensity = 0.0f;
+    for (unsigned index = 0; index < 200; ++index)
+    {
+        BasicPointLight light;
+        light.position = {float(index % 20) * 1.9f - 18.0f, 0.4f, 4.0f - float(index / 20) * 2.6f};
+        light.range = 1.2f;
+        light.color = {1.0f, 0.9f, 0.7f};
+        light.intensity = 3.0f;
+        lighting.pointLights.push_back(light);
+    }
+    const auto view = glm::lookAtRH(glm::vec3(0.0f, 14.0f, 6.0f), glm::vec3(0.0f, 0.0f, -8.0f), glm::vec3(0, 1, 0));
+    const auto projection = glm::perspectiveRH_ZO(glm::radians(70.0f), float(width) / height, 0.1f, 200.0f);
+    lighting.view = view;
+    lighting.cameraPosition = glm::vec3(glm::inverse(view)[3]);
+    const auto lit = [](const std::vector<std::byte> &pixels)
+    {
+        std::size_t count = 0;
+        for (std::size_t index = 0; index < pixels.size(); index += 4)
+            count += std::to_integer<int>(pixels[index]) > 24 ? 1 : 0;
+        return count;
+    };
+
+    renderer.SetClusteredLightingEnabled(true);
+    renderer.Render(projection * view, lighting, std::span(&ground, 1));
+    require(renderer.GetFrameStats().shadedLocalLights == 200, "Not every one of 200 local lights was shaded");
+    require(renderer.GetFrameStats().clusteredLocalLights == 200, "200 local lights were not culled through clusters");
+    require(renderer.GetFrameStats().droppedLocalLights == 0, "200 local lights reported drops");
+    const auto all = readPixels(renderer.GetColorTexture());
+    renderer.SetClusteredLightingEnabled(false);
+    renderer.Render(projection * view, lighting, std::span(&ground, 1));
+    const auto unclustered = readPixels(renderer.GetColorTexture());
+    renderer.SetClusteredLightingEnabled(true);
+    require(all == unclustered, "Clustered shading of 200 lights differs from the unculled loop");
+
+    // The last light (id 199, far past the old 32-light arrays) lights its own patch: without it, pixels go dark.
+    auto withoutLast = lighting;
+    withoutLast.pointLights.pop_back();
+    renderer.Render(projection * view, withoutLast, std::span(&ground, 1));
+    const auto fewer = readPixels(renderer.GetColorTexture());
+    std::size_t darkened = 0;
+    for (std::size_t index = 0; index < all.size(); index += 4)
+        darkened += std::to_integer<int>(all[index]) > std::to_integer<int>(fewer[index]) + 8 ? 1 : 0;
+    require(lit(all) > lit(fewer), "Removing local light 199 did not darken the floor");
+    require(darkened > 8, "Local light 199 lit too few pixels");
+
+    // Past the budget the rest are reported, never silently lost.
+    auto tooMany = lighting;
+    for (unsigned index = 0; index < 70; ++index)
+        tooMany.pointLights.push_back(lighting.pointLights[index]);
+    renderer.Render(projection * view, tooMany, std::span(&ground, 1));
+    require(renderer.GetFrameStats().shadedLocalLights == PLUTO_MAX_LOCAL_LIGHTS, "The local light budget was not filled");
+    require(renderer.GetFrameStats().droppedLocalLights == 270 - PLUTO_MAX_LOCAL_LIGHTS, "Lights past the budget were not counted");
+    std::cout << "Many local lights: 200 shaded and clustered (" << lit(all) << " lit pixels), light 199 lit "
+              << darkened << " pixels, " << renderer.GetFrameStats().droppedLocalLights << " of 270 over budget\n";
 }

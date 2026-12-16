@@ -77,6 +77,32 @@ namespace PlutoGE::render
         std::vector<std::size_t> order;
         order.reserve(candidates.size());
         std::size_t shadedSoFar = 0;
+        m_shaded = {};
+        m_dropped = 0;
+
+        // The total budget goes to the most important lights of any type: each type's share is how many of its lights
+        // rank among the `budget.total` best (lights already shaded keep their bonus).
+        std::array<std::size_t, 3> share{};
+        {
+            std::vector<std::pair<float, Type>> ranking;
+            ranking.reserve(candidates.size());
+            for (const auto &candidate : candidates)
+            {
+                float score = Importance(candidate, camera, planes);
+                if (score <= 0.0f)
+                    continue;
+                const auto &memory = m_memory[static_cast<std::uint8_t>(candidate.type)];
+                if (std::ranges::find(memory.shaded, candidate.key) != memory.shaded.end())
+                    score *= RetainedBonus;
+                ranking.emplace_back(score, candidate.type);
+            }
+            const auto best = std::min(ranking.size(), budget.total);
+            std::partial_sort(ranking.begin(), ranking.begin() + static_cast<std::ptrdiff_t>(best), ranking.end(),
+                              [](const auto &a, const auto &b) { return a.first > b.first; });
+            for (std::size_t index = 0; index < best; ++index)
+                ++share[static_cast<std::size_t>(ranking[index].second)];
+            m_dropped = ranking.size() - best;
+        }
         for (const Type type : {Type::Point, Type::Spot, Type::Rect})
         {
             // This type's lights (indices into candidates) and their scores.
@@ -93,7 +119,8 @@ namespace PlutoGE::render
             const std::unordered_set<std::uintptr_t> wasShaded(memory.shaded.begin(), memory.shaded.end());
             const std::size_t typeCapacity = type == Type::Point ? budget.points : type == Type::Spot ? budget.spots
                                                                                                      : budget.total;
-            const std::size_t capacity = std::min(typeCapacity, budget.total - std::min(budget.total, shadedSoFar));
+            const std::size_t capacity = std::min({typeCapacity, share[static_cast<std::size_t>(type)],
+                                                   budget.total - std::min(budget.total, shadedSoFar)});
             const std::size_t shadowCapacity = type == Type::Point ? budget.pointShadows
                                              : type == Type::Spot ? budget.spotShadows : 0;
 
@@ -146,6 +173,7 @@ namespace PlutoGE::render
                 for (const auto i : *list)
                     order.push_back(lights[i]);
             shadedSoFar += shadowed.size() + shaded.size();
+            m_shaded[static_cast<std::size_t>(type)] = shadowed.size() + shaded.size();
         }
         return order;
     }

@@ -100,7 +100,11 @@ cbuffer CameraParameters : register(b0, space0)
 };
 
 // Local light types, as BasicRenderer packs them into pointDirectionSpot.w: points, then spots, then rectangles.
+#ifndef PLUTO_LOCAL_LIGHT_TYPES
+#define PLUTO_LOCAL_LIGHT_TYPES
 static const uint LocalLightPoint = 0;
 static const uint LocalLightSpot = 1;
 static const uint LocalLightRect = 2;
-uint localLightType(uint light) { return uint(pointDirectionSpot[light].w + 0.5); }
+#endif
+// The type of frame light `light` (the PLUTO_FRAME_LOCAL_LIGHTS subset; LocalLightRecords.slang has every light).
+uint frameLocalLightType(uint light) { return uint(pointDirectionSpot[light].w + 0.5); }

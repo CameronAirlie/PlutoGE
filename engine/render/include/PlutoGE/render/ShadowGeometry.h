@@ -4,7 +4,9 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <cstring>
 #include <span>
+#include <unordered_map>
 #include <vector>
 #include <glm/glm.hpp>
 
@@ -118,5 +120,60 @@ namespace PlutoGE::render
                                              std::span<const glm::mat4> models)
     {
         return ShadowClusterWorldBounds(cluster, models).sphere;
+    }
+
+    // Whether the triangles of `indices` close a surface with consistent winding: welded by position (split
+    // vertices at hard edges count as one), every edge is used exactly once in each direction. Shadow maps of such a
+    // surface keep only the faces turned toward the light, so drawing just those (culling the rest) leaves them
+    // unchanged (docs/dev/renderer-parity-plan.md step 10). Open, non-manifold or inconsistently wound triangles
+    // return false, as do ranges past `maxIndices` (to bound the work on huge meshes).
+    template<class Vertex>
+    bool IsClosedSurface(std::span<const Vertex> vertices, std::span<const std::uint32_t> indices,
+                         std::size_t maxIndices = 3u * 1024u * 1024u)
+    {
+        if (indices.size() < 12 || indices.size() % 3 != 0 || indices.size() > maxIndices)
+            return false;
+        struct PositionHash
+        {
+            std::size_t operator()(const glm::vec3 &p) const noexcept
+            {
+                std::uint32_t bits[3];
+                std::memcpy(bits, &p, sizeof(bits));
+                return (std::size_t(bits[0]) * 73856093u) ^ (std::size_t(bits[1]) * 19349663u) ^
+                       (std::size_t(bits[2]) * 83492791u);
+            }
+        };
+        std::unordered_map<glm::vec3, std::uint32_t, PositionHash> welded;
+        welded.reserve(indices.size() / 2);
+        std::vector<std::uint32_t> ids(indices.size());
+        for (std::size_t i = 0; i < indices.size(); ++i)
+        {
+            if (indices[i] >= vertices.size())
+                return false;
+            const auto &p = vertices[indices[i]].position; // glm::vec3 or std::array<float, 3>
+            const auto [entry, inserted] = welded.try_emplace(glm::vec3(p[0], p[1], p[2]),
+                                                              static_cast<std::uint32_t>(welded.size()));
+            ids[i] = entry->second;
+        }
+        // Directed edges: each must appear once, and its reverse once.
+        std::unordered_map<std::uint64_t, std::uint32_t> edges;
+        edges.reserve(indices.size());
+        std::size_t triangles = 0;
+        for (std::size_t t = 0; t < ids.size(); t += 3)
+        {
+            const std::uint32_t a = ids[t], b = ids[t + 1], c = ids[t + 2];
+            if (a == b || b == c || a == c)
+                continue; // degenerate: covers nothing
+            ++triangles;
+            for (const auto [from, to] : {std::pair{a, b}, std::pair{b, c}, std::pair{c, a}})
+                if (++edges[(std::uint64_t(from) << 32) | to] > 1)
+                    return false;
+        }
+        if (triangles < 4)
+            return false;
+        for (const auto &[edge, count] : edges)
+            if (!edges.contains((edge << 32) | (edge >> 32)))
+                return false;
+        return true;
     }
 }

@@ -918,6 +918,9 @@ namespace PlutoGE::render
         glm::vec3 attenuationColor{1.0f};
         float attenuationDistance = 1.0f;
         bool twoSided = false;
+        // The drawn range closes its surface (IsClosedSurface): shadow passes draw only its faces toward the light
+        // when the material is opaque and one-sided (ShadowCasterCullMode).
+        bool closedSurface = false;
         // A Blend draw tested against no depth: it shows through everything in front of it (MaterialConfig::seeThrough).
         bool seeThrough = false;
         float outlineWidth = 0.0f;
@@ -1508,6 +1511,8 @@ namespace PlutoGE::render
         // Distinct cascade caster materials this frame (each shared by every draw using it).
         std::size_t shadowMaterialUploads = 0;
         std::size_t shadowInstances = 0;
+        // Cascade caster draws that culled the faces turned from the light (closed meshes; SetShadowFaceCullingEnabled).
+        std::size_t shadowFaceCulledDraws = 0;
         std::size_t shadowCascadeUpdates = 0;
         std::size_t shadowCascadeCacheHits = 0;
         // Casters the redrawn cascades skipped as narrower than BasicLighting::shadowCasterMinimumTexels.
@@ -1737,6 +1742,16 @@ namespace PlutoGE::render
                 m_shadowCacheValid.fill(false);
             }
         }
+        // Cascade casters of closed, one-sided opaque meshes draw only their faces toward the light (step 10 of
+        // docs/dev/renderer-parity-plan.md). On by default; the shadow maps are the same either way.
+        void SetShadowFaceCullingEnabled(bool enabled) noexcept
+        {
+            if (m_shadowFaceCullingEnabled != enabled)
+            {
+                m_shadowFaceCullingEnabled = enabled;
+                m_shadowCacheValid.fill(false);
+            }
+        }
         void SetStaticShadowCachingEnabled(bool enabled) noexcept;
         // `sceneDepthPlansShadows`: VSM planning reads the coverage depth prepass, so no receiver depth is drawn.
         [[nodiscard]] const char *VirtualShadowUnavailableReason(std::span<const BasicDraw> draws,
@@ -1781,6 +1796,13 @@ namespace PlutoGE::render
         [[nodiscard]] float GetDisplayHeadroom() const noexcept { return m_displayHeadroom; }
         // Empty unless the last frame was rendered for an HDR display.
         [[nodiscard]] rhi::TextureHandle GetDisplayHdrTexture() const noexcept { return m_outputHdr; }
+        // A directional shadow cascade's depth (R32Float, light space), for diagnostics and tests; empty before the
+        // cascade is first drawn.
+        [[nodiscard]] rhi::TextureHandle GetShadowCascadeTexture(std::size_t cascade) const noexcept
+        {
+            return cascade < m_shadowColorTargets.size() && m_shadowColorTargets[cascade] ? m_shadowColorTargets[cascade].Get()
+                                                                                          : rhi::TextureHandle{};
+        }
         [[nodiscard]] rhi::TextureHandle GetDepthTexture() const noexcept { return m_depthTarget.Get(); }
         [[nodiscard]] rhi::TextureHandle GetNormalTexture() const noexcept { return m_normalTarget.Get(); }
         [[nodiscard]] rhi::TextureHandle GetMaterialTexture() const noexcept { return m_materialTarget.Get(); }
@@ -2217,6 +2239,7 @@ namespace PlutoGE::render
         std::unique_ptr<OpaqueShadowBatches> m_opaqueShadowBatches;
         std::vector<rhi::Buffer> m_opaqueShadowInstanceBuffers;
         bool m_opaqueShadowBatchingEnabled = true;
+        bool m_shadowFaceCullingEnabled = true;
         bool m_parallelRecording = true;
         std::unique_ptr<GeometryArena> m_geometryArena;
         bool m_geometryArenaEnabled = true;

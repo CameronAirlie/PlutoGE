@@ -1689,6 +1689,7 @@ namespace PlutoGE::render
                                                                                             std::move(prepared->shadowClusters)),
                                                                      std::move(prepared->packed.firstIndices), {}, command.mesh->GetContentRevision()})
                                    .first;
+                        mesh->second.closedSubmeshes = std::move(prepared->closedSubmeshes);
                         m_timingStats.meshUploadMs += millisecondsBetween(meshStart, std::chrono::steady_clock::now());
                     }
                     renderMesh = &mesh->second.mesh;
@@ -1721,6 +1722,8 @@ namespace PlutoGE::render
                 draw.lightmap = command.lightmap;
                 if (command.probeDebug.x > 0) draw.contributesToGi = false;
                 draw.castsShadow = draw.castsShadow && command.castsShadow;
+                draw.closedSurface = rigidMesh && command.submeshIndex < rigidMesh->closedSubmeshes.size() &&
+                                     rigidMesh->closedSubmeshes[command.submeshIndex] != 0;
                 draw.lightChannels = command.lightChannels == 0 ? std::uint8_t(1) : command.lightChannels;
                 draw.receivesDecals = command.receivesDecals;
                 draw.staticGeometry = command.isStatic;
@@ -3035,6 +3038,7 @@ namespace PlutoGE::render
         m_timingStats.recordedShadowInstanceCount = frameStats.shadowInstances;
         m_timingStats.shadowObjectUploadCount = frameStats.shadowObjectUploads;
         m_timingStats.shadowCascadeUpdateCount = frameStats.shadowCascadeUpdates;
+        m_timingStats.shadowFaceCulledDrawCount = frameStats.shadowFaceCulledDraws;
         m_timingStats.shadowCascadeCacheHitCount = frameStats.shadowCascadeCacheHits;
         m_timingStats.shadowCascadeTargetCount = frameStats.shadowCascadeTargets;
         m_timingStats.shadowCastersBelowTexelSize = frameStats.shadowCastersBelowTexelSize;

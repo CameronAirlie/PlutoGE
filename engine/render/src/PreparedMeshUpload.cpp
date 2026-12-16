@@ -43,6 +43,23 @@ namespace PlutoGE::render
                 ranges.push_back({range.indexOffset, range.indexCount,
                                   (std::uint64_t(mesh.GetSubmesh(submesh).materialIndex) << 32) | lod});
             }
+        // Closed surfaces, judged on the source ranges before packing (a submesh and all its LODs).
+        upload.closedSubmeshes.assign(mesh.GetSubmeshCount(), 0);
+        ForRanges(pool, upload.closedSubmeshes.size(), 1, [&](std::size_t begin, std::size_t end)
+        {
+            for (std::size_t submesh = begin; submesh < end; ++submesh)
+            {
+                bool closed = mesh.GetSubmeshLodCount(submesh) > 0;
+                for (std::size_t lod = 0; closed && lod < mesh.GetSubmeshLodCount(submesh); ++lod)
+                {
+                    const auto range = mesh.GetSubmeshLodRange(submesh, lod);
+                    closed = range.indexOffset + std::size_t(range.indexCount) <= source.indices.size() &&
+                             IsClosedSurface(std::span<const BasicVertex>(upload.vertices),
+                                             std::span<const std::uint32_t>(source.indices).subspan(range.indexOffset, range.indexCount));
+                }
+                upload.closedSubmeshes[submesh] = closed ? 1 : 0;
+            }
+        });
         upload.packed = PackGeometryRanges({upload.vertices, source.indices}, ranges);
         const std::span<const BasicVertex> vertices(upload.vertices);
         const std::span<const std::uint32_t> indices(upload.packed.indices);

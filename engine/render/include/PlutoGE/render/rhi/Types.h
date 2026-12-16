@@ -374,6 +374,9 @@ namespace PlutoGE::render::rhi
         VertexLayout vertexLayout;
         PrimitiveTopology topology = PrimitiveTopology::TriangleList;
         CullMode cullMode = CullMode::Back;
+        // ICommandContext::SetCullMode may change cullMode per draw (shadow casters of closed meshes). Each bind of
+        // the pipeline starts at cullMode.
+        bool dynamicCullMode = false;
         CompareOperation depthCompare = CompareOperation::GreaterOrEqual;
         bool depthTest = true;
         bool depthWrite = true;

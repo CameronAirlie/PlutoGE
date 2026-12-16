@@ -97,6 +97,11 @@ namespace PlutoGE::render::rhi
         virtual void EndRendering() = 0;
         virtual void SetViewport(const Viewport &viewport) = 0;
         virtual void SetScissor(const Scissor &scissor) = 0;
+        // The cull mode of the following draws until the next BindPipeline, for pipelines created with
+        // GraphicsPipelineDescriptor::dynamicCullMode; ignored by others and by contexts that cannot (see
+        // SupportsDynamicCullMode).
+        virtual void SetCullMode(CullMode mode) { (void)mode; }
+        [[nodiscard]] virtual bool SupportsDynamicCullMode() const noexcept { return false; }
         [[nodiscard]] virtual bool SupportsDepthRegionClear() const noexcept { return false; }
         // Requires an active depth attachment. Clears only the given rectangle;
         // used by cached atlases without discarding neighbouring tiles.

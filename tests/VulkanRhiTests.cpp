@@ -72,6 +72,7 @@
 #include "NightSkyChecks.h"
 #include "AtmosphereChecks.h"
 #include "HdrOutputChecks.h"
+#include "ShadowFaceCullingChecks.h"
 #include "SsrRenderingChecks.h"
 #include "TemporalMotionRenderingChecks.h"
 #include "TextureMipRenderingChecks.h"
@@ -895,6 +896,12 @@ int main(int argc, char **argv)
                     snapshots.write(reinterpret_cast<const char *>(pixels.data()), static_cast<std::streamsize>(pixels.size()));
                 return pixels;
             }, &device, projectSettings, captureSettings);
+            return 0;
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "--shadow-face-culling")
+        {
+            CheckClosedSurfaceDetection();
+            CheckShadowFaceCulling(renderer, [&](auto texture) { return device.ReadTextureRgbaFloat(texture); });
             return 0;
         }
         if (argc > 1 && std::string_view(argv[1]) == "--opaque-shadow-batching")

@@ -26,6 +26,9 @@ namespace PlutoGE::render
         std::vector<BasicVertex> vertices;
         PackedGeometry packed;
         std::vector<ShadowGeometryCluster> shadowClusters;
+        // Per submesh: every LOD range closes its surface (IsClosedSurface), so its shadow casters may cull the faces
+        // turned from the light (BasicDraw::closedSurface).
+        std::vector<std::uint8_t> closedSubmeshes; // bytes, not bits: workers write them in parallel
     };
 
     // Splits the work across `pool` when given one.

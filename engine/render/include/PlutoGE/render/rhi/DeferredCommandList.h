@@ -37,6 +37,8 @@ namespace PlutoGE::render::rhi
         void EndRendering() override;
         void SetViewport(const Viewport &viewport) override;
         void SetScissor(const Scissor &scissor) override;
+        void SetCullMode(CullMode mode) override;
+        [[nodiscard]] bool SupportsDynamicCullMode() const noexcept override;
         [[nodiscard]] bool SupportsDepthRegionClear() const noexcept override;
         void ClearDepthRegion(const Scissor &region, float depth) override;
         [[nodiscard]] bool SupportsColorRegionClear() const noexcept override;

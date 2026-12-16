@@ -270,6 +270,12 @@ namespace PlutoGE::ui
                     static_cast<unsigned long long>(rhiScene.recordedShadowDrawsByCascade[1]),
                     static_cast<unsigned long long>(rhiScene.recordedShadowDrawsByCascade[2]),
                     static_cast<unsigned long long>(rhiScene.recordedShadowDrawsByCascade[3]));
+        ImGui::Text("  Closed-mesh casters: %llu draws drew only faces toward the sun",
+                    static_cast<unsigned long long>(rhiScene.shadowFaceCulledDrawCount));
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Watertight, one-sided, opaque meshes skip their faces turned from the light in shadow\n"
+                              "cascades (same shadows, about half the triangles). Open meshes, two-sided or masked\n"
+                              "materials and skinned meshes draw every face. Virtual shadow maps do not cull yet.");
         ImGui::Text("  Shadow cache: %llu hits, %llu updates, %llu allocated cascade targets",
                     static_cast<unsigned long long>(rhiScene.shadowCascadeCacheHitCount),
                     static_cast<unsigned long long>(rhiScene.shadowCascadeUpdateCount),

@@ -2228,6 +2228,9 @@ namespace PlutoGE::render::rhi::vulkan
             VkRect2D scissor{{s.x, s.y}, {s.width, s.height}};
             vkCmdSetScissor(CommandBuffer(), 0, 1, &scissor);
         }
+        // Vulkan 1.3 makes vkCmdSetCullMode core. Applied at the draw, after the deferred pipeline bind.
+        void SetCullMode(CullMode mode) override { m_requestedCull = mode; }
+        bool SupportsDynamicCullMode() const noexcept override { return true; }
         bool SupportsDepthRegionClear() const noexcept override { return true; }
         void ClearDepthRegion(const Scissor &region, float depth) override
         {
@@ -2256,6 +2259,7 @@ namespace PlutoGE::render::rhi::vulkan
             auto *pipeline = m_impl.pipelines.Get(handle);
             if (!pipeline)
                 throw std::invalid_argument("Invalid or stale Vulkan pipeline");
+            m_requestedCull.reset();
             if (m_pipeline != pipeline)
             {
                 if (!m_pipeline || m_pipeline->layout != pipeline->layout || m_pipeline->compute != pipeline->compute)
@@ -2869,6 +2873,18 @@ namespace PlutoGE::render::rhi::vulkan
                                                                        : VK_PIPELINE_BIND_POINT_GRAPHICS,
                                   ResolvePipeline(*m_pipeline));
                 m_pipelineBindPending = false;
+                m_appliedCull.reset(); // a bound pipeline's dynamic cull mode is unset until set
+            }
+            if (!m_pipeline->compute && m_pipeline->descriptor.dynamicCullMode)
+            {
+                const auto cull = m_requestedCull.value_or(m_pipeline->descriptor.cullMode);
+                if (m_appliedCull != cull)
+                {
+                    vkCmdSetCullMode(CommandBuffer(), cull == CullMode::None    ? VK_CULL_MODE_NONE
+                                                      : cull == CullMode::Front ? VK_CULL_MODE_FRONT_BIT
+                                                                                : VK_CULL_MODE_BACK_BIT);
+                    m_appliedCull = cull;
+                }
             }
             const auto setCount = m_pipeline->descriptorSetCount;
             if (setCount > MaxDescriptorSets || m_pipeline->resourceBindings.size() > MaxDescriptorBindings)
@@ -3147,6 +3163,7 @@ namespace PlutoGE::render::rhi::vulkan
         PipelineResource *m_pipeline = nullptr;
         // m_pipeline's driver pipeline is not bound to the command buffer yet (BindPipeline, PrepareDraw).
         bool m_pipelineBindPending = false;
+        std::optional<CullMode> m_requestedCull, m_appliedCull;
         VkPipelineLayout m_boundBindlessLayout = VK_NULL_HANDLE;
         std::uint64_t m_descriptorBindGeneration = 0, m_boundBindlessSetsGeneration = 0;
         std::vector<TextureResource *> m_colors;
@@ -5802,7 +5819,7 @@ namespace PlutoGE::render::rhi::vulkan
             VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
             std::vector<VkPipelineColorBlendAttachmentState> blendAttachments;
             VkPipelineColorBlendStateCreateInfo blending{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
-            std::array<VkDynamicState, 2> dynamicStates{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+            std::vector<VkDynamicState> dynamicStates{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
             VkPipelineDynamicStateCreateInfo dynamicState{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
             std::vector<VkFormat> colorFormats;
             VkPipelineRenderingCreateInfo rendering{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
@@ -5885,6 +5902,8 @@ namespace PlutoGE::render::rhi::vulkan
         }
         build->blending.attachmentCount = static_cast<std::uint32_t>(build->blendAttachments.size());
         build->blending.pAttachments = build->blendAttachments.data();
+        if (descriptor.dynamicCullMode)
+            build->dynamicStates.push_back(VK_DYNAMIC_STATE_CULL_MODE);
         build->dynamicState.dynamicStateCount = static_cast<std::uint32_t>(build->dynamicStates.size());
         build->dynamicState.pDynamicStates = build->dynamicStates.data();
         if (descriptor.colorFormats.empty() && descriptor.colorFormat != Format::Undefined)
@@ -6664,7 +6683,8 @@ namespace PlutoGE::render::rhi::vulkan
     {
         auto *texture = m_impl->textures.Get(handle);
         if (!texture || (texture->descriptor.format != Format::R16G16B16A16Float && texture->descriptor.format != Format::R32G32B32A32Float &&
-                         texture->descriptor.format != Format::R32G32Float && texture->descriptor.format != Format::R16G16Float))
+                         texture->descriptor.format != Format::R32G32Float && texture->descriptor.format != Format::R16G16Float &&
+                         texture->descriptor.format != Format::R32Float))
             throw std::invalid_argument("Invalid Vulkan color texture readback");
         const std::size_t pixelCount = static_cast<std::size_t>(texture->descriptor.width) * texture->descriptor.height;
         const std::size_t byteCount = pixelCount * BytesPerPixel(texture->descriptor.format);
@@ -6692,6 +6712,16 @@ namespace PlutoGE::render::rhi::vulkan
         {
             const auto *halves = static_cast<const std::uint16_t *>(mapped);
             for (std::size_t i = 0; i < pixels.size(); ++i) pixels[i] = glm::unpackHalf1x16(halves[i]);
+        }
+        else if (texture->descriptor.format == Format::R32Float)
+        {
+            // One-channel targets (shadow depth) expand to (r, 0, 0, 1).
+            const auto *values = static_cast<const float *>(mapped);
+            for (std::size_t i = 0; i < pixelCount; ++i)
+            {
+                pixels[i * 4] = values[i];
+                pixels[i * 4 + 3] = 1.0f;
+            }
         }
         else if (texture->descriptor.format == Format::R16G16Float)
         {

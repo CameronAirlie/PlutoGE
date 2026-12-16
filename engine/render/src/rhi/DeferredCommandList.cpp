@@ -47,6 +47,15 @@ namespace PlutoGE::render::rhi
         Record([scissor](ICommandContext &target) { target.SetScissor(scissor); });
     }
 
+    void DeferredCommandList::SetCullMode(CullMode mode)
+    {
+        Record([mode](ICommandContext &target) { target.SetCullMode(mode); });
+    }
+    bool DeferredCommandList::SupportsDynamicCullMode() const noexcept
+    {
+        return m_replayTarget && m_replayTarget->SupportsDynamicCullMode();
+    }
+
     bool DeferredCommandList::SupportsDepthRegionClear() const noexcept
     {
         return m_replayTarget && m_replayTarget->SupportsDepthRegionClear();

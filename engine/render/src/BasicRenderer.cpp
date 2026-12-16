@@ -1273,6 +1273,9 @@ namespace PlutoGE::render
             // contract into the RHI packet. Front-face culling drops thin and
             // mirrored casters entirely, so preserve correctness here.
             shadowDescriptor.cullMode = rhi::CullMode::None;
+            // ...except casters known to be closed (ShadowCasterCullMode): their faces turned from the light hold no
+            // nearest depth. Draws that set nothing keep None.
+            shadowDescriptor.dynamicCullMode = true;
             // The light projection is a conventional zero-to-one orthographic
             // projection. Do not inherit the main camera's reverse-Z compare.
             shadowDescriptor.depthCompare = rhi::CompareOperation::Less;
@@ -4146,6 +4149,13 @@ namespace PlutoGE::render
                     commands.BindPipeline(masked
                         ? (instanced ? m_maskedShadowInstancedPipeline.Get() : m_maskedShadowPipeline.Get())
                         : (instanced ? m_shadowInstancedPipeline.Get() : m_shadowPipeline.Get()));
+                    if (m_shadowFaceCullingEnabled &&
+                        ShadowCasterClearOfNearPlane(lighting.shadowMatrices[cascade], draw.shadowBoundsCenter, draw.shadowBoundsRadius))
+                        if (const auto cull = ShadowCasterCullMode(draw); cull != rhi::CullMode::None)
+                        {
+                            commands.SetCullMode(OrientShadowCull(cull, lighting.shadowMatrices[cascade]));
+                            ++m_frameStats.shadowFaceCulledDraws;
+                        }
                     commands.BindUniformBuffer(0, camera);
                     {
                         commands.BindUniformBuffer(8, m_shadowMaterials[drawIndex]);
@@ -4235,6 +4245,14 @@ namespace PlutoGE::render
                                 const auto buffer = m_opaqueShadowInstanceBuffers[opaqueInstanceBufferCursor++].Get();
                                 m_device->UpdateBuffer(buffer, 0, Bytes(batch.models));
                                 commands.BindPipeline(m_opaqueShadowPipeline.Get());
+                                if (m_shadowFaceCullingEnabled && batch.cull != rhi::CullMode::None && batch.bounded &&
+                                    ShadowCasterClearOfNearPlane(lighting.shadowMatrices[cascade],
+                                                                 0.5f * (batch.boundsMin + batch.boundsMax),
+                                                                 0.5f * glm::length(batch.boundsMax - batch.boundsMin)))
+                                {
+                                    commands.SetCullMode(OrientShadowCull(batch.cull, lighting.shadowMatrices[cascade]));
+                                    ++m_frameStats.shadowFaceCulledDraws;
+                                }
                                 commands.BindUniformBuffer(0, m_shadowCameraBuffers[cascade].Get());
                                 commands.BindUniformBuffer(17, buffer);
                                 BindMeshBuffers(commands, *batch.mesh);

@@ -30,7 +30,7 @@ each step has to meet the editor rules below before it counts as done.
 | 7 | Hillaire LUT sky (transmittance, multi-scatter, sky-view, aerial perspective) | Sky | Done (bakes, DDGI, ocean stay analytic) |
 | 8 | HDR10 / scRGB display output | Output | Done |
 | 9 | RG16F motion vectors | Bandwidth | Done |
-| 10 | Back-face culled shadow casters for closed meshes (auto-detected at import) | Bandwidth | Planned |
+| 10 | Back-face culled shadow casters for closed meshes (auto-detected at import) | Bandwidth | Done (cascades; VSM, local lights, skinned stay unculled) |
 | 11 | Quantised vertex format + position-only stream | Bandwidth | Planned |
 | 12 | Fused post passes (exposure apply, bloom composite, CA, vignette/grain, sharpen) | Bandwidth | Planned |
 | 13 | Compute TAA with LDS tile + Low tier; Low renders at 0.75 scale with TAA upsampling | Temporal | Planned |
@@ -296,3 +296,43 @@ Tests:
 - `BasicLitBindless` grew 92 bytes (budget raised).
 
 Not measured: the time saved. Expected below 0.1 ms on the Vega 8, under the benchmark's noise.
+
+## Step 10: closed-mesh shadow casters
+
+Before, every shadow caster drew both sides, because the RHI knew nothing about winding or closure.
+
+- **Detection** (`ShadowGeometry.h IsClosedSurface`): it runs automatically when a mesh is first prepared for upload,
+  on the upload worker. Each submesh counts as closed when all of its LOD ranges pass:
+  - welded by position, so split hard-edge vertices count as one;
+  - every edge is used exactly once in each direction.
+
+  Open, non-manifold, inside-out and doubled faces fail. Ranges over 3M indices are skipped. Nothing is authored
+  and nothing new is saved: meshes are judged when they load.
+- **Culling** (`ShadowCasterCullMode`): a closed, one-sided, opaque, undeformed caster draws only its faces toward
+  the light. Its shadow depth is unchanged, because faces turned away never hold the nearest depth.
+  - Mirrored transforms cull the other side; mixed mirroring in one instanced draw culls nothing.
+  - A light matrix without the right-handed z flip swaps the side (`OrientShadowCull`).
+  - Casters whose bounding sphere crosses the cascade's near plane draw every face
+    (`ShadowCasterClearOfNearPlane`). Otherwise the near plane would clip their front faces and leave holes.
+- **RHI.** Pipelines can opt into a dynamic cull mode (`GraphicsPipelineDescriptor::dynamicCullMode`,
+  `ICommandContext::SetCullMode`, Vulkan 1.3 `vkCmdSetCullMode`). The directional shadow pipelines use it, so there
+  are no new pipeline variants. Opaque shadow batches key on the cull mode.
+- **Editor.** The Profiler's RHI section shows "Closed-mesh casters: N draws drew only faces toward the sun", with a
+  tooltip naming what stays unculled. The text profile report has the same line. There is nothing to set, and since
+  shadows look the same there is no quality row.
+- **Not culled yet:**
+  - virtual shadow maps (GPU-built indirect chunks would need splitting by cull mode);
+  - point and spot shadow faces (they keep the pipelines' default);
+  - VCT injection shadows;
+  - skinned meshes.
+
+Tests: `PlutoGEVulkanShadowFaceCullingTests` (`--shadow-face-culling`):
+- detection of a split-vertex cube, and rejection of an open box, an inverted face, a doubled face and a quad;
+- cascade depth with culling bit-identical to unculled (0 texels differ, depth difference 0), per draw and batched,
+  for plain, rotated, mirrored and instanced casters;
+- a caster crossing the near plane stays unculled;
+- a negative control (an inside-out cube claimed closed) moves the depth by 0.025.
+
+The shadow, VSM, skinning, foliage and DDGI suites pass.
+
+Not measured: the saving. It is about half the rasterised caster triangles in cascades with closed props.

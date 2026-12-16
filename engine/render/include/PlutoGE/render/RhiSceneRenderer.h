@@ -160,6 +160,8 @@ namespace PlutoGE::render
         std::size_t recordedShadowInstanceCount = 0;
         std::size_t shadowObjectUploadCount = 0;
         std::size_t shadowCascadeUpdateCount = 0;
+        // Cascade caster draws of closed meshes that drew only their faces toward the light.
+        std::size_t shadowFaceCulledDrawCount = 0;
         std::size_t shadowCascadeCacheHitCount = 0;
         std::size_t shadowCascadeTargetCount = 0;
         VirtualShadowStats virtualShadows;
@@ -465,6 +467,8 @@ namespace PlutoGE::render
           std::map<InstanceLodKey, std::shared_ptr<const BasicInstanceLodChain>> instanceLods;
           // Each submesh's shadow caster LOD chain (BasicDraw::shadowCasterLods), by submesh.
           std::unordered_map<std::size_t, std::shared_ptr<const ShadowCasterLodChain>> shadowCasterLods;
+          // PreparedMeshUpload::closedSubmeshes.
+          std::vector<std::uint8_t> closedSubmeshes; // bytes, not bits: workers write them in parallel
       };
       std::unordered_map<const Mesh *, CachedMesh> m_meshes;
       struct SkinnedMesh

@@ -312,6 +312,7 @@ int main(int argc, char **argv)
         shaders.decals = { { .spirv = ReadSpirv("Decals.vertex.spv") }, { .spirv = ReadSpirv("Decals.fragment.spv") } };
         shaders.decalSnapshot = { { .spirv = ReadSpirv("DecalSnapshot.vertex.spv") }, { .spirv = ReadSpirv("DecalSnapshot.fragment.spv") } };
         shaders.lightCookieCopy = { { .spirv = ReadSpirv("LightCookieCopy.vertex.spv") }, { .spirv = ReadSpirv("LightCookieCopy.fragment.spv") } };
+        shaders.decalBuffer = { { .spirv = ReadSpirv("DecalBuffer.vertex.spv") }, { .spirv = ReadSpirv("DecalBuffer.fragment.spv") } };
         shaders.particles.fragmentShader.spirv = ReadSpirv("Particles.fragment.spv");
         LoadRenderOptimizationShaders(shaders);
         if (argc > 1 && std::string_view(argv[1]) == "--source-texture-refresh")

@@ -13,7 +13,7 @@ namespace PlutoGE::render
     struct BasicSurfaceParameters
     {
         // x: bit i set when BasicSurfaceTexture i is bound; y: its channel in bits 2i..2i+1; z: the draw's light
-        // channels (BasicDraw::lightChannels).
+        // channels (BasicDraw::lightChannels); w: bit 0 set when the draw ignores decals (BasicDraw::receivesDecals).
         glm::uvec4 textures{0u};
         glm::vec4 occlusion{0.0f}; // x strength, y diffuse transmission's albedo tint
         glm::vec4 clearCoat{0.0f}; // x factor, y roughness
@@ -37,6 +37,7 @@ namespace PlutoGE::render
             parameters.textures.y |= (draw.surfaceTextureChannels[index] & 3u) << (2 * index);
         }
         parameters.textures.z = draw.lightChannels;
+        parameters.textures.w = draw.receivesDecals ? 0u : 1u;
         parameters.occlusion.x = std::clamp(draw.occlusionStrength, 0.0f, 1.0f);
         parameters.occlusion.y = std::clamp(draw.diffuseTransmissionAlbedoTint, 0.0f, 1.0f);
         parameters.diffuseTransmission = {glm::clamp(draw.diffuseTransmissionColor, glm::vec3(0.0f), glm::vec3(1.0f)),

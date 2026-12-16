@@ -48,6 +48,8 @@ namespace PlutoGE::render
         bool castsShadow = true;
         // The light channels the draw receives local lights on (BasicDraw::lightChannels).
         std::uint8_t lightChannels = 1;
+        // Whether decals paint the draw (BasicDraw::receivesDecals).
+        bool receivesDecals = true;
         // Drawn only into shadow maps (and GI's scene list), never by a camera: RhiSceneRenderer drops it from the camera
         // list (CameraCommandSelection). A mesh hiding joints from cameras casts its full shadow this way.
         bool shadowOnly = false;

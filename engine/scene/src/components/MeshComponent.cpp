@@ -1127,6 +1127,8 @@ namespace PlutoGE::scene
             properties.push_back({"Lightmap Scale", PropertyType::Float, std::to_string(m_lightmapScale)});
         if (m_lightChannels != 1)
             properties.push_back({"Light Channels", PropertyType::Int, std::to_string(m_lightChannels)});
+        if (!m_receivesDecals)
+            properties.push_back({"Receive Decals", PropertyType::Bool, "false"});
         // Written only when set, so ordinary meshes serialize as before.
         if (!m_cameraHiddenJoints.empty())
             properties.push_back({"Camera Hidden Joints", PropertyType::String, CameraTagFilter::FormatTagList(m_cameraHiddenJoints)});
@@ -1292,6 +1294,8 @@ namespace PlutoGE::scene
             {
                 m_minShadowLod = std::clamp(std::stoi(property.value), 0, MaxMinShadowLod);
             }
+            else if (property.name == "Receive Decals")
+                SetReceivesDecals(property.value == "true" || property.value == "1");
             else if (property.name == "Light Channels")
             {
                 try { SetLightChannels(std::uint8_t(std::clamp(std::stoi(property.value), 0, 255))); }
@@ -2095,6 +2099,7 @@ namespace PlutoGE::scene
                 command.minShadowLodIndex = static_cast<uint32_t>(m_minShadowLod);
                 command.castsShadow = m_castShadows;
                 command.lightChannels = m_lightChannels;
+                command.receivesDecals = m_receivesDecals;
                 if (m_drawDistance > 0.0f)
                     command.maxDrawDistance = m_drawDistance;
                 if (m_shadowDistance > 0.0f)

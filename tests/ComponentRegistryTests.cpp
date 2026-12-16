@@ -98,6 +98,35 @@ namespace
                 "Menu configuration was not applied");
         Require(registry.GetDisplayName(*canvas) == "RmlUi Canvas Component", "Dynamic display name failed");
     }
+
+    // Decal buffer options (docs/DECALS.md) are written only when changed, so older scenes stay byte-identical.
+    void TestDecalBufferProperties()
+    {
+        const auto hasProperty = [](const std::vector<Property> &properties, std::string_view name)
+        {
+            for (const auto &property : properties)
+                if (property.name == name)
+                    return true;
+            return false;
+        };
+        DecalComponent defaults;
+        const auto defaultProperties = defaults.Serialize();
+        for (const auto *name : {"Affects Albedo", "Affects Normal", "Affects Roughness Metallic", "Normal Strength"})
+            Require(!hasProperty(defaultProperties, name), std::string("Default decal wrote ") + name);
+        DecalComponent changed;
+        changed.SetAffectsAlbedo(false);
+        changed.SetAffectsNormal(false);
+        changed.SetAffectsSurface(true);
+        changed.SetNormalStrength(2.5f);
+        DecalComponent loaded;
+        loaded.Deserialize(changed.Serialize());
+        Require(!loaded.GetAffectsAlbedo() && !loaded.GetAffectsNormal() && loaded.GetAffectsSurface() &&
+                    loaded.GetNormalStrength() == 2.5f, "Decal buffer options did not round-trip");
+        DecalComponent old;
+        old.Deserialize(defaultProperties);
+        Require(old.GetAffectsAlbedo() && old.GetAffectsNormal() && !old.GetAffectsSurface() && old.GetNormalStrength() == 1.0f,
+                "An older decal did not load with the default options");
+    }
 }
 
 int main()
@@ -107,6 +136,7 @@ int main()
         TestBuiltinTypesAreUnique();
         TestCreateRoundTrips();
         TestAuthoringRules();
+        TestDecalBufferProperties();
     }
     catch (const std::exception &error)
     {

@@ -1719,6 +1719,7 @@ namespace PlutoGE::render
                 if (command.probeDebug.x > 0) draw.contributesToGi = false;
                 draw.castsShadow = draw.castsShadow && command.castsShadow;
                 draw.lightChannels = command.lightChannels == 0 ? std::uint8_t(1) : command.lightChannels;
+                draw.receivesDecals = command.receivesDecals;
                 draw.staticGeometry = command.isStatic;
                 draw.hasMoved = command.hasMoved;
                 draw.foliageWind = command.foliageWind;
@@ -2826,6 +2827,22 @@ namespace PlutoGE::render
                 // An unresolved textured decal must not become a solid square.
                 if (config.albedoTexture && !draw.texture)
                     continue;
+                // The decal buffer's writes (DecalBufferConfig.h). A normal needs the material's normal texture: without
+                // one the flag would only flatten the receiver's own normal map, so it is dropped.
+                std::uint32_t decalFlags = 0;
+                if (command.affectsAlbedo)
+                    decalFlags |= PLUTO_DECAL_AFFECTS_ALBEDO;
+                if (command.affectsNormal && config.normalTexture)
+                {
+                    draw.normalTexture = uploadTexture(config.normalTexture, rhi::Format::R8G8B8A8Unorm,
+                        TextureCacheKind::Normal, "Decal normal");
+                    if (draw.normalTexture)
+                        decalFlags |= PLUTO_DECAL_AFFECTS_NORMAL | PLUTO_DECAL_NORMAL_TEXTURE;
+                }
+                if (command.affectsSurface)
+                    decalFlags |= PLUTO_DECAL_AFFECTS_SURFACE;
+                draw.parameters.surface = {config.roughness, config.metallic, command.normalStrength,
+                    static_cast<float>(decalFlags)};
                 decals.push_back(draw);
             }
         }

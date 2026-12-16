@@ -968,6 +968,9 @@ namespace PlutoGE::render
                 {LightmapAtlasSlot, 0, LightmapAtlasBinding, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment},
                 {LightProfileSlot, 0, LightProfileAtlasBinding, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment},
                 {LightCookieSlot, 0, PLUTO_LIGHT_COOKIE_BINDING, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment},
+                {PLUTO_DECAL_BUFFER_ALBEDO_SLOT, 0, PLUTO_DECAL_BUFFER_ALBEDO_BINDING, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment},
+                {PLUTO_DECAL_BUFFER_NORMAL_SLOT, 0, PLUTO_DECAL_BUFFER_NORMAL_BINDING, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment},
+                {PLUTO_DECAL_BUFFER_SURFACE_SLOT, 0, PLUTO_DECAL_BUFFER_SURFACE_BINDING, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment},
                 // Distant shadows (SurfaceSunOcclusion.slang): read per vertex only.
                 {SurfaceTerrainOcclusionSlot, 0, SurfaceTerrainOcclusionSlot, rhi::ResourceBindingType::SampledTexture,
                  rhi::ShaderStageMask::Vertex},
@@ -1175,6 +1178,21 @@ namespace PlutoGE::render
                     {2, 0, 2, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment}};
                 decal.debugName = "Decal surface snapshot";
                 m_decalSnapshotPipeline = rhi::GraphicsPipeline(device, device.CreateGraphicsPipeline(decal));
+                if (!shaders.decalBuffer.fragment.spirv.empty())
+                {
+                    decal.vertexShader = shaders.decalBuffer.vertex;
+                    decal.fragmentShader = shaders.decalBuffer.fragment;
+                    decal.colorFormats = {rhi::Format::R8G8B8A8Srgb, rhi::Format::R8G8B8A8Unorm, rhi::Format::R8G8B8A8Unorm};
+                    // Premultiplied: rgb = src + dst (1 - a), and the coverage composites the same way.
+                    decal.blend = {true, false};
+                    decal.resourceBindings = {
+                        {0, 0, 0, rhi::ResourceBindingType::UniformBuffer, rhi::ShaderStageMask::Fragment},
+                        {3, 0, 3, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment},
+                        {5, 0, 5, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment},
+                        {6, 0, 6, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment}};
+                    decal.debugName = "Decal buffer";
+                    m_decalBufferPipeline = rhi::GraphicsPipeline(device, device.CreateGraphicsPipeline(decal));
+                }
             }
             if (!shaders.particles.vertexShader.spirv.empty())
             {
@@ -2042,7 +2060,8 @@ namespace PlutoGE::render
         m_particlePipeline.Reset();
         m_particleBoundaryPipeline.Reset();
         m_particleBoundaryTwoSidedPipeline.Reset();
-        m_decalPipeline.Reset(); m_decalSnapshotPipeline.Reset();
+        m_decalPipeline.Reset(); m_decalSnapshotPipeline.Reset(); m_decalBufferPipeline.Reset();
+        for (auto &target : m_decalBufferTargets) target.Reset();
         m_decalParameters.clear();
         m_decalColorSnapshot.Reset(); m_decalAlbedoSnapshot.Reset();
         m_decalSnapshotSize = {};
@@ -3276,6 +3295,41 @@ namespace PlutoGE::render
             deferProbeReflections ? 2.0f : deferProbeIrradiance ? 1.0f : 0.0f);
         frameParameters.probeVolumes = lighting.diffuseProbeVolumes;
         frameParameters.geometryParameters.x = debugView != PostProcessDebugView::None ? 1.0f : 0.0f;
+        // Decals: with the coverage depth they draw into the decal buffer before surfaces shade (DecalBufferConfig.h),
+        // so lighting, reflections and GI see them; without it they are composited over the lit image afterwards.
+        m_decalBufferActive = !decals.empty() && depthPrepassActive && !geometryDebug && m_decalBufferPipeline;
+        frameParameters.geometryParameters.z = m_decalBufferActive ? 1.0f : 0.0f;
+        if (!decals.empty())
+        {
+            glm::mat4 jitterTranslation(1);
+            jitterTranslation[3].x = temporalClipOffset.x;
+            jitterTranslation[3].y = temporalClipOffset.y;
+            m_decalViewProjection = jitterTranslation * viewProjection;
+            const auto decalInverseViewProjection = glm::inverse(m_decalViewProjection);
+            for (std::size_t index = 0; index < decals.size(); ++index)
+            {
+                if (index == m_decalParameters.size())
+                    m_decalParameters.emplace_back(*m_device, m_device->CreateBuffer(
+                        {sizeof(BasicDecalParameters), rhi::BufferUsage::Uniform, "Decal parameters"}));
+                auto parameters = decals[index].parameters;
+                parameters.inverseViewProjection = decalInverseViewProjection;
+                parameters.viewport = {1.0f / m_width, 1.0f / m_height,
+                    float((1) | (m_device->UsesZeroToOneClipDepth() ? 2 : 0)), decals[index].texture ? 1.0f : 0.0f};
+                parameters.cameraPosition = glm::vec4(lighting.cameraPosition, 1.0f);
+                if (!decals[index].normalTexture)
+                    parameters.surface.w = float(std::uint32_t(parameters.surface.w) & ~PLUTO_DECAL_NORMAL_TEXTURE);
+                m_device->UpdateBuffer(m_decalParameters[index].Get(), 0, Bytes(parameters));
+            }
+        }
+        if (m_decalBufferActive && (!m_decalBufferTargets[0] || m_decalBufferSize.width != m_width || m_decalBufferSize.height != m_height))
+        {
+            constexpr std::array<rhi::Format, 3> formats{rhi::Format::R8G8B8A8Srgb, rhi::Format::R8G8B8A8Unorm, rhi::Format::R8G8B8A8Unorm};
+            constexpr std::array<const char *, 3> names{"Decal buffer albedo", "Decal buffer normal", "Decal buffer surface"};
+            for (std::size_t target = 0; target < formats.size(); ++target)
+                m_decalBufferTargets[target] = rhi::Texture(*m_device, m_device->CreateTexture(
+                    {m_width, m_height, formats[target], rhi::TextureUsage::ColorAttachment, names[target], true}));
+            m_decalBufferSize = {m_width, m_height};
+        }
         // LightmapSampling.slang lightmapDebugColor writes these views into the albedo target.
         frameParameters.geometryParameters.y = debugView == PostProcessDebugView::Lightmap ? 1.0f
             : debugView == PostProcessDebugView::LightmapCoverage ? 2.0f : 0.0f;
@@ -4607,6 +4661,9 @@ namespace PlutoGE::render
             commands.BindTexture(LtcTableSlot, m_ltcTable.Get(), m_screenSampler.Get());
             commands.BindTexture(LightProfileSlot, m_lightProfiles->Texture(m_fallbackTexture.Get()), m_screenSampler.Get());
             commands.BindTexture(LightCookieSlot, m_lightCookies->Texture(m_fallbackTexture.Get()), m_screenSampler.Get());
+            for (std::size_t target = 0; target < DecalBufferSlots.size(); ++target)
+                commands.BindTexture(DecalBufferSlots[target], m_decalBufferActive && m_decalBufferTargets[target]
+                    ? m_decalBufferTargets[target].Get() : m_fallbackDataTexture.Get(), m_shadowSampler.Get());
             commands.BindTexture(LightmapAtlasSlot, lighting.bakedLighting.active && lighting.bakedLighting.atlas
                 ? lighting.bakedLighting.atlas : m_fallbackTexture.Get(), m_screenSampler.Get());
             commands.BindTexture(SurfaceTerrainOcclusionSlot, m_terrainOcclusionTexture.Present()
@@ -5183,6 +5240,37 @@ namespace PlutoGE::render
                 commands.EndGpuScope();
                 commands.BindTexture(DirectionalShadowMask::MaskSlot, m_shadowMask->Mask(), m_shadowSampler.Get());
             }
+            // Decals into the decal buffer, over the complete coverage depth, before any surface shades.
+            if (m_decalBufferActive)
+            {
+                commands.BeginGpuScope("RHI Geometry / Decal buffer");
+                rhi::RenderingInfo decalInfo;
+                decalInfo.colorAttachments = {m_decalBufferTargets[0].Get(), m_decalBufferTargets[1].Get(), m_decalBufferTargets[2].Get()};
+                decalInfo.width = m_width;
+                decalInfo.height = m_height;
+                decalInfo.clearColorValues.assign(3, {0.0f, 0.0f, 0.0f, 0.0f});
+                commands.BeginRendering(decalInfo);
+                commands.BindPipeline(m_decalBufferPipeline.Get());
+                commands.BindTexture(3, m_depthTarget.Get(), m_shadowSampler.Get());
+                for (std::size_t index = 0; index < decals.size(); ++index)
+                {
+                    const auto bounds = DecalRasterBounds(m_decalViewProjection * glm::inverse(decals[index].parameters.inverseModel),
+                        m_width, m_height, /*flipY=*/true);
+                    if (!bounds.width || !bounds.height) continue;
+                    commands.SetScissor(bounds);
+                    commands.BindUniformBuffer(0, m_decalParameters[index].Get());
+                    commands.BindTexture(5, decals[index].texture ? decals[index].texture : m_fallbackTexture.Get(), m_fallbackSampler.Get());
+                    commands.BindTexture(6, decals[index].normalTexture ? decals[index].normalTexture : m_fallbackNormalTexture.Get(),
+                                         m_fallbackSampler.Get());
+                    commands.Draw(3);
+                    ++m_frameStats.decalBufferDraws;
+                }
+                commands.SetScissor({0, 0, m_width, m_height});
+                commands.EndRendering();
+                commands.EndGpuScope();
+                for (std::size_t target = 0; target < DecalBufferSlots.size(); ++target)
+                    commands.BindTexture(DecalBufferSlots[target], m_decalBufferTargets[target].Get(), m_shadowSampler.Get());
+            }
             // The legacy simplified occluder pass is two-sided. With material
             // culling it is only safe to use the exact coverage depth produced before.
             occlusionActive = (depthPrepassActive || !m_materialCulling) && m_occlusion && m_occlusion->Record(*m_device, commands, draws, occlusionProjection,
@@ -5482,14 +5570,10 @@ namespace PlutoGE::render
 
         m_outputColor = m_colorTarget.Get();
         core::CpuScope postScope("Post processing", core::CpuCategory::Rendering);
-        if (!decals.empty() && m_decalPipeline && m_decalSnapshotPipeline)
+        if (!decals.empty() && !m_decalBufferActive && m_decalPipeline && m_decalSnapshotPipeline)
         {
             ScopedGpuTiming timing(commands, "RHI Decals");
-            glm::mat4 jitterTranslation(1);
-            jitterTranslation[3].x = temporalClipOffset.x;
-            jitterTranslation[3].y = temporalClipOffset.y;
-            const auto decalViewProjection = jitterTranslation * viewProjection;
-            const auto decalInverseViewProjection = glm::inverse(decalViewProjection);
+            const auto decalViewProjection = m_decalViewProjection;
             if (!m_decalColorSnapshot || m_decalSnapshotSize.width != m_width || m_decalSnapshotSize.height != m_height)
             {
                 m_decalColorSnapshot = rhi::Texture(*m_device, m_device->CreateTexture(
@@ -5497,18 +5581,6 @@ namespace PlutoGE::render
                 m_decalAlbedoSnapshot = rhi::Texture(*m_device, m_device->CreateTexture(
                     {m_width, m_height, rhi::Format::R16G16B16A16Float, rhi::TextureUsage::ColorAttachment, "Decal albedo snapshot", true}));
                 m_decalSnapshotSize = {m_width, m_height};
-            }
-            for (std::size_t index = 0; index < decals.size(); ++index)
-            {
-                if (index == m_decalParameters.size())
-                    m_decalParameters.emplace_back(*m_device, m_device->CreateBuffer(
-                        {sizeof(BasicDecalParameters), rhi::BufferUsage::Uniform, "Decal parameters"}));
-                auto parameters = decals[index].parameters;
-                parameters.inverseViewProjection = decalInverseViewProjection;
-                parameters.viewport = {1.0f / m_width, 1.0f / m_height,
-                    float((1) |
-                          (m_device->UsesZeroToOneClipDepth() ? 2 : 0)), decals[index].texture ? 1.0f : 0.0f};
-                m_device->UpdateBuffer(m_decalParameters[index].Get(), 0, Bytes(parameters));
             }
             rhi::RenderingInfo snapshot;
             snapshot.colorAttachments = {m_decalColorSnapshot.Get(), m_decalAlbedoSnapshot.Get()};
@@ -5532,7 +5604,10 @@ namespace PlutoGE::render
             {
                 const auto bounds = DecalRasterBounds(decalViewProjection * glm::inverse(decals[index].parameters.inverseModel),
                     m_width, m_height, /*flipY=*/true);
-                if (!bounds.width || !bounds.height) continue;
+                // The composite fallback only paints colour.
+                if (!bounds.width || !bounds.height ||
+                    (std::uint32_t(decals[index].parameters.surface.w) & PLUTO_DECAL_AFFECTS_ALBEDO) == 0u)
+                    continue;
                 commands.SetScissor(bounds);
                 commands.BindUniformBuffer(0, m_decalParameters[index].Get());
                 commands.BindTexture(5, decals[index].texture ? decals[index].texture : m_fallbackTexture.Get(), m_fallbackSampler.Get());

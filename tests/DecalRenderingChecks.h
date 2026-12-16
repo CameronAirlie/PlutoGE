@@ -1,6 +1,7 @@
 #pragma once
 #include "PlutoGE/render/BasicRenderer.h"
 #include <glm/gtc/matrix_transform.hpp>
+#include <iostream>
 #include <stdexcept>
 
 template<class ReadPixels>
@@ -74,6 +75,58 @@ void CheckDecalRendering(PlutoGE::render::BasicRenderer &renderer, PlutoGE::rend
     decal.parameters.color.a = .25f;
     const auto maskedFade = render({&decal, 1});
     require(maskedFade.at(centerAlpha - 2) < baseline.at(centerAlpha - 2), "Masked decal stopped fading below its alpha cutoff");
+    // The decal buffer (DecalBufferConfig.h): with the coverage depth, decals change the surface before it shades, so
+    // local lights light the decal's colour, its normal map and its roughness/metallic.
+    {
+        const auto savedLighting = lighting;
+        lighting.ambientIntensity = 0.05f;
+        BasicPointLight light;
+        light.position = {0, 0, 1};
+        light.range = 6;
+        light.intensity = 0.4f;
+        light.tracedShadows = false;
+        lighting.pointLights.push_back(light);
+        const auto channel = [&](const auto &pixels, float x, float y, int c) {
+            const auto offset = (std::size_t(y * renderer.GetHeight()) * renderer.GetWidth() + std::size_t(x * renderer.GetWidth())) * 4;
+            return int(pixels.at(offset + c));
+        };
+        BasicDecalDraw tinted;
+        tinted.parameters.inverseModel = glm::inverse(glm::translate(glm::mat4(1), glm::vec3(0,0,.2f)) *
+            glm::scale(glm::mat4(1), glm::vec3(.6f,.6f,.1f)));
+        tinted.parameters.color = {1,0,0,1};
+        tinted.parameters.projectorNormal = {0,0,1,.5f};
+        const auto lit = render({});
+        require(channel(lit, .5f, .5f, 1) > 30 && channel(lit, .5f, .5f, 1) < 230, "Decal buffer receiver is not lit by the local light");
+        const auto red = render({&tinted, 1});
+        require(renderer.GetFrameStats().decalBufferDraws > 0, "Decal did not draw into the decal buffer");
+        require(channel(red, .5f, .5f, 0) > 30 && channel(red, .5f, .5f, 1) * 4 < channel(red, .5f, .5f, 0),
+            "Local light did not light the decal buffer's albedo");
+        require(std::abs(channel(red, .9f, .5f, 1) - channel(lit, .9f, .5f, 1)) <= 2, "Decal buffer leaked outside its projector");
+        receiver.receivesDecals = false;
+        const auto excluded = render({&tinted, 1});
+        receiver.receivesDecals = true;
+        require(std::abs(channel(excluded, .5f, .5f, 1) - channel(lit, .5f, .5f, 1)) <= 2, "Receive Decals off still took the decal");
+        // Roughness/metallic only: a white metal keeps its colour but loses the diffuse term.
+        tinted.parameters.surface = {1, 1, 1, float(PLUTO_DECAL_AFFECTS_SURFACE)};
+        const auto metal = render({&tinted, 1});
+        require(channel(metal, .5f, .5f, 1) < channel(lit, .5f, .5f, 1) - 10, "Decal metallic did not reach shading");
+        require(std::abs(channel(metal, .5f, .5f, 0) - channel(metal, .5f, .5f, 1)) <= 4, "Surface-only decal changed the albedo");
+        // A normal map tipped onto its side turns the surface away from the light overhead.
+        const std::array<std::byte, 4> sidewaysNormal{std::byte{255}, std::byte{128}, std::byte{0}, std::byte{255}};
+        rhi::Texture normalTexture(device, device.CreateTexture(
+            {1, 1, rhi::Format::R8G8B8A8Unorm, rhi::TextureUsage::Sampled, "Decal normal fixture"}, sidewaysNormal));
+        tinted.normalTexture = normalTexture.Get();
+        tinted.parameters.surface = {1, 0, 1, float(PLUTO_DECAL_AFFECTS_NORMAL | PLUTO_DECAL_NORMAL_TEXTURE)};
+        const auto tipped = render({&tinted, 1});
+        require(channel(tipped, .5f, .5f, 1) < channel(lit, .5f, .5f, 1) - 10, "Decal normal map did not reach shading");
+        tinted.parameters.surface.z = 0;
+        const auto flat = render({&tinted, 1});
+        require(std::abs(channel(flat, .5f, .5f, 1) - channel(lit, .5f, .5f, 1)) <= 4, "Decal Normal Strength 0 still tipped the surface");
+        lighting = savedLighting;
+        std::cout << "Decal buffer: " << renderer.GetFrameStats().decalBufferDraws << " draw(s); lit "
+                  << channel(lit, .5f, .5f, 1) << ", metal " << channel(metal, .5f, .5f, 1) << ", tipped "
+                  << channel(tipped, .5f, .5f, 1) << "\n";
+    }
     // Muzzle flashes use instanced billboards; verify texture alpha survives
     // that path, independently of the decal pipeline and asset parser.
     BasicParticleDraw particle;

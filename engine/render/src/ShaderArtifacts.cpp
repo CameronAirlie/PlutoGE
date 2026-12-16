@@ -67,6 +67,7 @@ namespace PlutoGE::render
             .decals = {.vertex = Load("Decals", "vertex"), .fragment = Load("Decals", "fragment")},
             .decalSnapshot = {.vertex = Load("DecalSnapshot", "vertex"), .fragment = Load("DecalSnapshot", "fragment")},
             .lightCookieCopy = {.vertex = Load("LightCookieCopy", "vertex"), .fragment = Load("LightCookieCopy", "fragment")},
+            .decalBuffer = {.vertex = Load("DecalBuffer", "vertex"), .fragment = Load("DecalBuffer", "fragment")},
             .shadowVertex = Load("DirectionalShadow", "vertex"),
             .shadowInstancedVertex = Load("DirectionalShadowInstanced", "vertex"),
             .shadowFragment = Load("DirectionalShadow", "fragment"),

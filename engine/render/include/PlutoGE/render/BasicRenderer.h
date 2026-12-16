@@ -19,6 +19,7 @@
 #include "PlutoGE/render/LightProfile.h"
 #include "PlutoGE/render/LightCookieConfig.h"
 #include "PlutoGE/render/LocalShadowConfig.h"
+#include "PlutoGE/render/DecalBufferConfig.h"
 #include "PlutoGE/render/LocalLight.h"
 #include "PlutoGE/render/LodDistanceScale.h"
 #include "PlutoGE/render/Outline.h"
@@ -409,6 +410,8 @@ namespace PlutoGE::render
         BasicPostProcessShaderPackage decals, decalSnapshot;
         // Draws spot light cookies into their atlas layers (LightCookieCopy.slang).
         BasicPostProcessShaderPackage lightCookieCopy;
+        // Decals into the decal buffer before surfaces shade (Decals.slang bufferMain).
+        BasicPostProcessShaderPackage decalBuffer;
         BasicPostProcessShaderPackage skyQuadrature;
         BasicPostProcessShaderPackage cloudShadow;
         BasicPostProcessShaderPackage cloudTemporal;
@@ -889,6 +892,9 @@ namespace PlutoGE::render
         // local light lights the draw when their masks share a bit; the sun and ambient light every channel. Draws off
         // the default (1) shade forward, outside the deferred local-light and GPU-driven paths.
         std::uint8_t lightChannels = 1;
+        // Whether decals in the decal buffer paint this draw (DecalBufferConfig.h). Off for characters and props that
+        // walk through decals, so blood or paint does not slide over them.
+        bool receivesDecals = true;
         std::uint32_t surfaceType = 0;
         float transmission = 0.0f;
         float ior = 1.45f;
@@ -1046,12 +1052,18 @@ namespace PlutoGE::render
         glm::vec4 color{1}, projectorNormal{0, 0, 1, 0};
         glm::vec4 material{1, 1, 0, 0.5f}; // UV scale, alpha mode, cutoff.
         glm::vec4 viewport{0}; // inverse size, clip convention bits, texture present.
+        // The decal buffer (DecalBufferConfig.h): roughness, metallic, normal strength, and PLUTO_DECAL_* flags (what
+        // the decal changes; albedo alone by default). The renderer fills cameraPosition.
+        glm::vec4 surface{1.0f, 0.0f, 1.0f, 1.0f};
+        glm::vec4 cameraPosition{0.0f};
     };
-    static_assert(sizeof(BasicDecalParameters) == 192);
+    static_assert(sizeof(BasicDecalParameters) == 224);
     struct BasicDecalDraw
     {
         BasicDecalParameters parameters;
         rhi::TextureHandle texture;
+        // Tangent-space normals (decal buffer only), applied when surface.w has PLUTO_DECAL_AFFECTS_NORMAL.
+        rhi::TextureHandle normalTexture;
     };
 
     struct BasicPointLight
@@ -1426,6 +1438,8 @@ namespace PlutoGE::render
         std::size_t droppedLocalLights = 0;
         // Spot lights this frame whose cookie found no atlas layer (PLUTO_LIGHT_COOKIE_CAPACITY): shone uncookied.
         std::uint32_t overflowedLightCookies = 0;
+        // Decals drawn into the decal buffer before lighting (zero when they composite after lighting instead).
+        std::uint32_t decalBufferDraws = 0;
         // Local lights with a shadow map in the local light shadow atlas, and shadow-casting lights left without one
         // (past BasicLighting::localShadowMapLimit or the atlas's room).
         std::size_t localShadowMaps = 0;
@@ -1558,6 +1572,8 @@ namespace PlutoGE::render
         static constexpr std::uint32_t LightProfileSlot = PLUTO_LIGHT_PROFILE_SLOT;
         static constexpr std::uint32_t LightProfileAtlasBinding = PLUTO_LIGHT_PROFILE_BINDING;
         static constexpr std::uint32_t LightCookieSlot = PLUTO_LIGHT_COOKIE_SLOT;
+        static constexpr std::array<std::uint32_t, 3> DecalBufferSlots{
+            PLUTO_DECAL_BUFFER_ALBEDO_SLOT, PLUTO_DECAL_BUFFER_NORMAL_SLOT, PLUTO_DECAL_BUFFER_SURFACE_SLOT};
 
         // Runs outside a rendering pass with command recording open. The
         // callback may append camera work, but must not begin or submit a frame.
@@ -2352,7 +2368,12 @@ namespace PlutoGE::render
         rhi::GraphicsPipeline m_particlePipeline;
         rhi::GraphicsPipeline m_particleBoundaryPipeline, m_particleBoundaryTwoSidedPipeline;
         std::array<rhi::Texture, 2> m_particleTransparencyDepth;
-        rhi::GraphicsPipeline m_decalPipeline, m_decalSnapshotPipeline;
+        rhi::GraphicsPipeline m_decalPipeline, m_decalSnapshotPipeline, m_decalBufferPipeline;
+        // The decal buffer's albedo, normal and surface targets (DecalBufferConfig.h), at the render size; made on first use.
+        std::array<rhi::Texture, 3> m_decalBufferTargets;
+        rhi::Extent2D m_decalBufferSize;
+        bool m_decalBufferActive = false;
+        glm::mat4 m_decalViewProjection{1.0f};
         std::vector<rhi::Buffer> m_decalParameters;
         rhi::Texture m_decalColorSnapshot, m_decalAlbedoSnapshot;
         rhi::Extent2D m_decalSnapshotSize;

@@ -148,6 +148,16 @@ namespace PlutoGE::scene
             MarkRenderCommandsDirty();
         }
         std::uint8_t GetLightChannels() const { return m_lightChannels; }
+        // Off, decals do not paint this mesh (docs/DECALS.md): for characters, vehicles and props that move through
+        // decals. Applies when decals draw before lighting (views with the coverage depth).
+        void SetReceivesDecals(bool receives)
+        {
+            if (m_receivesDecals == receives)
+                return;
+            m_receivesDecals = receives;
+            MarkRenderCommandsDirty();
+        }
+        bool GetReceivesDecals() const { return m_receivesDecals; }
         // Metres from the camera to the mesh's bounds past which it is not drawn, and past which it casts no shadow; 0 is
         // unlimited. Quality tiers scale the draw distance (render/QualityDetail.h). Small repeated props want both.
         void SetDrawDistance(float distance)
@@ -469,6 +479,7 @@ namespace PlutoGE::scene
         static float SanitizeDistance(float distance) { return std::isfinite(distance) ? std::max(distance, 0.0f) : 0.0f; }
         bool m_castShadows = true;
         std::uint8_t m_lightChannels = 1;
+        bool m_receivesDecals = true;
         float m_drawDistance = 0.0f, m_shadowDistance = 0.0f;
         render::FoliageWindResponse m_wind{};
         bool m_hasAnimatedNodeSubmeshes = false;

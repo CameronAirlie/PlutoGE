@@ -69,6 +69,34 @@ float3 localLightCookie(uint light, float3 fromLight)
 }
 
 #ifndef PLUTO_GLASS
+#include "../include/PlutoGE/render/DecalBufferConfig.h"
+// The decal buffer (DecalBufferConfig.h): the view's decals, drawn before surfaces shade.
+[[vk::binding(PLUTO_DECAL_BUFFER_ALBEDO_BINDING, 0)]] Sampler2D decalBufferAlbedo;
+[[vk::binding(PLUTO_DECAL_BUFFER_NORMAL_BINDING, 0)]] Sampler2D decalBufferNormal;
+[[vk::binding(PLUTO_DECAL_BUFFER_SURFACE_BINDING, 0)]] Sampler2D decalBufferSurface;
+// Blends the decals at this pixel into the surface's material: each target holds the decals' premultiplied values and
+// their coverage.
+void applyDecalBuffer(float2 pixel, inout float3 albedo, inout float3 normal, inout float roughness, inout float metallic)
+{
+    uint width, height;
+    decalBufferAlbedo.GetDimensions(width, height);
+    const float2 uv = pixel / float2(width, height);
+    const float4 decalAlbedo = decalBufferAlbedo.SampleLevel(uv, 0.0);
+    albedo = albedo * (1.0 - decalAlbedo.a) + decalAlbedo.rgb;
+    const float4 decalNormal = decalBufferNormal.SampleLevel(uv, 0.0);
+    if (decalNormal.a > 0.001)
+    {
+        const float3 average = decalNormal.rgb / decalNormal.a * 2.0 - 1.0;
+        const float3 blended = lerp(normal, average, decalNormal.a);
+        normal = dot(blended, blended) > 1e-8 ? normalize(blended) : normal;
+    }
+    const float4 decalSurface = decalBufferSurface.SampleLevel(uv, 0.0);
+    roughness = roughness * (1.0 - decalSurface.a) + decalSurface.r;
+    metallic = metallic * (1.0 - decalSurface.a) + decalSurface.g;
+}
+#endif
+
+#ifndef PLUTO_GLASS
 // The light visibility mask (LightVisibilityCommon.slang): contact shadows and traced world occlusion for up to
 // PLUTO_LIGHT_VISIBILITY_SLOTS lights, packed, and the device depth they were traced for.
 [[vk::binding(7, 0)]] Sampler2D lightVisibilityMask : register(t7, space0);
@@ -2124,6 +2152,12 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
                         normalize(cameraPositionAmbient.xyz-input.worldPosition), shaderGraphFrame.x,
                         input.uv*uvScale, sampledColor, normal, materialMetallic, materialRoughness, surfaceEmission,
                         graphState);
+#endif
+#ifndef PLUTO_GLASS
+    // Decals painted onto opaque surfaces before they shade (frame flag geometryParameters.z); a draw opts out with
+    // surfaceTextureParameters.w bit 0 (BasicDraw::receivesDecals).
+    if (!transparentPass && geometryParameters.z > 0.5 && (surfaceTextureParameters.w & 1u) == 0u)
+        applyDecalBuffer(input.position.xy, sampledColor.rgb, normal, materialRoughness, materialMetallic);
 #endif
     // Rain soaks opaque lit surfaces (WeatherComponent); a uniform branch, free when dry.
     if (!transparentPass && shaderGraph.header.y == 0 && surfaceWeather.x > 0.0)

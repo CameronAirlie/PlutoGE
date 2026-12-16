@@ -26,6 +26,12 @@ namespace PlutoGE::render
         Material *material = nullptr;
         glm::vec4 tint{1.0f};
         float normalCutoff = 0.25f;
+        // What the decal writes into the decal buffer (DecalBufferConfig.h) before surfaces shade. Normals need the
+        // material's normal texture; roughness and metallic come from the material's factors.
+        bool affectsAlbedo = true;
+        bool affectsNormal = true;
+        bool affectsSurface = false;
+        float normalStrength = 1.0f;
     };
 
     // Scene submission and visibility counters since the last BeginStatsFrame.

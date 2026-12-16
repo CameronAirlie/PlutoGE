@@ -24,7 +24,7 @@ each step has to meet the editor rules below before it counts as done.
 | 1 | Local light cap lifted to 256 (storage-buffer lights, clustered index words) + "lights dropped" warnings | Lights | Done |
 | 2 | Light channels and spot light cookies | Lights | Done |
 | 3 | Shared local-light shadow atlas (more shadowed spots/points, non-VSM spots) | Lights | Done |
-| 4 | Decals before lighting (albedo/normal/roughness/metallic/emissive channels, batched) | Materials | Planned |
+| 4 | Decals before lighting (albedo/normal/roughness/metallic/emissive channels, batched) | Materials | Done (emissive deferred) |
 | 5 | Anisotropic GGX; shader-graph AO / clear coat / anisotropy outputs | Materials | Planned |
 | 6 | Histogram auto exposure (percentile clip, centre weighting) | Post | Planned |
 | 7 | Hillaire LUT sky (transmittance, multi-scatter, sky-view, aerial perspective) | Sky | Planned |
@@ -120,3 +120,32 @@ keeping 16 and counting 4, and the tile code. `PlutoGEVulkanRhiTests` covers:
 
 Not measured: the cost of many atlas lights on the Vega 8. Each face redraws its casters when invalidated, so eight
 moving shadowed point lights cost far more than four did.
+
+## Step 4: decals before lighting
+
+Before: decals were composited over the lit image after the frame shaded. They changed colour only, so lights,
+shadows and reflections never saw them: a red decal under a white spot light came out as flat red paint, unlit, and
+normal maps on decal materials did nothing.
+
+- **Decal buffer** (`DecalBufferConfig.h`, `docs/decals.md`). After the depth prepass, each decal draws into three
+  render-size targets (albedo, normal, roughness/metallic), premultiplied by coverage. Every opaque lit shader blends
+  them in before wetness and lighting. The old composite remains as the fallback for frames without a depth prepass.
+- **Channels.** Affects Albedo (on), Affects Normal (on; it needs the material's normal texture, otherwise nothing
+  changes), Normal Strength, and Affects Roughness/Metallic (off), saved only when changed.
+- **Receive Decals** per mesh (`MeshComponent`, `BasicDraw::receivesDecals`), part of the batching key.
+- **Editor.** Decal inspector rows with tooltips; a note when Affects Normal is on and the material has no normal
+  texture; a Receive Decals checkbox beside Cast Shadows.
+
+Tests: `PlutoGEVulkanDecalTests`, under a local light:
+- a red decal is lit red with no green leaking in;
+- Receive Decals off leaves the surface unchanged;
+- a roughness/metallic-only decal darkens the diffuse without changing the colour;
+- a sideways normal map darkens the surface (62 to 13), and Normal Strength 0 restores it;
+- the existing projector, fade, mask and jitter checks pass on the new path.
+
+`PlutoGEComponentRegistryTests` checks that default decals write no new keys and that the options round-trip. The
+BasicLit Standard, Bindless, Grass and Impostor variants grew 2 KB (budgets raised).
+
+Not done: emissive decals (the buffer has no free channel; it needs a fourth target or packing). Not measured: the cost
+on the Vega 8 of many large overlapping decals (each is a scissored fullscreen draw).
+

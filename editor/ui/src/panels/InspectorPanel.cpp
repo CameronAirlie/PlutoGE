@@ -2986,8 +2986,11 @@ namespace PlutoGE::ui
                         else if (auto *decalComponent = dynamic_cast<scene::DecalComponent *>(componentPtr))
                         {
                             properties = decalComponent->Serialize();
+                            // The material picker and the decal buffer rows below are drawn here, with their help.
                             std::erase_if(properties, [](const scene::Property &property)
-                                          { return property.name == "MaterialAsset"; });
+                                          { return property.name == "MaterialAsset" || property.name == "Affects Albedo" ||
+                                                   property.name == "Affects Normal" || property.name == "Normal Strength" ||
+                                                   property.name == "Affects Roughness Metallic"; });
                             propertiesProvided = true;
 
                             if (auto selection = decalComponent->GetMaterialAssetReference();
@@ -2998,6 +3001,48 @@ namespace PlutoGE::ui
                                 entity->AddPrefabOverride("Component:DecalComponent:MaterialAsset");
                                 editorShell.MarkSceneDirty();
                             }
+                            // What the decal paints into the decal buffer before the surface shades (docs/DECALS.md).
+                            const auto decalChanged = [&](const char *propertyName)
+                            {
+                                entity->AddPrefabOverride(std::string("Component:DecalComponent:") + propertyName);
+                                editorShell.MarkSceneDirty();
+                            };
+                            if (bool value = decalComponent->GetAffectsAlbedo(); ImGui::Checkbox("Affects Albedo", &value))
+                            {
+                                decalComponent->SetAffectsAlbedo(value);
+                                decalChanged("Affects Albedo");
+                            }
+                            ImGui::SetItemTooltip("Paint the material's colour onto the surface. Off for decals that only\n"
+                                                  "change bumps or shine, such as puddles or scratches.");
+                            const auto *decalMaterial = decalComponent->GetMaterial();
+                            const bool hasNormalTexture = decalMaterial && decalMaterial->ReadConfig().normalTexture;
+                            if (bool value = decalComponent->GetAffectsNormal(); ImGui::Checkbox("Affects Normal", &value))
+                            {
+                                decalComponent->SetAffectsNormal(value);
+                                decalChanged("Affects Normal");
+                            }
+                            ImGui::SetItemTooltip("Bend the surface's lighting with the material's normal texture\n"
+                                                  "(cracks, bullet holes, embossed lettering).");
+                            if (decalComponent->GetAffectsNormal())
+                            {
+                                if (!hasNormalTexture)
+                                    ImGui::TextDisabled("The material has no normal texture: normals are unchanged.");
+                                else if (float strength = decalComponent->GetNormalStrength();
+                                         ImGui::SliderFloat("Normal Strength", &strength, 0.0f, 4.0f, "%.2f"))
+                                {
+                                    decalComponent->SetNormalStrength(strength);
+                                    decalChanged("Normal Strength");
+                                }
+                                if (hasNormalTexture)
+                                    ImGui::SetItemTooltip("How deep the normal texture's bumps look: 0 is flat, 1 as authored.");
+                            }
+                            if (bool value = decalComponent->GetAffectsSurface(); ImGui::Checkbox("Affects Roughness/Metallic", &value))
+                            {
+                                decalComponent->SetAffectsSurface(value);
+                                decalChanged("Affects Roughness Metallic");
+                            }
+                            ImGui::SetItemTooltip("Replace the surface's roughness and metallic with the material's\n"
+                                                  "factors: wet patches (low roughness) or exposed metal (metallic 1).");
                         }
                         else if (auto *sequencer = dynamic_cast<scene::SequencerComponent *>(componentPtr))
                         {
@@ -3874,6 +3919,11 @@ namespace PlutoGE::ui
         renderFlag("Cast Shadows", meshComponent.GetCastShadows(), [&](bool value) { meshComponent.SetCastShadows(value); },
                    "Cast Shadows");
         ImGui::SetItemTooltip("Turn off for parts whose shadow nobody sees, such as lamp lenses: each caster costs time every frame.");
+        ImGui::SameLine();
+        renderFlag("Receive Decals", meshComponent.GetReceivesDecals(),
+                   [&](bool value) { meshComponent.SetReceivesDecals(value); }, "Receive Decals");
+        ImGui::SetItemTooltip("Off keeps decals (blood, scorch marks, graffiti) off this mesh, for\n"
+                              "characters, vehicles and pickups that move through decal-covered areas.");
         if (auto channels = meshComponent.GetLightChannels(); RenderLightChannelMask("Light Channels", channels,
                 "The point, spot and rect lights that reach this mesh: those sharing a highlighted channel.\n"
                 "Use it to light a character or a hero prop without lighting the room around it.\n"

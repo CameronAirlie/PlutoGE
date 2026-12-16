@@ -19,6 +19,10 @@ namespace PlutoGE::scene
         float normalCutoff = 0.25f;
         float lifetime = 0.0f;
         float fadeDuration = 0.0f;
+        bool affectsAlbedo = true;
+        bool affectsNormal = true;
+        bool affectsSurface = false;
+        float normalStrength = 1.0f;
     };
 
     class DecalComponent final : public TypedComponent<DecalComponent>
@@ -36,11 +40,20 @@ namespace PlutoGE::scene
 
         void SetMaterialAssetReference(std::string assetReference);
         const std::string &GetMaterialAssetReference() const { return m_materialAssetReference; }
+        const render::Material *GetMaterial() const { return m_material; }
         void SetTint(const glm::vec4 &tint) { m_tint = tint; }
         const glm::vec4 &GetTint() const { return m_tint; }
         float GetNormalCutoff() const { return m_normalCutoff; }
         float GetLifetime() const { return m_lifetime; }
         float GetFadeDuration() const { return m_fadeDuration; }
+        void SetAffectsAlbedo(bool affects) { m_affectsAlbedo = affects; }
+        bool GetAffectsAlbedo() const { return m_affectsAlbedo; }
+        void SetAffectsNormal(bool affects) { m_affectsNormal = affects; }
+        bool GetAffectsNormal() const { return m_affectsNormal; }
+        void SetAffectsSurface(bool affects) { m_affectsSurface = affects; }
+        bool GetAffectsSurface() const { return m_affectsSurface; }
+        void SetNormalStrength(float strength);
+        float GetNormalStrength() const { return m_normalStrength; }
 
     private:
         void ResolveMaterial();
@@ -52,5 +65,9 @@ namespace PlutoGE::scene
         float m_lifetime = 0.0f;
         float m_fadeDuration = 0.0f;
         float m_age = 0.0f;
+        bool m_affectsAlbedo = true;
+        bool m_affectsNormal = true;
+        bool m_affectsSurface = false;
+        float m_normalStrength = 1.0f;
     };
 }

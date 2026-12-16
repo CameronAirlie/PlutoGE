@@ -306,6 +306,10 @@ namespace PlutoGE::render
                 GraphicsQualitySetting{"ssgiRays", "Screen-space GI rays",
                     "Caps screen-space GI's rays per pixel; fewer are noisier before its temporal filter settles.",
                     Lighting, Count, &Q::ssgiRays, double(Q::MinSsgiRays), double(Q::MaxSsgiRays), {1, 1, 4, 4}},
+                Allow("giReflectionTrace", "GI reflection trace",
+                    "Allows DDGI's Reflection Trace: one voxel ray per glossy pixel at half resolution, so floors and "
+                    "polished surfaces reflect what the room holds where SSR misses. Off, they reflect the probes' "
+                    "blurred light.", Lighting, &Q::giReflectionTrace, {0, 0, 1, 1}),
                 Allow("reflections", "Screen-space reflections",
                     "Allows SSR; material environment reflections and reflection captures remain.", Lighting,
                     &Q::reflections, {0, 0, 1, 1}),

@@ -3,6 +3,9 @@
 #include "DdgiRaySource.h"
 #include "../raytracing/RayTracingScene.h"
 #include "../screenspace/ScreenSpacePass.h"
+#include "../surfacecache/SurfaceCacheGrid.h"
+
+#include <functional>
 
 namespace PlutoGE::render
 {
@@ -12,7 +15,8 @@ namespace PlutoGE::render
     // geometry and visibility, at the cost of a ray tracing GPU. Hits are lit by the directional light (shadowed by
     // a ray and the cloud shadow map), local lights (unshadowed) and, with multiple bounces, the volume itself. Where the device supports it
     // and the textured trace is given, hits sample their materials' base colour and emission textures; otherwise they
-    // use the materials' means (RayTracedInstance).
+    // use the materials' means (RayTracedInstance). Where DDGI's surface cache holds a solid hit's surface, its lit
+    // radiance (local lights shadowed per texel) replaces the hit's direct light and emission (SetSurfaceCache).
     class RayQueryDdgiRaySource final : public IDdgiRaySource
     {
     public:
@@ -28,6 +32,8 @@ namespace PlutoGE::render
         // shadow map in `cloudShadowAtlas` (the sky lighting atlas; any texture when the state has no map).
         void SetScene(const RayTracingScene &scene, const BasicLighting &lighting, rhi::TextureHandle cloudShadowAtlas,
                       rhi::SamplerHandle cloudShadowSampler);
+        // Binds this frame's surface cache lookup into the trace (SurfaceCacheBinding); empty traces without a cache.
+        void SetSurfaceCache(std::function<void(rhi::ICommandContext &)> bindLookup) { m_bindSurfaceCache = std::move(bindLookup); }
 
         [[nodiscard]] bool Ready() const noexcept override
         {
@@ -49,5 +55,7 @@ namespace PlutoGE::render
         rhi::TextureHandle m_cloudShadowAtlas;
         rhi::SamplerHandle m_cloudShadowSampler;
         bool m_textured = false;
+        std::function<void(rhi::ICommandContext &)> m_bindSurfaceCache;
+        SurfaceCacheEmptyLookup m_emptyCache;
     };
 }

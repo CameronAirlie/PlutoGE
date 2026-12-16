@@ -513,6 +513,10 @@ namespace PlutoGE::ui
             report << " (delayed: " << rhiScene.gpuDrivenVisibleCommands << " of " << rhiScene.gpuDrivenCompactedCommands
                    << " commands visible)";
         report << "\n";
+        if (rhiScene.ddgiReflectionTraceSkipped)
+            report << "RHI DDGI reflection trace: skipped, " << rhiScene.ddgiReflectionTraceSkipped << "\n";
+        else if (rhiScene.ddgiReflectionTraceTexels != 0)
+            report << "RHI DDGI reflection trace: " << rhiScene.ddgiReflectionTraceTexels << " half-resolution texels\n";
         report << "RHI shadow cascade cache: " << rhiScene.shadowCascadeCacheHitCount << " hits, "
                << rhiScene.shadowCascadeUpdateCount << " updates, " << rhiScene.shadowCascadeTargetCount << " allocated targets; "
                << rhiScene.retainedShadowCascades << " projections retained\n";

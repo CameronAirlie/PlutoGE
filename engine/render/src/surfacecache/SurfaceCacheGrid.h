@@ -112,4 +112,22 @@ namespace PlutoGE::render
         static void Bind(rhi::ICommandContext &commands, rhi::BufferHandle parameters, const SurfaceCacheLookup &lookup,
                          rhi::SamplerHandle pointSampler, rhi::TextureHandle placeholderTexture, rhi::BufferHandle placeholderBuffer);
     };
+
+    // An empty lookup (no objects, so every lookup reports no coverage) for passes whose pipelines declare the cache's
+    // bindings but that run without a cache: DDGI's reflection trace and hardware ray source.
+    class SurfaceCacheEmptyLookup
+    {
+    public:
+        bool Initialize(rhi::IRenderDevice &device, const char *name);
+        [[nodiscard]] bool Available() const noexcept { return m_texture && m_buffer && m_sampler && m_parameters; }
+        void Bind(rhi::ICommandContext &commands) const;
+        void Reset() noexcept;
+
+    private:
+        rhi::Texture m_texture;
+        rhi::Buffer m_buffer;
+        rhi::Sampler m_sampler;
+        ScreenSpaceUniforms m_uniforms;
+        rhi::BufferHandle m_parameters;
+    };
 }

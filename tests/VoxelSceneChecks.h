@@ -161,3 +161,107 @@ inline void CheckVctRemovedCharacter(PlutoGE::render::BasicRenderer &renderer)
     for (int frame = 0; frame < 16; ++frame) render();
     std::cout << "Voxel scene replaced rigid mesh: passed\n";
 }
+
+// DDGI's Reflection Trace (renderer parity step 18): a mirror-like metal floor below a red emissive wall that hangs
+// above the top of the screen. Without SSR only the environment reflection shows. Traced, the floor's middle reflects
+// the wall red while its near edge, whose reflection passes over the wall, keeps the grey sky: the probes' 23-degree
+// lobe cannot separate the two. A floor rougher than the trace's limit renders exactly as without the trace.
+template<class ReadPixels>
+void CheckDdgiReflectionTrace(PlutoGE::render::BasicRenderer &renderer, ReadPixels readPixels)
+{
+    using namespace PlutoGE::render;
+    const auto width = renderer.GetWidth(), height = renderer.GetHeight();
+    constexpr unsigned W = 96, H = 96;
+    renderer.Resize(W, H);
+    constexpr std::array<BasicVertex, 4> vertices = {{
+        {{{-6,-6,0}}, {{0,0,1}}, {{0,0}}}, {{{6,-6,0}}, {{0,0,1}}, {{1,0}}},
+        {{{6,6,0}}, {{0,0,1}}, {{1,1}}}, {{{-6,6,0}}, {{0,0,1}}, {{0,1}}}
+    }};
+    constexpr std::array<std::uint32_t,6> indices{0,1,2,0,2,3};
+    auto mesh = renderer.CreateMesh({vertices,indices});
+    // Environment reflections, which the trace replaces where they are blocked, come from the physical sky.
+    BasicLighting lighting;
+    lighting.ambientIntensity = 0;
+    lighting.directionalIntensity = 0;
+    lighting.shadowsEnabled = false;
+    lighting.physicalSkyEnabled = true;
+    lighting.physicalSkyExposure = 1;
+    lighting.physicalSkyParameters[0] = glm::vec4(glm::normalize(glm::vec3(.5f,.6f,.3f)),1);
+    lighting.physicalSkyParameters[1] = {1,.98f,.95f,.65f};
+    lighting.physicalSkyParameters[2] = {.55f,.65f,.95f,.65f};
+    lighting.physicalSkyParameters[3] = {.012f,.015f,.02f,1};
+    lighting.physicalSkyParameters[4] = {8,.27f,.035f,0};
+    lighting.physicalSkyParameters[5] = {.8f,.26f,0,0};
+    lighting.cameraPosition = {0,3,0};
+    lighting.view = glm::lookAtRH(lighting.cameraPosition,glm::vec3(0,0,2.5f),glm::vec3(0,1,0));
+    const auto projection = glm::perspectiveRH_ZO(glm::radians(60.0f),1.0f,100.0f,.1f);
+    const auto render = [&](float roughness, bool trace, const void *owner)
+    {
+        BasicDraw floor; floor.mesh = &mesh; floor.baseColor = {1,1,1,1}; floor.metallic = 1; floor.roughness = roughness;
+        floor.model = glm::translate(glm::mat4(1),glm::vec3(0,0,3)) *
+            glm::rotate(glm::mat4(1),glm::radians(-90.0f),glm::vec3(1,0,0));
+        BasicDraw wall; wall.mesh = &mesh; wall.baseColor = {0,0,0,1}; wall.emission = {.3f,0,0};
+        // Facing the floor's middle, 2-8 units up at z = 6: above the screen's top edge (20 degrees below the horizon).
+        wall.model = glm::translate(glm::mat4(1),glm::vec3(0,5,6)) *
+            glm::rotate(glm::mat4(1),glm::radians(180.0f),glm::vec3(0,1,0)) * glm::scale(glm::mat4(1),glm::vec3(1,.5f,1));
+        const std::array draws{floor,wall};
+        DdgiSettings settings;
+        settings.voxels.volumeSize = 24;
+        settings.voxels.cascades = 2;
+        settings.voxels.commandBudget = 64;
+        settings.reflectionTrace = trace;
+        settings.debugView = PLUTO_DDGI_VIEW_REFLECTIONS;
+        const auto effect = EncodeDdgiPacket(settings, owner);
+        for (unsigned frame = 0; frame < 64; ++frame)
+            renderer.Render(projection * lighting.view,lighting,draws,std::span(&effect,1));
+        return readPixels(renderer.GetColorTexture());
+    };
+    const auto at = [&](const auto &pixels, unsigned x, unsigned y, unsigned channel)
+    { return int(std::to_integer<unsigned char>(pixels[(y*W+x)*4+channel])); };
+    std::array<int,4> owners{};
+    const auto probes = render(.1f, false, &owners[0]);
+    const auto traced = render(.1f, true, &owners[1]);
+    const auto texels = renderer.GetFrameStats().ddgiReflectionTraceTexels;
+    const char *skipped = renderer.GetFrameStats().ddgiReflectionTraceSkipped;
+    // Rows from the top: the floor's middle reflects the wall, its near edge the sky over it.
+    const unsigned middle = H / 2, nearEdge = H - 4;
+    std::cout << "DDGI reflection trace: " << texels << " texels; middle rgb " << at(traced,W/2,middle,0) << ","
+              << at(traced,W/2,middle,1) << "," << at(traced,W/2,middle,2) << " (probes " << at(probes,W/2,middle,0) << ","
+              << at(probes,W/2,middle,1) << "); near edge rgb " << at(traced,W/2,nearEdge,0) << ","
+              << at(traced,W/2,nearEdge,1) << " (probes " << at(probes,W/2,nearEdge,0) << ","
+              << at(probes,W/2,nearEdge,1) << ")\n";
+    if (skipped)
+        throw std::runtime_error(std::string("DDGI reflection trace skipped: ") + skipped);
+    if (texels != ((W + 1) / 2) * ((H + 1) / 2))
+        throw std::runtime_error("DDGI reflection trace did not cover the half-resolution view");
+    if (at(traced,W/2,middle,0) < 2 * std::max(at(traced,W/2,middle,1), 4))
+        throw std::runtime_error("Traced floor reflection did not show the off-screen red wall");
+    if (at(traced,W/2,nearEdge,0) > at(traced,W/2,nearEdge,1) + 8)
+        throw std::runtime_error("Traced reflection passing over the wall turned red");
+    // The reflected wall's edges: the largest red step between neighbouring rows down the middle column. The probes'
+    // lobe spreads it over many rows.
+    const auto sharpestStep = [&](const auto &pixels)
+    {
+        int step = 0;
+        for (unsigned y = 1; y < H; ++y)
+            step = std::max(step, std::abs(at(pixels,W/2,y,0) - at(pixels,W/2,y-1,0)));
+        return step;
+    };
+    std::cout << "Sharpest reflected edge step: traced " << sharpestStep(traced) << ", probes " << sharpestStep(probes) << "\n";
+    if (sharpestStep(traced) < 2 * std::max(sharpestStep(probes), 4))
+        throw std::runtime_error("Traced reflection is no sharper than the probes'");
+    // DDGI's rays differ between two runs by up to 7 levels (CheckVctIncrementalPublication measures it), so the
+    // rough floor is compared within that noise.
+    const auto rough = render(.9f, false, &owners[2]);
+    const auto roughTraced = render(.9f, true, &owners[3]);
+    if (renderer.GetFrameStats().ddgiReflectionTraceTexels == 0)
+        throw std::runtime_error("DDGI reflection trace did not run for the rough floor");
+    int roughDifference = 0;
+    for (std::size_t index = 0; index < rough.size(); ++index)
+        roughDifference = std::max(roughDifference, std::abs(int(std::to_integer<unsigned char>(rough[index])) -
+                                                             int(std::to_integer<unsigned char>(roughTraced[index]))));
+    std::cout << "Rough floor with and without the trace: max difference " << roughDifference << "\n";
+    if (roughDifference > 8)
+        throw std::runtime_error("A floor rougher than the trace's limit changed with the trace on");
+    renderer.Resize(width, height);
+}

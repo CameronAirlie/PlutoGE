@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PlutoGE/render/BasicRenderer.h"
+#include "PlutoGE/render/DdgiSettings.h"
 #include "PlutoGE/render/QualityDetail.h"
 #include "PlutoGE/render/TextureResolution.h"
 #include <algorithm>
@@ -92,6 +93,8 @@ namespace PlutoGE::render
         bool globalIllumination = true;
         // DDGI rays per probe. A change rebuilds the probe volume, which then converges afresh.
         std::uint32_t giRays = MaxGiRays;
+        // DDGI's Reflection Trace: a voxel ray per glossy pixel at half resolution (DdgiSettings::reflectionTrace).
+        bool giReflectionTrace = true;
         // Screen-space GI march steps and rays per pixel.
         std::uint32_t ssgiSteps = MaxSsgiSteps;
         std::uint32_t ssgiRays = MaxSsgiRays;
@@ -195,6 +198,12 @@ namespace PlutoGE::render
                 break;
             case BasicPostProcessEffectType::DDGI: // quality: blended rays per probe (EncodeDdgiPacket)
                 effect.quality = std::min(effect.quality, giRays);
+                // lane 2.y: the switches (DdgiReflectionTraceFlag)
+                if (!giReflectionTrace)
+                {
+                    const auto flags = static_cast<std::uint32_t>(std::max(std::lround(effect.parameters[2].y), 0L));
+                    effect.parameters[2].y = static_cast<float>(flags & ~DdgiReflectionTraceFlag);
+                }
                 break;
             case BasicPostProcessEffectType::SSGI: // quality: march steps; lane 1.x: rays per pixel (AdaptSsgi)
                 effect.quality = std::min(effect.quality, ssgiSteps);

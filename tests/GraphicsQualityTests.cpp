@@ -226,6 +226,18 @@ static void Run()
         Check(capped(BasicPostProcessEffectType::SSAO, 32).quality == 8 && capped(BasicPostProcessEffectType::SSAO, 4).quality == 4);
         Check(capped(BasicPostProcessEffectType::SSR, 48).quality == 16);
         Check(capped(BasicPostProcessEffectType::DDGI, 96).quality == 64);
+        // Below High the Reflection Trace's switch is cleared, its roughness and the other switches kept.
+        {
+            // Lane 2.y as EncodeDdgiPacket writes it: two other switches, the trace's, and roughness 0.40.
+            const auto others = 1u | (1u << 4), roughness = 40u << DdgiReflectionTraceRoughnessShift;
+            BasicPostProcessEffect packet{BasicPostProcessEffectType::DDGI};
+            packet.parameters[2].y = static_cast<float>(others | DdgiReflectionTraceFlag | roughness);
+            auto high = packet;
+            low.Apply(packet);
+            Check(static_cast<std::uint32_t>(packet.parameters[2].y) == (others | roughness));
+            GraphicsQuality::FromPreset(GraphicsPreset::High).Apply(high);
+            Check(static_cast<std::uint32_t>(high.parameters[2].y) == (others | DdgiReflectionTraceFlag | roughness));
+        }
         // Clouds pack light steps above the primary steps' byte: only the primary steps are capped.
         const auto cloud = capped(BasicPostProcessEffectType::VolumetricCloud, 64u | (6u << 8u), 2);
         Check((cloud.quality & 0xFFu) == 16u && (cloud.quality >> 8u) == 6u && cloud.volumetricResolutionDivisor == 4);

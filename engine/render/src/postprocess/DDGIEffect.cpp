@@ -82,6 +82,8 @@ namespace PlutoGE::render
             {"Brightness Clamp", PostProcessParameterType::Float, std::to_string(s.brightnessClamp)},
             {"Reflection Occlusion", PostProcessParameterType::Float, std::to_string(s.reflectionOcclusion)},
             {"Glossy Reflections", PostProcessParameterType::Bool, Bool(s.glossyReflections)},
+            {"Reflection Trace", PostProcessParameterType::Bool, Bool(s.reflectionTrace)},
+            {"Reflection Trace Roughness", PostProcessParameterType::Float, std::to_string(s.reflectionTraceRoughness)},
             {"Fallback Probe Stride", PostProcessParameterType::Int, std::to_string(s.fallbackProbeStride)},
             {"Light Transparent Surfaces", PostProcessParameterType::Bool, Bool(s.transparentSurfaces)},
             {"Voxel Resolution", PostProcessParameterType::Enum, s.voxels.resolution == 128 ? "1" : "0", {"64", "128"}},
@@ -141,6 +143,9 @@ namespace PlutoGE::render
             else if (p.name == "Reflection Occlusion")
                 s.reflectionOcclusion = ParseFloat(p.value, s.reflectionOcclusion);
             else if (p.name == "Glossy Reflections") s.glossyReflections = ParseBool(p.value);
+            else if (p.name == "Reflection Trace") s.reflectionTrace = ParseBool(p.value);
+            else if (p.name == "Reflection Trace Roughness")
+                s.reflectionTraceRoughness = ParseFloat(p.value, s.reflectionTraceRoughness);
             else if (p.name == "Fallback Probe Stride")
                 s.fallbackProbeStride = ParseInt(p.value, s.fallbackProbeStride);
             else if (p.name == "Light Transparent Surfaces") s.transparentSurfaces = ParseBool(p.value);
@@ -197,6 +202,14 @@ namespace PlutoGE::render
                   "that direction, so interiors reflect their surroundings."
                 : "Sky reflections fade where the probes see no sky, replaced by their blurred irradiance (Glossy "
                   "Reflections is off).",
+            !m_settings.reflectionTrace
+                ? "Reflection Trace is off: glossy surfaces reflect the probes' light where SSR misses."
+                : m_settings.reflectionOcclusion <= 0.0f
+                ? "Reflection Trace does nothing while Reflection Occlusion is 0."
+                : Format("Reflection Trace: surfaces up to roughness %.2f march the voxel scene along their reflection at "
+                         "half resolution and reflect what they meet (surface cache detail where it is on). Needs the "
+                         "voxel ray source; skipped with Hardware rays. Quality tiers below High turn it off.",
+                         static_cast<double>(m_settings.reflectionTraceRoughness)),
         };
     }
 }

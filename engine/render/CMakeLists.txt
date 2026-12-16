@@ -260,6 +260,7 @@ if (PLUTO_SLANGC_EXECUTABLE)
             list(APPEND vct_dependencies "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SSRCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ScreenSpaceGuideCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DiffuseResponse.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/AmbientOcclusion.slang")
         endif()
         if (MODULE MATCHES "^DDGI")
+            list(APPEND vct_dependencies "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGIVoxelHits.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VCTVoxelOpacity.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SurfaceCacheSampling.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SurfaceCacheLayers.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/SurfaceCacheConfig.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ReflectionLobes.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ScreenSpaceCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PostProcessParameters.slang")
             list(APPEND vct_dependencies "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGICommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VoxelSceneSampling.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGIReflection.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/EnvironmentBRDF.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/DdgiConfig.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DiffuseResponse.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/AmbientOcclusion.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PhysicalSkyEnvironment.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/EnvironmentSampling.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/SkyEnvironmentConfig.h")
         endif()
         if (MODULE MATCHES "^ReflectionCapture")
@@ -489,6 +490,7 @@ if (PLUTO_SLANGC_EXECUTABLE)
     pluto_add_slang_compute_shader(ReflectionCapturePrefilter "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ReflectionCapturePrefilter.slang" prefilterMain)
     pluto_add_slang_compute_shader(DDGIVoxelTrace "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGIVoxelTrace.slang" traceMain)
     pluto_add_slang_compute_shader(DDGIVoxelVisibility "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGIVoxelTrace.slang" visibilityMain)
+    pluto_add_slang_compute_shader(DDGIReflectionTrace "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGIReflectionTrace.slang" traceMain)
     set(pluto_ddgi_ray_query_dependencies
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGICommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PhysicalSkyEnvironment.slang"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/EnvironmentSampling.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PhysicalSkyModel.slang"
@@ -497,7 +499,8 @@ if (PLUTO_SLANGC_EXECUTABLE)
         "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/PhysicalSkyLayout.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/RayTracingConfig.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/RayTracedScene.slang"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/CloudOcclusion.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/CloudOcclusionLayout.h"
-        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/RayTracedHitShading.slang")
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/RayTracedHitShading.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SurfaceCacheSampling.slang"
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SurfaceCacheLayers.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/SurfaceCacheConfig.h")
     pluto_add_slang_ray_query_shader(DDGIRayQueryTrace "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DDGIRayQueryTrace.slang" traceMain
         ${pluto_ddgi_ray_query_dependencies})
     # Textured hits (rhi::RayTracingSupport::texturedHits): base colour and emission sampled through the bindless table.

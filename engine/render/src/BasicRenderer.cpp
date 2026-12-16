@@ -1941,7 +1941,8 @@ namespace PlutoGE::render
                                           .probes = fullscreen(shaders.ddgi.probes),
                                           .gather = fullscreen(shaders.ddgi.gather),
                                           .upsampledApply = fullscreen(shaders.ddgi.upsampledApply),
-                                          .blendRadiance = shaders.ddgi.blendRadiance}))
+                                          .blendRadiance = shaders.ddgi.blendRadiance,
+                                          .reflectionTrace = shaders.ddgi.reflectionTrace}))
             {
                 m_ddgi = std::move(ddgi);
                 m_ddgiRays = std::move(ddgiRays);
@@ -8291,10 +8292,9 @@ namespace PlutoGE::render
             m_ddgiHistoryRays = rays;
         }
         DdgiVoxelScene scene;
-        if (m_frameVoxelScene && rays == m_ddgiRays.get())
+        // The surface cache first: the voxel scene's relight and hardware hits read it this frame.
+        if (m_frameVoxelScene && m_frameVoxelScene->surfaceCache)
         {
-            // The surface cache first: the voxel scene's relight reads it this frame.
-            if (m_frameVoxelScene->surfaceCache)
             {
                 const ScopedGpuTiming cacheTiming(commands, "RHI Surface Cache");
                 const auto &voxels = *m_frameVoxelScene;
@@ -8302,7 +8302,8 @@ namespace PlutoGE::render
                 SurfaceCacheRenderer::Settings cacheSettings;
                 cacheSettings.scene.minimumRadius = settings.surfaceCache.minimumRadius;
                 cacheSettings.scene.range = settings.surfaceCache.distance;
-                // VCT adds its own bounce and the voxels carry emission: the cache feeds them direct light.
+                // The voxels and hardware hits add the volume's bounce themselves: the cache holds direct light and
+                // emission.
                 cacheSettings.lighting.bounce = false;
                 // The grid spans the voxel cascades; lookups reach a coarsest voxel outside an object's box.
                 cacheSettings.grid.extent = largest;
@@ -8317,6 +8318,16 @@ namespace PlutoGE::render
                 m_frameStats.surfaceCacheLit = cacheStats.lighting.litCards;
                 m_frameStats.surfaceCacheGridObjects = cacheStats.gridObjects;
             }
+        }
+        if (m_rayQueryDdgiRays)
+        {
+            if (SurfaceCacheActive())
+                m_rayQueryDdgiRays->SetSurfaceCache([this](rhi::ICommandContext &context) { m_surfaceCache->BindLookup(context); });
+            else
+                m_rayQueryDdgiRays->SetSurfaceCache({});
+        }
+        if (m_frameVoxelScene && rays == m_ddgiRays.get())
+        {
             scene.validCascades = UpdateVoxelScene(*m_frameVoxelScene, lighting, draws, commands);
             for (std::size_t direction = 0; direction < scene.atlases.size(); ++direction)
                 scene.atlases[direction] = m_vctRadianceAtlases[direction].Get();
@@ -8354,7 +8365,41 @@ namespace PlutoGE::render
         m_frameStats.ddgiRaysScheduled = stats.raysScheduled;
         m_frameStats.ddgiFramesPerSweep = stats.framesPerSweep;
         const auto view = MakeScreenSpaceView(m_width, m_height);
-        const auto lit = m_ddgi->Apply(commands, view, {source, m_lightingIndirect, m_lightingEnvironmentSpecular});
+        // The Reflection Trace marches the voxel scene and reads the surface cache's lookup (placeholders when the
+        // cache is off this frame).
+        DdgiReflectionTraceInputs traceInputs;
+        m_frameStats.ddgiReflectionTraceTexels = 0;
+        m_frameStats.ddgiReflectionTraceSkipped = nullptr;
+        if (settings.reflectionTrace)
+        {
+            if (!m_ddgi->ReflectionTraceAvailable())
+                m_frameStats.ddgiReflectionTraceSkipped = "its shaders are unavailable";
+            else if (settings.reflectionOcclusion <= 0.0f)
+                m_frameStats.ddgiReflectionTraceSkipped = "Reflection Occlusion is 0";
+            else if (rays != m_ddgiRays.get())
+                m_frameStats.ddgiReflectionTraceSkipped = "DDGI traces with hardware rays (use Ray Traced Reflections)";
+            else if (!scene.Valid())
+                m_frameStats.ddgiReflectionTraceSkipped = "the voxel scene is not ready";
+            else if (!m_lightingEnvironmentSpecular)
+                m_frameStats.ddgiReflectionTraceSkipped = "no environment reflection to replace";
+            else
+            {
+                traceInputs.scene = scene;
+                if (m_surfaceCache)
+                {
+                    if (m_surfaceCacheFrame != m_frameIndex)
+                    {
+                        m_surfaceCache->Disable();
+                        m_surfaceCacheFrame = m_frameIndex;
+                    }
+                    traceInputs.bindSurfaceCache = [this](rhi::ICommandContext &context)
+                    { m_surfaceCache->BindLookup(context); };
+                }
+            }
+        }
+        const auto lit = m_ddgi->Apply(commands, view, {source, m_lightingIndirect, m_lightingEnvironmentSpecular},
+                                       traceInputs.Valid() ? &traceInputs : nullptr);
+        m_frameStats.ddgiReflectionTraceTexels = m_ddgi->FrameStats().reflectionTraceTexels;
         m_lightingColor = lit.color;
         m_lightingIndirect = lit.indirect;
         m_lightingEnvironmentSpecular = lit.environmentSpecular;
@@ -8365,8 +8410,12 @@ namespace PlutoGE::render
             const auto mode = static_cast<SurfaceCacheRenderer::DebugView>(settings.debugView - PLUTO_DDGI_VIEW_SURFACE_CACHE_ATLAS);
             const float threshold = m_frameVoxelScene ? std::max(m_frameVoxelScene->volumeSize, 4.0f) /
                                                             float(std::max(m_frameVoxelScene->resolution, 1u)) : 0.25f;
-            if (!SurfaceCacheActive())
+            // Once a frame: the reflection trace may already have started the cache's frame without it.
+            if (m_surfaceCacheFrame != m_frameIndex)
+            {
                 m_surfaceCache->Disable();
+                m_surfaceCacheFrame = m_frameIndex;
+            }
             const auto debug = m_surfaceCache->DrawDebug(commands, view, lit.color, mode, threshold, effect.exposure);
             m_lightingColor = debug;
             return debug;

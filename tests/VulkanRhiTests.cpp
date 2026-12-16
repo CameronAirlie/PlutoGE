@@ -248,7 +248,8 @@ int main(int argc, char **argv)
                         .gather = fullscreen("DDGIGather"), .upsampledApply = fullscreen("DDGIUpsampledApply"),
                         .rayQueryTrace = {.spirv = ReadSpirv("DDGIRayQueryTrace.compute.spv")},
                         .rayQueryTraceTextured = {.spirv = ReadSpirv("DDGIRayQueryTraceTextured.compute.spv")},
-                        .rayQueryVisibility = {.spirv = ReadSpirv("DDGIRayQueryVisibility.compute.spv")}};
+                        .rayQueryVisibility = {.spirv = ReadSpirv("DDGIRayQueryVisibility.compute.spv")},
+                        .reflectionTrace = {.spirv = ReadSpirv("DDGIReflectionTrace.compute.spv")}};
         loadPostProcess(BasicPostProcessEffectType::SSR, "SSR");
         loadPostProcess(BasicPostProcessEffectType::VolumetricFog, "VolumetricFog");
         loadPostProcess(BasicPostProcessEffectType::PhysicalSky, "PhysicalSky");
@@ -687,6 +688,11 @@ int main(int argc, char **argv)
         if (argc > 1 && std::string_view(argv[1]) == "--vct-removed-character")
         {
             CheckVctRemovedCharacter(renderer);
+            return 0;
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "--ddgi-reflection-trace")
+        {
+            CheckDdgiReflectionTrace(renderer, [&](rhi::TextureHandle texture) { return device.ReadTextureRgba8(texture); });
             return 0;
         }
         if (argc > 1 && std::string_view(argv[1]) == "--vct-publication")

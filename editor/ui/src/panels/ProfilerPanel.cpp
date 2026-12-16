@@ -384,6 +384,17 @@ namespace PlutoGE::ui
                               "below the output and TAA reconstructs it over several frames, drawing its resolve.\n"
                               "Otherwise TAA resolves in a compute pass that reads each pixel's neighbourhood once\n"
                               "per 8x8 tile.");
+        if (rhiScene.ddgiReflectionTraceTexels != 0 || rhiScene.ddgiReflectionTraceSkipped)
+        {
+            if (rhiScene.ddgiReflectionTraceSkipped)
+                ImGui::Text("  DDGI reflection trace: skipped, %s", rhiScene.ddgiReflectionTraceSkipped);
+            else
+                ImGui::Text("  DDGI reflection trace: %u texels (half resolution)", rhiScene.ddgiReflectionTraceTexels);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("DDGI's Reflection Trace marches the voxel scene along each glossy pixel's reflection\n"
+                                  "and reflects what it meets, shaded from the surface cache where it is on. Its cost is\n"
+                                  "the RHI DDGI / Reflection trace pass. Quality tiers below High turn it off.");
+        }
         ImGui::Text("  Camera stack composition: %.2f ms", rhiScene.cameraCompositionMs);
         for (const auto &scope : rhi.gpuScopes)
             ImGui::Text("%s: %.2f ms GPU, %.2f ms CPU recording", scope.name.c_str(),

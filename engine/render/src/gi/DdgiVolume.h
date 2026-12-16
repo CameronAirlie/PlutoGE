@@ -1,6 +1,8 @@
 #pragma once
 
 #include "DdgiRaySource.h"
+#include "VoxelSceneBinding.h"
+#include "../surfacecache/SurfaceCacheGrid.h"
 #include "../screenspace/ScreenSpacePass.h"
 #include "PlutoGE/render/DdgiConfig.h"
 #include "PlutoGE/render/DdgiProbeGrid.h"
@@ -12,6 +14,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 namespace PlutoGE::render
@@ -112,6 +115,16 @@ namespace PlutoGE::render
         CloudOcclusionParameters clouds{};
     };
 
+    // What DDGI's reflection trace marches this frame (DdgiSettings::reflectionTrace): the voxel scene with its surface
+    // records, and optionally a binder for the surface cache's lookup (SurfaceCacheBinding). Without a binder the trace
+    // binds an empty lookup and shades every hit from the voxels.
+    struct DdgiReflectionTraceInputs
+    {
+        DdgiVoxelScene scene;
+        std::function<void(rhi::ICommandContext &)> bindSurfaceCache;
+        [[nodiscard]] bool Valid() const noexcept { return scene.Valid() && scene.surfaceRecords[0]; }
+    };
+
     // Camera-centred cascades of irradiance probes, updated progressively from a ray source and applied to the
     // G-buffer in screen space (docs/DDGI.md). Each frame:
     //
@@ -121,9 +134,11 @@ namespace PlutoGE::render
     //           probe occlusion volume (with Leak Reduction), and blends their rays into the shared irradiance and
     //           visibility atlases (DDGIProbeUpdate.slang).
     //   Apply   replaces the diffuse ambient light of every lit opaque pixel with the volume's, and occludes the sky
-    //           reflected where the probes see no sky (DDGIApply.slang, DDGIReflection.slang).
+    //           reflected where the probes see no sky (DDGIApply.slang, DDGIReflection.slang). With the Reflection
+    //           Trace, glossy pixels first march the voxel scene along their reflection (DDGIReflectionTrace.slang).
     //
-    // Depends only on the RHI, the screen-space infrastructure and IDdgiRaySource.
+    // Depends on the RHI, the screen-space infrastructure, IDdgiRaySource, and for the reflection trace the voxel scene
+    // and surface cache bindings.
     class DdgiVolume
     {
     public:
@@ -138,10 +153,14 @@ namespace PlutoGE::render
             // The radiance atlas' blend (DdgiSettings::glossyReflections); optional; without it reflections use the
             // irradiance atlas.
             ScreenSpaceShaderCode blendRadiance;
+            // The reflection trace (DdgiSettings::reflectionTrace); optional.
+            ScreenSpaceShaderCode reflectionTrace;
         };
         struct Stats
         {
             std::uint32_t probesTraced = 0, probesReset = 0, raysScheduled = 0, framesPerSweep = 0;
+            // Pixels the last Apply's reflection trace covered (one per half-resolution texel; 0 when it did not run).
+            std::uint32_t reflectionTraceTexels = 0;
         };
 
         bool Initialize(rhi::IRenderDevice &device, const Shaders &shaders);
@@ -153,8 +172,12 @@ namespace PlutoGE::render
         // Replaces the ambient diffuse light in `lighting` with the volume's and occludes the sky share of its
         // environment reflection (when `lighting` has one), outside rendering. Returns the relit colour, indirect term
         // and environment reflection (owned by the volume until the next Apply), or `lighting` before any Update.
+        // `trace` enables the Reflection Trace when the settings ask for it (null skips it).
         [[nodiscard]] ScreenSpaceLighting Apply(rhi::ICommandContext &commands, const ScreenSpaceView &view,
-                                                const ScreenSpaceLighting &lighting);
+                                                const ScreenSpaceLighting &lighting,
+                                                const DdgiReflectionTraceInputs *trace = nullptr);
+        // Whether the shaders for the Reflection Trace loaded.
+        [[nodiscard]] bool ReflectionTraceAvailable() const noexcept { return static_cast<bool>(m_reflectionTrace); }
 
         // The volume as forward-shaded surfaces read it, after an Update with Transparent Surfaces on; empty otherwise.
         // Valid until the next Update.
@@ -183,10 +206,12 @@ namespace PlutoGE::render
 
         rhi::IRenderDevice *m_device = nullptr;
         rhi::GraphicsPipeline m_reset, m_state, m_blendIrradiance, m_blendDistance, m_blendRadiance, m_apply, m_probes;
-        rhi::GraphicsPipeline m_gather, m_upsampledApply;
+        rhi::GraphicsPipeline m_gather, m_upsampledApply, m_reflectionTrace;
         rhi::Sampler m_pointSampler, m_linearSampler;
         // One ring per value type (ScreenSpaceUniforms reuses buffers by size): forward parameters are smaller.
-        ScreenSpaceUniforms m_volumeUniforms, m_screenUniforms, m_forwardUniforms;
+        ScreenSpaceUniforms m_volumeUniforms, m_screenUniforms, m_forwardUniforms, m_traceVoxelUniforms;
+        // The reflection trace's lookup when no surface cache is given.
+        SurfaceCacheEmptyLookup m_traceEmptyCache;
         rhi::Texture m_irradiance, m_distance, m_states, m_rays;
         // Each probe's mean radiance over every direction (DdgiConfig.h, probe ambient), for volumetric fog.
         rhi::Texture m_ambient;
@@ -197,6 +222,8 @@ namespace PlutoGE::render
         ScreenSpaceTarget m_color, m_indirect, m_environmentSpecular;
         // Half-resolution gathers (DDGIApply.slang gatherMain).
         ScreenSpaceTarget m_gatheredIrradiance, m_gatheredRadiance, m_gatheredFar;
+        // The reflection trace's half-resolution result (DDGIReflectionTrace.slang).
+        ScreenSpaceTarget m_tracedReflection;
         DdgiGridSettings m_grid;
         std::vector<DdgiProbeGrid> m_cascades;
         std::vector<DdgiProbeScheduler> m_schedulers;

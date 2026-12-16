@@ -39,6 +39,11 @@ namespace PlutoGE::render
     // What DDGI's probe rays trace: the voxel scene (every GPU) or triangles with hardware ray queries (GPUs with
     // ray tracing). Auto uses hardware when the device has it.
     enum class DdgiRaySource : std::uint8_t { Auto, Voxels, Hardware };
+
+    // DDGI packet lane 2.y (EncodeDdgiPacket) holds the switches as bits: the Reflection Trace's is this one, and its
+    // roughness follows in hundredths from DdgiReflectionTraceRoughnessShift up. Quality tiers clear the switch.
+    inline constexpr std::uint32_t DdgiReflectionTraceFlag = 1u << 7;
+    inline constexpr std::uint32_t DdgiReflectionTraceRoughnessShift = 8;
     inline constexpr std::array<std::string_view, 3> DdgiRaySourceNames{"Auto", "Voxels", "Hardware"};
 
     // Dynamic diffuse GI (docs/DDGI.md). Biases and the debug radius are in units of probe spacing.
@@ -80,6 +85,12 @@ namespace PlutoGE::render
         // reflect their surroundings by direction, and no sky leaks back in. Off saves the atlas
         // (DdgiGridSettings::RadianceAtlasBytes).
         bool glossyReflections = true;
+        // Reflection Trace (DDGIReflectionTrace.slang): pixels no rougher than `reflectionTraceRoughness` march the voxel
+        // scene along their reflection at half resolution, shading the hit from the surface cache where it holds it, and
+        // reflect what they meet where the sky is blocked instead of the probes' 23-degree radiance lobe. Needs the
+        // voxel ray source (with hardware rays use Ray Traced Reflections). Needs Reflection Occlusion above zero.
+        bool reflectionTrace = false;
+        float reflectionTraceRoughness = 0.5f;
         // Fallback probes: probes on a sparse lattice, every this many cells per axis (in absolute cell coordinates, so
         // the lattice does not move with the camera), stay active where nothing is near enough to classify them active.
         // Lookups that no cascade covers (an object in open air, far from every surface) then read the lattice rather

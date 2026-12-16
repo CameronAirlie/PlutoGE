@@ -39,7 +39,9 @@ namespace PlutoGE::render
             GlossyReflectionsFlag = 1u << 4,
             TransparentSurfacesFlag = 1u << 5,
             SurfaceCacheFlag = 1u << 6,
+            ReflectionTraceFlag = DdgiReflectionTraceFlag,
         };
+        // The reflection trace's roughness, in hundredths, above the flags (DdgiReflectionTraceRoughnessShift).
 
         float PackFlags(const DdgiSettings &settings)
         {
@@ -51,6 +53,9 @@ namespace PlutoGE::render
             flags |= settings.glossyReflections ? GlossyReflectionsFlag : 0u;
             flags |= settings.transparentSurfaces ? TransparentSurfacesFlag : 0u;
             flags |= settings.surfaceCache.enabled ? SurfaceCacheFlag : 0u;
+            flags |= settings.reflectionTrace ? ReflectionTraceFlag : 0u;
+            flags |= static_cast<std::uint32_t>(std::lround(settings.reflectionTraceRoughness * 100.0f))
+                     << DdgiReflectionTraceRoughnessShift;
             return static_cast<float>(flags);
         }
     }
@@ -68,6 +73,9 @@ namespace PlutoGE::render
         result.minFrontfaceDistance = std::clamp(Finite(minFrontfaceDistance, 0.2f), 0.0f, 0.45f);
         result.brightnessClamp = std::clamp(Finite(brightnessClamp, 32.0f), 0.1f, 10000.0f);
         result.reflectionOcclusion = std::clamp(Finite(reflectionOcclusion, 1.0f), 0.0f, 1.0f);
+        // Hundredths: the packet carries it so (DdgiReflectionTraceRoughnessShift).
+        result.reflectionTraceRoughness =
+            std::round(std::clamp(Finite(reflectionTraceRoughness, 0.5f), 0.05f, 1.0f) * 100.0f) / 100.0f;
         result.applyResolutionDivisor = applyResolutionDivisor >= 2 ? 2 : 1;
         result.fallbackProbeStride = std::clamp(fallbackProbeStride, 0, 16);
         result.surfaceCache.distance = std::clamp(Finite(surfaceCache.distance, 0.0f), 0.0f, 100000.0f);
@@ -161,6 +169,9 @@ namespace PlutoGE::render
         settings.glossyReflections = (flags & GlossyReflectionsFlag) != 0;
         settings.transparentSurfaces = (flags & TransparentSurfacesFlag) != 0;
         settings.surfaceCache.enabled = (flags & SurfaceCacheFlag) != 0;
+        settings.reflectionTrace = (flags & ReflectionTraceFlag) != 0;
+        settings.reflectionTraceRoughness =
+            static_cast<float>((flags >> DdgiReflectionTraceRoughnessShift) & 0x7Fu) / 100.0f;
         settings.surfaceCache.distance = lanes[6].y;
         settings.surfaceCache.minimumRadius = lanes[7].x;
         settings.fallbackProbeStride = static_cast<int>(std::lround(lanes[2].z));

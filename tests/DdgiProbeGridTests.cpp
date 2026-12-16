@@ -164,10 +164,12 @@ namespace
         settings.intensity = 1.5f;
         settings.reflectionOcclusion = 0.25f;
         settings.surfaceCache = {.enabled = true, .distance = 80.0f, .minimumRadius = 0.5f};
+        settings.reflectionTrace = true;
+        settings.reflectionTraceRoughness = 0.37f;
         const auto decoded = DecodeDdgiPacket(EncodeDdgiPacket(settings, &settings));
         Check(decoded == settings.Sanitized(), "packet round trip");
         // Every switch travels in one flags lane: each must round-trip on its own.
-        for (int flag = 0; flag < 7; ++flag)
+        for (int flag = 0; flag < 8; ++flag)
         {
             DdgiSettings single;
             single.relocation = flag != 0;
@@ -177,6 +179,8 @@ namespace
             single.glossyReflections = flag != 4;
             single.transparentSurfaces = flag != 5;
             single.surfaceCache.enabled = flag == 6;
+            single.reflectionTrace = flag == 7;
+            single.reflectionTraceRoughness = 0.05f + 0.1f * static_cast<float>(flag);
             single.fallbackProbeStride = flag;
             Check(DecodeDdgiPacket(EncodeDdgiPacket(single, &single)) == single.Sanitized(), "packet flags");
         }

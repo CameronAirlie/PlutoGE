@@ -65,6 +65,8 @@ public sealed record GraphicsQuality
     [QualitySetting("globalIllumination")] public bool GlobalIllumination { get; init; } = true;
     /// <summary>DDGI rays per probe ceiling, 32-256. A change restarts the probes.</summary>
     [QualitySetting("giRays")] public int GiRays { get; init; } = 256;
+    /// <summary>Allows DDGI's Reflection Trace (a voxel ray per glossy pixel at half resolution).</summary>
+    [QualitySetting("giReflectionTrace")] public bool GiReflectionTrace { get; init; } = true;
     /// <summary>Screen-space GI march steps ceiling, 4-32.</summary>
     [QualitySetting("ssgiSteps")] public int SsgiSteps { get; init; } = 32;
     /// <summary>Screen-space GI rays per pixel ceiling, 1-4.</summary>

@@ -19,6 +19,11 @@
 // probability of the instance's mean opacity and passes otherwise (docs/FOLIAGE_TRANSMISSION.md). Rays that place or
 // classify probes, and the occlusion volume, trace solid instances only.
 //
+// Where DDGI's surface cache holds a solid hit's surface, its lit radiance replaces the hit's direct light and emission
+// by its coverage: the cache shadows local lights per texel (walls stop them) and lights the texture detail it captured,
+// where hits here leave local lights unshadowed. The cache's own bounce is off; the volume's irradiance still adds the
+// rest with multiple bounces.
+//
 // visibilityMain traces the probe occlusion volume exactly: a segment is visible when no solid triangle crosses it.
 [[vk::binding(1, 0)]] StructuredBuffer<uint> probeList : register(t1, space0);
 [[vk::binding(2, 0)]] [format("rgba16f")] RWTexture2D<float4> rayOutput : register(u2, space0);
@@ -42,6 +47,8 @@
 #include "RayTracedScene.slang"
 // Hit materials and lighting, shared with ray-traced reflections (RayTracedReflections.slang).
 #include "RayTracedHitShading.slang"
+// DDGI's surface cache (bindings 56-61; an empty lookup without it).
+#include "SurfaceCacheSampling.slang"
 
 
 float3 missRadiance(float3 origin, float3 direction)
@@ -114,6 +121,15 @@ float4 traceRay(float3 origin, float3 direction, float reach)
     }
 #endif
     float3 radiance = emission + albedo * rayTracedDirectLight(ddgiClouds, position, normal);
+    if (!foliage && surfaceCacheAvailable())
+    {
+        // A card's depth is accurate to a fraction of its texel; the hit is exact, so the tolerance follows the ray's
+        // footprint, never below a few centimetres.
+        const float spacing = sqrt(4.0 * PI / float(max(ddgiRays.y, 1u)));
+        float coverage;
+        const float3 cached = surfaceCacheRadiance(position, normal, max(0.05, distance * spacing * 0.5), false, coverage);
+        radiance = lerp(radiance, cached, coverage);
+    }
     if (foliage)
         radiance += instance.foliage.rgb * rayTracedDirectLight(ddgiClouds, position, -normal);
     if (ddgiState.w > 0.0)

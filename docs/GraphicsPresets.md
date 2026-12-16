@@ -78,6 +78,7 @@ scripts that lack the new id get its tier value or "no cap".
 | Shadows | Distant shadows (`distantShadows`) | | On | On | On | On |
 | Lighting | Ambient occlusion / samples (`ambientOcclusionSamples`) | 4–32 | Off / 8 | On / 16 | On / 32 | On / 32 |
 | Lighting | Global illumination / GI rays per probe (`giRays`) | 32–256 | Off / 64 | Off / 96 | On / 256 | On / 256 |
+| Lighting | GI reflection trace (`giReflectionTrace`) | | Off | Off | On | On |
 | Lighting | Screen-space GI steps / rays (`ssgiSteps`, `ssgiRays`) | 4–32 / 1–4 | 8 / 1 | 12 / 1 | 32 / 4 | 32 / 4 |
 | Lighting | Screen-space reflections / steps (`reflectionSteps`) | 8–128 | Off / 16 | Off / 32 | On / 128 | On / 128 |
 | Lighting | Volumetric clouds / steps (`cloudSteps`) / resolution (`cloudResolution`) | 8–128 / 25–100% | Off / 16 / 25% | Off / 24 / 50% | On / 128 / 100% | On / 128 / 100% |
@@ -135,7 +136,8 @@ the light steps packed above them are kept. **Screen-space GI rays** caps the ra
 resolution** raises its trace's resolution divisor, as the fog's does. **Depth of field** and **motion blur quality** cap
 the effects' quality levels (Balanced, High, Cinematic). A change in GI rays rebuilds the DDGI probe volume, which then
 converges afresh. The voxel GI cones and resolution rows went with Voxel Cone Traced GI (renderer parity step 17); saved
-values for them are ignored.
+values for them are ignored. **GI reflection trace** clears DDGI's Reflection Trace switch (packet lane 2.y): glossy
+surfaces then reflect the probes' blurred radiance where SSR misses.
 
 **Particle density** scales every particle system's emission, over time and in bursts (a burst keeps at least one
 particle), so fewer particles are both simulated and drawn. Lifetimes, motion and particle limits stay as authored. It

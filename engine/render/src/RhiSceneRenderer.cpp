@@ -3053,6 +3053,8 @@ namespace PlutoGE::render
         m_timingStats.gpuDrivenCommandCount = frameStats.gpuDrivenCommands;
         m_timingStats.gpuDrivenClusteredDrawCount = frameStats.gpuDrivenClusteredDraws;
         m_timingStats.gpuDrivenClustersTested = frameStats.gpuDrivenClustersTested;
+        m_timingStats.ddgiReflectionTraceTexels = frameStats.ddgiReflectionTraceTexels;
+        m_timingStats.ddgiReflectionTraceSkipped = frameStats.ddgiReflectionTraceSkipped;
         m_timingStats.fusedPostPassCount = frameStats.fusedPostPasses;
         m_timingStats.computeTaaResolveCount = frameStats.computeTaaResolves;
         m_timingStats.taaUpsampledResolveCount = frameStats.taaUpsampledResolves;

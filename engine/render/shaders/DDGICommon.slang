@@ -89,7 +89,7 @@
                               // is blended and read (glossy reflections), w the fallback probe lattice's stride in cells
                               // (0 none; ddgiIsFallbackProbe)
     uint4 ddgiAtlas;         // xy irradiance atlas size, zw distance atlas size
-    float4 ddgiSky;           // x physical sky enabled, y flat ambient radiance
+    float4 ddgiSky;           // x physical sky enabled, y flat ambient radiance, z reflection trace roughness (0 off)
     float4 ddgiReach;         // xyz the camera's position (ddgiReachFade), w 1 while the volume has two or more cascades
     float4 physicalSkyParameters[PLUTO_SKY_LANE_COUNT];
     float4 physicalSkySettings;

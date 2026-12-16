@@ -8,8 +8,8 @@ Status: steps 1-4 built, 2026-12-08. Follows the [lighting parity programme](lig
 | 2 Scene and capture | Done, with the debug views (`SurfaceCacheScene`, `SurfaceCacheRenderer::DrawDebug`, `PlutoGEVulkanSurfaceCacheTests`) |
 | 3 Lighting | Done (`SurfaceCacheLighting`); the lamp-behind-a-wall image test is still to do |
 | 4 Voxel consumer | Done behind DDGI's **Surface Cache** setting, off by default (`SurfaceCacheGrid`, `SurfaceCacheRenderer`, `VCTRelightSurfaceCache.slang`) |
-| 5 Hardware-hit consumer | |
-| 6 Reflections | |
+| 5 Hardware-hit consumer | Done, not run on RT hardware (`DDGIRayQueryTrace.slang`, `SurfaceCacheEmptyLookup`) |
+| 6 Reflections | Done: DDGI's Reflection Trace (`DDGIReflectionTrace.slang`, `PlutoGEVulkanDdgiReflectionTraceTests`) |
 | 7 Distance-field decision | |
 | 8 Extensions | |
 
@@ -328,10 +328,27 @@ starts. Only the hardware-hit consumer (step 5) needs RT hardware to verify.
    `surfaceCacheRadianceOf` where coverage is high, behind `DdgiHitLighting::SurfaceCache`.
    - *Tests:* the CPU tests cover record wiring. Mark the step **unverified until run on RT hardware**, as step 5 of the
      parity programme was.
+   - *As built* (renderer parity step 18):
+     - The cache now runs whichever ray source DDGI uses: `RenderDdgi` updates it before choosing the voxel scene.
+     - `RayQueryDdgiRaySource::SetSurfaceCache` binds the lookup into the trace. Without one it binds
+       `SurfaceCacheEmptyLookup`, which reports no coverage.
+     - A solid hit blends its direct light and emission towards `surfaceCacheRadiance` (emission included) by coverage,
+       with a depth tolerance of half the ray's footprint, at least 5 cm. Foliage hits keep their own shading. The
+       volume's irradiance still adds the bounce.
+     - There is no separate Hit Lighting switch: DDGI's **Surface Cache** turns it on.
+     - Compiled and bound, but not run: the development GPU has no ray queries.
 6. **Reflections.** SSR's miss fallback and DDGI glossy radiance gain from steps 4-5 automatically.
    - Add an optional *reflection trace*: one ray (voxel or RT) per rough-enough pixel, shaded from the cache, for
      sharp off-screen reflections. Flax's "software reflections" mode is the reference.
    - *Tests:* a mirror floor beside an off-screen red wall reflects red where SSR misses.
+   - *As built* (renderer parity step 18; [DDGI.md](../DDGI.md#reflection-trace)):
+     - DDGI's **Reflection Trace** and **Reflection Trace Roughness** (0.5) run a half-resolution voxel march per glossy
+       pixel, shaded from the cache where it covers the hit. `DDGIApply` replaces the blocked share of the sky
+       reflection with it, in place of the probes' radiance lobe.
+     - Voxel source only: hardware rays already have Ray Traced Reflections.
+     - The test is `PlutoGEVulkanDdgiReflectionTraceTests` (metal floor, red wall above the screen): 76/0/0 red where
+       traced, sky past the wall, and an edge step of 22 against the probes' 5. Its harness has no surface cache, so the
+       cache-shaded path was exercised only on Basin.
 7. **Decision point: a distance-field tracer.** Measure steps 4-6 on the Vega 8. Build Flax's Global SDF only if the
    voxel tracer stays the quality or cost bottleneck. That work is per-model SDFs baked at import into cooked assets,
    cascaded R8_SNORM clipmaps composed in 32³ chunks, and an `SdfDdgiRaySource` plus `SdfLightOcclusionSource`. The

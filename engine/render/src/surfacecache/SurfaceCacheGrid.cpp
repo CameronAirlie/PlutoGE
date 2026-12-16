@@ -3,6 +3,8 @@
 #include "PlutoGE/render/SurfaceCacheConfig.h"
 
 #include <algorithm>
+#include <array>
+#include <span>
 #include <cmath>
 #include <limits>
 
@@ -200,5 +202,39 @@ namespace PlutoGE::render
         commands.BindTexture(PLUTO_SURFACE_CACHE_EMISSION_SLOT, valid ? lookup.emission : placeholderTexture, pointSampler);
         commands.BindStorageBuffer(PLUTO_SURFACE_CACHE_OBJECTS_SLOT, valid ? lookup.objects : placeholderBuffer);
         commands.BindStorageBuffer(PLUTO_SURFACE_CACHE_GRID_SLOT, valid ? lookup.grid : placeholderBuffer);
+    }
+
+    bool SurfaceCacheEmptyLookup::Initialize(rhi::IRenderDevice &device, const char *name)
+    {
+        rhi::TextureDescriptor placeholder{1, 1, rhi::Format::R8G8B8A8Unorm, rhi::TextureUsage::Sampled, name};
+        placeholder.mipLevels = 1;
+        const std::array<std::uint8_t, 4> black{};
+        m_texture = rhi::Texture(device, device.CreateTexture(placeholder, std::as_bytes(std::span(black))));
+        const std::array<std::uint32_t, 4> empty{};
+        m_buffer = rhi::Buffer(device, device.CreateBuffer({sizeof(empty), rhi::BufferUsage::Storage, name},
+                                                           std::as_bytes(std::span(empty))));
+        rhi::SamplerDescriptor point;
+        point.linearFiltering = false;
+        point.repeat = false;
+        point.debugName = name;
+        m_sampler = rhi::Sampler(device, device.CreateSampler(point));
+        // The parameters never change: pushed once, never recycled.
+        m_uniforms.Initialize(device, name);
+        m_parameters = SurfaceCacheBinding::Upload(m_uniforms, {});
+        return Available();
+    }
+
+    void SurfaceCacheEmptyLookup::Bind(rhi::ICommandContext &commands) const
+    {
+        SurfaceCacheBinding::Bind(commands, m_parameters, {}, m_sampler.Get(), m_texture.Get(), m_buffer.Get());
+    }
+
+    void SurfaceCacheEmptyLookup::Reset() noexcept
+    {
+        m_texture.Reset();
+        m_buffer.Reset();
+        m_sampler.Reset();
+        m_uniforms.Reset();
+        m_parameters = {};
     }
 }

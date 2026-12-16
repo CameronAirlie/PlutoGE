@@ -380,6 +380,8 @@ namespace PlutoGE::render
         // The hardware ray tracing source (DDGIRayQueryTrace.slang): SPIR-V only. The textured trace samples hit
         // materials' textures (rhi::RayTracingSupport::texturedHits); optional.
         rhi::ComputePipelineDescriptor::ShaderCode rayQueryTrace, rayQueryTraceTextured, rayQueryVisibility;
+        // The reflection trace (DdgiSettings::reflectionTrace, DDGIReflectionTrace.slang); optional.
+        rhi::ComputePipelineDescriptor::ShaderCode reflectionTrace;
     };
 
 
@@ -1415,6 +1417,10 @@ namespace PlutoGE::render
         // small (BasicLighting::rayTracedMinimumInstanceRadius) or beyond the probe volume's reach; whether the top
         // level was rebuilt this frame.
         bool ddgiHardwareRays = false;
+        // DDGI's Reflection Trace: half-resolution texels traced this frame, or why a requested trace was skipped (a
+        // static string; null when it ran or was not requested).
+        std::uint32_t ddgiReflectionTraceTexels = 0;
+        const char *ddgiReflectionTraceSkipped = nullptr;
         // The surface cache DDGI's Surface Cache setting runs (docs/dev/surface-cache-plan.md): its objects, those with
         // resident cards, the cards captured and lit this frame, and the objects its lookup grid holds. Zero when off.
         std::size_t surfaceCacheObjects = 0, surfaceCacheResident = 0, surfaceCacheCaptured = 0, surfaceCacheLit = 0,

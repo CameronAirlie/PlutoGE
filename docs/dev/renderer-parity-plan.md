@@ -38,7 +38,7 @@ each step has to meet the editor rules below before it counts as done.
 | 15 | Indirect-count draws with compacted commands | Geometry | Done (GPU-driven opaque; shadows, grass and instance culling keep their own paths) |
 | 16 | Compute cluster culling (import-time clusters, two-phase HiZ, shadows) | Geometry | Partly done (colour-pass clusters against the prepass hierarchy; prepass, cascades and meshlet import deferred) |
 | 17 | Retire standalone VCT GI (voxel scene stays as DDGI's ray source) | GI | Done (saved stacks load DDGI; VCT GI's world cache, cones and probe cache removed) |
-| 18 | Surface cache steps 3-6 (shadowed hit lighting, software reflection trace) | GI | Planned |
+| 18 | Surface cache steps 3-6 (shadowed hit lighting, software reflection trace) | GI | Done (reflection trace; hardware hits use the cache, not run on RT hardware; lamp-behind-a-wall image test still to do) |
 
 Each step's section below records what changed, what was measured and what remains unproven.
 
@@ -654,3 +654,43 @@ Tests:
     frames to converge. It reads 16 = 16.
 - All 91 gpu suites pass. Bitdefender quarantined 23 scene-linked test executables on this build (LNK1104), so those
   suites did not run.
+
+## Step 18: surface cache hit lighting and the reflection trace
+
+Surface cache steps 1-4 were built on the lighting-parity branch, which this branch includes. This step adds steps 5
+and 6 of `docs/dev/surface-cache-plan.md`.
+
+**Reflection trace** (DDGI's **Reflection Trace**, off by default; **Reflection Trace Roughness** 0.5).
+- *Before:* where SSR missed, reflection occlusion replaced the blocked sky with the probes' radiance atlas, a
+  23-degree lobe at probe spacing, so a floor reflected a blur of the room.
+- *Now:* `DDGIReflectionTrace.slang` traces one voxel ray per glossy pixel at half resolution, shaded from the surface
+  cache where it covers the hit. `DDGIApply.slang` uses it where it ran.
+- `DDGIVoxelHits.slang` now holds the voxel hit shading that `DDGIVoxelTrace.slang` and the trace share.
+- *Settings:* the switch and the roughness (in hundredths) ride in the flags lane, because all eight lanes are used.
+- *Quality:* the new row `giReflectionTrace` (Off at Low and Medium) clears the switch.
+- *Editor:*
+  - The inspector summary says what the trace does and when it is skipped.
+  - The Profiler shows "DDGI reflection trace: N texels", or "skipped, <reason>" (hardware rays, Reflection
+    Occlusion 0, voxel scene not ready, no environment reflection), with a tooltip. The report has the same line.
+  - The GPU pass is **RHI DDGI / Reflection trace**.
+- *Measured* (Vega 8, Basin, 640 x 360): 0.15 ms trace plus 0.10 ms in Apply.
+  - Basin has few glossy surfaces, so its image changes no more than DDGI's own run-to-run noise.
+  - The test scene shows the intended difference.
+
+**Hardware hits from the cache** (surface cache step 5).
+- The cache now runs with either ray source.
+- The ray-query trace binds its lookup, or an empty one (`SurfaceCacheEmptyLookup`, shared with the reflection
+  trace).
+- A solid hit the cache covers takes its lit radiance. Local lights are then shadowed per texel instead of
+  unshadowed.
+- *Not run:* the development GPU has no ray queries. It compiles to SPIR-V and its pipeline layout matches.
+
+**Not done.** Surface cache step 3's lamp-behind-a-wall image test. The cache's GPU test harness has no voxel scene to
+occlude with.
+
+Tests:
+- `PlutoGEVulkanDdgiReflectionTraceTests` (above).
+- `PlutoGEDdgiProbeGridTests`: the trace's switch and roughness round-trip the packet.
+- `PlutoGEGraphicsQualityTests`: Low clears only the trace's switch; High keeps it.
+- The DDGI, surface cache, voxel publication, FSR2 and engine API suites still pass.
+- `PlutoGEVulkanDdgiTests` fails as at the branch base ("leaked light into a sealed room", wide room worst 0.0416066).

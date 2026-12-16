@@ -25,6 +25,17 @@ public sealed class LightComponent : ComponentReference
     }
 
     /// <summary>
+    /// Point, spot and rect lights: the most distance the light reaches, in metres; 0 is automatic (where it falls to
+    /// 0.01 lux). Shortening it cuts what the light costs to shade; it never extends the automatic range
+    /// (docs/physical-local-lights.md).
+    /// </summary>
+    public float Range
+    {
+        get => ComponentProperties.GetFloat(EntityId, "LightComponent", "Range (0 = Auto)", 0.0f);
+        set => ComponentProperties.SetFloat(EntityId, "LightComponent", "Range (0 = Auto)", value);
+    }
+
+    /// <summary>
     /// Point, spot and rect lights: how much the light glows in volumetric fog, 0 to 16, times the height fog's
     /// <see cref="HeightFogComponent.LocalLightContribution"/> (docs/FOG.md). 0 keeps the light out of the fog.
     /// </summary>

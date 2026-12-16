@@ -101,8 +101,15 @@ namespace PlutoGE::render
                               [](const auto &a, const auto &b) { return a.first > b.first; });
             for (std::size_t index = 0; index < best; ++index)
                 ++share[static_cast<std::size_t>(ranking[index].second)];
-            m_dropped = ranking.size() - best;
         }
+        m_reachesView.assign(candidates.size(), false);
+        for (std::size_t index = 0; index < candidates.size(); ++index)
+        {
+            const auto &candidate = candidates[index];
+            m_reachesView[index] = Importance(candidate, camera, planes) > 0.0f &&
+                                   SphereInView(planes, candidate.position, candidate.range);
+        }
+        std::vector<bool> chosen(candidates.size(), false);
         for (const Type type : {Type::Point, Type::Spot, Type::Rect})
         {
             // This type's lights (indices into candidates) and their scores.
@@ -169,12 +176,18 @@ namespace PlutoGE::render
             for (const auto *list : {&shadowed, &shaded})
                 for (const auto i : *list)
                     memory.shaded.push_back(candidates[lights[i]].key);
+            for (const auto *list : {&shadowed, &shaded})
+                for (const auto i : *list)
+                    chosen[lights[i]] = true;
             for (const auto *list : {&shadowed, &shaded, &rest})
                 for (const auto i : *list)
                     order.push_back(lights[i]);
             shadedSoFar += shadowed.size() + shaded.size();
             m_shaded[static_cast<std::size_t>(type)] = shadowed.size() + shaded.size();
         }
+        for (std::size_t index = 0; index < candidates.size(); ++index)
+            if (m_reachesView[index] && !chosen[index])
+                ++m_dropped;
         return order;
     }
 

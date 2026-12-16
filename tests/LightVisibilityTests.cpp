@@ -173,6 +173,15 @@ namespace
         const LocalLightSelectionBudget single{.points = 1, .spots = 0, .total = 1, .pointShadows = 1, .spotShadows = 0};
         order = framed.Order(sides, camera, viewProjection, single);
         Check(sides[order[0]].key == 2, "A light behind the camera outranked one lighting the view");
+        // Left out behind the camera, it misses nothing on screen: it is not counted as dropped.
+        Check(framed.DroppedCount() == 0 && !framed.ReachesView(0) && framed.ReachesView(1),
+              "A light out of view was counted as over budget");
+        // Range decides: the same light reaching back into the view is.
+        sides[0].range = 20.0f;
+        sides[0].intensity = 1.0f;
+        order = framed.Order(sides, camera, viewProjection, single);
+        Check(sides[order[0]].key == 2 && framed.DroppedCount() == 1 && framed.ReachesView(0),
+              "A light reaching the view past the budget was not counted");
 
         // Types keep their sequence: points, spots, rectangles.
         LocalLightSelector types;

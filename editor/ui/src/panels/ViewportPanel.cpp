@@ -1862,7 +1862,7 @@ namespace PlutoGE::ui
                 if (ImGui::IsMouseHoveringRect(ImVec2(warningMin.x - 5, warningMin.y - 3), warningMax))
                     ImGui::SetTooltip("This view shades the %d most important local lights (brightest at the camera,\n"
                                       "those in view first). %zu more light the view but are left unlit.\n"
-                                      "Lower their Range, turn off distant ones, or bake them (Light Mode: Baked).",
+                                      "Lower their Range (0 = Auto), turn off distant ones, or bake them (Light Mode: Baked).",
                                       PLUTO_MAX_LOCAL_LIGHTS, dropped);
             }
             // Shadow casters past the local shadow budget shine through walls: name them.
@@ -1879,7 +1879,7 @@ namespace PlutoGE::ui
                     ImGui::SetTooltip("%zu shadow-casting point or spot lights have no shadow map this frame: the\n"
                                       "most important %zu share the local shadow atlas (Graphics Quality: Shadowed\n"
                                       "local lights caps it). Turn off Casts Shadows on lights that do not need it,\n"
-                                      "or lower their Range so less important ones stop competing.",
+                                      "or lower their Range (0 = Auto) so less important ones stop competing.",
                                       shadows, m_rhiRenderService->GetTimingStats().localShadowMaps);
             }
             // Spots whose cookie found no atlas layer shine uncookied: say so rather than drop it quietly.

@@ -59,8 +59,14 @@ namespace PlutoGE::render
         // How many lights of each type (points, spots, rectangles) the last Order chose to shade: the first of each type's
         // run. The renderer packs no more than these (BasicLighting::selectedLocalLights).
         [[nodiscard]] const std::array<std::size_t, 3> &ShadedCounts() const noexcept { return m_shaded; }
-        // Lights the last Order left out that light the view or reach it (positive importance): past the budget.
+        // Lights the last Order left out whose range reaches the view: past the budget, and missed on screen. Lights
+        // out of view are ranked but not counted, so a Range limit keeps far lights out of this count.
         [[nodiscard]] std::size_t DroppedCount() const noexcept { return m_dropped; }
+        // Whether candidate `index` of the last Order reaches the view (its range sphere meets the side planes).
+        [[nodiscard]] bool ReachesView(std::size_t index) const noexcept
+        {
+            return index < m_reachesView.size() && m_reachesView[index];
+        }
         // Forgets earlier selections (another scene, a camera cut).
         void Reset() noexcept;
 
@@ -73,5 +79,6 @@ namespace PlutoGE::render
         std::unordered_map<std::uint8_t, Memory> m_memory;
         std::array<std::size_t, 3> m_shaded{};
         std::size_t m_dropped = 0;
+        std::vector<bool> m_reachesView;
     };
 }

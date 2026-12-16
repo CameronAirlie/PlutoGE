@@ -2026,6 +2026,7 @@ namespace PlutoGE::render
                 const auto *light = localSceneLights[index];
                 BasicPointLight local{light->position, light->GetRange(), light->color,
                                       light->EffectiveIntensity(), lighting.localShadowsEnabled && light->castsShadows};
+                local.reachesView = m_localLightSelector.ReachesView(index);
                 local.sourceRadius = light->sourceRadius;
                 local.sourceLength = light->type == scene::LightType::Point ? light->sourceLength : 0.0f;
                 local.sourceAxis = light->direction;

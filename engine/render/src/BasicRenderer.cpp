@@ -3438,7 +3438,7 @@ namespace PlutoGE::render
         // Shadow maps in the local light shadow atlas (LocalShadowConfig.h): shadowed points, then spots without a
         // virtual shadow map, in importance order, placed once both loops have run.
         std::vector<std::uint32_t> &localShadowIds = m_localShadowRequestIds;
-        std::vector<std::uint8_t> localShadowPoints;
+        std::vector<std::uint8_t> localShadowPoints, localShadowInView;
         localShadowIds.clear();
         constexpr glm::vec3 directions[] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
         constexpr glm::vec3 ups[] = {{0, -1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}, {0, -1, 0}};
@@ -3459,6 +3459,7 @@ namespace PlutoGE::render
             {
                 localShadowIds.push_back(std::uint32_t(index));
                 localShadowPoints.push_back(true);
+                localShadowInView.push_back(light.reachesView);
             }
         }
         std::size_t spotShadowCount = 0;
@@ -3493,6 +3494,7 @@ namespace PlutoGE::render
             {
                 localShadowIds.push_back(std::uint32_t(pointCount + spotIndex));
                 localShadowPoints.push_back(false);
+                localShadowInView.push_back(spot.light.reachesView);
             }
         }
         // Rectangles take the ids after points and spots: forward and type 2 in directionSpot, half-height and the
@@ -3510,11 +3512,14 @@ namespace PlutoGE::render
             record.extra = {0.0f, float(rect.light.lightChannels), 0.0f, 0.0f};
         }
         // Place the atlas shadow maps. Past BasicLighting::localShadowMapLimit (the quality tier's cap) and past the
-        // atlas's room the least important lights go without, and the view reports them.
+        // atlas's room the least important lights go without, and the view reports those that reach it.
         {
             const std::size_t limit = std::min(localShadowIds.size(), lighting.localShadowMapLimit);
             const auto layout = PlanLocalShadowTiles(std::span(localShadowPoints).first(limit));
-            m_frameStats.droppedLocalShadows = localShadowIds.size() - limit + layout.dropped;
+            m_frameStats.droppedLocalShadows = 0;
+            for (std::size_t request = 0; request < localShadowIds.size(); ++request)
+                if (localShadowInView[request] && (request >= limit || !layout.tiles[request].Valid()))
+                    ++m_frameStats.droppedLocalShadows;
             m_localShadowActive.fill(false);
             m_localShadowFaceCount = 0;
             const std::uint32_t cell = m_pointShadowFaceSize / 2;

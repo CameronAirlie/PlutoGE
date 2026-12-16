@@ -80,8 +80,24 @@ int main()
     if (!Near(physicalLight.GetLight().GetRange(), radius)) return 104;
     const auto lightProperties = physicalLight.Serialize();
     if (std::any_of(lightProperties.begin(), lightProperties.end(), [](const auto &p) { return p.name == "Range"; })) return 105;
+    // A range limit shortens the automatic range, never extends it, and round-trips through serialization.
+    physicalLight.ClearDirty();
+    physicalLight.SetRangeLimit(radius * 0.5f);
+    if (!physicalLight.IsDirty() || !Near(physicalLight.GetLight().GetRange(), radius * 0.5f)) return 107;
+    physicalLight.SetRangeLimit(radius * 4);
+    if (!Near(physicalLight.GetLight().GetRange(), radius)) return 108;
+    physicalLight.SetRangeLimit(radius * 0.25f);
+    {
+        PlutoGE::scene::LightComponent reloaded;
+        reloaded.Deserialize(physicalLight.Serialize());
+        if (!Near(reloaded.GetLight().rangeLimit, radius * 0.25f) || !Near(reloaded.GetLight().GetRange(), radius * 0.25f)) return 109;
+    }
+    physicalLight.SetRangeLimit(-3);
+    if (physicalLight.GetLight().rangeLimit != 0 || !Near(physicalLight.GetLight().GetRange(), radius)) return 110;
+    physicalLight.SetRangeLimit(radius * 0.5f);
     physicalLight.SetIntensity(-1);
     if (physicalLight.GetLight().GetRange() != 0) return 106;
+    physicalLight.SetRangeLimit(0);
 
     physicalLight.SetLightType(PlutoGE::scene::LightType::Spot);
     physicalLight.SetSpotCone(30, 80);

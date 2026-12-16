@@ -1101,6 +1101,9 @@ namespace PlutoGE::render
         glm::vec3 color{1.0f};
         float intensity = 1.0f;
         bool castsShadows = false;
+        // Whether the light's range reaches the view (LocalLightSelector::ReachesView). Only these count in
+        // FrameStats::droppedLocalShadows: a light out of view without a shadow map changes nothing on screen.
+        bool reachesView = true;
         // Emitter shape (scene::Light): sphere radius, and for point lights a tube of `sourceLength` along
         // `sourceAxis`. Specular only (SurfaceBrdf.slang).
         float sourceRadius = 0.0f;

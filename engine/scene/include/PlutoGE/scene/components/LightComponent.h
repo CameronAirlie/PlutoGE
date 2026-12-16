@@ -6,6 +6,7 @@
 #include "PlutoGE/render/LocalLight.h"
 #include "PlutoGE/render/ShadowMethod.h"
 #include "PlutoGE/render/SunOcclusion.h"
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <glm/glm.hpp>
@@ -78,7 +79,18 @@ namespace PlutoGE::scene
         glm::vec3 color{1.0f, 1.0f, 1.0f};          // Color of the light (default to white)
         render::SpotCone spotCone;
         float intensity = 1.0f; // Candela for point/spot, illuminance for directional.
-        [[nodiscard]] float GetRange() const { return render::LocalLightRange(EffectiveIntensity(), color); }
+        // Point, spot and rect lights: the most distance the light reaches, in metres; 0 leaves it automatic. A light
+        // reaches where it falls to 0.01 lux (LocalLightRange), and a bright one reaches far: a 450 cd street lamp
+        // lights 200 m of space it cannot visibly brighten. A shorter range cuts the light off there (fading over its
+        // last 10%), so fewer surfaces shade it and the light selector sees it out of view sooner. It never extends
+        // the automatic range, so intensity 0 still turns the light off.
+        float rangeLimit = 0.0f;
+        [[nodiscard]] float AutomaticRange() const { return render::LocalLightRange(EffectiveIntensity(), color); }
+        [[nodiscard]] float GetRange() const
+        {
+            const float automatic = AutomaticRange();
+            return rangeLimit > 0.0f ? std::min(rangeLimit, automatic) : automatic;
+        }
         glm::vec3 direction{0.0f, -1.0f, 0.0f};     // Direction of the light (for directional and spot lights)
         // Emitter shape for point and spot lights, in metres: a sphere of this radius, which softens and widens
         // highlights; for point lights optionally stretched into a tube of `sourceLength` along `direction`.
@@ -140,6 +152,8 @@ namespace PlutoGE::scene
         void SetLightType(LightType type);
         void SetColor(const glm::vec3 &color);
         void SetIntensity(float intensity);
+        // Light::rangeLimit: metres, 0 (or anything not positive and finite) for automatic.
+        void SetRangeLimit(float range);
         void SetSpotCone(float innerAngle, float outerAngle);
         void SetDirection(const glm::vec3 &direction);
         void SetBakeMode(render::LightBakeMode mode);

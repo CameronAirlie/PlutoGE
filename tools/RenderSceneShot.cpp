@@ -445,6 +445,10 @@ int main(int argc, char **argv) try
     std::cout << "Light visibility: " << stats.lightVisibilitySlots << " slots, " << stats.tracedShadowLights
               << " traced (" << (stats.lightOcclusionSource.empty() ? "no world source" : stats.lightOcclusionSource)
               << "; " << stats.rayTracedMovingInstances << " moving instances)\n";
+    // The counts behind the editor viewport's "over budget" warnings.
+    std::cout << "Local lights: " << stats.shadedLocalLights << " shaded, " << stats.droppedLocalLights
+              << " over budget; " << stats.localShadowMaps << " shadow maps, " << stats.droppedLocalShadows
+              << " shadows over budget\n";
     std::cout << "Deferred probe resolve: " << stats.deferredProbePixels << " pixels\n";
     std::cout << "Shadowmask: " << (stats.shadowmask ? "on" : "off");
     if (stats.shadowmask)

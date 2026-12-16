@@ -63,6 +63,15 @@ namespace PlutoGE::scene
             MarkDirty(); // Local intensity changes the derived shadow/culling radius.
     }
 
+    void LightComponent::SetRangeLimit(float range)
+    {
+        const float limit = std::isfinite(range) && range > 0.0f ? range : 0.0f;
+        if (m_config.rangeLimit == limit)
+            return;
+        m_config.rangeLimit = limit;
+        MarkDirty(); // The range is the light's culling and shadow radius.
+    }
+
     void LightComponent::SetColor(const glm::vec3 &color)
     {
         if (m_config.color == color)
@@ -257,6 +266,7 @@ namespace PlutoGE::scene
         }
         if (m_config.type != LightType::Directional)
         {
+            properties.push_back({"Range (0 = Auto)", PropertyType::Float, std::to_string(m_config.rangeLimit)});
             properties.push_back({"Contact Shadow Length (0 = Off)", PropertyType::Float, std::to_string(m_config.contactShadowLength)});
             properties.push_back({"Traced Shadows", PropertyType::Bool, m_config.tracedShadows ? "true" : "false"});
             properties.push_back({"Volumetric Scattering", PropertyType::Float, std::to_string(m_config.volumetricScattering)});
@@ -339,7 +349,13 @@ namespace PlutoGE::scene
                 SetRectSize(m_config.sourceWidth, std::stof(property.value));
             else if (property.name == "Range")
             {
-                // Legacy scenes may contain Range; intensity now determines the cutoff.
+                // Legacy scenes may contain Range, authored for the old falloff law: intensity determines the cutoff
+                // unless "Range (0 = Auto)" limits it.
+            }
+            else if (property.name == "Range (0 = Auto)")
+            {
+                try { SetRangeLimit(std::stof(property.value)); }
+                catch (const std::exception &) {}
             }
             else if (property.name == "CastsShadows")
             {

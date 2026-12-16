@@ -57,6 +57,7 @@ static_assert(PLUTO_SKY_HORIZON_SUN_X >= 14 && PLUTO_SKY_MEAN_RADIANCE_X >= 14 &
 #include "surfacecache/SurfaceCacheRenderer.h"
 #include "lighting/LightVisibilityMask.h"
 #include "lighting/LightProfileAtlas.h"
+#include "lighting/LightCookieAtlas.h"
 #include "lighting/LocalLightPacking.h"
 #include "lighting/WorldLightOcclusionSources.h"
 #include "PlutoGE/render/DdgiPacket.h"
@@ -966,6 +967,7 @@ namespace PlutoGE::render
                 {LtcTableSlot, 0, 8, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment},
                 {LightmapAtlasSlot, 0, LightmapAtlasBinding, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment},
                 {LightProfileSlot, 0, LightProfileAtlasBinding, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment},
+                {LightCookieSlot, 0, PLUTO_LIGHT_COOKIE_BINDING, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment},
                 // Distant shadows (SurfaceSunOcclusion.slang): read per vertex only.
                 {SurfaceTerrainOcclusionSlot, 0, SurfaceTerrainOcclusionSlot, rhi::ResourceBindingType::SampledTexture,
                  rhi::ShaderStageMask::Vertex},
@@ -1926,6 +1928,8 @@ namespace PlutoGE::render
             m_occlusion->Initialize(device, shaders.occlusion);
             m_lightClusters = std::make_unique<LightClusterGrid>();
             m_lightProfiles = std::make_unique<LightProfileAtlas>();
+            m_lightCookies = std::make_unique<LightCookieAtlas>();
+            m_lightCookies->Initialize(device, shaders.lightCookieCopy.vertex, shaders.lightCookieCopy.fragment);
             m_lightClusters->Initialize(device, shaders.lightClusterCulling);
             m_virtualShadowShaders = shaders.virtualShadows;
             // Compile VSM pipelines during renderer initialization, alongside
@@ -3282,6 +3286,9 @@ namespace PlutoGE::render
         // Photometric profiles: each profiled point or spot light's atlas layer and orientation.
         auto &profileSlots = m_lightProfiles->Slots();
         profileSlots.BeginFrame();
+        // Spot cookies take atlas layers the same way (LightCookieAtlas.h).
+        auto &cookieSlots = m_lightCookies->Slots();
+        cookieSlots.BeginFrame();
         const auto packProfile = [&](LocalLightRecord &record, const LightProfileBinding &binding)
         {
             const int layer = profileSlots.Acquire(binding.profile);
@@ -3301,6 +3308,7 @@ namespace PlutoGE::render
             record.positionRange = {light.position, light.range};
             record.colorIntensity = {light.color, light.intensity};
             record.shape = PointShape(light);
+            record.extra = {0.0f, float(light.lightChannels), 0.0f, 0.0f};
             packProfile(record, light.profile);
             // Point matrices use ZO clip depth; a device without zero-to-one
             // clip depth would map it to [.5, 1].
@@ -3327,6 +3335,17 @@ namespace PlutoGE::render
             record.colorIntensity = {spot.light.color, spot.light.intensity};
             record.shape = {PointShape(spot.light).x, 0.0f, 0.0f, 0.0f};
             record.directionSpot = {direction, 1};
+            record.extra = {0.0f, float(spot.light.lightChannels), 0.0f, 0.0f};
+            if (m_lightCookies->Available())
+                if (const int layer = cookieSlots.Acquire(spot.light.cookie); layer >= 0)
+                {
+                    // The image's right axis, made orthogonal to the spot's direction (any perpendicular when parallel).
+                    glm::vec3 right = spot.light.cookieRight - direction * glm::dot(spot.light.cookieRight, direction);
+                    if (!(glm::dot(right, right) > 1.e-6f))
+                        right = glm::cross(direction, std::abs(direction.y) < 0.99f ? glm::vec3(0, 1, 0) : glm::vec3(1, 0, 0));
+                    record.shape = {record.shape.x, glm::normalize(right)};
+                    record.extra.z = float(layer + 1);
+                }
             packProfile(record, spot.light.profile);
             const auto cone = spot.cone.Cosines();
             record.settings = {-1, -1, cone.x, cone.y};
@@ -3345,9 +3364,12 @@ namespace PlutoGE::render
             record.shape = {0.5f * basis.height, basis.right * (0.5f * basis.width)};
             record.directionSpot = {basis.forward, 2.0f};
             record.settings = {-1.0f, -1.0f, 0.0f, 0.0f};
+            record.extra = {0.0f, float(rect.light.lightChannels), 0.0f, 0.0f};
         }
         profileSlots.EndFrame();
         m_lightProfiles->Upload(*m_device);
+        cookieSlots.EndFrame();
+        m_frameStats.overflowedLightCookies = cookieSlots.Overflowed();
         m_frameStats.shadedLocalLights = records.size();
         m_frameStats.droppedLocalLights = lighting.droppedLocalLights + DroppedLocalLights(lighting);
         {
@@ -4527,6 +4549,7 @@ namespace PlutoGE::render
             commands.BindTexture(31, lighting.diffuseProbeAtlas ? lighting.diffuseProbeAtlas : m_fallbackTexture.Get(), m_vctVolumeSampler.Get());
             commands.BindTexture(LtcTableSlot, m_ltcTable.Get(), m_screenSampler.Get());
             commands.BindTexture(LightProfileSlot, m_lightProfiles->Texture(m_fallbackTexture.Get()), m_screenSampler.Get());
+            commands.BindTexture(LightCookieSlot, m_lightCookies->Texture(m_fallbackTexture.Get()), m_screenSampler.Get());
             commands.BindTexture(LightmapAtlasSlot, lighting.bakedLighting.active && lighting.bakedLighting.atlas
                 ? lighting.bakedLighting.atlas : m_fallbackTexture.Get(), m_screenSampler.Get());
             commands.BindTexture(SurfaceTerrainOcclusionSlot, m_terrainOcclusionTexture.Present()
@@ -5315,6 +5338,8 @@ namespace PlutoGE::render
                             {
                                 if (m_lightClusters->UploadRecords(*m_device, std::as_bytes(std::span(m_localLightRecordScratch))))
                                     context.PipelineBarrier(rhi::BarrierAccess::TransferWrite, rhi::BarrierAccess::FragmentShaderRead);
+                                // Cookies that took a layer this frame, drawn before any surface samples the atlas.
+                                m_lightCookies->Record(context, m_fallbackSampler.Get());
                             }});
         sceneGraph.AddPass({"Shadows and geometry", PassQueue::Graphics,
                             {{masks, rhi::BarrierAccess::FragmentShaderRead}},

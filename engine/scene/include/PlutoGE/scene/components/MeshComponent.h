@@ -136,6 +136,18 @@ namespace PlutoGE::scene
             MarkRenderCommandsDirty();
         }
         bool GetCastShadows() const { return m_castShadows; }
+        // The light channels this mesh receives point, spot and rect lights on (docs/LIGHT_CHANNELS.md): bit i is
+        // channel i + 1, and a light reaches the mesh when its Light Channels share a bit. The sun, sky and baked light
+        // reach every channel. Off the default (channel 1) the mesh shades forward. Zero is kept as channel 1.
+        void SetLightChannels(std::uint8_t channels)
+        {
+            channels = channels == 0 ? std::uint8_t(1) : channels;
+            if (m_lightChannels == channels)
+                return;
+            m_lightChannels = channels;
+            MarkRenderCommandsDirty();
+        }
+        std::uint8_t GetLightChannels() const { return m_lightChannels; }
         // Metres from the camera to the mesh's bounds past which it is not drawn, and past which it casts no shadow; 0 is
         // unlimited. Quality tiers scale the draw distance (render/QualityDetail.h). Small repeated props want both.
         void SetDrawDistance(float distance)
@@ -456,6 +468,7 @@ namespace PlutoGE::scene
         int m_minShadowLod = 0;
         static float SanitizeDistance(float distance) { return std::isfinite(distance) ? std::max(distance, 0.0f) : 0.0f; }
         bool m_castShadows = true;
+        std::uint8_t m_lightChannels = 1;
         float m_drawDistance = 0.0f, m_shadowDistance = 0.0f;
         render::FoliageWindResponse m_wind{};
         bool m_hasAnimatedNodeSubmeshes = false;

@@ -39,6 +39,7 @@ namespace PlutoGE::render
                 return (binding.slot >= 13 && binding.slot <= 16) || binding.slot == 19 || binding.slot == 20 ||
                        binding.slot == 21 || binding.slot == BasicRenderer::LightVisibilitySlot ||
                        binding.slot == BasicRenderer::LtcTableSlot || binding.slot == BasicRenderer::LightProfileSlot ||
+                       binding.slot == BasicRenderer::LightCookieSlot ||
                        (binding.slot >= FirstCaptureAtlasSlot && binding.slot < FirstCaptureAtlasSlot + 4);
             default:
                 return false;
@@ -58,7 +59,7 @@ namespace PlutoGE::render
     bool DeferredLocalLightEligible(const BasicDraw &draw) noexcept
     {
         return !draw.shaderGraphProgram && !draw.outlinePass && !UsesSurfaceLayers(draw) &&
-               draw.diffuseTransmission <= 0.0f;
+               draw.diffuseTransmission <= 0.0f && draw.lightChannels == 1;
     }
 
     bool DeferredCaptureEligible(const BasicDraw &draw) noexcept

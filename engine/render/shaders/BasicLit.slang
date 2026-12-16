@@ -43,6 +43,30 @@ float localLightProfile(uint light, float3 fromLight)
     return sampleLightProfile(lightProfileAtlas, localLightRecords[light].profileAxis, localLightRecords[light].profileRight.xyz, fromLight);
 }
 
+#include "../include/PlutoGE/render/LightCookieConfig.h"
+// Spot light cookies (docs/LIGHT_COOKIES.md, render/src/lighting/LightCookieAtlas.h): square layers stacked vertically.
+[[vk::binding(PLUTO_LIGHT_COOKIE_BINDING, 0)]] Sampler2D lightCookieAtlas;
+// The colour spot light `light`'s cookie gives the direction `fromLight` (unit, from the light): its texture projected
+// over the outer cone as a projector shows it: u along the light's right axis (shape.yzw), v down the image, which is
+// forward x right (looking along the light, image up is right x forward). 1 without a cookie.
+float3 localLightCookie(uint light, float3 fromLight)
+{
+    const float layer = localLightRecords[light].extra.z - 1.0;
+    if (layer < 0.0) return 1.0;
+    const float3 forward = localLightRecords[light].directionSpot.xyz;
+    const float3 right = localLightRecords[light].shape.yzw;
+    const float3 down = cross(forward, right);
+    const float along = dot(fromLight, forward);
+    if (along <= 0.0) return 0.0;
+    const float outerCos = clamp(localLightRecords[light].settings.z, 0.01, 0.9999);
+    const float tanOuter = sqrt(1.0 - outerCos * outerCos) / outerCos;
+    float2 uv = float2(dot(fromLight, right), dot(fromLight, down)) / (along * tanOuter) * 0.5 + 0.5;
+    // Clamped half a texel inside the layer, so filtering never reads the next one.
+    const float inset = 0.5 / float(PLUTO_LIGHT_COOKIE_SIZE);
+    uv = clamp(uv, inset, 1.0 - inset);
+    return lightCookieAtlas.SampleLevel(float2(uv.x, (layer + uv.y) / float(PLUTO_LIGHT_COOKIE_CAPACITY)), 0.0).rgb;
+}
+
 #ifndef PLUTO_GLASS
 // The light visibility mask (LightVisibilityCommon.slang): contact shadows and traced world occlusion for up to
 // PLUTO_LIGHT_VISIBILITY_SLOTS lights, packed, and the device depth they were traced for.
@@ -391,6 +415,8 @@ static const uint SurfaceTextureSheenRoughness = 4;
 static const uint SurfaceTextureDiffuseTransmission = 5;
 bool surfaceTexturePresent(uint texture) { return (surfaceTextureParameters.x & (1u << texture)) != 0u; }
 uint surfaceTextureChannel(uint texture) { return (surfaceTextureParameters.y >> (2u * texture)) & 3u; }
+// The light channels the draw receives (BasicSurfaceParameters textures.z); 0, as bindless materials hold, is channel 1.
+uint surfaceLightChannels() { return surfaceTextureParameters.z == 0u ? 1u : surfaceTextureParameters.z; }
 #include "AmbientOcclusion.slang"
 #include "DiffuseResponse.slang"
 [[vk::binding(5, 1)]]
@@ -1790,6 +1816,7 @@ struct LocalLightReceiver
     float4 screenPosition;       // SV_Position (the light visibility mask)
     float occlusion;             // material occlusion (micro-shadowing)
     float3 diffuseTransmittance; // light leaving the far side (zero for ordinary surfaces)
+    uint lightChannels;          // light channels the surface receives (BasicDraw::lightChannels; record extra.y)
 };
 
 // Adds every local light reaching `receiver` to `lighting` (and its specular share to `specularLighting`). Inlined so
@@ -1809,6 +1836,7 @@ void accumulateLocalLights(LocalLightReceiver receiver, BrdfSurface brdf, Surfac
         const float distance = length(offset);
         const float range = localLightRecords[light].positionRange.w;
         if (range <= 0.0 || distance >= range) continue;
+        if ((uint(localLightRecords[light].extra.y) & receiver.lightChannels) == 0u) continue;
         if (localLightType(light) == LocalLightRect)
         {
             // A one-sided rectangle facing pointDirectionSpot.xyz (LtcAreaLights.slang). Its intensity is along the
@@ -1864,22 +1892,23 @@ void accumulateLocalLights(LocalLightReceiver receiver, BrdfSurface brdf, Surfac
         float attenuation = (1.0 - smoothstep(range * 0.9, range, distance)) / max(distance * distance, 0.0001);
         // Its photometric profile towards the receiver, from the emitter's centre (points and spots; rectangles have none).
         attenuation *= localLightProfile(light, -offset / max(distance, 0.0001));
+        float3 lightColor = localLightRecords[light].colorIntensity.rgb * localLightRecords[light].colorIntensity.w;
         if (localLightType(light) == LocalLightSpot)
         {
+            lightColor *= localLightCookie(light, -l);
             attenuation *= smoothstep(localLightRecords[light].settings.z, max(localLightRecords[light].settings.w, localLightRecords[light].settings.z + 0.000001), dot(-l, localLightRecords[light].directionSpot.xyz));
             if (attenuation > 0 && localLightRecords[light].settings.y >= 0)
                 visibility = evaluateSpotVirtualShadow(uint(localLightRecords[light].settings.y), shadowPosition,
                     shadowReceiver, l, receiver.worldDx, receiver.worldDy);
         }
         if (farNdotL > 0.0)
-            lighting += receiver.diffuseTransmittance / PI * farNdotL * localLightRecords[light].colorIntensity.rgb *
-                             localLightRecords[light].colorIntensity.w * attenuation * visibility;
+            lighting += receiver.diffuseTransmittance / PI * farNdotL * lightColor * attenuation * visibility;
         visibility *= microShadowing(receiver.occlusion, nl) *
                       localLightVisibility(receiver.screenPosition, transparentPass, light);
-        const float3 pointRadiance = localLightRecords[light].colorIntensity.rgb * localLightRecords[light].colorIntensity.w * attenuation * visibility;
+        const float3 pointRadiance = lightColor * attenuation * visibility;
         if(customLighting)
             lighting += evaluateShaderGraphLighting(shaderGraph,graphState,l,
-                localLightRecords[light].colorIntensity.rgb*localLightRecords[light].colorIntensity.w,attenuation,visibility);
+                lightColor,attenuation,visibility);
         else lighting += (diffusePoint + specularPoint) * pointRadiance;
         specularLighting += specularPoint * pointRadiance;
     }
@@ -2126,6 +2155,7 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
     localReceiver.screenPosition = input.position;
     localReceiver.occlusion = materialOcclusion;
     localReceiver.diffuseTransmittance = diffuseTransmittance;
+    localReceiver.lightChannels = surfaceLightChannels();
     // A pipeline whose local lights the deferred pass adds (kSurfaceDeferredLocalLights) leaves them out here.
     if (!kSurfaceDeferredLocalLights || transparentPass)
         accumulateLocalLights(localReceiver, brdf, layers, transparentPass, customLighting, graphState, pointLighting,

@@ -247,7 +247,7 @@ namespace PlutoGE::render
         const bool crownLeaves = draw.twoSided && draw.foliageCrown.w > 0.0f;
         return draw.mesh && draw.mesh->IsValid() && !draw.shaderGraphProgram && !draw.terrainLayers && !HasFoliageWind(draw) &&
                !crownLeaves &&
-               draw.surfaceType == 0 && draw.alphaMode == 0 && !draw.outlinePass &&
+               draw.surfaceType == 0 && draw.alphaMode == 0 && !draw.outlinePass && draw.lightChannels == 1 &&
                (!draw.instanceModels || draw.instanceModels->size() == 1);
     }
 

@@ -53,6 +53,7 @@
 #include "PlutoGE/scene/components/IblCaptureComponent.h"
 #include "PlutoGE/scene/components/BakedLightingComponent.h"
 #include "PlutoGE/scene/components/LightComponent.h"
+#include "PlutoGE/render/LightCookieConfig.h"
 #include "PlutoGE/scene/components/PhysicalSkyComponent.h"
 #include "PlutoGE/scene/components/ParticleSystemComponent.h"
 #include "PlutoGE/scene/components/RigidbodyComponent.h"
@@ -96,6 +97,40 @@ namespace PlutoGE::ui
 {
     namespace
     {
+        // Light channels (docs/LIGHT_CHANNELS.md) as eight toggle boxes in one row, numbered 1 to 8. At least one stays
+        // on: clearing the last returns to channel 1. Returns true when `mask` changed.
+        bool RenderLightChannelMask(const char *label, std::uint8_t &mask, const char *tooltip)
+        {
+            bool changed = false;
+            ImGui::PushID(label);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(label);
+            ImGui::SetItemTooltip("%s", tooltip);
+            for (int channel = 0; channel < 8; ++channel)
+            {
+                ImGui::SameLine(0.0f, channel == 0 ? ImGui::GetStyle().ItemInnerSpacing.x * 2.0f : 2.0f);
+                const std::uint8_t bit = std::uint8_t(1u << channel);
+                const bool on = (mask & bit) != 0;
+                if (on)
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+                char text[4];
+                std::snprintf(text, sizeof(text), "%d", channel + 1);
+                ImGui::PushID(channel);
+                if (ImGui::Button(text, ImVec2(ImGui::GetFrameHeight(), 0.0f)))
+                {
+                    const std::uint8_t next = std::uint8_t(mask ^ bit);
+                    mask = next == 0 ? std::uint8_t(1) : next;
+                    changed = true;
+                }
+                ImGui::PopID();
+                if (on)
+                    ImGui::PopStyleColor();
+                ImGui::SetItemTooltip("%s", tooltip);
+            }
+            ImGui::PopID();
+            return changed;
+        }
+
         constexpr std::size_t kInspectorPathBufferSize = 512;
         constexpr std::size_t kNewScriptNameBufferSize = 128;
         constexpr int kScriptCoreSearchAncestorLimit = 8;
@@ -3426,6 +3461,46 @@ namespace PlutoGE::ui
 
                             ImGui::PushID(propertyIndex++);
                             bool renderedCustomLightProperty = false;
+                            if (dynamic_cast<scene::LightComponent *>(componentPtr))
+                            {
+                                if (property.name == "Cookie")
+                                {
+                                    std::string selection = property.value;
+                                    if (RenderProjectAssetPicker("Cookie", editorShell.GetProject(),
+                                                                 assets::ProjectAssetType::Texture, selection))
+                                    {
+                                        property.value = std::move(selection);
+                                        propertiesChanged = true;
+                                    }
+                                    ImGui::SetItemTooltip(
+                                        "An image projected over the spot's cone that tints and masks its light:\n"
+                                        "window frames, leaves, stage gobos. White passes the light, black blocks it.\n"
+                                        "The image's right edge follows the light's X axis; rotate the light to turn it.\n"
+                                        "Up to %d different cookies light a frame; further spots shine uncookied.",
+                                        PLUTO_LIGHT_COOKIE_CAPACITY);
+                                    renderedCustomLightProperty = true;
+                                }
+                                else if (property.name == "Light Channels")
+                                {
+                                    auto channels = std::uint8_t(std::clamp(std::atoi(property.value.c_str()), 1, 255));
+                                    if (RenderLightChannelMask("Light Channels", channels,
+                                            "The meshes this light reaches: those sharing a highlighted channel\n"
+                                            "(each mesh's Light Channels, channel 1 by default).\n"
+                                            "Fog and particles ignore channels."))
+                                    {
+                                        property.value = std::to_string(channels);
+                                        propertiesChanged = true;
+                                    }
+                                    renderedCustomLightProperty = true;
+                                }
+                                else if (property.name == "IES Profile")
+                                {
+                                    propertiesChanged |= RenderPropertyEditor(property);
+                                    ImGui::SetItemTooltip("A photometric (.ies) file shaping the light by direction: its\n"
+                                                          "path relative to the project. Empty shines evenly.");
+                                    renderedCustomLightProperty = true;
+                                }
+                            }
                             if (dynamic_cast<scene::IKComponent *>(componentPtr))
                             {
                                 auto display=property;
@@ -3799,6 +3874,16 @@ namespace PlutoGE::ui
         renderFlag("Cast Shadows", meshComponent.GetCastShadows(), [&](bool value) { meshComponent.SetCastShadows(value); },
                    "Cast Shadows");
         ImGui::SetItemTooltip("Turn off for parts whose shadow nobody sees, such as lamp lenses: each caster costs time every frame.");
+        if (auto channels = meshComponent.GetLightChannels(); RenderLightChannelMask("Light Channels", channels,
+                "The point, spot and rect lights that reach this mesh: those sharing a highlighted channel.\n"
+                "Use it to light a character or a hero prop without lighting the room around it.\n"
+                "The sun, sky and baked light reach every channel. Meshes off channel 1 alone\n"
+                "shade in the forward pass, which costs a little more per pixel."))
+        {
+            meshComponent.SetLightChannels(channels);
+            entity.AddPrefabOverride("Component:MeshComponent:Light Channels");
+            editorShell.MarkSceneDirty();
+        }
         const auto renderDistance = [&](const char *label, float value, auto &&apply, const char *tooltip)
         {
             ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);

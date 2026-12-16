@@ -43,6 +43,7 @@ namespace PlutoGE::render
             && a.diffuseTransmission == b.diffuseTransmission
             && a.diffuseTransmissionColor == b.diffuseTransmissionColor
             && a.diffuseTransmissionAlbedoTint == b.diffuseTransmissionAlbedoTint
+            && a.lightChannels == b.lightChannels
             && a.surfaceType == b.surfaceType
             && a.transmission == b.transmission
             && a.ior == b.ior
@@ -205,6 +206,7 @@ namespace PlutoGE::render
         HashBatchValue(hash, draw.diffuseTransmission);
         HashBatchValue(hash, draw.diffuseTransmissionColor);
         HashBatchValue(hash, draw.diffuseTransmissionAlbedoTint);
+        HashBatchValue(hash, draw.lightChannels);
         HashBatchValue(hash, draw.surfaceType);
         HashBatchValue(hash, draw.transmission);
         HashBatchValue(hash, draw.ior);

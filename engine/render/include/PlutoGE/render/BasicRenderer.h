@@ -17,6 +17,7 @@
 #include "PlutoGE/render/ForestHaze.h"
 #include "PlutoGE/render/ImpostorLayout.h"
 #include "PlutoGE/render/LightProfile.h"
+#include "PlutoGE/render/LightCookieConfig.h"
 #include "PlutoGE/render/LocalLight.h"
 #include "PlutoGE/render/LodDistanceScale.h"
 #include "PlutoGE/render/Outline.h"
@@ -110,6 +111,7 @@ namespace PlutoGE::render
     class LightClusterGrid;
     struct LocalLightRecord;
     class LightProfileAtlas;
+    class LightCookieAtlas;
     class GpuDrivenOpaque;
     class GpuInstanceCulling;
     class DetailGrassRenderer;
@@ -404,6 +406,8 @@ namespace PlutoGE::render
         BasicPostProcessShaderPackage glassSceneCopy;
         BasicPostProcessShaderPackage glassColorCopy, glassDepthCopy;
         BasicPostProcessShaderPackage decals, decalSnapshot;
+        // Draws spot light cookies into their atlas layers (LightCookieCopy.slang).
+        BasicPostProcessShaderPackage lightCookieCopy;
         BasicPostProcessShaderPackage skyQuadrature;
         BasicPostProcessShaderPackage cloudShadow;
         BasicPostProcessShaderPackage cloudTemporal;
@@ -880,6 +884,10 @@ namespace PlutoGE::render
         float diffuseTransmission = 0.0f;
         glm::vec3 diffuseTransmissionColor{1.0f};
         float diffuseTransmissionAlbedoTint = 0.0f;
+        // The light channels this draw receives local lights on (docs/LIGHT_CHANNELS.md): bit i is channel i + 1. A
+        // local light lights the draw when their masks share a bit; the sun and ambient light every channel. Draws off
+        // the default (1) shade forward, outside the deferred local-light and GPU-driven paths.
+        std::uint8_t lightChannels = 1;
         std::uint32_t surfaceType = 0;
         float transmission = 0.0f;
         float ior = 1.45f;
@@ -1070,6 +1078,12 @@ namespace PlutoGE::render
         // A photometric profile (docs/LIGHT_PROFILES.md) shaping a point or spot light's intensity by direction;
         // `intensity` is then its peak. Rectangles ignore it.
         LightProfileBinding profile;
+        // Bit i lights draws on light channel i + 1 (BasicDraw::lightChannels).
+        std::uint8_t lightChannels = 1;
+        // A spot light's cookie (docs/LIGHT_COOKIES.md): an image projected over its cone that tints and masks it, with
+        // `cookieRight` the image's +x direction (made orthogonal to the spot's axis). Point lights ignore it.
+        rhi::TextureHandle cookie;
+        glm::vec3 cookieRight{1.0f, 0.0f, 0.0f};
         // The intensity passes that light without the profile's directions use (global illumination): the profile's
         // mean, so they receive the light's whole output.
         [[nodiscard]] float UnshapedIntensity() const noexcept { return intensity * profile.UnshapedScale(); }
@@ -1406,6 +1420,8 @@ namespace PlutoGE::render
         // Local lights the view shades, and those it leaves out past PLUTO_MAX_LOCAL_LIGHTS (least important first).
         std::size_t shadedLocalLights = 0;
         std::size_t droppedLocalLights = 0;
+        // Spot lights this frame whose cookie found no atlas layer (PLUTO_LIGHT_COOKIE_CAPACITY): shone uncookied.
+        std::uint32_t overflowedLightCookies = 0;
         // Light-cluster culling dispatches; unchanged views and lights reuse the previous masks.
         std::uint32_t lightClusterUpdates = 0;
         // Opaque draws submitted through GPU-driven multi-draw indirect calls, those calls, and live bindless materials.
@@ -1533,6 +1549,7 @@ namespace PlutoGE::render
         // The local lights' photometric profiles (BasicLit.slang lightProfileAtlas; LightProfileConfig.h).
         static constexpr std::uint32_t LightProfileSlot = PLUTO_LIGHT_PROFILE_SLOT;
         static constexpr std::uint32_t LightProfileAtlasBinding = PLUTO_LIGHT_PROFILE_BINDING;
+        static constexpr std::uint32_t LightCookieSlot = PLUTO_LIGHT_COOKIE_SLOT;
 
         // Runs outside a rendering pass with command recording open. The
         // callback may append camera work, but must not begin or submit a frame.
@@ -1955,6 +1972,7 @@ namespace PlutoGE::render
         std::unique_ptr<LightClusterGrid> m_lightClusters;
         std::vector<LocalLightRecord> m_localLightRecordScratch;
         std::unique_ptr<LightProfileAtlas> m_lightProfiles;
+        std::unique_ptr<LightCookieAtlas> m_lightCookies;
         bool m_clusteredLighting = true;
         std::unique_ptr<RhiGpuSkinning> m_gpuSkinning;
         std::unique_ptr<DeferredProbeIrradiance> m_deferredProbeIrradiance;

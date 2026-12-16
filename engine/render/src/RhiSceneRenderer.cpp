@@ -1718,6 +1718,7 @@ namespace PlutoGE::render
                 draw.lightmap = command.lightmap;
                 if (command.probeDebug.x > 0) draw.contributesToGi = false;
                 draw.castsShadow = draw.castsShadow && command.castsShadow;
+                draw.lightChannels = command.lightChannels == 0 ? std::uint8_t(1) : command.lightChannels;
                 draw.staticGeometry = command.isStatic;
                 draw.hasMoved = command.hasMoved;
                 draw.foliageWind = command.foliageWind;
@@ -2016,6 +2017,12 @@ namespace PlutoGE::render
                 local.contactShadowLength = m_graphicsQuality.AllowsContactShadows() ? light->contactShadowLength : 0.0f;
                 local.tracedShadows = lighting.localShadowsEnabled && light->tracedShadows && m_graphicsQuality.AllowsTracedShadows();
                 local.volumetricScattering = light->volumetricScattering;
+                local.lightChannels = light->lightChannels == 0 ? std::uint8_t(1) : light->lightChannels;
+                if (light->type == scene::LightType::Spot && light->cookie)
+                {
+                    local.cookie = uploadTexture(light->cookie, rhi::Format::R8G8B8A8Srgb, TextureCacheKind::Srgb, "Light cookie");
+                    local.cookieRight = light->right;
+                }
                 // Nadir along the light's forward axis (a spot's beam), horizontal 0 along its x axis.
                 if (light->type != scene::LightType::Rect)
                     local.profile = {light->profile, light->direction, light->right};
@@ -3018,6 +3025,7 @@ namespace PlutoGE::render
         m_timingStats.tracedShadowLights = frameStats.tracedShadowLights;
         m_timingStats.shadedLocalLights = frameStats.shadedLocalLights;
         m_timingStats.droppedLocalLights = frameStats.droppedLocalLights;
+        m_timingStats.overflowedLightCookies = frameStats.overflowedLightCookies;
         m_timingStats.rayTracedMovingInstances = frameStats.rayTracedMovingInstances;
         m_timingStats.lightOcclusionSource = frameStats.lightOcclusionSource ? frameStats.lightOcclusionSource : "";
         m_timingStats.occlusion = frameStats.occlusion;

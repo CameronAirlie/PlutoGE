@@ -50,6 +50,7 @@ add_library(PlutoGERender
     src/lighting/LightVisibilitySlots.cpp
     src/lighting/LightProfile.cpp
     src/lighting/LightProfileAtlas.cpp
+    src/lighting/LightCookieAtlas.cpp
     src/lighting/LocalLightSelection.cpp
     src/lighting/LocalLightPacking.cpp
     src/lighting/WorldLightOcclusionSources.cpp
@@ -202,6 +203,7 @@ if (PLUTO_SLANGC_EXECUTABLE)
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SceneLightingParameters.slang"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/LightClusters.slang"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/LocalLightRecords.slang"
+                "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/LightCookieConfig.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/BindlessMaterials.slang"
                 "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/LightClusterConfig.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/LightVisibilityConfig.h"
@@ -325,6 +327,7 @@ if (PLUTO_SLANGC_EXECUTABLE)
     endfunction()
 
     pluto_add_slang_graphics_shader(ThumbnailCopy "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ThumbnailCopy.slang" vertexMain fragmentMain)
+    pluto_add_slang_graphics_shader(LightCookieCopy "${CMAKE_CURRENT_SOURCE_DIR}/shaders/LightCookieCopy.slang" vertexMain fragmentMain)
     pluto_add_slang_graphics_shader(PortraitCopy "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PortraitCopy.slang" vertexMain fragmentMain)
     pluto_add_slang_graphics_shader(RenderTextureResolve "${CMAKE_CURRENT_SOURCE_DIR}/shaders/RenderTextureResolve.slang" vertexMain fragmentMain)
     pluto_add_slang_graphics_shader(CameraStackComposite "${CMAKE_CURRENT_SOURCE_DIR}/shaders/CameraStackComposite.slang" vertexMain fragmentMain)

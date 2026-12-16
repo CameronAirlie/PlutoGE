@@ -22,7 +22,7 @@ each step has to meet the editor rules below before it counts as done.
 | # | Step | Group | State |
 | --- | --- | --- | --- |
 | 1 | Local light cap lifted to 256 (storage-buffer lights, clustered index words) + "lights dropped" warnings | Lights | Done |
-| 2 | Light channels and light cookies (spot/rect) | Lights | Planned |
+| 2 | Light channels and spot light cookies | Lights | Done |
 | 3 | Shared local-light shadow atlas (more shadowed spots/points, non-VSM spots) | Lights | Planned |
 | 4 | Decals before lighting (albedo/normal/roughness/metallic/emissive channels, batched) | Materials | Planned |
 | 5 | Anisotropic GGX; shader-graph AO / clear coat / anisotropy outputs | Materials | Planned |
@@ -67,3 +67,29 @@ the budget was raised with a dated note.
 
 Not measured: shading cost with hundreds of lights on the Vega 8 (clusters cull per tile, but a dense cluster now walks
 up to 256 bits). Shadowed local lights are unchanged (4 point cubes, 4 VSM spots) until step 3.
+
+## Step 2: light channels and spot cookies
+
+Before: every local light lit every surface, and a light's colour was uniform across its cone.
+
+- **Channels** (`docs/LIGHT_CHANNELS.md`). Lights and meshes carry an 8-bit Light Channels mask (default channel 1).
+  The record's `extra.y` holds the light's mask; the draw's sits in the spare `BasicSurfaceParameters.textures.z` lane,
+  so bound and bindless materials read it alike. Draws off the default shade forward: they are excluded from the
+  deferred local-light pass and the GPU-driven bindless path, and the mask is part of the batching key. The sun, sky,
+  baked light, fog and particles ignore channels.
+- **Cookies** (`docs/LIGHT_COOKIES.md`). A spot light's Cookie texture is drawn into one of 8 sRGB layers of a
+  256 x 2048 atlas (`LightCookieAtlas`, `LightCookieCopy.slang`) when it first takes a layer, from the "Local light
+  records" scene-graph pass. The record holds the layer (`extra.z`) and the image's right axis (`shape.yzw`);
+  `localLightCookie` projects it over the outer cone. Texture slot 48 / binding 52; `MaxResourceSlots` went from 48 to
+  64 to make room.
+- **Editor.** The Light inspector shows Cookie as a texture asset picker and Light Channels as eight toggle buttons, with
+  tooltips; the Mesh inspector has the same Light Channels row. The viewport warns "N cookies over budget" when more
+  than 8 distinct cookies light a frame.
+- **Rect light cookies** were left out: a rectangle's LTC integral has no single direction to look the image up by.
+
+Tests: `PlutoGEVulkanRhiTests` gains a cookie and channel check. A spot through a half-black cookie leaves the black
+side unlit (0 of 122 pixels) and the white side as bright as without it (96 of 102). A channel-2 floor stays unlit by a
+channel-1 spot and is lit once the spot also reaches channel 2.
+
+Not verified by hand: the editor rows, and cookies in a real scene on the Vega 8 (the atlas redraws only when a cookie
+takes a new layer, so its steady cost is one texture sample per cookied spot per pixel).

@@ -113,6 +113,8 @@ namespace PlutoGE::render
         std::size_t lightVisibilitySlots = 0, tracedShadowLights = 0, rayTracedMovingInstances = 0;
         // Local lights shaded, and those that light the view but missed the PLUTO_MAX_LOCAL_LIGHTS budget.
         std::size_t shadedLocalLights = 0, droppedLocalLights = 0;
+        // Spot lights whose cookie found no atlas layer (PLUTO_LIGHT_COOKIE_CAPACITY distinct cookies a frame).
+        std::uint32_t overflowedLightCookies = 0;
         std::string lightOcclusionSource;
         std::size_t recordedGeometryDepthDrawCount = 0;
         std::uint32_t geometryColorOutputs = 0;

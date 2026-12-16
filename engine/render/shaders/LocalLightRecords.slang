@@ -14,10 +14,11 @@ struct LocalLightRecord
     float4 settings;
     float4 directionSpot;   // xyz spot or rectangle forward; w type (LocalLightPoint, LocalLightSpot, LocalLightRect)
     float4 shape;           // x source radius (rectangles: half height); yzw tube axis times length (rectangles: right
-                            // axis times half width)
+                            // axis times half width; spots with a cookie: the cookie's unit right axis)
     float4 profileAxis;     // photometric profile nadir, w atlas layer (-1 none)
     float4 profileRight;    // the profile's horizontal angle 0 direction
-    // x light visibility mask slot plus one (0 none); yzw reserved (light channels and cookies).
+    // x light visibility mask slot plus one (0 none); y light channel mask (receivers sharing a bit are lit);
+    // z cookie atlas layer plus one (0 none; spots only); w reserved.
     float4 extra;
 };
 

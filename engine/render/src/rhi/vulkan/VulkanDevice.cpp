@@ -2764,7 +2764,7 @@ namespace PlutoGE::render::rhi::vulkan
         static constexpr std::size_t MaxDescriptorBindings = 64;
         // Slots 0..31 cover existing lighting; slot 32 is glass's opaque SSR snapshot; 33 onwards the lit
         // pipelines' optional surface textures (BasicRenderer::SurfaceTextureSlot) and area-light tables.
-        static constexpr std::size_t MaxResourceSlots = 48;
+        static constexpr std::size_t MaxResourceSlots = 64;
         static constexpr std::size_t MaxCachedDescriptorSetsPerFrame = 8192;
         static constexpr std::uint32_t MaxTimestampQueries = 256;
         static constexpr std::size_t MaxInlineUploadBytes = 65536; // vkCmdUpdateBuffer's limit

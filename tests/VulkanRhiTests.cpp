@@ -311,6 +311,7 @@ int main(int argc, char **argv)
         shaders.particleInstancedVertex.spirv = ReadSpirv("ParticlesInstanced.vertex.spv");
         shaders.decals = { { .spirv = ReadSpirv("Decals.vertex.spv") }, { .spirv = ReadSpirv("Decals.fragment.spv") } };
         shaders.decalSnapshot = { { .spirv = ReadSpirv("DecalSnapshot.vertex.spv") }, { .spirv = ReadSpirv("DecalSnapshot.fragment.spv") } };
+        shaders.lightCookieCopy = { { .spirv = ReadSpirv("LightCookieCopy.vertex.spv") }, { .spirv = ReadSpirv("LightCookieCopy.fragment.spv") } };
         shaders.particles.fragmentShader.spirv = ReadSpirv("Particles.fragment.spv");
         LoadRenderOptimizationShaders(shaders);
         if (argc > 1 && std::string_view(argv[1]) == "--source-texture-refresh")
@@ -888,6 +889,7 @@ int main(int argc, char **argv)
         CheckLightClusters(renderer, [&](auto texture) { return device.ReadTextureRgba8(texture); },
                            device.GetImmediateContext().SupportsAsyncCompute());
         CheckManyLocalLights(renderer, [&](auto texture) { return device.ReadTextureRgba8(texture); });
+        CheckLightCookiesAndChannels(renderer, device, [&](auto texture) { return device.ReadTextureRgba8(texture); });
         if (argc > 1 && std::string_view(argv[1]) == "--light-clusters")
             return 0;
         CheckDeferredLocalLights(renderer, [&](auto texture) { return device.ReadTextureRgba8(texture); });

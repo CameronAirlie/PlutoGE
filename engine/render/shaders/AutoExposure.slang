@@ -7,6 +7,9 @@
 [[vk::binding(6, 0)]] Sampler2D exposureTexture : register(t6, space0);
 // Histogram metering's bins (AutoExposureHistogram.slang); bound for both modes, read only by Histogram.
 [[vk::binding(7, 0)]] StructuredBuffer<uint> exposureHistogram : register(t7, space0);
+// Bloom's glow when the fused tone and color pass composites it (lane 6: x intensity, y 1 when bound): the meter sees
+// the scene as the separate Bloom composite would have left it.
+[[vk::binding(8, 0)]] Sampler2D bloomTexture : register(t8, space0);
 
 [shader("vertex")]
 FullscreenVertexOutput vertexMain(uint vertexId : SV_VertexID) { return fullscreenVertex(vertexId); }
@@ -80,7 +83,10 @@ float meterMain(FullscreenVertexOutput input) : SV_Target
         {
             float2 uv = (float2(x, y) + 0.5) / float(sampleExtent);
             uv = orientFullscreenUv(uv, pass.flipY);
-            logarithmicLuminance += log(luminance(sceneTexture.Sample(uv).rgb));
+            float3 color = sceneTexture.Sample(uv).rgb;
+            if (pass.parameters[6].y > 0.5)
+                color += max(bloomTexture.Sample(uv).rgb, 0.0) * max(pass.parameters[6].x, 0.0);
+            logarithmicLuminance += log(luminance(color));
         }
     }
     const float averageLuminance = exp(logarithmicLuminance / float(sampleExtent * sampleExtent));

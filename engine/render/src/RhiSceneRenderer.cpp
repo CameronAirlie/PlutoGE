@@ -3040,6 +3040,7 @@ namespace PlutoGE::render
         m_timingStats.shadowCascadeUpdateCount = frameStats.shadowCascadeUpdates;
         m_timingStats.shadowFaceCulledDrawCount = frameStats.shadowFaceCulledDraws;
         m_timingStats.positionStreamShadowDrawCount = frameStats.positionStreamShadowDraws;
+        m_timingStats.fusedPostPassCount = frameStats.fusedPostPasses;
         m_timingStats.shadowCascadeCacheHitCount = frameStats.shadowCascadeCacheHits;
         m_timingStats.shadowCascadeTargetCount = frameStats.shadowCascadeTargets;
         m_timingStats.shadowCastersBelowTexelSize = frameStats.shadowCastersBelowTexelSize;

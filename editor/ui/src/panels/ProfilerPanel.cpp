@@ -340,6 +340,12 @@ namespace PlutoGE::ui
         ImGui::Text("  Post process: %.2f ms, upscaler: %.2f ms, submit: %.2f ms",
                     rhiScene.postProcessRecordingMs, rhiScene.temporalUpscalerMs,
                     rhiScene.submitMs);
+        ImGui::Text("  Fused post passes: %llu folded into tone and color",
+                    static_cast<unsigned long long>(rhiScene.fusedPostPassCount));
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("A Bloom composite and an Auto Exposure application placed directly ahead of Tone\n"
+                              "Mapping, Gamma or Color Grading run inside the fused tone and color pass, saving a\n"
+                              "full-screen read and write each. Another effect between them keeps the passes separate.");
         ImGui::Text("  Camera stack composition: %.2f ms", rhiScene.cameraCompositionMs);
         for (const auto &scope : rhi.gpuScopes)
             ImGui::Text("%s: %.2f ms GPU, %.2f ms CPU recording", scope.name.c_str(),

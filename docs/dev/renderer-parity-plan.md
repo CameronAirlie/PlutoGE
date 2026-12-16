@@ -32,7 +32,7 @@ each step has to meet the editor rules below before it counts as done.
 | 9 | RG16F motion vectors | Bandwidth | Done |
 | 10 | Back-face culled shadow casters for closed meshes (auto-detected at import) | Bandwidth | Done (cascades; VSM, local lights, skinned stay unculled) |
 | 11 | Quantised vertex format + position-only stream | Bandwidth | Partly done (position stream for batched cascade casters; quantised vertices deferred) |
-| 12 | Fused post passes (exposure apply, bloom composite, CA, vignette/grain, sharpen) | Bandwidth | Planned |
+| 12 | Fused post passes (exposure apply, bloom composite, CA, vignette/grain, sharpen) | Bandwidth | Done (bloom composite, exposure apply; CA, FXAA and sharpen stay separate) |
 | 13 | Compute TAA with LDS tile + Low tier; Low renders at 0.75 scale with TAA upsampling | Temporal | Planned |
 | 14 | Merged SSAO/SSGI visibility-bitmask pass (AO, bent normals, short-range bounce) | GI | Planned |
 | 15 | Indirect-count draws with compacted commands | Geometry | Planned |
@@ -376,3 +376,55 @@ Tests: `PlutoGEVulkanShadowPositionStreamTests` (`--shadow-position-stream`):
 The shadow, VSM, geometry arena, skinning, foliage, terrain, occlusion and DDGI suites pass (24 suites).
 
 Not measured: the saving.
+
+## Step 12: fused post passes
+
+Before:
+- tone mapping, gamma and grading already ran as one pass (`FusedColor.slang`);
+- vignette and grain are part of grading's operation;
+- the Bloom composite and the Auto Exposure application were full-screen passes of their own, each reading and
+  writing the whole RGBA16F image.
+
+**Folding.** When Bloom and/or Auto Exposure sit directly ahead of tone and color effects, they fold into the fused
+pass:
+- bloom's downsample and upsample chain runs as usual, but stops before its composite (`RenderBloom(composite =
+  false)` returns the glow);
+- the exposure meter runs as usual, but skips its application (`RenderAutoExposure` with `meteredExposure` returns
+  the 1x1 exposure);
+- the fused pass adds the glow, multiplies by the exposure, then runs the operations. Its `prefix` block carries the
+  bloom intensity and the bloom and exposure flags; the glow and exposure are bound at slots 2 and 3.
+
+**Exposure metering of the glow.** With bloom folded, the meter would see the scene before bloom, which changed the
+exposure (up to 83 levels in the check). So the meter (`AutoExposure.slang` binding 8) and the histogram build
+(`AutoExposureHistogram.slang` binding 3) add the glow they are given (lane 6: x intensity, y present). They then
+measure what the separate composite would have produced.
+
+**Stays separate:**
+- chromatic aberration, FXAA and upscaler sharpening: they sample neighbours, so folding them would run the whole
+  color chain at each tap;
+- any effect between Bloom, Auto Exposure and the tone and color effects keeps the passes separate.
+
+**Toggle.** `BasicRenderer::SetPostPassFusionEnabled` is on by default; switching it off is for comparisons.
+
+**Editor and docs:**
+- the Profiler's RHI section shows "Fused post passes: N folded into tone and color", with a tooltip giving the
+  order that folds;
+- the text profile report has the same line;
+- `docs/guide/presentation.md` tells authors which order folds.
+
+The image is the same, so there is no quality row.
+
+Tests: `PlutoGEVulkanPostPassFusionTests` (`--post-pass-fusion`). The test shader package loads `FusedColor` only for
+this check; the other checks keep separate passes.
+- Bloom with tone mapping, and exposure with tone and grading: 1 pass folded each, identical images.
+- Bloom, exposure, tone and grading: 2 passes folded, worst channel difference 1, mean 0.03. That is half-float
+  intermediates no longer written.
+- The same order with histogram metering: worst difference 1, mean 0.03.
+- Chromatic aberration in between: nothing folded.
+- Control: without bloom and exposure, the mean moves 45 levels.
+
+The auto exposure, bloom, HDR output, post-process, render optimization, upscaler, loading screen and native UI
+suites pass. `PlutoGECameraStackTests` was not run, because antivirus locked its exe (LNK1104).
+
+Not measured: the saving. At 1080p each folded pass reads and writes a 16.6 MB RGBA16F image, so both together
+save about 66 MB of traffic a frame.

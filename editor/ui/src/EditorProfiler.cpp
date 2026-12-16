@@ -569,6 +569,7 @@ namespace PlutoGE::ui
         report << "RHI instance binning CPU: " << rhiScene.instanceBinningMs << " ms\n";
         report << "RHI geometry recording CPU: " << rhiScene.geometryRecordingMs << " ms\n";
         report << "RHI post-process recording CPU: " << rhiScene.postProcessRecordingMs << " ms\n";
+        report << "RHI fused post passes (bloom composite, exposure apply): " << rhiScene.fusedPostPassCount << "\n";
         report << "RHI camera stack composition CPU: " << rhiScene.cameraCompositionMs << " ms\n";
         report << "RHI temporal upscaler CPU: " << rhiScene.temporalUpscalerMs << " ms\n";
         report << "RHI submit CPU: " << rhiScene.submitMs << " ms\n";

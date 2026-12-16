@@ -73,6 +73,7 @@
 #include "AtmosphereChecks.h"
 #include "HdrOutputChecks.h"
 #include "ShadowFaceCullingChecks.h"
+#include "PostPassFusionChecks.h"
 #include "SsrRenderingChecks.h"
 #include "TemporalMotionRenderingChecks.h"
 #include "TextureMipRenderingChecks.h"
@@ -277,6 +278,9 @@ int main(int argc, char **argv)
         loadPostProcess(BasicPostProcessEffectType::ChromaticAberration, "ChromaticAberration");
         loadPostProcess(BasicPostProcessEffectType::LensFlare, "LensFlare");
         loadPostProcess(BasicPostProcessEffectType::MotionBlur, "MotionBlur");
+        // The shipped package fuses tone and color passes; other checks here compare against separate passes.
+        if (argc > 1 && std::string_view(argv[1]) == "--post-pass-fusion")
+            shaders.fusedColor = spirvPass("FusedColor");
         constexpr std::array<const char *, 4> bloomModules{
             "BloomPrefilter", "BloomDownsample", "BloomUpsample", "BloomComposite"};
         for (std::size_t index = 0; index < bloomModules.size(); ++index)
@@ -902,6 +906,11 @@ int main(int argc, char **argv)
         {
             CheckClosedSurfaceDetection();
             CheckShadowFaceCulling(renderer, [&](auto texture) { return device.ReadTextureRgbaFloat(texture); });
+            return 0;
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "--post-pass-fusion")
+        {
+            CheckPostPassFusion(renderer, [&](auto texture) { return device.ReadTextureRgba8(texture); });
             return 0;
         }
         if (argc > 1 && std::string_view(argv[1]) == "--shadow-position-stream")

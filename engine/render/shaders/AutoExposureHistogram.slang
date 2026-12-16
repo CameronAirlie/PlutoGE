@@ -7,6 +7,8 @@
 
 [[vk::binding(0, 0)]] cbuffer Parameters : register(b0, space0) { PostProcessParameterBlock pass; };
 [[vk::binding(1, 0)]] Sampler2D sceneTexture : register(t1, space0);
+// Bloom's glow when the fused tone and color pass composites it (lane 6: x intensity, y 1 when bound).
+[[vk::binding(3, 0)]] Sampler2D bloomTexture : register(t3, space0);
 [[vk::binding(2, 0)]] RWStructuredBuffer<uint> histogram : register(u2, space0);
 
 groupshared uint localBins[PLUTO_EXPOSURE_BINS];
@@ -44,7 +46,10 @@ void buildMain(uint3 thread : SV_DispatchThreadID, uint index : SV_GroupIndex)
         for (uint tap = 0; tap < 4; ++tap)
         {
             const float2 uv = centre + (float2(tap & 1u, tap >> 1u) - 0.5) * 0.5 * cell;
-            InterlockedAdd(localBins[exposureBin(sceneTexture.SampleLevel(uv, 0.0).rgb)], weight);
+            float3 color = sceneTexture.SampleLevel(uv, 0.0).rgb;
+            if (pass.parameters[6].y > 0.5)
+                color += max(bloomTexture.SampleLevel(uv, 0.0).rgb, 0.0) * max(pass.parameters[6].x, 0.0);
+            InterlockedAdd(localBins[exposureBin(color)], weight);
         }
     }
     GroupMemoryBarrierWithGroupSync();

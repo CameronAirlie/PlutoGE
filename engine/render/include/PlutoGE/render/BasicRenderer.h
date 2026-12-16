@@ -1469,6 +1469,8 @@ namespace PlutoGE::render
         std::uint32_t decalBufferDraws = 0;
         // Auto exposure frames metered by histogram (AutoExposureHistogram.slang).
         std::uint32_t exposureHistograms = 0;
+        // Full-screen passes folded into the fused tone and color pass this frame (bloom composite, exposure apply).
+        std::uint32_t fusedPostPasses = 0;
         // Local lights with a shadow map in the local light shadow atlas, and shadow-casting lights left without one
         // (past BasicLighting::localShadowMapLimit or the atlas's room).
         std::size_t localShadowMaps = 0;
@@ -1809,6 +1811,10 @@ namespace PlutoGE::render
         // spreads highlights up to it and the frame keeps them in GetDisplayHdrTexture, the display target's twin
         // before UI and outlines, for DisplayOutputEncoder. 0 or 1 is SDR.
         void SetDisplayHeadroom(float headroom) noexcept { m_displayHeadroom = headroom; }
+        // A bloom composite and auto exposure application directly ahead of tone and color effects run inside the
+        // fused tone and color pass, saving a full-screen read and write each (step 12 of
+        // docs/dev/renderer-parity-plan.md). On by default; switching it off is for comparisons.
+        void SetPostPassFusionEnabled(bool enabled) noexcept { m_postPassFusionEnabled = enabled; }
         [[nodiscard]] float GetDisplayHeadroom() const noexcept { return m_displayHeadroom; }
         // Empty unless the last frame was rendered for an HDR display.
         [[nodiscard]] rhi::TextureHandle GetDisplayHdrTexture() const noexcept { return m_outputHdr; }
@@ -1973,17 +1979,31 @@ namespace PlutoGE::render
         std::uint64_t m_renderCount = 0, m_occlusionHierarchyRender = 0;
         glm::vec3 m_occlusionHierarchyCamera{0.0f};
         std::shared_ptr<ShaderGraphVariantCache> m_graphVariants;
+        // Passes RenderFusedColor folds in ahead of its operations.
+        struct FusedColorPrefix
+        {
+            rhi::TextureHandle bloom;      // Bloom's reconstructed glow (RenderBloom without its composite)
+            float bloomIntensity = 0.0f;
+            rhi::TextureHandle exposure;   // the metered exposure (RenderAutoExposure without its application)
+        };
         [[nodiscard]] rhi::TextureHandle RenderFusedColor(rhi::TextureHandle source,
             std::span<const BasicPostProcessEffect> effects, rhi::ICommandContext &commands,
-            std::size_t bufferIndex, std::size_t &targetIndex);
+            std::size_t bufferIndex, std::size_t &targetIndex, const FusedColorPrefix &prefix = {});
         [[nodiscard]] rhi::TextureHandle CompositeVolumetric(rhi::TextureHandle source,
             rhi::TextureHandle trace, std::uint32_t traceWidth, std::uint32_t traceHeight,
             rhi::ICommandContext &commands, std::size_t &targetIndex, rhi::TextureHandle oceanVolumeDepth = {});
+        // `composite` false: returns the reconstructed glow for the fused pass instead of the composited scene (null
+        // when bloom cannot run).
         [[nodiscard]] rhi::TextureHandle RenderBloom(rhi::TextureHandle source,
-                                                     const BasicPostProcessEffect &effect);
+                                                     const BasicPostProcessEffect &effect, bool composite = true);
+        // With `meteredExposure`, only meters: stores the 1x1 exposure texture there (null when exposure cannot run)
+        // and returns the source unchanged. `bloomGlow`: a glow not yet composited into the source, which the meter adds
+        // to what it measures.
         [[nodiscard]] rhi::TextureHandle RenderAutoExposure(rhi::TextureHandle source,
                                                             const BasicPostProcessEffect &effect,
-                                                            rhi::ICommandContext &commands, std::size_t &targetIndex);
+                                                            rhi::ICommandContext &commands, std::size_t &targetIndex,
+                                                            rhi::TextureHandle *meteredExposure = nullptr,
+                                                            rhi::TextureHandle bloomGlow = {}, float bloomIntensity = 0.0f);
         // Screen-space state for this frame's camera and G-buffer (see ScreenSpacePass.h).
         [[nodiscard]] ScreenSpaceView MakeScreenSpaceView(std::uint32_t width, std::uint32_t height) const;
         // Chooses this frame's light visibility slots and prepares the mask; `shadowMaps` flags the packed local lights
@@ -2257,6 +2277,7 @@ namespace PlutoGE::render
         bool m_opaqueShadowBatchingEnabled = true;
         bool m_shadowFaceCullingEnabled = true;
         bool m_positionStreamEnabled = true;
+        bool m_postPassFusionEnabled = true;
         bool m_parallelRecording = true;
         std::unique_ptr<GeometryArena> m_geometryArena;
         bool m_geometryArenaEnabled = true;

@@ -164,6 +164,8 @@ namespace PlutoGE::render
         std::size_t shadowFaceCulledDrawCount = 0;
         // Batched cascade caster draws that read only the packed position stream (12 bytes a vertex, not 72).
         std::size_t positionStreamShadowDrawCount = 0;
+        // Full-screen post passes (bloom composite, exposure apply) folded into the fused tone and color pass.
+        std::size_t fusedPostPassCount = 0;
         std::size_t shadowCascadeCacheHitCount = 0;
         std::size_t shadowCascadeTargetCount = 0;
         VirtualShadowStats virtualShadows;

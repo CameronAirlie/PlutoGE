@@ -153,6 +153,14 @@ Tune in this order so later effects do not obscure fundamental lighting errors:
 5. Bloom, grading, fog, depth of field, and motion blur: add enough to communicate
    the scene without hiding controls or important targets.
 
+Effect order matters for cost. Place **Bloom**, then **Auto Exposure**, directly
+ahead of **Tone Mapping**, **Gamma Correction** or **Color Grading**. In that
+order the renderer composites the bloom and applies the exposure inside the tone
+and color pass, which saves a full-screen pass for each. The image is the same. An
+effect placed between them, such as Chromatic Aberration, keeps the passes
+separate. The Profiler shows how many passes were folded on its "Fused post
+passes" line.
+
 SSAO approximates local occlusion. SSR and SSGI derive information from the camera
 view and cannot represent all off-screen geometry. Voxel cone tracing and other
 advanced GI paths have their own setup and cost; see [VCT world cache](../vct-world-cache.md).

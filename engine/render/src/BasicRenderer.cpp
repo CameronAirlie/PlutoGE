@@ -408,10 +408,11 @@ namespace PlutoGE::render
         struct alignas(16) FusedColorParameters
         {
             glm::vec4 header{0.0f};
+            glm::vec4 prefix{0.0f}; // bloom intensity, bloom on, exposure on (FusedColor.slang)
             std::array<ColorOperationParameters, kMaxFusedColorOperations> operations{};
         };
         static_assert(sizeof(ColorOperationParameters) == 16 + 16 * PLUTO_POST_PROCESS_LANES);
-        static_assert(sizeof(FusedColorParameters) == 16 + kMaxFusedColorOperations * sizeof(ColorOperationParameters));
+        static_assert(sizeof(FusedColorParameters) == 32 + kMaxFusedColorOperations * sizeof(ColorOperationParameters));
 
         int ColorOperationCode(BasicPostProcessEffectType type)
         {
@@ -1633,7 +1634,8 @@ namespace PlutoGE::render
             }
             if (hasShader(shaders.fusedColor))
                 m_fusedColorPipeline = createPostProcessPipeline(shaders.fusedColor.vertex,
-                    shaders.fusedColor.fragment, "Fused tone and color", BasicPostProcessEffectType::ColorGrading);
+                    shaders.fusedColor.fragment, "Fused tone and color", BasicPostProcessEffectType::ColorGrading,
+                    rhi::Format::R16G16B16A16Float, {2, 3}); // bloom glow and metered exposure
             constexpr std::array<const char *, 2> exposureNames{
                 "Auto exposure metering", "Auto exposure application"};
             for (std::size_t index = 0; index < m_autoExposurePipelines.size(); ++index)
@@ -1652,8 +1654,13 @@ namespace PlutoGE::render
                     {6, 0, 6, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment},
                 };
                 if (index == 0)
+                {
                     exposureDescriptor.resourceBindings.push_back(
                         {7, 0, 7, rhi::ResourceBindingType::StorageBuffer, rhi::ShaderStageMask::Fragment});
+                    // Bloom's glow, when the fused tone and color pass composites it.
+                    exposureDescriptor.resourceBindings.push_back(
+                        {8, 0, 8, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment});
+                }
                 exposureDescriptor.cullMode = rhi::CullMode::None;
                 exposureDescriptor.depthTest = false;
                 exposureDescriptor.depthWrite = false;
@@ -1678,9 +1685,10 @@ namespace PlutoGE::render
                     compute.resourceBindings = {
                         {0, 0, 0, rhi::ResourceBindingType::UniformBuffer, rhi::ShaderStageMask::Compute},
                         {1, 0, 1, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Compute},
-                        {2, 0, 2, rhi::ResourceBindingType::StorageBuffer, rhi::ShaderStageMask::Compute}};
+                        {2, 0, 2, rhi::ResourceBindingType::StorageBuffer, rhi::ShaderStageMask::Compute},
+                        {3, 0, 3, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Compute}};
                     if (index == 0) // The clear only writes the bins.
-                        compute.resourceBindings.erase(compute.resourceBindings.begin(), compute.resourceBindings.begin() + 2);
+                        compute.resourceBindings = {compute.resourceBindings[2]};
                     compute.debugName = histogramNames[index];
                     m_autoExposureHistogramPipelines[index] = rhi::GraphicsPipeline(device, device.CreateComputePipeline(compute));
                 }
@@ -6300,6 +6308,45 @@ namespace PlutoGE::render
                 evaluateTemporalUpscaler();
             if (temporalUpscalerEvaluated && effect.type == BasicPostProcessEffectType::TAA)
                 continue;
+            // Bloom and/or auto exposure directly ahead of tone and color effects: bloom's chain and the exposure meter
+            // run as usual, and their composite and application happen inside the fused pass.
+            if (m_postPassFusionEnabled && m_fusedColorPipeline &&
+                (effect.type == BasicPostProcessEffectType::Bloom || effect.type == BasicPostProcessEffectType::AutoExposure))
+            {
+                std::size_t cursor = effectCursor;
+                const BasicPostProcessEffect *bloom = nullptr, *exposure = nullptr;
+                if (postProcessEffects[cursor].type == BasicPostProcessEffectType::Bloom)
+                    bloom = &postProcessEffects[cursor++];
+                if (cursor < postProcessEffects.size() &&
+                    postProcessEffects[cursor].type == BasicPostProcessEffectType::AutoExposure)
+                    exposure = &postProcessEffects[cursor++];
+                std::size_t count = 0;
+                while (count < kMaxFusedColorOperations && cursor + count < postProcessEffects.size() &&
+                       ColorOperationCode(postProcessEffects[cursor + count].type) >= 0)
+                    ++count;
+                if (count > 0)
+                {
+                    FusedColorPrefix prefix;
+                    if (bloom)
+                    {
+                        const ScopedGpuTiming timing(commands, PostProcessScopeNames[static_cast<std::size_t>(bloom->type)]);
+                        prefix.bloom = RenderBloom(m_outputColor, *bloom, false);
+                        prefix.bloomIntensity = bloom->parameters[0].x;
+                    }
+                    if (exposure)
+                    {
+                        const ScopedGpuTiming timing(commands, PostProcessScopeNames[static_cast<std::size_t>(exposure->type)]);
+                        (void)RenderAutoExposure(m_outputColor, *exposure, commands, targetIndex, &prefix.exposure,
+                                                 prefix.bloom, prefix.bloomIntensity);
+                    }
+                    m_frameStats.fusedPostPasses += (prefix.bloom ? 1u : 0u) + (prefix.exposure ? 1u : 0u);
+                    const ScopedGpuTiming timing(commands, "RHI Fused Tone and Color");
+                    m_outputColor = RenderFusedColor(m_outputColor, postProcessEffects.subspan(cursor, count),
+                                                     commands, fusedBufferIndex++, targetIndex, prefix);
+                    effectCursor = cursor + count - 1;
+                    continue;
+                }
+            }
             if (m_fusedColorPipeline && ColorOperationCode(effect.type) >= 0)
             {
                 std::size_t count = 1;
@@ -6954,9 +7001,10 @@ namespace PlutoGE::render
 
     rhi::TextureHandle BasicRenderer::RenderFusedColor(rhi::TextureHandle source,
         std::span<const BasicPostProcessEffect> effects, rhi::ICommandContext &commands,
-        std::size_t bufferIndex, std::size_t &targetIndex)
+        std::size_t bufferIndex, std::size_t &targetIndex, const FusedColorPrefix &prefix)
     {
         FusedColorParameters parameters;
+        parameters.prefix = {prefix.bloomIntensity, prefix.bloom ? 1.0f : 0.0f, prefix.exposure ? 1.0f : 0.0f, 0.0f};
         parameters.header = {static_cast<float>(effects.size()),
             1.0f,
             static_cast<float>((m_frameIndex % 4096u) * (1.0 / 60.0)), DisplayHeadroomForPass()};
@@ -6981,6 +7029,9 @@ namespace PlutoGE::render
         commands.BindPipeline(m_fusedColorPipeline.Get());
         commands.BindUniformBuffer(0, buffer);
         commands.BindTexture(1, source, m_screenSampler.Get());
+        // Unused prefix slots still need a texture bound.
+        commands.BindTexture(2, prefix.bloom ? prefix.bloom : source, m_screenSampler.Get());
+        commands.BindTexture(3, prefix.exposure ? prefix.exposure : source, m_screenSampler.Get());
         commands.Draw(3);
         commands.EndRendering();
         return destination;
@@ -7019,14 +7070,19 @@ namespace PlutoGE::render
 
     rhi::TextureHandle BasicRenderer::RenderAutoExposure(rhi::TextureHandle source,
                                                          const BasicPostProcessEffect &effect,
-                                                         rhi::ICommandContext &commands, std::size_t &targetIndex)
+                                                         rhi::ICommandContext &commands, std::size_t &targetIndex,
+                                                         rhi::TextureHandle *meteredExposure,
+                                                         rhi::TextureHandle bloomGlow, float bloomIntensity)
     {
+        if (meteredExposure) *meteredExposure = {};
         if (!source || !m_autoExposurePipelines[0] || !m_autoExposurePipelines[1] ||
             !m_exposureHistoryTargets[0] || !m_exposureHistoryTargets[1])
             return source;
 
         auto parameters = effect.parameters;
         parameters[5].w = m_exposureHistoryValid ? 1.0f : 0.0f;
+        // Lane 6: a bloom glow the fused pass will composite, which the meter adds to what it measures.
+        parameters[6] = {bloomIntensity, bloomGlow ? 1.0f : 0.0f, 0.0f, 0.0f};
         // Histogram metering (AutoExposureHistogram.slang) needs its compute pipelines; without them the meter
         // averages.
         const bool histogram = parameters[2].x > 0.5f && m_autoExposureHistogramPipelines[0] &&
@@ -7059,6 +7115,7 @@ namespace PlutoGE::render
             commands.BindUniformBuffer(0, meterBuffer.Get());
             commands.BindTexture(1, source, m_screenSampler.Get());
             commands.BindStorageBuffer(2, m_autoExposureHistogram.Get());
+            commands.BindTexture(3, bloomGlow ? bloomGlow : source, m_screenSampler.Get());
             commands.Dispatch((PLUTO_EXPOSURE_GRID_X + PLUTO_EXPOSURE_GROUP_X - 1) / PLUTO_EXPOSURE_GROUP_X,
                               (PLUTO_EXPOSURE_GRID_Y + PLUTO_EXPOSURE_GROUP_Y - 1) / PLUTO_EXPOSURE_GROUP_Y, 1);
             commands.PipelineBarrier(rhi::BarrierAccess::ComputeShaderWrite, rhi::BarrierAccess::FragmentShaderRead);
@@ -7079,9 +7136,18 @@ namespace PlutoGE::render
                              m_screenSampler.Get());
         if (m_autoExposureHistogram)
             commands.BindStorageBuffer(7, m_autoExposureHistogram.Get());
+        commands.BindTexture(8, bloomGlow ? bloomGlow : source, m_screenSampler.Get());
         commands.Draw(3);
         commands.EndRendering();
 
+        if (meteredExposure)
+        {
+            // The fused tone and color pass applies it.
+            *meteredExposure = writeExposure.Get();
+            m_exposureHistoryIndex = 1u - m_exposureHistoryIndex;
+            m_exposureHistoryValid = true;
+            return source;
+        }
         // Sized like every other pass output: the post-process extent, which is the render size before an upscale.
         rhi::Texture *destination = &AcquirePostProcessTarget(targetIndex++, m_postProcessWidth, m_postProcessHeight);
         auto &applyBuffer = AcquirePostProcessBuffer(m_postProcessBufferCursor++);
@@ -8482,12 +8548,12 @@ namespace PlutoGE::render
     }
 
     rhi::TextureHandle BasicRenderer::RenderBloom(rhi::TextureHandle source,
-                                                  const BasicPostProcessEffect &effect)
+                                                  const BasicPostProcessEffect &effect, bool composite)
     {
         if (!source || !m_postProcessResourcePool ||
             std::ranges::any_of(m_bloomPipelines, [](const auto &pipeline)
                                 { return !pipeline; }))
-            return source;
+            return composite ? source : rhi::TextureHandle{};
 
         const auto levelCount = std::clamp(effect.quality, 1u, 8u);
         PostProcessGraph graph;
@@ -8517,9 +8583,13 @@ namespace PlutoGE::render
             graph.AddPass({.name = "Bloom upsample " + std::to_string(level - 1), .implementation = "upsample", .inputs = {{PostProcessPassDescriptor::InputSemantic::SceneColor, levels[level - 1]}, {PostProcessPassDescriptor::InputSemantic::Auxiliary0, reconstructed}}, .writes = {output}});
             reconstructed = output;
         }
-        const auto result = graph.AddResource({.name = "Bloom result",
-                                               .format = rhi::Format::R16G16B16A16Float});
-        graph.AddPass({.name = "Bloom composite", .implementation = "composite", .inputs = {{PostProcessPassDescriptor::InputSemantic::SceneColor, scene}, {PostProcessPassDescriptor::InputSemantic::Auxiliary0, reconstructed}}, .writes = {result}});
+        // Without the composite, the reconstructed glow is the graph's output (the fused pass composites it).
+        auto result = reconstructed;
+        if (composite)
+        {
+            result = graph.AddResource({.name = "Bloom result", .format = rhi::Format::R16G16B16A16Float});
+            graph.AddPass({.name = "Bloom composite", .implementation = "composite", .inputs = {{PostProcessPassDescriptor::InputSemantic::SceneColor, scene}, {PostProcessPassDescriptor::InputSemantic::Auxiliary0, reconstructed}}, .writes = {result}});
+        }
 
         const auto compiled = graph.Compile();
         m_postProcessResourcePool->Prepare(graph, compiled, m_postProcessWidth, m_postProcessHeight);

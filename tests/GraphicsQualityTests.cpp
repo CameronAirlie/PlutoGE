@@ -165,11 +165,13 @@ static void Run()
               low.cascadedShadows && !low.ambientOcclusion && !low.globalIllumination && !low.reflections &&
               !low.volumetrics && !low.bloom && !low.depthOfField && !low.motionBlur && low.foliageDetail == 0.6f &&
               !low.contactShadows && !low.tracedShadows && !low.foliageShadowSway && !low.terrainAntiTiling &&
+              !low.physicallyBasedSky && !low.AllowsPhysicallyBasedSky() &&
               low.grassDensity == 0.4f && low.grassDistance == 0.5f && low.fogSteps == 8);
         Check(medium.shadowResolution == 1024 && medium.shadowCascades == 2 && medium.shadowDistance == 80 &&
               medium.cascadedShadows && medium.ambientOcclusion && !medium.globalIllumination && !medium.reflections &&
               !medium.volumetrics && medium.bloom && !medium.depthOfField && !medium.motionBlur &&
-              medium.foliageDetail == 0.75f && medium.contactShadows && medium.grassDistance == 0.75f);
+              medium.foliageDetail == 0.75f && medium.contactShadows && medium.grassDistance == 0.75f &&
+              medium.physicallyBasedSky);
         Check(high.shadowResolution == 2048 && !high.cascadedShadows && high.globalIllumination && !high.depthOfField &&
               high.foliageDetail == 1.0f && high.fogSteps == 64 && high.anisotropicFiltering == 8);
         Check(ultra.shadowResolution == 4096 && ultra.shadowDistance == 300 && ultra.depthOfField && ultra.motionBlur &&

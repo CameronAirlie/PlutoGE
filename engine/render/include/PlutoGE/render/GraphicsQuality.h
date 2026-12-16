@@ -100,6 +100,9 @@ namespace PlutoGE::render
         float vctTraceResolution = 1.0f;
         bool reflections = true;
         std::uint32_t reflectionSteps = MaxReflectionSteps;
+        // A Physical Sky set to the Physically Based atmosphere (AtmosphereConfig.h) keeps it; off, it draws with the
+        // analytic model (about 0.3 ms less on an integrated GPU, no aerial perspective).
+        bool physicallyBasedSky = true;
         // Volumetric clouds. Fog is not skipped by any tier: the fog ceilings make it cheaper instead.
         bool volumetrics = true;
         std::uint32_t cloudSteps = MaxCloudSteps;
@@ -147,6 +150,7 @@ namespace PlutoGE::render
         void Apply(BasicLighting &lighting) const noexcept
         {
             if (!enabled) return;
+            if (!physicallyBasedSky) lighting.physicalSkyAtmosphere = glm::vec4(0.0f);
             lighting.shadowResolution = std::min(lighting.shadowResolution, shadowResolution);
             lighting.shadowCascadeCount = std::min(lighting.shadowCascadeCount, shadowCascades);
             lighting.shadowDistance = lighting.shadowDistance > 0 ? std::min(lighting.shadowDistance, shadowDistance) : shadowDistance;
@@ -181,6 +185,9 @@ namespace PlutoGE::render
             if (!enabled) return;
             switch (effect.type)
             {
+            case BasicPostProcessEffectType::PhysicalSky: // atmosphere.x: the Physically Based model
+                if (!physicallyBasedSky) effect.atmosphere = glm::vec4(0.0f);
+                break;
             case BasicPostProcessEffectType::SSAO: // quality: kernel samples (AdaptSsao)
                 effect.quality = std::min(effect.quality, ambientOcclusionSamples);
                 break;
@@ -260,6 +267,8 @@ namespace PlutoGE::render
         [[nodiscard]] bool AllowsContactShadows() const noexcept { return !enabled || contactShadows; }
         // Local lights carry their own traced-shadow flag; clear it unless this allows them.
         [[nodiscard]] bool AllowsTracedShadows() const noexcept { return !enabled || tracedShadows; }
+        // A Physically Based sky's atmosphere (BasicPostProcessEffect::atmosphere); clear it unless this allows it.
+        [[nodiscard]] bool AllowsPhysicallyBasedSky() const noexcept { return !enabled || physicallyBasedSky; }
 
         // Caps a detail grass layer's density and distances; the renderer sanitizes the result.
         void Apply(DetailGrassLayer &layer) const noexcept

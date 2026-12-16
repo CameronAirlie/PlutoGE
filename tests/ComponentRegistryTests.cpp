@@ -3,6 +3,7 @@
 #include "PlutoGE/scene/SceneSerializer.h"
 #include "PlutoGE/scene/components/AnimationComponent.h"
 #include "PlutoGE/scene/components/ActiveRagdollComponent.h"
+#include "PlutoGE/scene/components/PhysicalSkyComponent.h"
 #include "PlutoGE/scene/components/DecalComponent.h"
 #include "PlutoGE/scene/components/OceanComponent.h"
 #include "PlutoGE/scene/components/ScriptComponent.h"
@@ -127,6 +128,37 @@ namespace
         Require(old.GetAffectsAlbedo() && old.GetAffectsNormal() && !old.GetAffectsSurface() && old.GetNormalStrength() == 1.0f,
                 "An older decal did not load with the default options");
     }
+
+    // New skies use the Physically Based atmosphere; skies saved before the model existed keep the analytic one,
+    // and single-property loads (timelines, prefab overrides) leave the model alone.
+    void TestPhysicalSkyAtmosphereModel()
+    {
+        PhysicalSkyComponent fresh;
+        Require(fresh.GetSettings().atmosphereModel == PlutoGE::render::AtmosphereModel::PhysicallyBased,
+                "A new sky does not use the Physically Based atmosphere");
+        auto legacy = fresh.Serialize();
+        std::erase_if(legacy, [](const Property &property)
+                      { return property.name == "Atmosphere Model" || property.name == "Aerial Perspective"; });
+        PhysicalSkyComponent old;
+        old.Deserialize(legacy);
+        Require(old.GetSettings().atmosphereModel == PlutoGE::render::AtmosphereModel::Analytic,
+                "A sky saved before the atmosphere model did not load as Analytic");
+        PhysicalSkyComponent animated;
+        animated.Deserialize({{"Rayleigh Strength", PropertyType::Float, "2.0"}});
+        Require(animated.GetSettings().atmosphereModel == PlutoGE::render::AtmosphereModel::PhysicallyBased &&
+                    animated.GetSettings().rayleighStrength == 2.0f,
+                "A single-property load changed the atmosphere model");
+        auto settings = fresh.GetSettings();
+        settings.atmosphereModel = PlutoGE::render::AtmosphereModel::Analytic;
+        settings.aerialPerspectiveScale = 4.0f;
+        PhysicalSkyComponent changed;
+        changed.SetSettings(settings);
+        PhysicalSkyComponent loaded;
+        loaded.Deserialize(changed.Serialize());
+        Require(loaded.GetSettings().atmosphereModel == PlutoGE::render::AtmosphereModel::Analytic &&
+                    loaded.GetSettings().aerialPerspectiveScale == 4.0f,
+                "The atmosphere settings did not round-trip");
+    }
 }
 
 int main()
@@ -137,6 +169,7 @@ int main()
         TestCreateRoundTrips();
         TestAuthoringRules();
         TestDecalBufferProperties();
+        TestPhysicalSkyAtmosphereModel();
     }
     catch (const std::exception &error)
     {

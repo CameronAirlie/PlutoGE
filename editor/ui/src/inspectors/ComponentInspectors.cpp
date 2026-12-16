@@ -29,7 +29,7 @@ namespace PlutoGE::ui
                 (RegisterUIComponentInspectors(), RegisterUIStyleInspectors(), RegisterWindInspectors(), RegisterFoliageInspectors(),
                  RegisterDetailGrassInspectors(), RegisterOutfitInspectors(), RegisterProceduralTerrainInspectors(), RegisterSettlementInspectors(),
                  RegisterTerrainInspectors(),
-                 RegisterTerrainWorldInspectors(), RegisterWaterInspectors(), RegisterFogInspectors(), true);
+                 RegisterTerrainWorldInspectors(), RegisterWaterInspectors(), RegisterFogInspectors(), RegisterSkyInspectors(), true);
             (void)registered;
         }
     }

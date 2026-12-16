@@ -33,6 +33,7 @@ namespace PlutoGE::render
                     lighting.physicalSkyEnabled = true;
                     lighting.physicalSkyExposure = effect.exposure;
                     lighting.physicalSkyParameters = effect.parameters;
+                    lighting.physicalSkyAtmosphere = effect.atmosphere;
                     break;
                 }
             if (lighting.shadowMethod == ShadowMethod::Virtual &&

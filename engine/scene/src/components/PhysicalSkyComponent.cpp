@@ -40,6 +40,9 @@ namespace PlutoGE::scene
     {
         const auto &sky = m_settings;
         return {
+            {"Atmosphere Model", PropertyType::Enum, std::to_string(static_cast<int>(sky.atmosphereModel)),
+             {"Analytic", "Physically Based"}},
+            FloatProperty("Aerial Perspective", sky.aerialPerspectiveScale),
             FloatProperty("Rayleigh Strength", sky.rayleighStrength),
             FloatProperty("Mie Strength", sky.mieStrength),
             FloatProperty("Mie Anisotropy", sky.mieAnisotropy),
@@ -75,11 +78,21 @@ namespace PlutoGE::scene
     void PhysicalSkyComponent::Deserialize(const std::vector<Property> &properties)
     {
         auto &sky = m_settings;
+        // Skies saved before the atmosphere model existed keep the analytic sky they were authored with. Only a whole
+        // saved sky counts: timelines and prefab overrides deserialize single properties.
+        const auto has = [&](const char *name)
+        { return std::ranges::any_of(properties, [&](const Property &property) { return property.name == name; }); };
+        if (has("Rayleigh Strength") && has("Mie Strength") && has("Sun Intensity") && !has("Atmosphere Model"))
+            sky.atmosphereModel = render::AtmosphereModel::Analytic;
         for (const auto &property : properties)
         {
             const auto &name = property.name;
             const auto &value = property.value;
-            if (name == "Rayleigh Strength") sky.rayleighStrength = NonNegative(value);
+            if (name == "Atmosphere Model")
+                sky.atmosphereModel = std::stoi(value) == 0 ? render::AtmosphereModel::Analytic
+                                                            : render::AtmosphereModel::PhysicallyBased;
+            else if (name == "Aerial Perspective") sky.aerialPerspectiveScale = NonNegative(value);
+            else if (name == "Rayleigh Strength") sky.rayleighStrength = NonNegative(value);
             else if (name == "Mie Strength") sky.mieStrength = NonNegative(value);
             else if (name == "Mie Anisotropy") sky.mieAnisotropy = std::clamp(std::stof(value), -0.95f, 0.95f);
             else if (name == "Ozone Strength") sky.ozoneStrength = NonNegative(value);

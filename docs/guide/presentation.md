@@ -170,7 +170,11 @@ and several output resolutions on the intended hardware.
 ## Physical sky and volumetric clouds
 
 PhysicalSkyComponent exposes Rayleigh/Mie scattering, ozone, sun and moon colors
-and intensity, exposure, and night-sky controls. The sun follows the scene's
+and intensity, exposure, and night-sky controls. Its *Atmosphere Model* is
+Physically Based for new skies: look-up tables with multiple scattering, a sky
+that changes with camera altitude, and *Aerial Perspective* haze over distant
+surfaces. Skies saved earlier keep the cheaper Analytic model. See
+[atmosphere models](../PHYSICAL_SKY_ATMOSPHERE.md). The sun follows the scene's
 directional light; rotate that light to change the time of day. Everything at
 night follows from it:
 

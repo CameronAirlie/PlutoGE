@@ -4,8 +4,12 @@
 {
     float4 physicalSkyParameters[PLUTO_SKY_LANE_COUNT];
     float4 physicalSkySettings;
+    float4 skyAtmosphere; // x 1 for the Physically Based atmosphere, y the camera's world height (AtmosphereConfig.h)
 };
 static const float PI = 3.14159265359;
+#define PLUTO_SKY_ATMOSPHERE_LUT 1
+#include "AtmosphereCommon.slang"
+[[vk::binding(PLUTO_ATMOSPHERE_QUADRATURE_SKY_VIEW_SLOT, 0)]] Sampler2D atmosphereSkyView : register(t1, space0);
 #include "PhysicalSkyEnvironment.slang"
 [shader("vertex")]
 FullscreenVertexOutput vertexMain(uint id : SV_VertexID) { return fullscreenVertex(id); }

@@ -17,6 +17,8 @@ static_assert(PLUTO_SKY_HORIZON_SUN_X >= 14 && PLUTO_SKY_MEAN_RADIANCE_X >= 14 &
 #include "SurfaceFeatures.h"
 #include "DistantShadowLanes.h"
 #include "DirectionalShadowMask.h"
+#include "atmosphere/AtmosphereLuts.h"
+#include "PlutoGE/render/AtmosphereConfig.h"
 #include "DeferredSurfaceLighting.h"
 #include "OutlinePass.h"
 #include "FoliageWindDraws.h"
@@ -1020,7 +1022,10 @@ namespace PlutoGE::render
                 sky.fragmentShader = shaders.skyQuadrature.fragment;
                 sky.colorFormats = {skyAtlasFormat};
                 sky.depthTest = sky.depthWrite = false;
-                sky.resourceBindings = {{0, 0, 0, rhi::ResourceBindingType::UniformBuffer, rhi::ShaderStageMask::Fragment}};
+                sky.resourceBindings = {
+                    {0, 0, 0, rhi::ResourceBindingType::UniformBuffer, rhi::ShaderStageMask::Fragment},
+                    {PLUTO_ATMOSPHERE_QUADRATURE_SKY_VIEW_SLOT, 0, PLUTO_ATMOSPHERE_QUADRATURE_SKY_VIEW_SLOT,
+                     rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment}};
                 sky.debugName = "Physical sky fixed quadrature";
                 m_skyQuadraturePipeline = rhi::GraphicsPipeline(device, device.CreateGraphicsPipeline(sky));
                 m_skyQuadratureBuffer = rhi::Buffer(device, device.CreateBuffer(
@@ -1899,6 +1904,28 @@ namespace PlutoGE::render
                 if (rayQueryOcclusion->Initialize(device, shaders.lightVisibility.rayQuery))
                     m_rayQueryLightOcclusion = std::move(rayQueryOcclusion);
             }
+            // The Physically Based atmosphere: its tables and the sky pass that reads them, or neither.
+            if (auto atmosphere = std::make_unique<AtmosphereLuts>();
+                !shaders.skyAtmosphere.fragment.spirv.empty() &&
+                atmosphere->Initialize(device, shaders.skyAtmosphere.vertex, shaders.atmosphereLuts))
+            {
+                rhi::GraphicsPipelineDescriptor sky;
+                sky.vertexShader = shaders.skyAtmosphere.vertex;
+                sky.fragmentShader = shaders.skyAtmosphere.fragment;
+                sky.colorFormat = rhi::Format::R16G16B16A16Float;
+                sky.depthFormat = rhi::Format::Undefined;
+                sky.depthTest = sky.depthWrite = false;
+                sky.cullMode = rhi::CullMode::None;
+                sky.resourceBindings = {{0, 0, 0, rhi::ResourceBindingType::UniformBuffer, rhi::ShaderStageMask::Fragment}};
+                for (const std::uint32_t slot : {1u, 2u, std::uint32_t(PLUTO_ATMOSPHERE_TRANSMITTANCE_SLOT),
+                                                 std::uint32_t(PLUTO_ATMOSPHERE_SKY_VIEW_SLOT), std::uint32_t(PLUTO_ATMOSPHERE_AP_SLOT)})
+                    sky.resourceBindings.push_back(
+                        {slot, 0, slot, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment});
+                sky.debugName = "Physical sky (Physically Based atmosphere)";
+                m_skyAtmospherePipeline = rhi::GraphicsPipeline(device, device.CreateGraphicsPipeline(sky));
+                if (m_skyAtmospherePipeline)
+                    m_atmosphereLuts = std::move(atmosphere);
+            }
             auto shadowMask = std::make_unique<DirectionalShadowMask>();
             if (shadowMask->Initialize(device, m_geometryDescriptors[0], shaders.directionalShadowMask.vertex,
                                        shaders.directionalShadowMask.fragment))
@@ -2171,6 +2198,8 @@ namespace PlutoGE::render
         m_globalIllumination.reset();
         m_shadowMask.reset();
         m_shadowMaskActive = false;
+        m_atmosphereLuts.reset();
+        m_skyAtmospherePipeline.Reset();
         m_deferredSurfaceLighting.reset();
         m_deferredLocalLightsActive = false;
         m_deferredCapturesActive = false;
@@ -3235,7 +3264,10 @@ namespace PlutoGE::render
             lighting.physicalSkyParameters,
             glm::vec4(lighting.physicalSkyEnabled ? 1.0f : 0.0f,
                       std::max(lighting.physicalSkyExposure, 0.0f),
-                      1.0f, m_skyQuadraturePipeline && geometryMode != GeometryDiagnosticMode::ReferenceSky ? 1.0f : 0.0f),
+                      // w: the sky lighting atlas holds the sky (1), a Physically Based sky (2).
+                      1.0f, !m_skyQuadraturePipeline || geometryMode == GeometryDiagnosticMode::ReferenceSky ? 0.0f
+                            : lighting.physicalSkyEnabled && lighting.physicalSkyAtmosphere.x > 0.5f && m_atmosphereLuts ? 2.0f
+                                                                                                                         : 1.0f),
             BuildCloudOcclusion(postProcessEffects),
             temporalClipOffset,
         };
@@ -3600,6 +3632,27 @@ namespace PlutoGE::render
             outlineCamera.temporalClipOffset.y = 0.0f;
             outlineLayerCount = m_outlines->Prepare(m_outlineLayers, m_width, m_height, Bytes(outlineCamera));
         }
+        // The Physically Based atmosphere's tables, before the sky atlas and the sky pass read them.
+        const bool atmosphereLuts = lighting.physicalSkyEnabled && lighting.physicalSkyAtmosphere.x > 0.5f && m_atmosphereLuts;
+        m_atmosphereLutsDrawn = atmosphereLuts;
+        if (atmosphereLuts)
+        {
+            ScopedGpuTiming atmosphereTiming(commands, "RHI Atmosphere LUTs");
+            BasicPostProcessParameters block;
+            block.flipY = 1u;
+            block.zeroToOneDepth = m_device->UsesZeroToOneClipDepth() ? 1u : 0u;
+            std::copy(lighting.physicalSkyParameters.begin(), lighting.physicalSkyParameters.end(), block.parameters.begin());
+            block.inverseViewProjection = m_inverseViewProjection;
+            block.view = m_postProcessView;
+            block.projection = m_postProcessProjection;
+            block.cameraPosition = m_postProcessCameraPosition;
+            const auto &lanes = lighting.physicalSkyParameters;
+            m_atmosphereLuts->Record(commands, Bytes(block),
+                                     {glm::vec4(lanes[PLUTO_SKY_LANE_SUN].w, lanes[PLUTO_SKY_LANE_SUN_COLOR].w,
+                                                lanes[PLUTO_SKY_LANE_MOON_COLOR].w, lanes[PLUTO_SKY_LANE_GROUND].w),
+                                      glm::vec4(0.0f), glm::vec4(0.0f), glm::vec4(0.0f)},
+                                     m_screenSampler.Get(), m_fallbackDataTexture.Get());
+        }
         // The sky pass clears the whole atlas when it refilters, the cloud shadow map's rows included.
         bool skyAtlasCleared = false;
         if (lighting.physicalSkyEnabled && m_skyQuadraturePipeline && geometryMode != GeometryDiagnosticMode::ReferenceSky)
@@ -3607,9 +3660,13 @@ namespace PlutoGE::render
             // Generate before any receiver reads. RHI transitions the render target
             // to sampled usage on binding. Refilter only when sky parameters change.
             ScopedGpuTiming skyTiming(commands, "RHI Sky Quadrature");
-            std::array<glm::vec4, PLUTO_SKY_LANE_COUNT + 1> parameters;
+            std::array<glm::vec4, PLUTO_SKY_LANE_COUNT + 2> parameters;
             std::copy(frameParameters.physicalSkyParameters.begin(), frameParameters.physicalSkyParameters.end(), parameters.begin());
-            parameters.back() = frameParameters.physicalSkySettings;
+            parameters[PLUTO_SKY_LANE_COUNT] = frameParameters.physicalSkySettings;
+            // The Physically Based sky changes with the camera's height: refilter every 25 m it climbs or descends.
+            parameters[PLUTO_SKY_LANE_COUNT + 1] =
+                atmosphereLuts ? glm::vec4(1.0f, std::round(std::max(m_postProcessCameraPosition.y, 0.0f) / 25.0f) * 25.0f, 0.0f, 0.0f)
+                               : glm::vec4(0.0f);
             if (!m_skyEnvironmentValid || parameters != m_skyEnvironmentParameters)
             {
                 skyAtlasCleared = true;
@@ -3620,6 +3677,9 @@ namespace PlutoGE::render
                 commands.BeginRendering(info);
                 commands.BindPipeline(m_skyQuadraturePipeline.Get());
                 commands.BindUniformBuffer(0, m_skyQuadratureBuffer.Get());
+                commands.BindTexture(PLUTO_ATMOSPHERE_QUADRATURE_SKY_VIEW_SLOT,
+                                     atmosphereLuts ? m_atmosphereLuts->Table(AtmosphereLuts::SkyView) : m_fallbackDataTexture.Get(),
+                                     m_screenSampler.Get());
                 commands.Draw(3);
                 commands.EndRendering();
                 m_skyEnvironmentParameters = parameters;
@@ -6247,6 +6307,11 @@ namespace PlutoGE::render
             if (effectIndex >= m_postProcessPipelines.size())
                 continue;
             auto pipeline = m_postProcessPipelines[effectIndex].Get();
+            // A Physically Based sky draws from the tables this frame drew (AtmosphereLuts.h).
+            const bool skyAtmosphere = effect.type == BasicPostProcessEffectType::PhysicalSky &&
+                                       effect.atmosphere.x > 0.5f && m_atmosphereLutsDrawn;
+            if (skyAtmosphere)
+                pipeline = m_skyAtmospherePipeline.Get();
             const bool volumetric = effect.type == BasicPostProcessEffectType::VolumetricFog ||
                                     effect.type == BasicPostProcessEffectType::VolumetricCloud;
             const std::size_t volumeIndex = effect.type == BasicPostProcessEffectType::VolumetricFog ? 0 : 1;
@@ -6432,7 +6497,8 @@ namespace PlutoGE::render
                 m_inverseViewProjection,
                 m_postProcessView,
                 m_postProcessProjection,
-                m_postProcessCameraPosition,
+                // The Physically Based sky's aerial perspective scale (km per world unit) rides in w.
+                skyAtmosphere ? glm::vec4(glm::vec3(m_postProcessCameraPosition), effect.atmosphere.y) : m_postProcessCameraPosition,
                 effect.type == BasicPostProcessEffectType::TAA ? m_previousMotionViewProjection
                     : fogFroxels ? fogFroxels->previousView : effect.worldToLocal,
             };
@@ -6646,6 +6712,12 @@ namespace PlutoGE::render
                 }
                 if (effect.type == BasicPostProcessEffectType::VolumetricFog)
                     bindFogLighting();
+                if (skyAtmosphere)
+                {
+                    commands.BindTexture(PLUTO_ATMOSPHERE_TRANSMITTANCE_SLOT, m_atmosphereLuts->Table(AtmosphereLuts::Transmittance), m_screenSampler.Get());
+                    commands.BindTexture(PLUTO_ATMOSPHERE_SKY_VIEW_SLOT, m_atmosphereLuts->Table(AtmosphereLuts::SkyView), m_screenSampler.Get());
+                    commands.BindTexture(PLUTO_ATMOSPHERE_AP_SLOT, m_atmosphereLuts->Table(AtmosphereLuts::AerialPerspective), m_screenSampler.Get());
+                }
                 if (effect.type == BasicPostProcessEffectType::Ocean)
                 {
                     bindSceneLighting();

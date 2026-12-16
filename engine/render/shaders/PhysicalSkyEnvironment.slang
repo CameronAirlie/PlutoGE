@@ -17,7 +17,14 @@ float3 samplePhysicalSkyEnvironment(float3 direction, float discVisibility = 1.0
 {
     direction = normalize(direction);
     const PhysicalSky sky = decodeFramePhysicalSky();
+#ifdef PLUTO_SKY_ATMOSPHERE_LUT
+    // The lighting atlas of a Physically Based atmosphere (SkyQuadrature.slang): x the model, y the camera height.
+    float3 radiance = skyAtmosphere.x > 0.5
+        ? atmosphereSkyRadiance(sky, atmosphereSkyView, skyAtmosphere.y, direction)
+        : physicalSkyAtmosphere(sky, direction);
+#else
     float3 radiance = physicalSkyAtmosphere(sky, direction);
+#endif
     if (discVisibility > 0.0)
     {
         float moonCoverage;
@@ -204,13 +211,16 @@ float3 sampleSkySpecularLevel(float3 direction, float level)
 float3 samplePhysicalSkySpecular(float3 reflection, float roughness)
 {
 #ifdef PLUTO_SKY_QUADRATURE_TEXTURE
-    if (physicalSkySettings.w > 0.5 && roughness > 0.045) {
+    // physicalSkySettings.w is 2 when the atlas holds a Physically Based sky (AtmosphereConfig.h), which this
+    // shader cannot evaluate directly: even mirror reflections then read the atlas's sharpest level.
+    const bool lutSky = physicalSkySettings.w > 1.5;
+    if (physicalSkySettings.w > 0.5 && (roughness > 0.045 || lutSky)) {
         const float level = saturate(roughness) * PLUTO_SKY_MAX_LEVEL;
         const float3 filtered = lerp(sampleSkySpecularLevel(reflection, floor(level)),
                                       sampleSkySpecularLevel(reflection, ceil(level)), frac(level));
         // Preserve sharp near-mirror sky features and avoid a discontinuity at
         // the analytic/cached boundary of the first roughness interval.
-        if (roughness < 1.0 / PLUTO_SKY_MAX_LEVEL)
+        if (roughness < 1.0 / PLUTO_SKY_MAX_LEVEL && !lutSky)
             return lerp(samplePhysicalSkyEnvironment(reflection, 0.0), filtered,
                         smoothstep(0.045, 1.0 / PLUTO_SKY_MAX_LEVEL, roughness));
         return filtered;

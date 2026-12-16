@@ -87,6 +87,7 @@ namespace PlutoGE::render
     struct DdgiVoxelScene;
     struct DdgiForwardResources;
     class DirectionalShadowMask;
+    class AtmosphereLuts;
     class DeferredSurfaceLighting;
     class OutlinePass;
     class DdgiVolume;
@@ -414,6 +415,11 @@ namespace PlutoGE::render
         // Decals into the decal buffer before surfaces shade (Decals.slang bufferMain).
         BasicPostProcessShaderPackage decalBuffer;
         BasicPostProcessShaderPackage skyQuadrature;
+        // The Physically Based atmosphere (AtmosphereConfig.h): the sky pass that reads its look-up tables
+        // (PhysicalSky.slang atmosphereMain) and the tables' fragment entries in AtmosphereLuts::Pass order, which
+        // share skyAtmosphere's vertex shader. Without them such skies draw with the analytic model.
+        BasicPostProcessShaderPackage skyAtmosphere;
+        std::array<rhi::GraphicsPipelineDescriptor::ShaderCode, 4> atmosphereLuts;
         BasicPostProcessShaderPackage cloudShadow;
         BasicPostProcessShaderPackage cloudTemporal;
         // Reference SSR: trace, upsample and composite, horizontal filter, the trace for fewer than 16 rays per
@@ -1245,6 +1251,8 @@ namespace PlutoGE::render
         bool physicalSkyEnabled = false;
         float physicalSkyExposure = 1.0f;
         std::array<glm::vec4, PLUTO_SKY_LANE_COUNT> physicalSkyParameters{};
+        // The sky effect's atmosphere (BasicPostProcessEffect::atmosphere): x 1 for the Physically Based model.
+        glm::vec4 physicalSkyAtmosphere{0.0f};
         // The physical sky's current irradiance, for ambient volumes baked with a live sky
         // (SkyIrradiance.h). Unset without a physical sky: such volumes fall back to flat ambient.
         std::optional<SkyIrradianceSH> skyIrradiance;
@@ -1361,6 +1369,9 @@ namespace PlutoGE::render
         // the renderer writes 3.y (current-sample weight), 4.w and 5.w.
         std::array<glm::vec4, PLUTO_POST_PROCESS_LANES> parameters{};
         glm::mat4 worldToLocal{1.0f};
+        // PhysicalSky: x 1 for the Physically Based atmosphere (AtmosphereConfig.h), y its aerial perspective scale
+        // in km per world unit (0 off).
+        glm::vec4 atmosphere{0.0f};
         const void *historyOwner = nullptr; // CPU-only identity for persistent effect resources
         // Volumetric trace resolution; 1 retains the full-resolution reference.
         std::uint32_t volumetricResolutionDivisor = 2;
@@ -2138,8 +2149,14 @@ namespace PlutoGE::render
         rhi::TextureHandle m_frameDiffuseProbeAtlas{};
         // lighting with the directional light dimmed by the clouds over the camera, for GI ray sources.
         [[nodiscard]] BasicLighting CloudShadedGiLighting(const BasicLighting &lighting) const;
-        std::array<glm::vec4, PLUTO_SKY_LANE_COUNT + 1> m_skyEnvironmentParameters{};
+        // The sky lanes, the frame's sky settings and its atmosphere (SkyQuadrature.slang skyAtmosphere).
+        std::array<glm::vec4, PLUTO_SKY_LANE_COUNT + 2> m_skyEnvironmentParameters{};
         bool m_skyEnvironmentValid = false;
+        // The Physically Based atmosphere's look-up tables (AtmosphereLuts.h) and the sky pass that reads them;
+        // m_atmosphereLutsDrawn: this frame drew them, for its sky.
+        std::unique_ptr<AtmosphereLuts> m_atmosphereLuts;
+        rhi::GraphicsPipeline m_skyAtmospherePipeline;
+        bool m_atmosphereLutsDrawn = false;
         rhi::Texture m_glassDepthCopy;
         rhi::Buffer m_transparencyPassBuffer;
         rhi::GraphicsPipeline m_pipeline;

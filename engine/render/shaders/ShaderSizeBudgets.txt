@@ -6,8 +6,10 @@
 
 # 2026-12-16 (renderer-parity step 5): anisotropic GGX (SurfaceBrdf.slang) and the graph layer outputs add 1.5-2.5 KB
 # to every BasicLit variant; under 0.5%, cold start not measured.
-BasicLit.fragment.spv 593920
-BasicLitInstanced.fragment.spv 593920
+# 2026-12-16 (renderer-parity step 7): mirror reflections read the sky atlas when it holds a Physically Based sky
+# (samplePhysicalSkySpecular), and the analytic sky split into sun and night terms: +0.8 KB.
+BasicLit.fragment.spv 598016
+BasicLitInstanced.fragment.spv 598016
 BasicLitIndirect.fragment.spv 593920
 BasicLitColorMotion.fragment.spv 589824
 BasicLitCoverage.fragment.spv 577536

@@ -2284,6 +2284,8 @@ namespace PlutoGE::render
             effectiveLighting.physicalSkyEnabled = true;
             effectiveLighting.physicalSkyExposure = sky->exposure;
             effectiveLighting.physicalSkyParameters = sky->parameters;
+            effectiveLighting.physicalSkyAtmosphere =
+                m_graphicsQuality.AllowsPhysicallyBasedSky() ? sky->atmosphere : glm::vec4(0.0f);
         }
         if (effectiveLighting.shadowsEnabled)
         {

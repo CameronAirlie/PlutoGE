@@ -711,6 +711,7 @@ add_test(NAME PlutoGEVulkanParticlePointTests COMMAND PlutoGEVulkanRhiTests --pa
 add_test(NAME PlutoGEVulkanParticleScatteringTests COMMAND PlutoGEVulkanRhiTests --particle-scattering)
 add_test(NAME PlutoGEVulkanDecalTests COMMAND PlutoGEVulkanRhiTests --decals-only)
 add_test(NAME PlutoGEVulkanAutoExposureTests COMMAND PlutoGEVulkanRhiTests --auto-exposure)
+add_test(NAME PlutoGEVulkanAtmosphereTests COMMAND PlutoGEVulkanRhiTests --atmosphere)
 add_test(NAME PlutoGEVulkanSeeThroughTests COMMAND PlutoGEVulkanRhiTests --see-through-only)
 add_test(NAME PlutoGEVulkanPreparedNormalMipsTests COMMAND PlutoGEVulkanRhiTests --prepared-normal-mips)
 
@@ -1563,7 +1564,7 @@ set(PLUTO_GPU_TESTS
     PlutoGEVulkanVsmStaticLayerTests PlutoGEVulkanDisabledEffectTests PlutoGEVulkanVctPublicationTests
     PlutoGEVulkanVsmPerformanceTests PlutoGEVctWorldCacheRenderingTests PlutoGEVctRemovedCharacterTests
     PlutoGEVulkanPresentationTests PlutoGEVulkanNativeUIRender PlutoGEVulkanParticlePointTests
-    PlutoGEVulkanParticleScatteringTests PlutoGEVulkanDecalTests PlutoGEVulkanAutoExposureTests PlutoGEVulkanSeeThroughTests
+    PlutoGEVulkanParticleScatteringTests PlutoGEVulkanDecalTests PlutoGEVulkanAutoExposureTests PlutoGEVulkanAtmosphereTests PlutoGEVulkanSeeThroughTests
     PlutoGEVulkanPreparedNormalMipsTests PlutoGEVulkanTemporalMotionTests PlutoGEVulkanPreparationCacheTests
     PlutoGEVulkanEditorFoliageTests PlutoGEVulkanCameraStackTests PlutoGEVulkanRenderTextureTests
     PlutoGEVulkanBufferUploadTests PlutoGEVulkanGpuSkinningTests PlutoGEVulkanOpaqueBatchingTests

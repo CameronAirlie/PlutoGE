@@ -99,6 +99,9 @@ namespace PlutoGE::render
                                       Load("VolumetricFogScatteringMedia", "fragment")};
         result.fusedColor = {Load("FusedColor", "vertex"), Load("FusedColor", "fragment")};
         result.skyQuadrature = {Load("SkyQuadrature", "vertex"), Load("SkyQuadrature", "fragment")};
+        result.skyAtmosphere = {Load("PhysicalSkyAtmosphere", "vertex"), Load("PhysicalSkyAtmosphere", "fragment")};
+        result.atmosphereLuts = {Load("AtmosphereTransmittance", "fragment"), Load("AtmosphereMultipleScattering", "fragment"),
+                                 Load("AtmosphereSkyView", "fragment"), Load("AtmosphereAerialPerspective", "fragment")};
         result.cloudShadow = {Load("CloudShadow", "vertex"), Load("CloudShadow", "fragment")};
         result.cloudTemporal = {Load("CloudTemporal", "vertex"), Load("CloudTemporal", "fragment")};
         result.opaqueShadow = {Load("OpaqueShadow", "vertex"), Load("OpaqueShadow", "fragment")};

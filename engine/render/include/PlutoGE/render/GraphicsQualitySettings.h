@@ -319,6 +319,10 @@ namespace PlutoGE::render
                     "Caps the steps each screen-space reflection ray marches; fewer miss thin and distant objects.",
                     Lighting, Count, &Q::reflectionSteps, double(Q::MinReflectionSteps), double(Q::MaxReflectionSteps),
                     {16, 32, 128, 128}},
+                Allow("physicallyBasedSky", "Physically based sky",
+                    "Lets a Physical Sky use its Physically Based atmosphere: multiple scattering, altitude and aerial "
+                    "perspective. Off, it draws with the Analytic model, about 0.3 ms cheaper on an integrated GPU.",
+                    Lighting, &Q::physicallyBasedSky, {0, 1, 1, 1}),
                 Allow("volumetrics", "Volumetric clouds",
                     "Allows volumetric clouds. Fog is never skipped: the Fog rows make it cheaper instead.", Lighting,
                     &Q::volumetrics, {0, 0, 1, 1}),

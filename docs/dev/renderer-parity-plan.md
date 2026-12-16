@@ -27,7 +27,7 @@ each step has to meet the editor rules below before it counts as done.
 | 4 | Decals before lighting (albedo/normal/roughness/metallic/emissive channels, batched) | Materials | Done (emissive deferred) |
 | 5 | Anisotropic GGX; shader-graph AO / clear coat / anisotropy outputs | Materials | Done (no anisotropy texture/glTF import) |
 | 6 | Histogram auto exposure (percentile clip, centre weighting) | Post | Done |
-| 7 | Hillaire LUT sky (transmittance, multi-scatter, sky-view, aerial perspective) | Sky | Planned |
+| 7 | Hillaire LUT sky (transmittance, multi-scatter, sky-view, aerial perspective) | Sky | Done (bakes, DDGI, ocean stay analytic) |
 | 8 | HDR10 / scRGB display output | Output | Planned |
 | 9 | RG16F motion vectors | Bandwidth | Planned |
 | 10 | Back-face culled shadow casters for closed meshes (auto-detected at import) | Bandwidth | Planned |
@@ -196,4 +196,45 @@ Tests: `PlutoGEVulkanAutoExposureTests` covers a grey scene with an emissive str
 
 Not measured: the histogram passes' cost on the Vega 8 (36,864 taps and one 128-bin walk). Not changed: per-frame
 adaptation rates are still frame-rate dependent.
+
+## Step 7: Physically Based atmosphere (Hillaire LUT sky)
+
+Before, the sky was closed-form single scattering:
+- sunsets used an authored afterglow;
+- the sky ignored camera altitude;
+- nothing hazed distant geometry except Height Fog.
+
+- **Atmosphere Model** (`docs/PHYSICAL_SKY_ATMOSPHERE.md`): Analytic or Physically Based. Physically Based draws four
+  tables (`AtmosphereLuts.h`):
+  - transmittance (256 x 64);
+  - multiple scattering (32 x 32);
+  - sky view (192 x 108);
+  - aerial perspective (32 slices of 32 x 32).
+
+  The first two redraw only when the medium changes. The sky pass (`PhysicalSky.slang atmosphereMain`) and the sky
+  lighting atlas read the tables, so surface ambient light, reflections, fog sky light and horizon haze follow them.
+  Mirror reflections read the atlas's sharpest level instead of the analytic sky.
+- **Aerial Perspective** scale (km of air per km of world, 0 off) hazes opaque surfaces. Its march ignores the
+  planet's surface, so geometry below y = 0 still gets haze.
+- **Old scenes load unchanged.** A whole saved sky without "Atmosphere Model" loads as Analytic. New skies are
+  Physically Based. Single-property loads (timelines, prefab overrides) leave the model alone.
+- **Quality.** A "Physically based sky" row (off on Low) draws such skies with the Analytic model.
+- **Brightness.** `PLUTO_ATMOSPHERE_LUMINANCE_SCALE` (0.45) matches the analytic zenith, so switching models keeps
+  exposure.
+- **Editor.** A new Physical Sky inspector section (`SkyInspectors.cpp`) covers Atmosphere Model, Aerial Perspective
+  (with its reach), Rayleigh, Mie, Mie Anisotropy, Ozone and Ground Color, each with a tooltip. The model's tooltip
+  gives its cost and names the paths that stay analytic.
+
+Tests: `PlutoGEVulkanAtmosphereTests` (`--atmosphere`, 8-bit sums of linear output):
+- blue zenith 5/10/22, against the analytic zenith 6/10/19;
+- paler horizon 33/53/67;
+- sunset horizon 47/14/3;
+- zenith at 25 km 0/0/1;
+- dark wall 1/1/1, hazing to 2/2/4 at scale 1 and 6/12/23 at scale 10;
+- sky-lit panel 18/23/30 at ground level, 2/3/8 at 25 km.
+
+`ComponentRegistryTests` covers the legacy load and the round trip.
+
+Cost on the Vega 8 at 1280 x 720: tables 0.24 ms; sky pass 0.45 ms, against 0.40 ms for the analytic pass. Not done:
+the CPU bake mirror, DDGI and ray-traced misses, the ocean and the clouds still evaluate the analytic sky.
 

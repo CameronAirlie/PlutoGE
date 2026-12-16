@@ -76,6 +76,8 @@ public sealed record GraphicsQuality
     [QualitySetting("reflections")] public bool Reflections { get; init; } = true;
     /// <summary>Screen-space reflection march steps ceiling, 8-128.</summary>
     [QualitySetting("reflectionSteps")] public int ReflectionSteps { get; init; } = 128;
+    /// <summary>A Physical Sky's Physically Based atmosphere; off, it draws with the Analytic model.</summary>
+    [QualitySetting("physicallyBasedSky")] public bool PhysicallyBasedSky { get; init; } = true;
     /// <summary>Volumetric clouds. Fog is never skipped: the fog ceilings make it cheaper instead.</summary>
     [QualitySetting("volumetrics")] public bool Volumetrics { get; init; } = true;
     /// <summary>Volumetric cloud march steps ceiling, 8-128.</summary>

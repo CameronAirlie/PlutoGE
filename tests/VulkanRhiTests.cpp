@@ -70,6 +70,7 @@
 #include "BufferUploadChecks.h"
 #include "SkyQuadratureChecks.h"
 #include "NightSkyChecks.h"
+#include "AtmosphereChecks.h"
 #include "SsrRenderingChecks.h"
 #include "TemporalMotionRenderingChecks.h"
 #include "TextureMipRenderingChecks.h"
@@ -145,6 +146,9 @@ int main(int argc, char **argv)
         BasicRendererShaderPackage shaders;
         shaders.vertex.spirv = ReadSpirv("BasicLit.vertex.spv");
         shaders.skyQuadrature = { { .spirv = ReadSpirv("SkyQuadrature.vertex.spv") }, { .spirv = ReadSpirv("SkyQuadrature.fragment.spv") } };
+        shaders.skyAtmosphere = { { .spirv = ReadSpirv("PhysicalSkyAtmosphere.vertex.spv") }, { .spirv = ReadSpirv("PhysicalSkyAtmosphere.fragment.spv") } };
+        shaders.atmosphereLuts = { { { .spirv = ReadSpirv("AtmosphereTransmittance.fragment.spv") }, { .spirv = ReadSpirv("AtmosphereMultipleScattering.fragment.spv") },
+                                     { .spirv = ReadSpirv("AtmosphereSkyView.fragment.spv") }, { .spirv = ReadSpirv("AtmosphereAerialPerspective.fragment.spv") } } };
         shaders.cloudShadow = { { .spirv = ReadSpirv("CloudShadow.vertex.spv") }, { .spirv = ReadSpirv("CloudShadow.fragment.spv") } };
         shaders.cloudTemporal = { { .spirv = ReadSpirv("CloudTemporal.vertex.spv") }, { .spirv = ReadSpirv("CloudTemporal.fragment.spv") } };
         shaders.directionalShadowMask = { { .spirv = ReadSpirv("DirectionalShadowMask.vertex.spv") },
@@ -652,6 +656,12 @@ int main(int argc, char **argv)
         if (argc > 1 && std::string_view(argv[1]) == "--see-through-only")
         {
             CheckSeeThroughRendering(renderer, [&](auto texture) { return device.ReadTextureRgba8(texture); });
+            return 0;
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "--atmosphere")
+        {
+            CheckAtmosphere(renderer, [&](auto texture) { return device.ReadTextureRgba8(texture); },
+                            [&] { return device.GetTimingStats("Scene"); });
             return 0;
         }
         if (argc > 1 && std::string_view(argv[1]) == "--auto-exposure")

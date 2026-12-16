@@ -45,8 +45,6 @@ namespace PlutoGE::render
         // DepthOfFieldQuality and MotionBlurQuality: Balanced, High, Cinematic.
         static constexpr std::uint32_t MaxEffectQualityLevel = 2;
         static constexpr std::uint32_t MinSsgiSteps = 4, MaxSsgiSteps = 32, MinSsgiRays = 1, MaxSsgiRays = 4;
-        static constexpr std::uint32_t MinVctCones = 1, MaxVctCones = 6;
-        static constexpr float MinVctTraceResolution = 0.25f;
         static constexpr float MinRenderScale = 0.5f;
 
         bool enabled = false;
@@ -94,11 +92,9 @@ namespace PlutoGE::render
         bool globalIllumination = true;
         // DDGI rays per probe. A change rebuilds the probe volume, which then converges afresh.
         std::uint32_t giRays = MaxGiRays;
-        // Screen-space GI march steps and rays per pixel; voxel cone tracing GI's cones and trace resolution share.
+        // Screen-space GI march steps and rays per pixel.
         std::uint32_t ssgiSteps = MaxSsgiSteps;
         std::uint32_t ssgiRays = MaxSsgiRays;
-        std::uint32_t vctCones = MaxVctCones;
-        float vctTraceResolution = 1.0f;
         bool reflections = true;
         std::uint32_t reflectionSteps = MaxReflectionSteps;
         // A Physical Sky set to the Physically Based atmosphere (AtmosphereConfig.h) keeps it; off, it draws with the
@@ -204,10 +200,6 @@ namespace PlutoGE::render
                 effect.quality = std::min(effect.quality, ssgiSteps);
                 effect.parameters[1].x = std::min(effect.parameters[1].x, static_cast<float>(ssgiRays));
                 break;
-            case BasicPostProcessEffectType::VCTGI: // quality: cones; lane 2.z: trace resolution divisor (AdaptVctgi)
-                effect.quality = std::min(effect.quality, vctCones);
-                effect.parameters[2].z = std::max(effect.parameters[2].z, static_cast<float>(ResolutionDivisor(vctTraceResolution)));
-                break;
             case BasicPostProcessEffectType::Bloom: // quality: downsample passes (AdaptBloom)
                 effect.quality = std::min(effect.quality, bloomPasses);
                 break;
@@ -294,8 +286,7 @@ namespace PlutoGE::render
             {
             case BasicPostProcessEffectType::SSAO: return ambientOcclusion;
             case BasicPostProcessEffectType::SSGI:
-            case BasicPostProcessEffectType::DDGI:
-            case BasicPostProcessEffectType::VCTGI: return globalIllumination;
+            case BasicPostProcessEffectType::DDGI: return globalIllumination;
             case BasicPostProcessEffectType::SSR: return reflections;
             // Fog is the scene's own medium (a Height Fog, Fog Volumes): every tier draws it, at its fog ceilings.
             case BasicPostProcessEffectType::VolumetricCloud: return volumetrics;

@@ -37,7 +37,7 @@ each step has to meet the editor rules below before it counts as done.
 | 14 | Merged SSAO/SSGI visibility-bitmask pass (AO, bent normals, short-range bounce) | GI | Partly done (bitmask AO with Thickness; merged SSGI bounce and bent normals deferred) |
 | 15 | Indirect-count draws with compacted commands | Geometry | Done (GPU-driven opaque; shadows, grass and instance culling keep their own paths) |
 | 16 | Compute cluster culling (import-time clusters, two-phase HiZ, shadows) | Geometry | Partly done (colour-pass clusters against the prepass hierarchy; prepass, cascades and meshlet import deferred) |
-| 17 | Retire standalone VCT GI (voxel scene stays as DDGI's ray source) | GI | Planned |
+| 17 | Retire standalone VCT GI (voxel scene stays as DDGI's ray source) | GI | Done (saved stacks load DDGI; VCT GI's world cache, cones and probe cache removed) |
 | 18 | Surface cache steps 3-6 (shadowed hit lighting, software reflection trace) | GI | Planned |
 
 Each step's section below records what changed, what was measured and what remains unproven.
@@ -609,3 +609,48 @@ its ends outside the view and its middle behind a box. The image is byte-identic
 - clusters without compaction.
 
 25 commands (24 clusters and the box) leave 11 visible. `VirtualShadowClipmapTests` covers the shadow cluster ranges.
+
+## Step 17: retire Voxel Cone Traced GI
+
+VCT GI and DDGI both added diffuse bounce from the same voxel scene, and the docs told users to pick one. DDGI also
+occludes the sky. The cone-traced effect is gone; the voxel scene stays as the source DDGI's rays march.
+
+**Removed.** `VoxelConeTracingEffect`, the stationary probe cache (`VctProbeCache.h`), the world-cache cascade and the
+cone, temporal, history, probe-update and probe-sampling shaders. The quality rows **Voxel GI cones** and **Voxel GI
+trace resolution** went with them. `GraphicsQuality.VctCones` and `VctTraceResolution` stay in ScriptCore as
+`[Obsolete]` properties that do nothing, so game scripts still compile. `PostProcessEffectType::VCTGI` keeps its slot
+(marked retired), so the effect types after it keep their values.
+
+**Kept.** Voxelization, the resolve and directional mips, relighting and the secondary bounce
+(`BasicRendererShaderPackage::vctCompute` is now resolve, directional mip, bounce, relight). DDGI alone configures the
+voxel scene.
+
+**Old projects** (`MigrateRetiredPostProcessEffects`, `PostProcessPresetAsset.h`). Presets and camera stacks are
+migrated on load:
+- the first VCTGI entry becomes DDGI with the same enabled state;
+- its voxel settings carry over under DDGI's names (Resolution to Voxel Resolution, Cascade Count to Voxel Cascades,
+  Volume Size to Voxel Volume Size, Update Speed to Voxel Update Speed, Voxelization Command Budget to Voxelization
+  Budget; Intensity, Secondary Bounce, Inject Local Lights and Local Light Bounce keep their names);
+- when the stack already has DDGI, the VCTGI entry is dropped;
+- one `[PostProcess] Voxel Cone Traced GI was retired: ...` line names the preset or camera.
+
+The files on disk are not rewritten until they are saved. The VisualFidelityLab presets were converted by hand.
+
+**Docs.** `vct-world-cache.md` was removed. `vct-secondary-bounce.md` notes that DDGI now uses the bounce volume.
+DDGI, RENDERING, README, BAKED_LIGHTING, LIGHT_PROFILES, GraphicsPresets and the presentation guide no longer offer
+VCT GI.
+
+Tests:
+- `RhiPostProcessAdapterTests`: migration (rename, enabled state, drop beside DDGI, extra entries).
+- `PlutoGEVulkanRhiTests`: a retired packet renders nothing and does not fail.
+- `VoxelSceneChecks.h` (`PlutoGEVulkanVctPublicationTests`, `PlutoGEVctRemovedCharacterTests`): the publication and
+  removed-character checks now read the voxel scene through DDGI. DDGI differs by up to 7 between identical runs, so
+  the publication check compares against measured run-to-run noise.
+- Removed with the effect: `PlutoGEVctWorldCacheRenderingTests`, `PlutoGEVctProbeCacheTests`.
+- Ported to DDGI:
+  - FSR2's GI-history check now runs DDGI at full intensity and compares contrast relative to brightness. At intensity
+    0, DDGI removes the scene's only (ambient) light.
+  - The engine API's indirect-only preview check uses DDGI's Indirect Lighting view with 0.1-unit probes and 64
+    frames to converge. It reads 16 = 16.
+- All 91 gpu suites pass. Bitdefender quarantined 23 scene-linked test executables on this build (LNK1104), so those
+  suites did not run.

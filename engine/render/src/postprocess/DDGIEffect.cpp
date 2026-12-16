@@ -181,8 +181,7 @@ namespace PlutoGE::render
                 " frames",
             Format("Probe data %.1f MiB on the GPU", static_cast<double>(grid.MemoryBytes() +
                 (m_settings.glossyReflections ? grid.RadianceAtlasBytes() : 0u)) / (1024.0 * 1024.0)),
-            "Rays march the voxel scene. With Voxel Cone Traced GI on the same camera, its voxel settings apply; use one "
-            "or the other for diffuse bounce, not both.",
+            "Rays march the voxel scene, which the Voxel settings below configure.",
             m_settings.transparentSurfaces
                 ? "Relights lit surfaces, transparent ones in their own shader; unlit ones keep their ambient light."
                 : "Relights opaque lit surfaces; transparent and unlit ones keep their ambient light (Light Transparent "

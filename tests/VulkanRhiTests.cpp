@@ -83,11 +83,10 @@
 #include "DeferredCaptureChecks.h"
 #include "DeferredLocalLightChecks.h"
 #include "PrepassedCoverageChecks.h"
-#include "VctWorldCacheRenderingChecks.h"
 #include "GlobalIlluminationRenderingChecks.h"
 #include "RayTracedReflectionChecks.h"
 #include "LightOcclusionRenderingChecks.h"
-#include "VctPublicationChecks.h"
+#include "VoxelSceneChecks.h"
 #include "VirtualShadowPerformanceChecks.h"
 #include "VirtualShadowStaticLayerChecks.h"
 #include "VsmOnlyRenderingChecks.h"
@@ -309,18 +308,11 @@ int main(int argc, char **argv)
         }
         shaders.vctCompute[0].spirv = ReadSpirv("VCTResolve.compute.spv");
         shaders.vctCompute[1].spirv = ReadSpirv("VCTDirectionalMip.compute.spv");
-        shaders.vctCompute[2].spirv = ReadSpirv("VCTProbeUpdate.compute.spv");
-        shaders.vctCompute[4].spirv = ReadSpirv("VCTRelight.compute.spv");
-        shaders.vctCompute[3].spirv = ReadSpirv("VCTBounceUpdate.compute.spv");
+        shaders.vctCompute[2].spirv = ReadSpirv("VCTBounceUpdate.compute.spv");
+        shaders.vctCompute[3].spirv = ReadSpirv("VCTRelight.compute.spv");
         shaders.vctVoxelization.vertexShader.spirv = ReadSpirv("VCTVoxelize.vertex.spv");
         shaders.vctVoxelization.geometryShader.spirv = ReadSpirv("VCTVoxelize.geometry.spv");
         shaders.vctVoxelization.fragmentShader.spirv = ReadSpirv("VCTVoxelize.fragment.spv");
-        constexpr std::array<const char *, 2> vctModules{"VCTConeTrace", "VCTTemporal"};
-        for (std::size_t index = 0; index < vctModules.size(); ++index)
-        {
-            shaders.vctPostProcess[index].vertex.spirv = ReadSpirv((std::string(vctModules[index]) + ".vertex.spv").c_str());
-            shaders.vctPostProcess[index].fragment.spirv = ReadSpirv((std::string(vctModules[index]) + ".fragment.spv").c_str());
-        }
         shaders.particles.vertexShader.spirv = ReadSpirv("Particles.vertex.spv");
         shaders.particleInstancedVertex.spirv = ReadSpirv("ParticlesInstanced.vertex.spv");
         shaders.decals = { { .spirv = ReadSpirv("Decals.vertex.spv") }, { .spirv = ReadSpirv("Decals.fragment.spv") } };
@@ -700,20 +692,6 @@ int main(int argc, char **argv)
         if (argc > 1 && std::string_view(argv[1]) == "--vct-publication")
         {
             CheckVctIncrementalPublication(renderer, [&](rhi::TextureHandle texture) { return device.ReadTextureRgba8(texture); });
-            return 0;
-        }
-        if (argc > 1 && (std::string_view(argv[1]) == "--vct-world-cache" || std::string_view(argv[1]) == "--vct-world-cache-full"))
-        {
-            renderer.SetIncrementalVctPublicationEnabled(std::string_view(argv[1]) != "--vct-world-cache-full");
-            CheckVctWorldCacheRendering(renderer, [&](rhi::TextureHandle texture)
-            {
-                return device.ReadTextureRgba8(texture);
-            });
-            CheckVctSecondaryBounce(renderer, [&](rhi::TextureHandle texture) { return device.ReadTextureRgba8(texture); });
-            CheckVctSmallEmitters(renderer, [&](rhi::TextureHandle texture)
-            {
-                return device.ReadTextureRgba8(texture);
-            });
             return 0;
         }
 
@@ -1323,18 +1301,13 @@ int main(int argc, char **argv)
             std::cerr << "Vulkan volumetric fog returned an invalid image\n";
             return 17;
         }
+        // The retired VCT GI slot: nothing produces it, and a stray packet is skipped.
         auto vctgi = BasicPostProcessEffect{BasicPostProcessEffectType::VCTGI};
         vctgi.quality = 3;
-        vctgi.parameters[0] = {16.0f, 1.0f, 0.5f, 32.0f};
-        vctgi.parameters[1] = {0.1f, 0.9f, 0.05f, 0.8f};
-        vctgi.parameters[2] = {32.0f, 1.0f, 1.0f, 1.0f};
-        vctgi.parameters[3].w = 256.0f;
-        vctgi.parameters[4] = {1.0f, 48.0f, 256.0f, 0.0f};
-        for (int frame = 0; frame < 72; ++frame)
-            renderer.Render(projection * view, neutralLighting, draws, std::span(&vctgi, 1));
+        renderer.Render(projection * view, neutralLighting, draws, std::span(&vctgi, 1));
         if (device.ReadTextureRgba8(renderer.GetColorTexture()).size() != 96u * 64u * 4u)
         {
-            std::cerr << "Vulkan VCTGI returned an invalid image\n";
+            std::cerr << "Vulkan retired VCTGI packet returned an invalid image\n";
             return 9;
         }
         auto colorGrading = BasicPostProcessEffect{BasicPostProcessEffectType::ColorGrading};

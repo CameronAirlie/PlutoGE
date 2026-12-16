@@ -277,7 +277,6 @@ add_test(NAME PlutoGEVulkanVsmStaticLayerTests COMMAND PlutoGEVulkanRhiTests --v
 add_test(NAME PlutoGEVulkanDisabledEffectTests COMMAND PlutoGEVulkanRhiTests --disabled-effects)
 add_test(NAME PlutoGEVulkanVctPublicationTests COMMAND PlutoGEVulkanRhiTests --vct-publication)
 add_test(NAME PlutoGEVulkanVsmPerformanceTests COMMAND PlutoGEVulkanRhiTests --vsm-performance)
-add_test(NAME PlutoGEVctWorldCacheRenderingTests COMMAND PlutoGEVulkanRhiTests --vct-world-cache)
 add_test(NAME PlutoGEVctRemovedCharacterTests COMMAND PlutoGEVulkanRhiTests --vct-removed-character)
 
 add_executable(PlutoGEVulkanPresentationTests VulkanPresentationTests.cpp)
@@ -332,15 +331,6 @@ target_link_libraries(PlutoGEModelAssetTests PRIVATE
 )
 
 add_test(NAME PlutoGEModelAssetTests COMMAND PlutoGEModelAssetTests)
-
-# The VCT probe refresh schedule (CPU).
-add_executable(PlutoGEVctShaderTests
-    VctShaderTests.cpp
-)
-
-pluto_link_engine(PlutoGEVctShaderTests)
-
-add_test(NAME PlutoGEVctProbeCacheTests COMMAND PlutoGEVctShaderTests)
 
 add_executable(PlutoGERuntimeUITests
     RuntimeUITests.cpp
@@ -1569,7 +1559,7 @@ set(PLUTO_GPU_TESTS
     PlutoGEVulkanSkinningTests PlutoGEOrthographicUpscalerTests PlutoGEVulkanFsr2Tests PlutoGEVulkanSsrTests
     PlutoGEVulkanVsmOnlyTests PlutoGEVulkanContactHardeningShadowTests PlutoGEVulkanLightProfileTests PlutoGEVulkanVsmMembershipTests PlutoGEVulkanVsmReceiverReuseTests
     PlutoGEVulkanVsmStaticLayerTests PlutoGEVulkanDisabledEffectTests PlutoGEVulkanVctPublicationTests
-    PlutoGEVulkanVsmPerformanceTests PlutoGEVctWorldCacheRenderingTests PlutoGEVctRemovedCharacterTests
+    PlutoGEVulkanVsmPerformanceTests PlutoGEVctRemovedCharacterTests
     PlutoGEVulkanPresentationTests PlutoGEVulkanNativeUIRender PlutoGEVulkanParticlePointTests
     PlutoGEVulkanParticleScatteringTests PlutoGEVulkanDecalTests PlutoGEVulkanAutoExposureTests PlutoGEVulkanAtmosphereTests PlutoGEVulkanHdrOutputTests PlutoGEVulkanShadowFaceCullingTests PlutoGEVulkanShadowPositionStreamTests PlutoGEVulkanPostPassFusionTests PlutoGEVulkanComputeTaaTests PlutoGEVulkanSeeThroughTests
     PlutoGEVulkanPreparedNormalMipsTests PlutoGEVulkanTemporalMotionTests PlutoGEVulkanPreparationCacheTests

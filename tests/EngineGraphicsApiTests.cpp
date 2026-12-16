@@ -5,7 +5,7 @@
 #include "PlutoGE/render/rhi/vulkan/VulkanDevice.h"
 #include "PlutoGE/scene/Scene.h"
 #include "PlutoGE/scene/SceneSerializer.h"
-#include "PlutoGE/render/postprocess/VoxelConeTracingEffect.h"
+#include "PlutoGE/render/postprocess/DDGIEffect.h"
 #include "PlutoGE/render/postprocess/DDGIEffect.h"
 #include "PlutoGE/render/postprocess/PostProcessEffectFactory.h"
 #include "PlutoGE/render/postprocess/ToneMappingEffect.h"
@@ -187,22 +187,20 @@ int main(int argc, char **argv)
         auto lighting = render::BuildSceneLighting(camera,scene.get());
         std::cout << "lighting local=" << lighting.pointLights.size() << " sun=" << lighting.directionalIntensity << std::endl;
 
-        render::VoxelConeTracingEffect gi;
-        gi.ApplyParameters({{"World Cache",render::PostProcessParameterType::Bool,"false"},
-            {"Inject Local Lights",render::PostProcessParameterType::Bool,"true"},
-            {"Intensity",render::PostProcessParameterType::Float,"4"},
-            {"Max Distance",render::PostProcessParameterType::Float,"100"},
-            {"Temporal Blend",render::PostProcessParameterType::Float,"0"},
-            {"Indirect Only",render::PostProcessParameterType::Bool,"true"}});
+        // Voxel Cone Traced GI was retired (renderer parity step 17): these captures use DDGI, its Indirect Lighting
+        // view standing in for VCT's Indirect Only.
+        render::DDGIEffect gi;
+        const render::PostProcessParameter indirectView{"Debug View",render::PostProcessParameterType::Enum,"2"};
+        gi.ApplyParameters({{"Inject Local Lights",render::PostProcessParameterType::Bool,"true"},
+            {"Intensity",render::PostProcessParameterType::Float,"4"}, indirectView});
         if (motionCapture)
         {
             bool loaded = false;
             const auto preset = engine.GetAssetManager().LoadPostProcessPresetAsset("project://PostProcessing/main.plutopostprocess", &loaded);
             if (!loaded) return 33;
             for (const auto &effect : preset.effects)
-                if (effect.typeName == "VCTGI") gi.ApplyParameters(effect.parameters);
-            gi.ApplyParameters({{"Indirect Only",render::PostProcessParameterType::Bool,"true"},
-                                {"World Cache",render::PostProcessParameterType::Bool,"true"}});
+                if (effect.typeName == "DDGI") gi.ApplyParameters(effect.parameters);
+            gi.ApplyParameters({indirectView});
         }
         render::TAAEffect taa;
         render::ToneMappingEffect tone;
@@ -214,11 +212,10 @@ int main(int argc, char **argv)
             const auto preset = engine.GetAssetManager().LoadPostProcessPresetAsset("project://PostProcessing/Main.plutopostprocess", &loaded);
             if (!loaded) return 33;
             for (const auto &effect : preset.effects)
-                if (effect.typeName == "VCTGI") gi.ApplyParameters(effect.parameters);
-            gi.ApplyParameters({{"Voxelization Command Budget",render::PostProcessParameterType::Int,"256"}});
+                if (effect.typeName == "DDGI") gi.ApplyParameters(effect.parameters);
+            gi.ApplyParameters({{"Voxelization Budget",render::PostProcessParameterType::Int,"256"}});
             if (argc > 12) gi.ApplyParameters({{"Debug View",render::PostProcessParameterType::Enum,argv[12]}});
-            if (argc > 13) gi.ApplyParameters({{"Resolution",render::PostProcessParameterType::Enum,argv[13]}});
-            if (argc > 14) gi.ApplyParameters({{"Indirect Only",render::PostProcessParameterType::Bool,argv[14]}});
+            if (argc > 13) gi.ApplyParameters({{"Voxel Resolution",render::PostProcessParameterType::Enum,argv[13]}});
             effects = {&gi,&tone,&gamma};
         }
         if (bistroCapture)
@@ -227,12 +224,10 @@ int main(int argc, char **argv)
             const auto preset = engine.GetAssetManager().LoadPostProcessPresetAsset("project://Managed/main.plutopostprocess", &loaded);
             if (!loaded) return 36;
             for (const auto &effect : preset.effects)
-                if (effect.typeName == "VCTGI") gi.ApplyParameters(effect.parameters);
-            gi.ApplyParameters({{"Indirect Only",render::PostProcessParameterType::Bool,"false"},
+                if (effect.typeName == "DDGI") gi.ApplyParameters(effect.parameters);
+            gi.ApplyParameters({{"Debug View",render::PostProcessParameterType::Enum,"0"},
                 {"Intensity",render::PostProcessParameterType::Float,"1"},
-                {"Temporal Blend",render::PostProcessParameterType::Float,"0.92"},
-                {"World Cache",render::PostProcessParameterType::Bool,"true"},
-                {"Voxelization Command Budget",render::PostProcessParameterType::Int,"256"}});
+                {"Voxelization Budget",render::PostProcessParameterType::Int,"256"}});
             effects = {&gi,&taa,&tone,&gamma};
             lighting.ambientIntensity = 0.15f;
             lighting.directionalIntensity = 1.0f;
@@ -926,20 +921,20 @@ int main(int argc, char **argv)
             .projection=glm::perspective(glm::radians(60.0f),1.0f,100.0f,.01f),.nearPlane=.01f,.farPlane=100};
         render::BasicLighting lighting; lighting.cameraPosition=eye; lighting.view=camera.view;
         lighting.ambientIntensity=lighting.directionalIntensity=0;
-        render::VoxelConeTracingEffect gi;
-        gi.ApplyParameters({{"Volume Size",render::PostProcessParameterType::Float,"4"},
-            {"World Cache",render::PostProcessParameterType::Bool,"false"},
-            {"Cascade Count",render::PostProcessParameterType::Int,"1"},
+        // DDGI's Indirect Lighting view stands in for the retired VCT GI's Indirect Only.
+        render::DDGIEffect gi;
+        // Probes a tenth of a unit apart, so the half-unit room holds some, given frames to voxelize and converge.
+        gi.ApplyParameters({{"Voxel Volume Size",render::PostProcessParameterType::Float,"4"},
+            {"Voxel Cascades",render::PostProcessParameterType::Int,"1"},
             {"Secondary Bounce",render::PostProcessParameterType::Float,"0"},
-            {"Temporal Blend",render::PostProcessParameterType::Float,"0"},
-            {"Indirect Only",render::PostProcessParameterType::Bool,"true"}});
+            {"Probe Spacing",render::PostProcessParameterType::Float,"0.1"},
+            {"Probe Cascades",render::PostProcessParameterType::Int,"1"}});
         render::ToneMappingEffect toneMapping(1.0f,2.2f);
         const std::array<render::IPostProcessEffect*,2> effects{&gi,&toneMapping};
-        gi.ApplyParameters({{"Indirect Only",render::PostProcessParameterType::Bool,"false"}});
-        for(int frame=0;frame<8;++frame)
+        for(int frame=0;frame<64;++frame)
             if(!preview.RenderSceneAndPresent(camera,lighting,room,{},nullptr,effects)) return 41;
         const auto reference=device.ReadTextureRgba8(output.texture);
-        gi.ApplyParameters({{"Indirect Only",render::PostProcessParameterType::Bool,"true"}});
+        gi.ApplyParameters({{"Debug View",render::PostProcessParameterType::Enum,"2"}});
         for(int frame=0;frame<8;++frame)
             if(!preview.RenderSceneAndPresent(camera,lighting,room,{},nullptr,effects)) return 41;
         const auto pixels=device.ReadTextureRgba8(output.texture);
@@ -947,7 +942,8 @@ int main(int argc, char **argv)
         const int expected=int(reference.at((32*64+32)*4));
         std::cout << "Faint GI preview center=" << center << ", reference=" << expected << std::endl;
         if(expected==0 || center!=expected) { std::cerr << "Indirect-only preview did not match fixed-exposure scene lighting\n"; return 42; }
-        gi.ApplyParameters({{"Intensity",render::PostProcessParameterType::Float,"0"}});
+        gi.ApplyParameters({{"Intensity",render::PostProcessParameterType::Float,"0"},
+                            {"Debug View",render::PostProcessParameterType::Enum,"0"}});
         if(!preview.RenderSceneAndPresent(camera,lighting,room,{},nullptr,effects)) return 43;
         if(int(device.ReadTextureRgba8(output.texture).at((32*64+32)*4))!=0) return 44;
         preview.Shutdown();

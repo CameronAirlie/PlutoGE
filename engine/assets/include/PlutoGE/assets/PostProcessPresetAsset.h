@@ -54,4 +54,12 @@ namespace PlutoGE::assets
     // The height fog an effect list saved before fog became a scene component carries: its first enabled legacy
     // "VolumetricFog" entry (render::LegacyHeightFogEffectType), read as that effect did. None without one.
     std::optional<render::HeightFogSettings> LegacyHeightFog(const std::vector<PostProcessEffectAsset> &effects);
+
+    // The retired Voxel Cone Traced GI effect's type name (renderer parity step 17).
+    inline constexpr std::string_view RetiredVctGiEffectType = "VCTGI";
+    // Rewrites effects the engine retired as their replacements: a "VCTGI" entry becomes DDGI with its voxel scene
+    // settings (resolution, cascades, volume size, update speed, local lights, bounces, voxelization budget,
+    // intensity and enabled state), or is dropped when the list already has DDGI. Logs one line naming `owner` when
+    // anything changed. Returns true when it did.
+    bool MigrateRetiredPostProcessEffects(std::vector<PostProcessEffectAsset> &effects, std::string_view owner);
 }

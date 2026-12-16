@@ -4,7 +4,7 @@
 #include "PlutoGE/render/RenderObjectIdentity.h"
 #include "PlutoGE/render/RhiSceneRenderer.h"
 #include "PlutoGE/render/SceneEnvironment.h"
-#include "PlutoGE/render/postprocess/VoxelConeTracingEffect.h"
+#include "PlutoGE/render/postprocess/DDGIEffect.h"
 #include "PlutoGE/scene/Entity.h"
 #include "PlutoGE/scene/Scene.h"
 #include "PlutoGE/scene/components/LightComponent.h"
@@ -115,10 +115,9 @@ void CheckPreparationCache(Device &device, const PlutoGE::render::BasicRendererS
     render();
     require(renderer.GetTimingStats().meshUploadCount == 1 && renderer.GetTimingStats().rebuiltDrawPackets == 2,
             "Mesh lifetime invalidation was missed");
-    VoxelConeTracingEffect gi;
-    gi.ApplyParameters({{"Volume Size", PostProcessParameterType::Float, "4"},
-                        {"World Cache", PostProcessParameterType::Bool, "false"},
-                        {"Cascade Count", PostProcessParameterType::Int, "1"}});
+    DDGIEffect gi;
+    gi.ApplyParameters({{"Voxel Volume Size", PostProcessParameterType::Float, "4"},
+                        {"Voxel Cascades", PostProcessParameterType::Int, "1"}});
     const std::array<IPostProcessEffect *, 1> effects{&gi};
     const auto renderGi = [&] {
         require(renderer.Render(64, 64, camera, lighting, commands, commands, effects), "GI preparation failed");

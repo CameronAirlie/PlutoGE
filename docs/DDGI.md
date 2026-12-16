@@ -2,8 +2,8 @@
 
 **Dynamic Diffuse GI (Probes)** lights opaque surfaces with a grid of irradiance probes that follows the camera and
 updates continuously from the scene. Unlike [ambient probe grids](ambient-probe-grids.md) nothing is baked: moving
-lights, opening doors and changing emissive materials change the bounce light within a few frames. Unlike voxel cone
-traced GI, the sky is occluded too, so interiors darken without manual volumes. The probes also occlude the sky in
+lights, opening doors and changing emissive materials change the bounce light within a few frames. The sky is occluded
+too, so interiors darken without manual volumes. The probes also occlude the sky in
 reflections: where SSR finds no hit, glossy surfaces indoors reflect the probes' light instead of a sky they cannot
 see.
 
@@ -104,8 +104,8 @@ Other controls:
   as opaque surfaces receive them in screen space. See [Transparent surfaces](#transparent-surfaces).
 - **Voxel** settings (**Resolution**, **Cascades**, **Volume Size**, **Update Speed**, **Inject Local Lights**,
   **Local Light Bounce**, **Secondary Bounce**, **Voxelization Budget**) configure the voxel scene the rays march.
-  They mean what they do for [voxel cone traced GI](vct-world-cache.md). When the camera also has **Voxel Cone
-  Traced GI**, its voxel settings apply to both.
+  Voxel Cone Traced GI was retired (renderer parity step 17); a saved stack that still lists it loads DDGI in its
+  place, keeping its voxel settings, and logs one line saying so.
 - **Debug View**: **Irradiance** shows the probe lighting alone. **Indirect Lighting** shows the diffuse light the
   surfaces receive. **Probes** draws each probe as a sphere shaded with its irradiance, depth-tested against the scene;
   inactive probes are dark red and probes waiting for their first update purple; fallback probes show their light like
@@ -113,7 +113,7 @@ Other controls:
   spheres. **Sky Visibility** shows how much sky the probes see along each pixel's reflection (white: open sky,
   black: fully occluded). **Reflections** shows the environment reflection after occlusion, which SSR falls back to.
 
-Use DDGI *or* voxel cone traced GI for diffuse bounce, not both: both add bounce light. [SSGI](SSGI.md) combines
+[SSGI](SSGI.md) combines
 well with DDGI, adding contact-scale bounce on top of it. Project Settings > Quality > Global illumination turns DDGI
 off with the other GI effects.
 
@@ -430,7 +430,7 @@ profiler shows **RHI DDGI / Acceleration structures** and an **RHI ray-traced GI
 
 Memory is listed in the inspector: about 68 MiB for Medium's four cascades (atlases, probe states, ray buffer; 52 MiB
 with three), the probe occlusion volume (256 bytes per probe, about 7 MiB at Medium), plus
-the voxel scene when VCT GI does not already allocate it. Screen-sized targets come on top: Apply's three outputs and,
+the voxel scene. Screen-sized targets come on top: Apply's three outputs and,
 when SSR does not already request it, the geometry pass's environment specular target (8 bytes per pixel each, about
 16 MiB at 1920 x 1080). The [profiler](PROFILER.md) shows the GPU stages as **RHI DDGI / Probe
 update** (reset, trace, relocate and classify, probe visibility, blend), **RHI DDGI / Apply** and **RHI Voxel
@@ -539,7 +539,7 @@ SSR, TAA and auto exposure), the mean second temporal difference of the final im
 Occlusion at 0 and 0.24 at 1: occlusion removes the sky sheen indoors without adding visible flicker.
 
 The voxel scene costs nothing measurable here because nothing in the room changes. Moving geometry or lights adds
-VCT's progressive voxelization and relighting work (see [VCT world cache](vct-world-cache.md)). Tracing dominates, so
+the voxel scene's progressive voxelization and relighting work. Tracing dominates, so
 **Probes Per Frame** and **Rays Per Probe** are the main cost controls; Apply depends only on resolution.
 
 ## Validation

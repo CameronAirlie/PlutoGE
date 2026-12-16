@@ -20,7 +20,7 @@ static void Check(bool condition, std::source_location where = std::source_locat
 static void Run()
 {
     const GraphicsQuality authored;
-    Check(!authored.enabled && authored.Allows(BasicPostProcessEffectType::VCTGI));
+    Check(!authored.enabled && authored.Allows(BasicPostProcessEffectType::DDGI));
     BasicLighting source;
     source.shadowResolution = 256;
     source.shadowCascadeCount = 1;
@@ -31,7 +31,7 @@ static void Run()
     Check(lighting.shadowResolution == 256 && lighting.shadowCascadeCount == 1 && lighting.shadowDistance == 20);
     Check(!lighting.shadowsEnabled && lighting.shadowMethod == ShadowMethod::Cascaded);
     Check(source.shadowMethod == ShadowMethod::Virtual);
-    Check(!low.Allows(BasicPostProcessEffectType::VCTGI) && !low.Allows(BasicPostProcessEffectType::SSR));
+    Check(!low.Allows(BasicPostProcessEffectType::DDGI) && !low.Allows(BasicPostProcessEffectType::SSR));
     Check(!low.Allows(BasicPostProcessEffectType::VolumetricCloud));
     Check(low.Allows(BasicPostProcessEffectType::ToneMapping) && low.Allows(BasicPostProcessEffectType::TAA));
     for (auto preset : {GraphicsPreset::Low, GraphicsPreset::Medium, GraphicsPreset::High, GraphicsPreset::Ultra})
@@ -230,17 +230,12 @@ static void Run()
         const auto cloud = capped(BasicPostProcessEffectType::VolumetricCloud, 64u | (6u << 8u), 2);
         Check((cloud.quality & 0xFFu) == 16u && (cloud.quality >> 8u) == 6u && cloud.volumetricResolutionDivisor == 4);
         Check(capped(BasicPostProcessEffectType::TAA, 77).quality == 77);
-        // SSGI: steps and rays per pixel (lane 1.x); VCT: cones and the trace divisor (lane 2.z), never finer.
+        // SSGI: steps and rays per pixel (lane 1.x), never finer.
         BasicPostProcessEffect ssgi{BasicPostProcessEffectType::SSGI};
         ssgi.quality = 16;
         ssgi.parameters[1].x = 2;
         low.Apply(ssgi);
         Check(ssgi.quality == 8 && ssgi.parameters[1].x == 1.0f);
-        BasicPostProcessEffect vct{BasicPostProcessEffectType::VCTGI};
-        vct.quality = 5;
-        vct.parameters[2].z = 2;
-        low.Apply(vct);
-        Check(vct.quality == 3 && vct.parameters[2].z == 4.0f);
         // Bloom passes and the depth-of-field and motion-blur quality levels.
         Check(capped(BasicPostProcessEffectType::Bloom, 6).quality == 3);
         Check(capped(BasicPostProcessEffectType::DepthOfField, 2).quality == 0 &&

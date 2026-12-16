@@ -136,7 +136,6 @@ add_library(PlutoGERender
     src/postprocess/SSGIEffect.cpp
     src/postprocess/DDGIEffect.cpp
     src/postprocess/SSREffect.cpp
-    src/postprocess/VoxelConeTracingEffect.cpp
     src/postprocess/TAAEffect.cpp
     src/postprocess/MotionBlurEffect.cpp
     src/postprocess/DepthOfFieldEffect.cpp
@@ -160,7 +159,6 @@ if (PLUTO_SLANGC_EXECUTABLE)
     set(PLUTO_VCT_SHARED_SHADERS
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VCTLightingParameters.slang"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VCTLighting.slang"
-        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VCTHistory.slang"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VCTVoxelOpacity.slang"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DiffuseResponse.slang"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/AmbientOcclusion.slang")
@@ -241,7 +239,7 @@ if (PLUTO_SLANGC_EXECUTABLE)
         COMMAND ${CMAKE_COMMAND} -E make_directory "${PLUTO_RHI_SHADER_OUTPUT_DIR}"
         COMMAND ${PLUTO_SLANGC_EXECUTABLE} "${SOURCE}" -entry ${VERTEX_ENTRY} -target spirv -profile spirv_1_3 -matrix-layout-column-major -o "${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.vertex.spv"
         COMMAND ${PLUTO_SLANGC_EXECUTABLE} "${SOURCE}" -entry ${FRAGMENT_ENTRY} -target spirv -profile spirv_1_3 -matrix-layout-column-major -o "${PLUTO_RHI_SHADER_OUTPUT_DIR}/${MODULE}.fragment.spv"
-        DEPENDS ${vct_dependencies} "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogIntegration.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogFroxelLayout.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogScattering.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogEnvironment.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/CloudOcclusion.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/CloudNoise.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/CloudOcclusionLayout.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogLightingParameters.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogAmbientVolumes.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogMedia.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogLightShadows.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/FogMediaConfig.h" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/LocalShadowConfig.h" "${SOURCE}" ${ARGN} "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ShaderGraphEvaluation.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ShaderGraphCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FoliageWind.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/FoliageWindLayout.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VCTSecondaryBounce.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VirtualShadowCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VirtualShadowSampling.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DirectionalVolumeShadow.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SunOcclusion.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/VirtualShadowConfig.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VCTProbeSampling.slang" ${material_dependencies} "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SurfaceCoverage.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PhysicalSkyEnvironment.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PhysicalSkyModel.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PhysicalSkyCelestial.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/PhysicalSkyLayout.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/AtmosphereCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/AtmosphereConfig.h" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/PostProcessLayout.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/EnvironmentSampling.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/SkyEnvironmentConfig.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/Fullscreen.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PostProcessParameters.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ScreenSpaceCommon.slang"
+        DEPENDS ${vct_dependencies} "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogIntegration.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogFroxelLayout.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogScattering.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogEnvironment.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/CloudOcclusion.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/CloudNoise.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/CloudOcclusionLayout.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogLightingParameters.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogAmbientVolumes.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogMedia.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FogLightShadows.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/FogMediaConfig.h" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/LocalShadowConfig.h" "${SOURCE}" ${ARGN} "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ShaderGraphEvaluation.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ShaderGraphCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/FoliageWind.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/FoliageWindLayout.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VCTSecondaryBounce.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VirtualShadowCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VirtualShadowSampling.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DirectionalVolumeShadow.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SunOcclusion.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/VirtualShadowConfig.h" ${material_dependencies} "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SurfaceCoverage.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PhysicalSkyEnvironment.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PhysicalSkyModel.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PhysicalSkyCelestial.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/PhysicalSkyLayout.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/AtmosphereCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/AtmosphereConfig.h" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/PostProcessLayout.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/EnvironmentSampling.slang" "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/SkyEnvironmentConfig.h" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/Fullscreen.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PostProcessParameters.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ScreenSpaceCommon.slang"
         COMMENT "Compiling ${MODULE} Slang shader for Vulkan"
         VERBATIM)
         set_property(GLOBAL APPEND PROPERTY PLUTO_RHI_SHADER_OUTPUTS ${outputs})
@@ -589,7 +587,6 @@ if (PLUTO_SLANGC_EXECUTABLE)
     pluto_add_slang_graphics_shader(BloomDownsample "${CMAKE_CURRENT_SOURCE_DIR}/shaders/Bloom.slang" vertexMain downsampleMain)
     pluto_add_slang_graphics_shader(BloomUpsample "${CMAKE_CURRENT_SOURCE_DIR}/shaders/Bloom.slang" vertexMain upsampleMain)
     pluto_add_slang_graphics_shader(BloomComposite "${CMAKE_CURRENT_SOURCE_DIR}/shaders/Bloom.slang" vertexMain compositeMain)
-    pluto_add_slang_compute_shader(VCTProbeUpdate "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VCTProbeUpdate.slang" computeMain rgba16f)
     pluto_add_slang_compute_shader(VCTRelight "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VCTRelight.slang" computeMain rgba16f)
     pluto_add_slang_compute_shader(VCTRelightSurfaceCache "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VCTRelightSurfaceCache.slang" computeMain rgba16f)
     pluto_add_slang_compute_shader(VCTBounceUpdate "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VCTBounceUpdate.slang" computeMain rgba16f)
@@ -598,8 +595,6 @@ if (PLUTO_SLANGC_EXECUTABLE)
     pluto_add_slang_geometry_shader(VCTVoxelize "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VCTVoxelize.slang" vertexMain geometryMain fragmentMain)
     pluto_add_slang_graphics_shader(BackgroundMotion "${CMAKE_CURRENT_SOURCE_DIR}/shaders/BackgroundMotion.slang" vertexMain fragmentMain)
     pluto_add_slang_graphics_shader(UpscalerSharpening "${CMAKE_CURRENT_SOURCE_DIR}/shaders/UpscalerSharpening.slang" vertexMain fragmentMain)
-    pluto_add_slang_graphics_shader(VCTConeTrace "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VCTConeTrace.slang" vertexMain fragmentMain)
-    pluto_add_slang_graphics_shader(VCTTemporal "${CMAKE_CURRENT_SOURCE_DIR}/shaders/VCTTemporal.slang" vertexMain fragmentMain)
     # Runtime shader-graph specialisation recompiles BasicLit.slang with
     # per-graph generated code (ShaderGraphVariantCache), so the package
     # carries its sources in the layout their relative includes expect.

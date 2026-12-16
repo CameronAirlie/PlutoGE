@@ -69,10 +69,12 @@ public sealed record GraphicsQuality
     [QualitySetting("ssgiSteps")] public int SsgiSteps { get; init; } = 32;
     /// <summary>Screen-space GI rays per pixel ceiling, 1-4.</summary>
     [QualitySetting("ssgiRays")] public int SsgiRays { get; init; } = 4;
-    /// <summary>Voxel cone tracing GI cones ceiling, 1-6.</summary>
-    [QualitySetting("vctCones")] public int VctCones { get; init; } = 6;
-    /// <summary>Share of the view voxel cone tracing GI is traced at, at most (0.25-1).</summary>
-    [QualitySetting("vctTraceResolution")] public float VctTraceResolution { get; init; } = 1;
+    /// <summary>Retired with voxel cone traced GI; has no effect.</summary>
+    [Obsolete("Voxel cone traced GI was retired (DDGI replaces it); this setting has no effect.")]
+    public int VctCones { get; init; } = 6;
+    /// <summary>Retired with voxel cone traced GI; has no effect.</summary>
+    [Obsolete("Voxel cone traced GI was retired (DDGI replaces it); this setting has no effect.")]
+    public float VctTraceResolution { get; init; } = 1;
     [QualitySetting("reflections")] public bool Reflections { get; init; } = true;
     /// <summary>Screen-space reflection march steps ceiling, 8-128.</summary>
     [QualitySetting("reflectionSteps")] public int ReflectionSteps { get; init; } = 128;

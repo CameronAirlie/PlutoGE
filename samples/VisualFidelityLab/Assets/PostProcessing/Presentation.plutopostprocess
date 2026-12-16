@@ -16,13 +16,11 @@ Parameter 1 "Samples" "32" 0
 Parameter 1 "Blur Radius" "2" 0
 Parameter 3 "Half Resolution" "true" 0
 Parameter 3 "AO Only" "false" 0
-Effect "VCTGI" 0 6
-Parameter 0 "Volume Size" "100" 0
-Parameter 1 "Cascade Count" "3" 0
+Effect "DDGI" 0 4
+Parameter 0 "Voxel Volume Size" "100" 0
+Parameter 1 "Voxel Cascades" "3" 0
 Parameter 0 "Intensity" "1" 0
 Parameter 0 "Secondary Bounce" "1" 0
-Parameter 1 "Cone Count" "4" 0
-Parameter 3 "World Cache" "true" 0
 Effect "Bloom" 1 4
 Parameter 0 "Intensity" "0.08" 0
 Parameter 0 "Threshold" "2" 0

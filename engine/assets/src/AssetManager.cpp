@@ -3202,6 +3202,7 @@ namespace PlutoGE::assets
             }
             asset.effects.push_back(std::move(effect));
         }
+        MigrateRetiredPostProcessEffects(asset.effects, "Post-process preset '" + assetReference + "'");
         m_postProcessPresetCache[assetReference] = asset;
         if (loaded)
             *loaded = true;

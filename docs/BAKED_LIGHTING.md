@@ -266,8 +266,7 @@ cost of moving objects' realtime sun shadows.
 - **Sun colour under a physical sky**: bakes use a light's own colour and intensity. Realtime shading takes the sun's colour
   through the physical sky's atmosphere, so a Baked sun can differ slightly in colour from the realtime one (the probe
   bake has always worked this way).
-- **Voxel cone traced GI** adds to the baked light rather than replacing it. Turn it off with baked lighting. DDGI and
-  SSGI leave lightmapped surfaces alone.
+- DDGI and SSGI leave lightmapped surfaces alone.
 
 ## Tests
 

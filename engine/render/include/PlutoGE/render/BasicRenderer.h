@@ -36,7 +36,6 @@
 #include "PlutoGE/render/PhysicalSkyLayout.h"
 #include "PlutoGE/render/SkyIrradiance.h"
 
-#include "PlutoGE/render/VctProbeCache.h"
 #include "PlutoGE/render/VctRelighting.h"
 #include "PlutoGE/render/RenderDebugView.h"
 #include "PlutoGE/render/ShadowMethod.h"
@@ -141,6 +140,8 @@ namespace PlutoGE::render
         PhysicalSky,
         VolumetricCloud,
         SceneComposite,
+        // Retired (Voxel Cone Traced GI, renderer parity step 17): nothing produces it and the renderer skips it. The
+        // slot stays so the types after it keep their indices.
         VCTGI,
         Ocean,
         DDGI,
@@ -192,7 +193,6 @@ namespace PlutoGE::render
             return BasicPostProcessStage::ProbeLighting;
         case BasicPostProcessEffectType::SSGI:
         case BasicPostProcessEffectType::SceneComposite:
-        case BasicPostProcessEffectType::VCTGI:
             return BasicPostProcessStage::LightingComposite;
         case BasicPostProcessEffectType::SSAO:
             return BasicPostProcessStage::AmbientOcclusion;
@@ -259,8 +259,6 @@ namespace PlutoGE::render
             return BasicPostProcessInput::Depth | BasicPostProcessInput::Normal | BasicPostProcessInput::Material |
                    BasicPostProcessInput::Albedo | BasicPostProcessInput::Indirect |
                    BasicPostProcessInput::EnvironmentSpecular;
-        case BasicPostProcessEffectType::VCTGI:
-            return BasicPostProcessInput::Depth | BasicPostProcessInput::Normal;
         case BasicPostProcessEffectType::SSR:
             return BasicPostProcessInput::Depth | BasicPostProcessInput::Normal | BasicPostProcessInput::Motion |
                    BasicPostProcessInput::Material | BasicPostProcessInput::Albedo | BasicPostProcessInput::EnvironmentSpecular;
@@ -489,7 +487,8 @@ namespace PlutoGE::render
         // above it and the light reaching it, which every ocean pixel would otherwise compute. Optional: without it the
         // camera always counts as above the water.
         BasicPostProcessShaderPackage oceanCamera;
-        std::array<rhi::ComputePipelineDescriptor::ShaderCode, 5> vctCompute;
+        // The voxel scene DDGI's rays march: accumulation resolve, directional mips, secondary bounce, relight.
+        std::array<rhi::ComputePipelineDescriptor::ShaderCode, 4> vctCompute;
         // The surface cache (docs/dev/surface-cache-plan.md): card capture, card lighting, VCT's relight reading the
         // cache, and its debug views. Optional: without them DDGI's Surface Cache setting does nothing.
         struct SurfaceCacheShaders
@@ -526,7 +525,6 @@ namespace PlutoGE::render
         } fogMedia;
         BasicPostProcessShaderPackage fusedColor;
         rhi::GraphicsPipelineDescriptor vctVoxelization;
-        std::array<BasicPostProcessShaderPackage, 2> vctPostProcess; // cone trace, temporal resolve
         // Screen-space GI (SSGI.slang): trace (compute), edge-aware filter, temporal accumulation and composite.
         rhi::ComputePipelineDescriptor::ShaderCode ssgiTrace;
         BasicPostProcessShaderPackage ssgiFilter, ssgiTemporal, ssgiComposite;
@@ -1372,8 +1370,6 @@ namespace PlutoGE::render
         // Ray Traced option (x enabled, y max distance).
         // Every depth-reading effect's 5.zw are the camera's clip planes
         // (RhiSceneRenderer): never put effect settings there.
-        // VCT uses lane 2.z for trace divisor and lane 4.w for local injection.
-        // Lane 5.x is local gain minus one; 5.y is secondary bounce (0 disables).
         // VolumetricFog (PackHeightFogEffect, HeightFog.h) uses lanes 0-3 for
         // its medium and haze, 4.y/4.z for noise strength/frequency, 6.xz for
         // wind velocity and 6.y for the local light contribution; the renderer
@@ -2077,20 +2073,12 @@ namespace PlutoGE::render
                                                     const BasicLighting &lighting,
                                                     std::span<const BasicDraw> draws,
                                                     rhi::ICommandContext &commands);
-        [[nodiscard]] rhi::TextureHandle RenderVctgi(rhi::TextureHandle source,
-                                                     const BasicPostProcessEffect &effect,
-                                                     const BasicLighting &lighting,
-                                                     std::span<const BasicDraw> draws,
-                                                     rhi::ICommandContext &commands);
-        // The voxel scene (VCT's progressively voxelized, relit and bounced cascades) that VCT GI cone-traces and DDGI
-        // probes ray-march. One effect configures it per frame: VCT GI when present, otherwise DDGI.
+        // The voxel scene (progressively voxelized, relit and bounced cascades) that DDGI probes ray-march, configured
+        // by DDGI's voxel settings. Its code keeps the VCT names of the retired Voxel Cone Traced GI it came from.
         struct VoxelSceneSettings
         {
             std::uint32_t resolution = 64, cascades = 2, updateInterval = 1, commandBudget = 8;
             float volumeSize = 48.0f, updateSpeed = 1.0f, localLightBounce = 1.0f, secondaryBounce = 1.0f;
-            // Reserves the last cascade for VCT's stationary world-cache source.
-            bool worldCache = false;
-            float cacheSize = 432.0f;
             bool injectLocalLights = false;
             // DDGI's Surface Cache: cascades take direct light from the cache, refreshing a slab at a time.
             bool surfaceCache = false;
@@ -2414,10 +2402,8 @@ namespace PlutoGE::render
         rhi::GraphicsPipeline m_taaComputePipeline;
         rhi::Buffer m_autoExposureHistogram;
         std::array<rhi::Texture, 2> m_exposureHistoryTargets;
-        rhi::GraphicsPipeline m_vctProbePipeline;
-        rhi::Texture m_vctProbeRadiance, m_vctProbeVisibility;
-        glm::vec4 m_vctCacheOriginSize{0.0f}, m_vctCacheConfiguration{0.0f};
-        VctProbeSchedule m_vctProbeSchedule;
+        // The voxel scene's volume size and cascades when its cascades were allocated.
+        glm::vec4 m_vctSceneConfiguration{0.0f};
         std::uint32_t m_vctNextCascade = 0;
         const void *m_vctHistoryOwner = nullptr;
         rhi::GraphicsPipeline m_vctRelightPipeline;
@@ -2436,7 +2422,6 @@ namespace PlutoGE::render
         rhi::GraphicsPipeline m_vctBouncePipeline;
         rhi::GraphicsPipeline m_vctDirectionalMipPipeline;
         rhi::GraphicsPipeline m_vctVoxelizationPipeline;
-        std::array<rhi::GraphicsPipeline, 2> m_vctPostProcessPipelines;
         struct VctCascade
         {
             std::array<rhi::Texture, 4> accumulation;
@@ -2488,23 +2473,10 @@ namespace PlutoGE::render
         rhi::Texture m_vctSecondaryScratch;
         std::uint32_t m_vctBounceCascade = 3, m_vctNextBounceCascade = 0;
         std::uint64_t m_vctBounceLightingSignature = 0;
-        std::array<rhi::Texture, 2> m_vctTraceTargets; // Checkerboard halves of the trace grid, half width each.
-        std::uint32_t m_vctTraceWidth = 0, m_vctTraceHeight = 0;
-        rhi::Texture m_vctCompositeTarget;
-        std::array<rhi::Texture, 2> m_vctHistoryTargets;
-        std::array<rhi::Texture, 2> m_vctMetadataTargets;
         std::vector<rhi::Buffer> m_vctBuffers;
         std::size_t m_vctBufferCursor = 0;
         std::uint32_t m_vctResolution = 0;
         std::uint32_t m_vctCascadeCount = 0;
-        std::uint8_t m_vctHistoryIndex = 0;
-        bool m_vctHistoryValid = false;
-        std::uint32_t m_vctTraceParity = 0;
-        // Settings of the last trace; the untraced checkerboard half is only reusable while they hold.
-        std::array<glm::vec4, PLUTO_POST_PROCESS_LANES> m_vctTraceSettings{};
-        std::uint32_t m_vctTraceQuality = 0;
-        std::uint32_t m_vctReactiveFrames = 0;
-        glm::mat4 m_vctPreviousView{1.0f};
         std::unique_ptr<PostProcessResourcePool> m_postProcessResourcePool;
         std::size_t m_postProcessBufferCursor = 0;
         std::uint8_t m_taaHistoryIndex = 0;

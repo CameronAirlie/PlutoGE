@@ -1752,10 +1752,10 @@ namespace PlutoGE::render
                 compute.debugName = "VCT accumulation resolve";
                 m_vctResolvePipeline = rhi::GraphicsPipeline(device, device.CreateComputePipeline(compute));
             }
-            if (!shaders.vctCompute[4].spirv.empty())
+            if (!shaders.vctCompute[3].spirv.empty())
             {
                 rhi::ComputePipelineDescriptor compute;
-                compute.computeShader = shaders.vctCompute[4];
+                compute.computeShader = shaders.vctCompute[3];
                 compute.resourceBindings = {
                     {0, 0, 0, rhi::ResourceBindingType::UniformBuffer, rhi::ShaderStageMask::Compute},
                     {4, 0, 4, rhi::ResourceBindingType::UniformBuffer, rhi::ShaderStageMask::Compute}};
@@ -1774,10 +1774,10 @@ namespace PlutoGE::render
                     m_vctRelightSurfaceCachePipeline = rhi::GraphicsPipeline(device, device.CreateComputePipeline(compute));
                 }
             }
-            if (!shaders.vctCompute[3].spirv.empty())
+            if (!shaders.vctCompute[2].spirv.empty())
             {
                 rhi::ComputePipelineDescriptor compute;
-                compute.computeShader = shaders.vctCompute[3];
+                compute.computeShader = shaders.vctCompute[2];
                 compute.resourceBindings = {
                     {0, 0, 0, rhi::ResourceBindingType::UniformBuffer, rhi::ShaderStageMask::Compute},
                     {1, 0, 1, rhi::ResourceBindingType::StorageImage, rhi::ShaderStageMask::Compute},
@@ -1798,19 +1798,6 @@ namespace PlutoGE::render
                     {2, 0, 2, rhi::ResourceBindingType::StorageImage, rhi::ShaderStageMask::Compute}};
                 compute.debugName = "VCT directional mip generation";
                 m_vctDirectionalMipPipeline = rhi::GraphicsPipeline(device, device.CreateComputePipeline(compute));
-            }
-            if (!shaders.vctCompute[2].spirv.empty())
-            {
-                rhi::ComputePipelineDescriptor compute;
-                compute.computeShader = shaders.vctCompute[2];
-                compute.resourceBindings = {
-                    {0, 0, 0, rhi::ResourceBindingType::UniformBuffer, rhi::ShaderStageMask::Compute},
-                    {1, 0, 1, rhi::ResourceBindingType::StorageImage, rhi::ShaderStageMask::Compute},
-                    {2, 0, 2, rhi::ResourceBindingType::StorageImage, rhi::ShaderStageMask::Compute}};
-                for (std::uint32_t slot = 7; slot <= 12; ++slot)
-                    compute.resourceBindings.push_back({slot, 0, slot, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Compute});
-                compute.debugName = "VCT persistent probe update";
-                m_vctProbePipeline = rhi::GraphicsPipeline(device, device.CreateComputePipeline(compute));
             }
             if (!shaders.vctVoxelization.vertexShader.spirv.empty() &&
                 !shaders.vctVoxelization.geometryShader.spirv.empty() &&
@@ -1851,49 +1838,6 @@ namespace PlutoGE::render
                 voxelization.debugName = "VCT dominant-axis voxelization";
                 m_vctVoxelizationPipeline = rhi::GraphicsPipeline(
                     device, device.CreateGraphicsPipeline(voxelization));
-            }
-            constexpr std::array<const char *, 2> vctPostNames{"VCT cone trace", "VCT temporal resolve"};
-            for (std::size_t index = 0; index < m_vctPostProcessPipelines.size(); ++index)
-            {
-                const auto &stage = shaders.vctPostProcess[index];
-                if ((stage.vertex.spirv.empty()) ||
-                    (stage.fragment.spirv.empty()))
-                    continue;
-                rhi::GraphicsPipelineDescriptor descriptor;
-                descriptor.vertexShader = stage.vertex;
-                descriptor.fragmentShader = stage.fragment;
-                descriptor.depthFormat = rhi::Format::Undefined;
-                descriptor.colorFormat = index == 0 ? rhi::Format::R16G16B16A16Float
-                                                     : rhi::Format::R32G32B32A32Float;
-                descriptor.resourceBindings = {
-                    {0, 0, 0, rhi::ResourceBindingType::UniformBuffer, rhi::ShaderStageMask::Fragment}};
-                const auto addTexture = [&](std::uint32_t slot)
-                {
-                    descriptor.resourceBindings.push_back(
-                        {slot, 0, slot, rhi::ResourceBindingType::SampledTexture,
-                         rhi::ShaderStageMask::Fragment});
-                };
-                if (index == 0)
-                {
-                    addTexture(1); addTexture(2); addTexture(3); addTexture(4); addTexture(5);
-                    for (std::uint32_t slot = 7; slot <= 14; ++slot) addTexture(slot);
-                }
-                else if (index == 1)
-                {
-                    // History, composite and the next frame's history metadata.
-                    // Half precision suffices: history alpha is unused and the
-                    // metadata depth test tolerates 1% of view depth.
-                    descriptor.colorFormats = {rhi::Format::R16G16B16A16Float,
-                                               rhi::Format::R16G16B16A16Float, rhi::Format::R16G16B16A16Float};
-                    addTexture(1); addTexture(2); addTexture(3); addTexture(5);
-                    addTexture(6); addTexture(7); addTexture(8); addTexture(4); addTexture(9); addTexture(10);
-                }
-                descriptor.cullMode = rhi::CullMode::None;
-                descriptor.depthTest = false;
-                descriptor.depthWrite = false;
-                descriptor.debugName = vctPostNames[index];
-                m_vctPostProcessPipelines[index] = rhi::GraphicsPipeline(
-                    device, device.CreateGraphicsPipeline(descriptor));
             }
             m_cameraBuffer = rhi::Buffer(device, device.CreateBuffer({sizeof(BasicFrameParameters), rhi::BufferUsage::Uniform, "BasicRenderer frame"}));
             m_occlusion = std::make_unique<OcclusionCulling>();
@@ -2297,14 +2241,11 @@ namespace PlutoGE::render
         m_autoExposureHistogram.Reset();
         for (auto &pipeline : m_autoExposurePipelines)
             pipeline.Reset();
-        m_vctProbePipeline.Reset();
         m_vctRelightPipeline.Reset();
         m_vctRelightSurfaceCachePipeline.Reset();
         m_vctResolvePipeline.Reset();
         m_vctDirectionalMipPipeline.Reset();
         m_vctVoxelizationPipeline.Reset();
-        for (auto &pipeline : m_vctPostProcessPipelines)
-            pipeline.Reset();
         for (auto &pipeline : m_postProcessPipelines)
             pipeline.Reset();
         m_shadowPipeline.Reset();
@@ -2614,13 +2555,6 @@ namespace PlutoGE::render
             outputHeight == m_outputHeight && m_colorTarget && m_depthTarget &&
             static_cast<bool>(m_temporalUpscalerOutput) == needsTemporalOutput)
             return true;
-        // Viewport changes discard screen history, not stationary world illumination.
-        for (auto &target : m_vctTraceTargets) target.Reset();
-        m_vctCompositeTarget.Reset();
-        for (auto &texture : m_vctHistoryTargets) texture.Reset();
-        for (auto &texture : m_vctMetadataTargets) texture.Reset();
-        m_vctHistoryValid = false;
-
         rhi::Texture newColor(*m_device, m_device->CreateTexture(
                                              {width, height, rhi::Format::R16G16B16A16Float, rhi::TextureUsage::ColorAttachment, "BasicRenderer HDR color", true}));
         rhi::Texture newDisplay(*m_device, m_device->CreateTexture(
@@ -6330,14 +6264,13 @@ namespace PlutoGE::render
         // DDGI and SSGI also read this frame's albedo and material, which only these layouts write with the indirect term.
         m_ambientRelightingTargets = geometryLayout == GeometryOutputLayout::SurfaceAllIndirect ||
                                      geometryLayout == GeometryOutputLayout::SurfaceReflections;
-        // VCT GI configures the voxel scene when present; otherwise DDGI's own voxel settings do.
+        // DDGI's voxel settings configure the voxel scene.
         m_frameVoxelScene.reset();
         m_ddgiLightsTransparency = false;
         m_ddgiLightsFog = false;
-        for (const auto type : {BasicPostProcessEffectType::VCTGI, BasicPostProcessEffectType::DDGI})
-            if (const auto source = std::ranges::find(postProcessEffects, type, &BasicPostProcessEffect::type);
-                !m_frameVoxelScene && source != postProcessEffects.end())
-                m_frameVoxelScene = VoxelSceneFor(*source);
+        if (const auto source = std::ranges::find(postProcessEffects, BasicPostProcessEffectType::DDGI, &BasicPostProcessEffect::type);
+            source != postProcessEffects.end())
+            m_frameVoxelScene = VoxelSceneFor(*source);
         bool compositionPending = static_cast<bool>(beforeTemporalResolve);
         const auto composeCameras = [&]()
         {
@@ -6463,12 +6396,6 @@ namespace PlutoGE::render
             if (effect.type == BasicPostProcessEffectType::SSGI)
             {
                 m_outputColor = RenderSsgi(m_outputColor, effect, commands);
-                continue;
-            }
-            if (effect.type == BasicPostProcessEffectType::VCTGI)
-            {
-                m_outputColor = RenderVctgi(m_outputColor, effect, CloudShadedGiLighting(lighting),
-                                            giDraws.empty() ? draws : giDraws, commands);
                 continue;
             }
             const auto effectIndex = static_cast<std::size_t>(effect.type);
@@ -7373,16 +7300,9 @@ namespace PlutoGE::render
         m_vctSecondaryScratch.Reset();
         m_vctBounceCascade = 3;
         m_vctNextBounceCascade = 0;
-        m_vctProbeRadiance.Reset(); m_vctProbeVisibility.Reset();
-        m_vctCacheOriginSize = glm::vec4(0.0f); m_vctCacheConfiguration = glm::vec4(0.0f);
-        m_vctProbeSchedule.Reset(); m_vctNextCascade = 0; m_vctHistoryOwner = nullptr;
-        for (auto &target : m_vctTraceTargets) target.Reset();
-        m_vctCompositeTarget.Reset();
-        for (auto &texture : m_vctHistoryTargets) texture.Reset();
-        for (auto &texture : m_vctMetadataTargets) texture.Reset();
+        m_vctSceneConfiguration = glm::vec4(0.0f);
+        m_vctNextCascade = 0; m_vctHistoryOwner = nullptr;
         m_vctResolution = m_vctCascadeCount = 0;
-        m_vctHistoryIndex = 0;
-        m_vctHistoryValid = false; m_vctReactiveFrames = 0;
     }
 
     bool BasicRenderer::SurfaceCacheActive() const noexcept
@@ -7501,12 +7421,6 @@ namespace PlutoGE::render
         cascade.publicationDirty = VctUnionRegion(cascade.publicationDirty, region);
         if (region.VoxelCount() != 0)
         {
-            if (index + 1 == m_vctCascadeCount && cascade.valid && m_vctCacheOriginSize.w > 0)
-            {
-                const auto low = glm::uvec3(glm::max(glm::ivec3(region.origin) * 16 / int(resolution) - 1, glm::ivec3(0)));
-                const auto high = glm::uvec3(glm::min((glm::ivec3(region.origin + region.extent) * 16 + int(resolution) - 1) / int(resolution) + 1, glm::ivec3(16)));
-                m_vctProbeSchedule.Prioritize(low, high);
-            }
             m_frameStats.vctRelitVoxels += region.VoxelCount();
             ++m_frameStats.vctRelightDispatches;
             auto &buffer = AcquireVctBuffer(m_vctBufferCursor++);
@@ -7527,16 +7441,6 @@ namespace PlutoGE::render
             commands.ShaderMemoryBarrier();
         }
         cascade.publishedLighting = cascade.pendingLighting;
-        if (cascade.valid && (cascade.contentSignature != cascade.pendingSignature ||
-            cascade.lightingSignature != VctLightingSignature(cascade.publishedLighting, cascade.pendingInjectLocalLights)))
-        {
-            // Deferred rebuilds keep a complete old field and then blend to a
-            // complete replacement using the configured temporal weight. Fast
-            // reactive decay is only needed for immediate direct relighting.
-            if (!cascade.deferredPublication) m_vctReactiveFrames = 8;
-            // A relight updates pending injection, not publication readiness.
-            // Keep rebuilt geometry deferred until its secondary field finishes.
-        }
         cascade.publishedInjectLocalLights = cascade.pendingInjectLocalLights;
         cascade.lightingSignature = VctLightingSignature(cascade.publishedLighting, cascade.pendingInjectLocalLights);
         cascade.directionalSignature = VctLightingSignature(cascade.publishedLighting, false);
@@ -7624,22 +7528,6 @@ namespace PlutoGE::render
             settings.surfaceCache = ddgi.surfaceCache.enabled && m_surfaceCache && m_vctRelightSurfaceCachePipeline;
             return settings;
         }
-        // VCT GI lanes (RhiPostProcessAdapter): 0.x volume size, 2.x resolution, 2.y cascades, 2.w refresh interval,
-        // 3.w voxelization command budget, 4.x world cache, 4.y cache size, 4.w local light injection, 5.x local
-        // light bounce minus one, 5.y secondary bounce, 5.z update speed minus one.
-        settings.resolution = static_cast<std::uint32_t>(std::clamp(effect.parameters[2].x, 32.0f, 128.0f));
-        settings.cascades = static_cast<std::uint32_t>(std::clamp(effect.parameters[2].y, 1.0f, 3.0f));
-        settings.volumeSize = effect.parameters[0].x;
-        settings.updateSpeed = VctUpdateSpeed(1.0f + effect.parameters[5].z);
-        // Strength changes reuse the original injection and cached unit bounce.
-        settings.updateInterval = VctUpdateInterval(static_cast<std::uint32_t>(
-            std::clamp(effect.parameters[2].w, 1.0f, 1024.0f)), settings.updateSpeed);
-        settings.commandBudget = static_cast<std::uint32_t>(std::clamp(effect.parameters[3].w, 1.0f, 256.0f));
-        settings.worldCache = effect.parameters[4].x > 0.5f && bool(m_vctProbePipeline);
-        settings.cacheSize = effect.parameters[4].y;
-        settings.injectLocalLights = effect.parameters[4].w > 0.5f;
-        settings.localLightBounce = std::clamp(1.0f + effect.parameters[5].x, 0.0f, 16.0f);
-        settings.secondaryBounce = std::clamp(effect.parameters[5].y, 0.0f, 1.0f);
         return settings;
     }
 
@@ -7655,17 +7543,13 @@ namespace PlutoGE::render
         m_voxelSceneFrame = m_frameIndex;
         const ScopedGpuTiming voxelTiming(commands, "RHI Voxel Scene");
         const auto resolution = settings.resolution;
-        const bool useCache = settings.worldCache;
-        // Keep local voxel detail when enabling the cache. Reserve the last
-        // slot for its stationary source, adding a slot when capacity permits.
-        const auto cascadeCount = std::min(settings.cascades + (useCache ? 1u : 0u), 3u);
-        const glm::vec4 cacheConfiguration(useCache ? 1.0f : 0.0f, settings.cacheSize, settings.volumeSize,
-                                           static_cast<float>(settings.cascades));
+        const auto cascadeCount = std::min(settings.cascades, 3u);
+        const glm::vec4 sceneConfiguration(settings.volumeSize, static_cast<float>(settings.cascades), 0.0f, 0.0f);
         if (resolution != m_vctResolution || cascadeCount != m_vctCascadeCount ||
-            cacheConfiguration != m_vctCacheConfiguration || settings.owner != m_vctHistoryOwner)
+            sceneConfiguration != m_vctSceneConfiguration || settings.owner != m_vctHistoryOwner)
         {
             ResetVctResources();
-            m_vctCacheConfiguration = cacheConfiguration; m_vctHistoryOwner = settings.owner;
+            m_vctSceneConfiguration = sceneConfiguration; m_vctHistoryOwner = settings.owner;
             m_vctResolution = resolution;
             m_vctCascadeCount = cascadeCount;
             for (std::uint32_t cascade = 0; cascade < cascadeCount; ++cascade)
@@ -7708,21 +7592,9 @@ namespace PlutoGE::render
                     {.width = resolution, .height = resolution, .format = rhi::Format::R16G16B16A16Float,
                      .usage = rhi::TextureUsage::Sampled, .debugName = "VCT secondary source snapshot",
                      .sampled = true, .depth = resolution, .storage = true, .mipLevels = mipLevels}));
-            for (auto *texture : {&m_vctProbeRadiance, &m_vctProbeVisibility})
-                *texture = rhi::Texture(*m_device, m_device->CreateTexture(
-                    {.width = 16, .height = 16, .format = rhi::Format::R16G16B16A16Float,
-                     .usage = rhi::TextureUsage::Sampled, .debugName = "VCT stationary probes",
-                     .sampled = true, .depth = 96, .storage = true}));
         }
         m_vctBufferCursor = 0;
-        if (m_vctReactiveFrames) --m_vctReactiveFrames;
         const float baseSize = std::max(settings.volumeSize, 4.0f);
-        if (useCache && m_vctCacheOriginSize.w == 0.0f)
-        {
-            const float size = std::max(std::clamp(settings.cacheSize, 16.0f, 4096.0f), baseSize * std::pow(3.0f, static_cast<float>(settings.cascades) - 1.0f));
-            const float snap = size / 16.0f;
-            m_vctCacheOriginSize = glm::vec4(glm::floor(lighting.cameraPosition / snap) * snap - glm::vec3(size * 0.5f), size);
-        }
         const float localLightBounce = settings.localLightBounce;
         const float secondaryBounce = settings.secondaryBounce;
         auto contentSignature = VctContentSignature(draws, lighting);
@@ -7766,11 +7638,9 @@ namespace PlutoGE::render
                 cascade.deferredPublication = false;
                 if (m_vctBounceCascade == index) m_vctBounceCascade = 3;
             }
-            const bool stationary = useCache && index + 1 == cascadeCount;
-            const float size = stationary ? m_vctCacheOriginSize.w : baseSize * std::pow(3.0f, static_cast<float>(index));
-            const glm::vec3 desired = stationary ? glm::vec3(m_vctCacheOriginSize) :
-                detail::VctVolumeOrigin(lighting.cameraPosition, size, resolution,
-                                        cascade.origin, cascade.valid && cascade.size == size);
+            const float size = baseSize * std::pow(3.0f, static_cast<float>(index));
+            const glm::vec3 desired = detail::VctVolumeOrigin(lighting.cameraPosition, size, resolution,
+                                                              cascade.origin, cascade.valid && cascade.size == size);
             const bool intervalElapsed = !cascade.valid ||
                 m_frameIndex - cascade.lastUpdateFrame >= updateInterval;
             auto currentLighting = VctRelevantLighting(lighting, desired, size, localLightBounce);
@@ -8096,7 +7966,6 @@ namespace PlutoGE::render
                         cascade.lastUpdateFrame = m_frameIndex;
                         cascade.appliedSecondaryBounce = gain;
                         cascade.deferredPublication = false;
-                        if (useCache && rebuildIndex + 1 == cascadeCount) m_vctProbeSchedule.Refresh();
                     }
                     // Secondary work is scheduled separately, so continuously
                     // changing direct lighting cannot restart or starve it.
@@ -8110,167 +7979,11 @@ namespace PlutoGE::render
                 }
             }
         }
-        const auto completedSecondary = AdvanceVctSecondary(bounceSliceBudget, secondaryBounce, commands);
-        if (useCache && completedSecondary + 1 == cascadeCount) m_vctProbeSchedule.Refresh();
+        AdvanceVctSecondary(bounceSliceBudget, secondaryBounce, commands);
         std::uint32_t availableCascades = 0;
         while (availableCascades < cascadeCount && m_vctCascades[availableCascades].valid) ++availableCascades;
         m_voxelSceneCascades = availableCascades;
         return availableCascades;
-    }
-
-    rhi::TextureHandle BasicRenderer::RenderVctgi(rhi::TextureHandle source,
-                                                  const BasicPostProcessEffect &effect,
-                                                  const BasicLighting &lighting,
-                                                  std::span<const BasicDraw> draws,
-                                                  rhi::ICommandContext &commands)
-    {
-        if (!source || std::ranges::any_of(m_vctPostProcessPipelines, [](const auto &pipeline) { return !pipeline; }))
-            return source;
-        const auto settings = VoxelSceneFor(effect);
-        const auto availableCascades = UpdateVoxelScene(settings, lighting, draws, commands);
-        const auto resolution = m_vctResolution;
-        const auto cascadeCount = m_vctCascadeCount;
-        const bool useCache = settings.worldCache;
-        const float updateSpeed = settings.updateSpeed;
-        const auto traceDivisor = effect.parameters[3].x != 0.0f ? 1u :
-            static_cast<std::uint32_t>(std::clamp(effect.parameters[2].z, 1.0f, 4.0f));
-        const auto traceWidth = std::max(1u, (m_width + traceDivisor - 1) / traceDivisor);
-        const auto traceHeight = std::max(1u, (m_height + traceDivisor - 1) / traceDivisor);
-        if (traceWidth != m_vctTraceWidth || traceHeight != m_vctTraceHeight)
-        {
-            for (auto &target : m_vctTraceTargets) target.Reset(); m_vctHistoryValid = false;
-            m_vctTraceWidth = traceWidth; m_vctTraceHeight = traceHeight;
-        }
-        if (!m_vctTraceTargets[0])
-        {
-            m_vctCompositeTarget = rhi::Texture(*m_device, m_device->CreateTexture(
-                {m_width, m_height, rhi::Format::R16G16B16A16Float,
-                 rhi::TextureUsage::ColorAttachment, "VCT scene composite", true}));
-            // Checkerboard halves of the trace grid, each compacted to half width.
-            for (std::size_t parity = 0; parity < m_vctTraceTargets.size(); ++parity)
-                m_vctTraceTargets[parity] = rhi::Texture(*m_device, m_device->CreateTexture(
-                    {(traceWidth + 1) / 2, traceHeight, rhi::Format::R16G16B16A16Float,
-                     rhi::TextureUsage::ColorAttachment, parity == 0 ? "VCT cone trace (even)" : "VCT cone trace (odd)", true}));
-            for (std::size_t index = 0; index < 2; ++index)
-            {
-                m_vctHistoryTargets[index] = rhi::Texture(*m_device, m_device->CreateTexture(
-                    {m_width, m_height, rhi::Format::R16G16B16A16Float,
-                     rhi::TextureUsage::ColorAttachment, "VCT temporal history", true}));
-                m_vctMetadataTargets[index] = rhi::Texture(*m_device, m_device->CreateTexture(
-                    {m_width, m_height, rhi::Format::R16G16B16A16Float,
-                     rhi::TextureUsage::ColorAttachment, "VCT metadata history", true}));
-            }
-        }
-        if (availableCascades == 0 || (useCache && availableCascades < cascadeCount)) return source;
-        if (useCache && availableCascades == cascadeCount)
-        {
-            const ScopedGpuTiming probeTiming(commands, "RHI VCT GI / Probe update");
-            const auto dispatch = [&](std::uint32_t first, std::uint32_t count, bool clear, bool linear = false)
-            {
-                VctProbeParameters params{m_vctCacheOriginSize,
-                    glm::uvec4(cascadeCount - 1, cascadeCount, resolution, std::uint32_t(std::log2(resolution))),
-                    glm::uvec4(first, count, (clear ? 1u : 0u) | (linear ? 2u : 0u), glm::floatBitsToUint(VctHistoryWeight(.75f, updateSpeed)))};
-                auto &buffer = AcquireVctBuffer(m_vctBufferCursor++);
-                m_device->UpdateBuffer(buffer.Get(), 0, Bytes(params));
-                commands.BindPipeline(m_vctProbePipeline.Get()); commands.BindUniformBuffer(0, buffer.Get());
-                commands.BindStorageImage(1, m_vctProbeRadiance.Get());
-                commands.BindStorageImage(2, m_vctProbeVisibility.Get());
-                for (std::uint32_t direction = 0; direction < 6; ++direction)
-                    commands.BindTexture(7 + direction, m_vctRadianceAtlases[direction].Get(), m_vctVolumeSampler.Get());
-                commands.Dispatch((count + 63) / 64, 1, 1); commands.ShaderMemoryBarrier();
-            };
-            if (m_vctProbeSchedule.clear) { dispatch(0, 4096, true); m_vctProbeSchedule.clear = false; }
-            const auto budget = m_vctProbeSchedule.Budget(int(effect.parameters[4].z), updateSpeed);
-            if (budget)
-            {
-                // Reserve half for the regular interleaved sweep so distant
-                // probes still progress under continuous local-light motion.
-                const auto priority = m_vctProbeSchedule.UpdatePriority(budget / 2,
-                    [&](auto first, auto count) { dispatch(first, count, false, true); });
-                m_vctProbeSchedule.remaining -= priority;
-                dispatch(m_vctProbeSchedule.cursor, budget - priority, false);
-                m_vctProbeSchedule.Advance(budget - priority, updateSpeed);
-            }
-        }
-        VctTraceParameters trace;
-        trace.inverseViewProjection = m_inverseViewProjection; trace.view = m_postProcessView;
-        for (std::size_t index = 0; index < 3; ++index)
-        {
-            const auto sourceIndex = std::min<std::size_t>(index, availableCascades - 1);
-            trace.cascadeOriginSize[index] = glm::vec4(m_vctCascades[sourceIndex].origin,
-                                                       m_vctCascades[sourceIndex].size);
-        }
-        trace.cacheOriginSize = m_vctCacheOriginSize;
-        // Interleave reduced-resolution tracing once a stable history can fill
-        // the untraced half: alternate checkerboard halves each frame. Trace
-        // both halves while lighting reacts, without history, after a settings
-        // change (the stale half would keep old settings), or debugging.
-        const bool settingsStable = m_vctTraceSettings == effect.parameters && m_vctTraceQuality == effect.quality;
-        m_vctTraceSettings = effect.parameters; m_vctTraceQuality = effect.quality;
-        const bool interleaveTrace = traceDivisor > 1 && m_vctHistoryValid && m_vctReactiveFrames == 0 &&
-                                     settingsStable && effect.parameters[3].x == 0.0f;
-        m_vctTraceParity ^= 1u;
-        const std::uint32_t traceInterleave = interleaveTrace ? m_vctTraceParity + 1u : 0u;
-        trace.traceSettings = {effect.parameters[0].y, effect.parameters[0].z,
-                               effect.parameters[0].w, effect.parameters[1].x};
-        trace.traceCounts = {availableCascades, cascadeCount, effect.quality,
-                             static_cast<std::uint32_t>(std::floor(std::log2(resolution)))};
-        trace.flipY = 1u;
-        trace.zeroToOneDepth = m_device->UsesZeroToOneClipDepth() ? 1u : 0u;
-        trace.debugView = static_cast<std::uint32_t>(std::clamp(effect.parameters[3].x, 0.0f, 2.0f));
-        // History must contain only GI. Accumulating the scene color here
-        // averages away its jittered detail before FSR/TAA can reconstruct it.
-        trace.indirectOnly = 1u;
-        commands.BeginGpuScope("RHI VCT GI / Cone trace");
-        for (std::uint32_t parity = 0; parity < m_vctTraceTargets.size(); ++parity)
-        {
-            if (interleaveTrace && parity != m_vctTraceParity) continue;
-            trace.cacheSettings = {useCache ? 1.0f : 0.0f, m_vctProbeSchedule.blend, float(parity), float(traceWidth)};
-            auto &traceBuffer = AcquireVctBuffer(m_vctBufferCursor++);
-            m_device->UpdateBuffer(traceBuffer.Get(), 0, Bytes(trace));
-            rhi::RenderingInfo traceInfo; traceInfo.colorAttachments = {m_vctTraceTargets[parity].Get()};
-            traceInfo.width = (traceWidth + 1) / 2; traceInfo.height = traceHeight; traceInfo.clearDepth = false;
-            commands.BeginRendering(traceInfo); commands.BindPipeline(m_vctPostProcessPipelines[0].Get());
-            commands.BindUniformBuffer(0, traceBuffer.Get()); commands.BindTexture(1, source, m_screenSampler.Get());
-            commands.BindTexture(2, m_depthTarget.Get(), m_screenSampler.Get());
-            commands.BindTexture(3, m_normalTarget ? m_normalTarget.Get() : m_fallbackDataTexture.Get(), m_screenSampler.Get());
-            commands.BindTexture(4, m_materialTarget ? m_materialTarget.Get() : m_fallbackDataTexture.Get(), m_screenSampler.Get());
-            commands.BindTexture(5, m_albedoTarget ? m_albedoTarget.Get() : m_fallbackDataTexture.Get(), m_screenSampler.Get());
-            for (std::size_t direction = 0; direction < 6; ++direction)
-                commands.BindTexture(static_cast<std::uint32_t>(7 + direction), m_vctRadianceAtlases[direction].Get(), m_vctVolumeSampler.Get());
-            commands.BindTexture(13, m_vctProbeRadiance.Get(), m_vctVolumeSampler.Get());
-            commands.BindTexture(14, m_vctProbeVisibility.Get(), m_vctVolumeSampler.Get());
-            commands.Draw(3); commands.EndRendering();
-        }
-        commands.EndGpuScope();
-        const auto next = static_cast<std::uint8_t>(1u - m_vctHistoryIndex);
-        VctTemporalParameters temporal{m_inverseViewProjection, m_postProcessView, m_vctPreviousView,
-            {1.0f / m_width, 1.0f / m_height}, effect.parameters[1].y, effect.parameters[1].z,
-            effect.parameters[1].w, trace.flipY, m_vctHistoryValid ? 1u : 0u,
-            effect.parameters[3].x == 3.0f ? 1u : 0u, trace.zeroToOneDepth,
-            effect.parameters[3].z > 0.5f || effect.parameters[3].x != 0.0f ? 1u : 0u,
-            effect.parameters[3].x == 0.0f ? 1u : 0u};
-        temporal.lightingChanged = m_vctReactiveFrames > 0 ? 1u : 0u;
-        temporal.traceInterleave = traceInterleave;
-        temporal.traceWidth = traceWidth;
-        auto &temporalBuffer = AcquireVctBuffer(m_vctBufferCursor++);
-        m_device->UpdateBuffer(temporalBuffer.Get(), 0, Bytes(temporal));
-        rhi::RenderingInfo temporalInfo;
-        temporalInfo.colorAttachments = {m_vctHistoryTargets[next].Get(), m_vctCompositeTarget.Get(), m_vctMetadataTargets[next].Get()};
-        temporalInfo.width = m_width; temporalInfo.height = m_height; temporalInfo.clearDepth = false;
-        commands.BeginGpuScope("RHI VCT GI / Temporal resolve");
-        commands.BeginRendering(temporalInfo); commands.BindPipeline(m_vctPostProcessPipelines[1].Get());
-        commands.BindUniformBuffer(0, temporalBuffer.Get()); commands.BindTexture(1, m_vctTraceTargets[0].Get(), m_screenSampler.Get());
-        commands.BindTexture(10, m_vctTraceTargets[1].Get(), m_screenSampler.Get());
-        commands.BindTexture(2, m_depthTarget.Get(), m_screenSampler.Get()); commands.BindTexture(3, m_normalTarget ? m_normalTarget.Get() : m_fallbackDataTexture.Get(), m_screenSampler.Get());
-        commands.BindTexture(5, m_motionTarget ? m_motionTarget.Get() : m_fallbackDataTexture.Get(), m_screenSampler.Get()); commands.BindTexture(6, m_vctHistoryTargets[m_vctHistoryIndex].Get(), m_screenSampler.Get());
-        commands.BindTexture(7, m_vctMetadataTargets[m_vctHistoryIndex].Get(), m_screenSampler.Get());
-        commands.BindTexture(8, source, m_screenSampler.Get());
-        commands.BindTexture(4, m_materialTarget ? m_materialTarget.Get() : m_fallbackDataTexture.Get(), m_screenSampler.Get());
-        commands.BindTexture(9, m_albedoTarget ? m_albedoTarget.Get() : m_fallbackDataTexture.Get(), m_screenSampler.Get()); commands.Draw(3); commands.EndRendering();
-        commands.EndGpuScope();
-        m_vctHistoryIndex = next; m_vctHistoryValid = true; m_vctPreviousView = m_postProcessView;
-        return m_vctCompositeTarget.Get();
     }
 
     void BasicRenderer::ResetTemporalHistory() noexcept

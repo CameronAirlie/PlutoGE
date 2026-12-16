@@ -2434,14 +2434,10 @@ namespace PlutoGE::render
                                                      { return (effect.type == BasicPostProcessEffectType::SSAO && effect.parameters[1].y > 0.5f) ||
                                                               (effect.type == BasicPostProcessEffectType::SSGI && effect.parameters[1].z > 0.5f) ||
                                                               (effect.type == BasicPostProcessEffectType::DDGI && IsDdgiTerminalView(effect)) ||
-                                                              (effect.type == BasicPostProcessEffectType::VCTGI &&
-                                                               (effect.parameters[3].z > 0.5f || effect.parameters[3].x > 0.5f)) ||
                                                               (effect.type == BasicPostProcessEffectType::SceneComposite && effect.quality != 0u); });
         if (terminalDiagnostic != basicEffects.end())
         {
-            const bool displayIndirect = (terminalDiagnostic->type == BasicPostProcessEffectType::VCTGI &&
-                terminalDiagnostic->parameters[3].z > 0.5f && terminalDiagnostic->parameters[3].x == 0.0f) ||
-                terminalDiagnostic->type == BasicPostProcessEffectType::SSGI ||
+            const bool displayIndirect = terminalDiagnostic->type == BasicPostProcessEffectType::SSGI ||
                 terminalDiagnostic->type == BasicPostProcessEffectType::DDGI;
             basicEffects.erase(terminalDiagnostic + 1, basicEffects.end());
             if (displayIndirect)
@@ -2552,7 +2548,7 @@ namespace PlutoGE::render
         m_timingStats.sceneSetupMs = millisecondsBetween(translationEnd, setupEnd);
         auto &giDraws = preparation.gi.draws;
         if (std::ranges::any_of(basicEffects, [](const auto &effect)
-            { return effect.type == BasicPostProcessEffectType::VCTGI || effect.type == BasicPostProcessEffectType::DDGI; }))
+            { return effect.type == BasicPostProcessEffectType::DDGI; }))
         {
             // shadowCommands is the frontend's unculled scene list. GI needs
             // its materials and non-shadow-casting surfaces as well.

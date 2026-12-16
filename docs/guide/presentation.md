@@ -162,8 +162,8 @@ separate. The Profiler shows how many passes were folded on its "Fused post
 passes" line.
 
 SSAO approximates local occlusion. SSR and SSGI derive information from the camera
-view and cannot represent all off-screen geometry. Voxel cone tracing and other
-advanced GI paths have their own setup and cost; see [VCT world cache](../vct-world-cache.md).
+view and cannot represent all off-screen geometry. DDGI traces probes through a voxel
+scene instead, with its own setup and cost; see [DDGI](../DDGI.md).
 TAA uses temporal history, while FXAA is an image-space edge filter. Evaluate
 temporal artifacts in motion, not only in a screenshot.
 

@@ -231,9 +231,8 @@ namespace PlutoGE::render
         }
         result.vctCompute[0] = Load("VCTResolve", "compute");
         result.vctCompute[1] = Load("VCTDirectionalMip", "compute");
-        result.vctCompute[2] = Load("VCTProbeUpdate", "compute");
-        result.vctCompute[4] = Load("VCTRelight", "compute");
-        result.vctCompute[3] = Load("VCTBounceUpdate", "compute");
+        result.vctCompute[2] = Load("VCTBounceUpdate", "compute");
+        result.vctCompute[3] = Load("VCTRelight", "compute");
         result.surfaceCache = {.captureVertex = Load("SurfaceCacheCapture", "vertex"),
                                .captureFragment = Load("SurfaceCacheCapture", "fragment"),
                                .lighting = Load("SurfaceCacheLighting", "compute"),
@@ -242,11 +241,6 @@ namespace PlutoGE::render
         result.vctVoxelization.vertexShader = Load("VCTVoxelize", "vertex");
         result.vctVoxelization.geometryShader = Load("VCTVoxelize", "geometry");
         result.vctVoxelization.fragmentShader = Load("VCTVoxelize", "fragment");
-        constexpr std::array<std::string_view, 2> vctModules{
-            "VCTConeTrace", "VCTTemporal"};
-        for (std::size_t index = 0; index < vctModules.size(); ++index)
-            result.vctPostProcess[index] = {.vertex = Load(vctModules[index], "vertex"),
-                                            .fragment = Load(vctModules[index], "fragment")};
         result.graphVariants = ShaderGraphVariantCache::ForShaderPackage(m_root);
         return result;
     }

@@ -16,7 +16,6 @@
 #include "PlutoGE/render/postprocess/SSREffect.h"
 #include "PlutoGE/render/postprocess/TAAEffect.h"
 #include "PlutoGE/render/postprocess/ToneMappingEffect.h"
-#include "PlutoGE/render/postprocess/VoxelConeTracingEffect.h"
 
 #include <algorithm>
 #include <array>
@@ -39,7 +38,6 @@ namespace PlutoGE::render
         constexpr std::array kDescriptors = {
             PostProcessEffectDescriptor{"DDGI", Stage::ProbeLighting, "Probe-based diffuse light that bounces around the whole scene and updates as lights and objects move.", &Create<DDGIEffect>},
             PostProcessEffectDescriptor{"SSGI", Stage::LightingComposite, "Adds bounced light traced against what is on screen; cheap, but misses anything off screen.", &Create<SSGIEffect>},
-            PostProcessEffectDescriptor{"VCTGI", Stage::LightingComposite, "Indirect light cone-traced through a voxelized copy of the static scene.", &Create<VoxelConeTracingEffect>},
             PostProcessEffectDescriptor{"SceneComposite", Stage::LightingComposite, "Combines the lighting buffers into the final scene colour, and shows debug views of them.", &Create<SceneCompositeEffect>},
             PostProcessEffectDescriptor{"SSAO", Stage::AmbientOcclusion, "Darkens creases and contact points where ambient light is blocked.", &Create<SSAOEffect>},
             PostProcessEffectDescriptor{"LSAO", Stage::AmbientOcclusion, "Ambient occlusion tuned for large-scale shapes; an alternative to SSAO.", &Create<LSAOEffect>},

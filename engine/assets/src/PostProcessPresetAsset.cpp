@@ -2,6 +2,8 @@
 #include "PlutoGE/render/postprocess/PostProcessEffectFactory.h"
 
 #include <algorithm>
+#include <array>
+#include <iostream>
 
 namespace PlutoGE::assets
 {
@@ -111,6 +113,60 @@ namespace PlutoGE::assets
             if (effect.enabled && effect.typeName == render::LegacyHeightFogEffectType)
                 return render::LegacyHeightFog(effect.parameters);
         return std::nullopt;
+    }
+
+    bool MigrateRetiredPostProcessEffects(std::vector<PostProcessEffectAsset> &effects, std::string_view owner)
+    {
+        const auto retired = [](const PostProcessEffectAsset &effect) { return effect.typeName == RetiredVctGiEffectType; };
+        if (std::ranges::none_of(effects, retired))
+            return false;
+        const bool hasDdgi = std::ranges::any_of(effects, [](const auto &effect) { return effect.typeName == "DDGI"; });
+        if (hasDdgi)
+            std::erase_if(effects, retired);
+        else
+        {
+            // VCT GI's voxel scene settings, under DDGI's names; the rest (cones, trace, history, world cache) has no
+            // DDGI counterpart and falls back to DDGI's defaults.
+            static constexpr std::array<std::pair<std::string_view, std::string_view>, 9> renamed{{
+                {"Resolution", "Voxel Resolution"}, {"Cascade Count", "Voxel Cascades"},
+                {"Volume Size", "Voxel Volume Size"}, {"Update Speed", "Voxel Update Speed"},
+                {"Inject Local Lights", "Inject Local Lights"}, {"Local Light Bounce", "Local Light Bounce"},
+                {"Secondary Bounce", "Secondary Bounce"}, {"Voxelization Command Budget", "Voxelization Budget"},
+                {"Intensity", "Intensity"}}};
+            bool first = true;
+            for (auto effect = effects.begin(); effect != effects.end();)
+            {
+                if (!retired(*effect))
+                {
+                    ++effect;
+                    continue;
+                }
+                // One DDGI replaces the first; any further VCT GI entries go.
+                if (!first)
+                {
+                    effect = effects.erase(effect);
+                    continue;
+                }
+                first = false;
+                std::vector<render::PostProcessParameter> parameters;
+                for (const auto &parameter : effect->parameters)
+                    if (const auto name = std::ranges::find(renamed, std::string_view(parameter.name),
+                                                            &std::pair<std::string_view, std::string_view>::first);
+                        name != renamed.end())
+                    {
+                        auto copy = parameter;
+                        copy.name = std::string(name->second);
+                        parameters.push_back(std::move(copy));
+                    }
+                effect->typeName = "DDGI";
+                effect->parameters = ResolvePostProcessParameters(effect->typeName, nullptr, parameters);
+                ++effect;
+            }
+        }
+        std::clog << "[PostProcess] Voxel Cone Traced GI was retired: " << owner
+                  << (hasDdgi ? " keeps its DDGI effect and drops VCT GI.\n"
+                              : " now uses DDGI (Dynamic Diffuse GI) with the same voxel scene settings.\n");
+        return true;
     }
 
     bool SyncPostProcessEffects(const PostProcessPresetAsset &asset, std::vector<std::unique_ptr<render::IPostProcessEffect>> &effects)

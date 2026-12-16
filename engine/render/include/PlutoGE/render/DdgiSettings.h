@@ -22,8 +22,7 @@ namespace PlutoGE::render
         bool operator==(const DdgiSurfaceCacheSettings &) const = default;
     };
 
-    // The voxel scene DDGI's rays march (the VCT cascades). When the camera also runs voxel cone traced GI, both
-    // share VCT's voxel scene and these values are unused.
+    // The voxel scene DDGI's rays march (the cascades of the retired voxel cone traced GI, which keep its VCT names).
     struct DdgiVoxelSettings
     {
         int resolution = 64;

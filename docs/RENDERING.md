@@ -41,10 +41,10 @@ graphics driver is still required at runtime.
 | Animation | Skeletal deformation, including the [Vulkan GPU skinning path](dev/vulkan-skinning.md) |
 | Directional shadows | VSM by default in RHI lighting; explicit Cascaded mode remains available |
 | Local lights | Point/spot lighting and shadow paths; see [physical local lights](physical-local-lights.md) and [point filtering](point-shadow-filtering.md) |
-| RHI post-processing | Tone mapping, gamma, FXAA, color grading, chromatic aberration, bloom, lens flare, motion blur, depth of field, TAA, auto exposure, SSAO (including the LSAO alias), [SSGI](SSGI.md), SSR, volumetric fog, scene composite, VCTGI and [DDGI](DDGI.md) |
+| RHI post-processing | Tone mapping, gamma, FXAA, color grading, chromatic aberration, bloom, lens flare, motion blur, depth of field, TAA, auto exposure, SSAO (including the LSAO alias), [SSGI](SSGI.md), SSR, volumetric fog, scene composite and [DDGI](DDGI.md) |
 | Dynamic GI | [DDGI probes](DDGI.md) traced through the voxel scene, and [screen-space GI](SSGI.md); both replace the occluded share of the ambient diffuse light |
 | Baked lighting | [Lightmaps](BAKED_LIGHTING.md) for static geometry (shadows and GI), Realtime/Mixed/Baked light modes and a per-scene Realtime/Baked lighting mode; [ambient volumes](ambient-probe-grids.md) for moving objects |
-| Voxel GI | [World cache](vct-world-cache.md) and [secondary bounce](vct-secondary-bounce.md); requires suitable scene/settings and resource support |
+| Voxel scene | Voxelized scene DDGI rays march, with an optional [secondary bounce](vct-secondary-bounce.md); Voxel Cone Traced GI was retired and saved stacks load DDGI |
 | Water | [Procedural wave model and water effects](OCEAN_WATER_EFFECTS.md), including foam, ripples and caustics; not a fluid simulation |
 | Stylized materials | [Toon shaders](ToonShaders.md) and [outlines](OutlineShaders.md) |
 | Upscaling | Optional Vulkan [FSR 2](FSR2.md) and [DLSS Super Resolution](DLSS.md), subject to build flags, SDKs and hardware. The Spatial setting scales the Game Viewport's render resolution with a bilinear stretch; the standalone runtime renders at native resolution |
@@ -53,7 +53,7 @@ graphics driver is still required at runtime.
 ## Environmental lighting and reflection composition
 
 RHI SSAO attenuates diffuse indirect lighting, including light DDGI and SSGI
-substitute for it and light VCTGI adds before the AO stage. Direct lighting, emission and environmental
+substitute for it. Direct lighting, emission and environmental
 specular remain unchanged. A scene without diffuse indirect lighting can show
 occlusion in **AO only** while its lit scene remains unchanged.
 

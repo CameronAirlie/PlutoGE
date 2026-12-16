@@ -34,7 +34,7 @@ reading `GraphicsQuality` everywhere:
 | Entry point | Applied by | Settings |
 | --- | --- | --- |
 | `Apply(BasicLighting &)` | `RhiSceneRenderer`, per view | shadows, spot and point light shadows, foliage detail, draw distance (instanced), contact shadows, water reflections, foliage sway, anti-tiling |
-| `Apply(BasicPostProcessEffect &)` | `RhiSceneRenderer`, per effect packet | AO samples, reflection steps, GI rays, SSGI steps and rays, VCT cones and resolution, cloud steps and resolution, fog steps and resolution, bloom passes, DOF and motion blur levels |
+| `Apply(BasicPostProcessEffect &)` | `RhiSceneRenderer`, per effect packet | AO samples, reflection steps, GI rays, SSGI steps and rays, cloud steps and resolution, fog steps and resolution, bloom passes, DOF and motion blur levels |
 | `Allows(effect type)` | `RhiSceneRenderer` | the effect switches |
 | `Apply(DetailGrassLayer &)` | detail grass preparation | grass density and distance |
 | `GetViewDetail()` → `ViewDetail` | the host's `RenderSceneFrontend::PrepareVisibleRenderCommands` | mesh detail, draw distance |
@@ -79,7 +79,6 @@ scripts that lack the new id get its tier value or "no cap".
 | Lighting | Ambient occlusion / samples (`ambientOcclusionSamples`) | 4–32 | Off / 8 | On / 16 | On / 32 | On / 32 |
 | Lighting | Global illumination / GI rays per probe (`giRays`) | 32–256 | Off / 64 | Off / 96 | On / 256 | On / 256 |
 | Lighting | Screen-space GI steps / rays (`ssgiSteps`, `ssgiRays`) | 4–32 / 1–4 | 8 / 1 | 12 / 1 | 32 / 4 | 32 / 4 |
-| Lighting | Voxel GI cones / resolution (`vctCones`, `vctTraceResolution`) | 1–6 / 25–100% | 3 / 25% | 4 / 25% | 6 / 100% | 6 / 100% |
 | Lighting | Screen-space reflections / steps (`reflectionSteps`) | 8–128 | Off / 16 | Off / 32 | On / 128 | On / 128 |
 | Lighting | Volumetric clouds / steps (`cloudSteps`) / resolution (`cloudResolution`) | 8–128 / 25–100% | Off / 16 / 25% | Off / 24 / 50% | On / 128 / 100% | On / 128 / 100% |
 | Fog | March steps / trace resolution / froxel detail | 4–64 / 25–100% / 25–100% | 8 / 25% / 50% | 12 / 50% / 50% | as authored | as authored |
@@ -130,13 +129,13 @@ limit.
 512, 1536 × 1024 at 256, a quarter of the memory and fill). A change rebuilds the atlases and their face caches
 (`BasicRenderer::ApplyPointShadowResolution`); the shaders read the face size from the frame parameters.
 
-**Ambient occlusion samples**, **reflection steps**, **GI rays per probe**, **screen-space GI steps**, **voxel GI
-cones**, **cloud steps** and **bloom passes** cap each effect packet's sample count (`quality`). For clouds only the
-primary steps are capped; the light steps packed above them are kept. **Screen-space GI rays** caps the rays per pixel
-(lane 1.x). **Cloud resolution** and **voxel GI resolution** raise their trace's resolution divisor, as the fog's does.
-**Depth of field** and **motion blur quality** cap the effects' quality levels (Balanced, High, Cinematic). A change in
-GI rays rebuilds the DDGI probe volume, which then converges afresh; a change in voxel GI cones or resolution restarts its
-trace history.
+**Ambient occlusion samples**, **reflection steps**, **GI rays per probe**, **screen-space GI steps**, **cloud steps**
+and **bloom passes** cap each effect packet's sample count (`quality`). For clouds only the primary steps are capped;
+the light steps packed above them are kept. **Screen-space GI rays** caps the rays per pixel (lane 1.x). **Cloud
+resolution** raises its trace's resolution divisor, as the fog's does. **Depth of field** and **motion blur quality** cap
+the effects' quality levels (Balanced, High, Cinematic). A change in GI rays rebuilds the DDGI probe volume, which then
+converges afresh. The voxel GI cones and resolution rows went with Voxel Cone Traced GI (renderer parity step 17); saved
+values for them are ignored.
 
 **Particle density** scales every particle system's emission, over time and in bursts (a burst keeps at least one
 particle), so fewer particles are both simulated and drawn. Lifetimes, motion and particle limits stay as authored. It

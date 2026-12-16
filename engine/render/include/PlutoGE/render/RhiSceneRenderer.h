@@ -384,6 +384,17 @@ namespace PlutoGE::render
         [[nodiscard]] const glm::mat4 &GetPreviousViewProjection() const noexcept;
 
         [[nodiscard]] rhi::TextureHandle GetColorTexture() const noexcept;
+        // HDR output (BasicRenderer::SetDisplayHeadroom), kept across Initialize.
+        void SetDisplayHeadroom(float headroom) noexcept
+        {
+            m_displayHeadroom = headroom;
+            if (m_renderer)
+                m_renderer->SetDisplayHeadroom(headroom);
+        }
+        [[nodiscard]] rhi::TextureHandle GetDisplayHdrTexture() const noexcept
+        {
+            return m_renderer ? m_renderer->GetDisplayHdrTexture() : rhi::TextureHandle{};
+        }
         [[nodiscard]] rhi::TextureHandle GetDepthTexture() const noexcept;
         [[nodiscard]] rhi::TextureHandle GetNormalTexture() const noexcept;
         [[nodiscard]] rhi::TextureHandle GetMaterialTexture() const noexcept;
@@ -427,6 +438,7 @@ namespace PlutoGE::render
       bool m_gpuInstanceBatching = true;
       rhi::IRenderDevice *m_device = nullptr;
       std::unique_ptr<BasicRenderer> m_renderer;
+      float m_displayHeadroom = 0.0f;
       std::unique_ptr<RhiSkinningExecutor> m_skinningExecutor;
       std::unique_ptr<RhiDrawPreparationCache> m_drawPreparation;
       // Created when a scene first has a realtime reflection capture.

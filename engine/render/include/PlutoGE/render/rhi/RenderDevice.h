@@ -213,6 +213,8 @@ namespace PlutoGE::render::rhi
         std::uint32_t width = 0;
         std::uint32_t height = 0;
         bool vSync = true;
+        DisplayOutputMode outputMode = DisplayOutputMode::Sdr;
+        DisplayOutputLuminance luminance;
     };
 
     class ISwapchain
@@ -229,8 +231,18 @@ namespace PlutoGE::render::rhi
         virtual bool Resize(std::uint32_t width, std::uint32_t height) = 0;
         virtual void SetOverlayPreparation(OverlayRecorder recorder) { (void)recorder; }
         virtual void SetOverlayRecorder(OverlayRecorder recorder) { (void)recorder; }
-        // Flip the source vertically when presenting bottom-up scene output on Vulkan.
+        // Flip the source vertically when presenting bottom-up scene output on Vulkan. In an HDR mode the source
+        // must already be encoded for it (DisplayOutputEncoder.h).
         virtual bool Present(TextureHandle source, bool flipY = false) = 0;
+
+        // The mode frames are presented in: the requested one, or Sdr when the display cannot show it.
+        [[nodiscard]] virtual DisplayOutputMode GetOutputMode() const noexcept { return DisplayOutputMode::Sdr; }
+        // Whether the display, driver and OS currently offer `mode`.
+        [[nodiscard]] virtual bool SupportsOutputMode(DisplayOutputMode mode) const { return mode == DisplayOutputMode::Sdr; }
+        // Requests `mode`. False when it is not offered; the swapchain then presents in Sdr.
+        virtual bool SetOutputMode(DisplayOutputMode mode) { return mode == DisplayOutputMode::Sdr; }
+        [[nodiscard]] virtual DisplayOutputLuminance GetOutputLuminance() const noexcept { return {}; }
+        virtual void SetOutputLuminance(const DisplayOutputLuminance &luminance) { (void)luminance; }
     };
 
     class IRenderDevice

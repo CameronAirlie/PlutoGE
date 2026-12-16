@@ -4031,6 +4031,8 @@ namespace PlutoGE::ui
         int projectWindowWidth = 1280;
         int projectWindowHeight = 720;
         bool projectVSyncEnabled = true;
+        render::rhi::DisplayOutputMode projectDisplayOutput = render::rhi::DisplayOutputMode::Sdr;
+        render::rhi::DisplayOutputLuminance projectDisplayLuminance;
         int projectMaxFrameRate = 0;
         assets::RuntimeUpscalerMode projectRuntimeUpscaler = assets::RuntimeUpscalerMode::None;
         float projectRuntimeRenderScale = 1.0f;
@@ -4076,6 +4078,8 @@ namespace PlutoGE::ui
             projectWindowWidth = manifest.windowWidth;
             projectWindowHeight = manifest.windowHeight;
             projectVSyncEnabled = manifest.vSyncEnabled;
+            projectDisplayOutput = manifest.displayOutput;
+            projectDisplayLuminance = manifest.displayLuminance;
             projectMaxFrameRate = static_cast<int>(std::lround(manifest.maxFrameRate));
             projectRuntimeUpscaler = manifest.runtimeUpscaler;
             projectRuntimeRenderScale = manifest.runtimeRenderScale;
@@ -5421,6 +5425,47 @@ namespace PlutoGE::ui
                         }
                         widgets::EndCard();
 
+                        // HDR output (docs/HDR_OUTPUT.md). The editor itself always presents in SDR.
+                        widgets::SectionHeading("HDR Output");
+                        widgets::BeginCard("##HdrOutputCard");
+                        if (widgets::BeginSettingsTable("##HdrOutputTable"))
+                        {
+                            using render::rhi::DisplayOutputMode;
+                            widgets::SettingsRow("HDR output",
+                                "How the built game presents on an HDR display. HDR10 is the usual choice; scRGB suits "
+                                "displays and capture tools that prefer linear output. Needs Windows' Use HDR turned on: "
+                                "elsewhere the game presents in SDR and logs why. Players can change it from scripts "
+                                "(GraphicsSettings.TrySetHdrOutput). The editor always shows SDR.");
+                            constexpr const char *modeLabels[] = {"Off (SDR)", "HDR10", "scRGB"};
+                            int mode = static_cast<int>(projectDisplayOutput);
+                            ImGui::SetNextItemWidth(-FLT_MIN);
+                            if (ImGui::Combo("##HdrOutput", &mode, modeLabels, IM_ARRAYSIZE(modeLabels)))
+                                projectDisplayOutput = static_cast<DisplayOutputMode>(mode);
+                            if (projectDisplayOutput != DisplayOutputMode::Sdr)
+                            {
+                                // Say up front whether this monitor would show it, rather than leave a silent fallback.
+                                const auto *swapchain = m_engine.GetSwapchain();
+                                const bool offered = swapchain && swapchain->SupportsOutputMode(projectDisplayOutput);
+                                ImGui::TextDisabled(offered ? "This display offers %s."
+                                                            : "This display does not offer %s now; the game would present in SDR.",
+                                                    modeLabels[mode]);
+                                widgets::SettingsRow("Paper white (nits)",
+                                    "Brightness of white UI and of the SDR range. 200 suits most rooms; raise it in bright ones.");
+                                ImGui::SetNextItemWidth(-FLT_MIN);
+                                ImGui::SliderFloat("##HdrPaperWhite", &projectDisplayLuminance.paperWhiteNits, 80.0f, 500.0f, "%.0f");
+                                widgets::SettingsRow("Peak brightness (nits)",
+                                    "The brightest highlight tone mapping reaches: the display's rated peak (often 400 to 1000). "
+                                    "Too high clips highlights the display cannot show.");
+                                ImGui::SetNextItemWidth(-FLT_MIN);
+                                ImGui::SliderFloat("##HdrPeak", &projectDisplayLuminance.peakNits, 80.0f, 4000.0f, "%.0f",
+                                                   ImGuiSliderFlags_Logarithmic);
+                                projectDisplayLuminance.peakNits =
+                                    (std::max)(projectDisplayLuminance.peakNits, projectDisplayLuminance.paperWhiteNits);
+                            }
+                            widgets::EndSettingsTable();
+                        }
+                        widgets::EndCard();
+
                         widgets::SectionHeading("Loading");
                         widgets::BeginCard("##LoadingCard");
                         if (widgets::BeginSettingsTable("##LoadingTable"))
@@ -5802,6 +5847,8 @@ namespace PlutoGE::ui
                         manifest.windowWidth = (std::max)(projectWindowWidth, 64);
                         manifest.windowHeight = (std::max)(projectWindowHeight, 64);
                         manifest.vSyncEnabled = projectVSyncEnabled;
+                        manifest.displayOutput = projectDisplayOutput;
+                        manifest.displayLuminance = projectDisplayLuminance;
                         manifest.maxFrameRate = static_cast<float>(core::FramePacingSettings::SanitizeFrameRate(projectMaxFrameRate));
                         manifest.runtimeUpscaler = projectRuntimeUpscaler;
                         manifest.runtimeRenderScale = std::clamp(projectRuntimeRenderScale, 0.5f, 1.0f);

@@ -5,6 +5,7 @@
 #include "../NormalMipmaps.h"
 #include "../TextureUpdates.h"
 #include "VulkanPipelines.h"
+#include "SurfaceFormatSelection.h"
 #include "PlutoGE/render/rhi/FormatInfo.h"
 
 #include <volk.h>
@@ -4126,7 +4127,8 @@ namespace PlutoGE::render::rhi::vulkan
     {
     public:
         VulkanSwapchain(VulkanDevice::Impl &impl, const SwapchainDescriptor &descriptor)
-            : m_impl(impl), m_width(descriptor.width), m_height(descriptor.height), m_vSync(descriptor.vSync)
+            : m_impl(impl), m_width(descriptor.width), m_height(descriptor.height), m_vSync(descriptor.vSync),
+              m_requestedMode(descriptor.outputMode), m_luminance(descriptor.luminance)
         {
             if (!m_impl.surface)
                 throw std::logic_error("Vulkan device was not created for presentation");
@@ -4197,6 +4199,44 @@ namespace PlutoGE::render::rhi::vulkan
         {
             m_overlayRecorder = std::move(recorder);
         }
+
+        [[nodiscard]] DisplayOutputMode GetOutputMode() const noexcept override { return m_activeMode; }
+        [[nodiscard]] bool SupportsOutputMode(DisplayOutputMode mode) const override
+        {
+            if (mode == DisplayOutputMode::Sdr)
+                return true;
+            std::uint32_t count = 0;
+            if (vkGetPhysicalDeviceSurfaceFormatsKHR(m_impl.physicalDevice, m_impl.surface, &count, nullptr) != VK_SUCCESS)
+                return false;
+            std::vector<VkSurfaceFormatKHR> formats(count);
+            if (vkGetPhysicalDeviceSurfaceFormatsKHR(m_impl.physicalDevice, m_impl.surface, &count, formats.data()) != VK_SUCCESS)
+                return false;
+            return vulkan::FindSurfaceFormat(formats, mode).has_value();
+        }
+        bool SetOutputMode(DisplayOutputMode mode) override
+        {
+            if (mode == m_requestedMode)
+                return m_activeMode == mode;
+            const auto previous = m_requestedMode;
+            m_requestedMode = mode;
+            m_reportedModeFallback = false;
+            try
+            {
+                if (!Recreate())
+                {
+                    m_requestedMode = previous;
+                    return false;
+                }
+            }
+            catch (...)
+            {
+                m_requestedMode = previous;
+                throw;
+            }
+            return m_activeMode == mode;
+        }
+        [[nodiscard]] DisplayOutputLuminance GetOutputLuminance() const noexcept override { return m_luminance; }
+        void SetOutputLuminance(const DisplayOutputLuminance &luminance) override { m_luminance = luminance; }
 
         void SetOverlayPreparation(OverlayRecorder recorder) override
         {
@@ -4485,21 +4525,20 @@ namespace PlutoGE::render::rhi::vulkan
                 throw std::runtime_error("Vulkan surface images do not support transfer destinations");
             if (!(capabilities.supportedUsageFlags & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT))
                 throw std::runtime_error("Vulkan surface images do not support color attachments");
-            auto selected = formats.front();
-            for (const auto &candidate : formats)
-                if (candidate.format == VK_FORMAT_R8G8B8A8_UNORM || candidate.format == VK_FORMAT_B8G8R8A8_UNORM)
-                {
-                    selected = candidate;
-                    break;
-                }
-            if (selected.format != VK_FORMAT_R8G8B8A8_UNORM && selected.format != VK_FORMAT_B8G8R8A8_UNORM)
-                for (const auto &candidate : formats)
-                    if (candidate.format == VK_FORMAT_R8G8B8A8_SRGB || candidate.format == VK_FORMAT_B8G8R8A8_SRGB)
-                    {
-                        selected = candidate;
-                        break;
-                    }
-            m_format = selected.format == VK_FORMAT_R8G8B8A8_SRGB || selected.format == VK_FORMAT_B8G8R8A8_SRGB
+            const auto choice = vulkan::SelectSurfaceFormat(formats, m_requestedMode);
+            const auto selected = choice.format;
+            // Say once why an HDR request presents in SDR: the display, driver or OS does not offer it.
+            if (choice.mode != m_requestedMode && !m_reportedModeFallback)
+            {
+                std::cerr << "HDR output: the display does not offer "
+                          << (m_requestedMode == DisplayOutputMode::Hdr10 ? "HDR10" : "scRGB")
+                          << " (on Windows, turn on Use HDR in Display settings); presenting in SDR." << std::endl;
+                m_reportedModeFallback = true;
+            }
+            m_activeMode = choice.mode;
+            // HDR frames arrive encoded in 16-bit float (DisplayOutputEncoder.h) and blit into the surface format.
+            m_format = choice.mode != DisplayOutputMode::Sdr ? Format::R16G16B16A16Float
+                       : selected.format == VK_FORMAT_R8G8B8A8_SRGB || selected.format == VK_FORMAT_B8G8R8A8_SRGB
                            ? Format::R8G8B8A8Srgb
                            : Format::R8G8B8A8Unorm;
 
@@ -4641,6 +4680,11 @@ namespace PlutoGE::render::rhi::vulkan
         std::uint32_t m_width = 0;
         std::uint32_t m_height = 0;
         bool m_vSync = true;
+        // Display output (docs/HDR_OUTPUT.md): what the application asked for and what the surface gave.
+        DisplayOutputMode m_requestedMode = DisplayOutputMode::Sdr;
+        DisplayOutputMode m_activeMode = DisplayOutputMode::Sdr;
+        DisplayOutputLuminance m_luminance;
+        bool m_reportedModeFallback = false;
         bool m_recreateFailureReported = false;
         bool m_interruptedPresent = false;
     };
@@ -4676,6 +4720,16 @@ namespace PlutoGE::render::rhi::vulkan
                 throw std::runtime_error("GLFW did not provide Vulkan surface extensions");
             enabledInstanceExtensions.assign(instanceExtensions, instanceExtensions + instanceExtensionCount);
             m_impl->presentation = true;
+            // HDR10 and scRGB surface color spaces (rhi::DisplayOutputMode), where the loader offers them.
+            std::uint32_t available = 0;
+            if (vkEnumerateInstanceExtensionProperties(nullptr, &available, nullptr) == VK_SUCCESS)
+            {
+                std::vector<VkExtensionProperties> properties(available);
+                if (vkEnumerateInstanceExtensionProperties(nullptr, &available, properties.data()) == VK_SUCCESS &&
+                    std::ranges::any_of(properties, [](const VkExtensionProperties &extension)
+                                        { return std::strcmp(extension.extensionName, VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME) == 0; }))
+                    enabledInstanceExtensions.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
+            }
         }
 #if PLUTO_HAS_STREAMLINE
         for (const auto *extension : m_impl->streamline->InstanceExtensions())

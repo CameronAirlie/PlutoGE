@@ -448,6 +448,9 @@ namespace PlutoGE::render
         // Clustered local-light culling (LightClusterCulling.slang). Without it every light is evaluated.
         rhi::ComputePipelineDescriptor::ShaderCode lightClusterCulling;
         BasicPostProcessShaderPackage displayOutput;
+        // HDR output (docs/HDR_OUTPUT.md): the display pass that also keeps the highlights (DisplayOutput.slang
+        // hdrMain). Without it HDR displays show the SDR image at paper white.
+        BasicPostProcessShaderPackage displayOutputHdr;
         // Optional screen-space outlines composited over the display output (SelectionOutline.slang, OutlinePass).
         BasicPostProcessShaderPackage outline;
         std::array<BasicPostProcessShaderPackage,
@@ -1768,6 +1771,13 @@ namespace PlutoGE::render
         void ReuseDirectionalShadowsForFrame(VirtualShadowReceivers receivers) noexcept { m_reusedShadowReceivers = receivers; }
 
         [[nodiscard]] rhi::TextureHandle GetColorTexture() const noexcept { return m_outputColor; }
+        // HDR output (docs/HDR_OUTPUT.md). The headroom is the display's peak over paper white; above 1 tone mapping
+        // spreads highlights up to it and the frame keeps them in GetDisplayHdrTexture, the display target's twin
+        // before UI and outlines, for DisplayOutputEncoder. 0 or 1 is SDR.
+        void SetDisplayHeadroom(float headroom) noexcept { m_displayHeadroom = headroom; }
+        [[nodiscard]] float GetDisplayHeadroom() const noexcept { return m_displayHeadroom; }
+        // Empty unless the last frame was rendered for an HDR display.
+        [[nodiscard]] rhi::TextureHandle GetDisplayHdrTexture() const noexcept { return m_outputHdr; }
         [[nodiscard]] rhi::TextureHandle GetDepthTexture() const noexcept { return m_depthTarget.Get(); }
         [[nodiscard]] rhi::TextureHandle GetNormalTexture() const noexcept { return m_normalTarget.Get(); }
         [[nodiscard]] rhi::TextureHandle GetMaterialTexture() const noexcept { return m_materialTarget.Get(); }
@@ -2167,6 +2177,20 @@ namespace PlutoGE::render
         std::vector<rhi::BufferHandle> m_shadowMaterials;
         std::vector<rhi::Buffer> m_shadowMaterialBuffers;
         rhi::GraphicsPipeline m_displayPipeline;
+        rhi::GraphicsPipeline m_displayHdrPipeline;
+        rhi::Texture m_displayHdrTarget;
+        glm::uvec2 m_displayHdrSize{0};
+        rhi::TextureHandle m_outputHdr;
+        float m_displayHeadroom = 0.0f;
+        // The headroom tone mapping expands to: only while the HDR display pass will keep it, so an SDR frame (or
+        // one rendered before that pipeline compiles) is never brighter than paper white.
+        [[nodiscard]] float DisplayHeadroomForPass() const
+        {
+            return m_displayHeadroom > 1.0f && m_displayHdrPipeline && m_device &&
+                           m_device->IsPipelineReady(m_displayHdrPipeline.Get())
+                       ? m_displayHeadroom
+                       : 0.0f;
+        }
         std::unique_ptr<OutlinePass> m_outlines;
         std::span<const BasicOutlineLayer> m_outlineLayers;
         std::array<rhi::GraphicsPipeline, static_cast<std::size_t>(BasicPostProcessEffectType::Count)> m_postProcessPipelines;

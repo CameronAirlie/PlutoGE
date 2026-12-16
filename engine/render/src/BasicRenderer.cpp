@@ -1348,6 +1348,16 @@ namespace PlutoGE::render
                 displayDescriptor.depthWrite = false;
                 displayDescriptor.debugName = "Display output";
                 m_displayPipeline = rhi::GraphicsPipeline(device, device.CreateGraphicsPipeline(displayDescriptor));
+                // HDR output (docs/HDR_OUTPUT.md): the same pass writing the highlights to a second, float target.
+                if (!shaders.displayOutputHdr.vertex.spirv.empty() && !shaders.displayOutputHdr.fragment.spirv.empty())
+                {
+                    displayDescriptor.vertexShader = shaders.displayOutputHdr.vertex;
+                    displayDescriptor.fragmentShader = shaders.displayOutputHdr.fragment;
+                    displayDescriptor.colorFormats = {rhi::Format::R8G8B8A8Unorm, rhi::Format::R16G16B16A16Float};
+                    displayDescriptor.debugName = "Display output (HDR)";
+                    displayDescriptor.compileTiming = rhi::GraphicsPipelineDescriptor::CompileTiming::Idle;
+                    m_displayHdrPipeline = rhi::GraphicsPipeline(device, device.CreateGraphicsPipeline(displayDescriptor));
+                }
             }
             if (auto outlines = std::make_unique<OutlinePass>();
                 outlines->Initialize(device, shaders.outline.vertex, shaders.outline.fragment, sizeof(BasicFrameParameters)))
@@ -2282,6 +2292,9 @@ namespace PlutoGE::render
         m_shadowMaterialBuffers.clear();
         m_shadowSignatureCache->Clear();
         m_displayPipeline.Reset();
+        m_displayHdrPipeline.Reset();
+        m_displayHdrTarget.Reset();
+        m_outputHdr = {};
         m_outlines.reset();
         m_outlineLayers = {};
         m_transparentPipelines.clear();
@@ -6475,6 +6488,9 @@ namespace PlutoGE::render
                 effectParameters[7] = {cloudTrace.jitter ? 1.0f : 0.0f, static_cast<float>(CloudTemporalFilter::TraceJitterFrame(cloudTrace, static_cast<std::uint32_t>(m_frameIndex)) % 1024u),
                                        interleave, static_cast<float>(divisor)};
             }
+            // Lane 7.w: the HDR display's headroom (ColorOperations.slang expandToneMapHeadroom), 0 for SDR.
+            if (effect.type == BasicPostProcessEffectType::ToneMapping)
+                effectParameters[7].w = DisplayHeadroomForPass();
             if (effect.type == BasicPostProcessEffectType::TAA)
             {
                 effectParameters[5].w = m_taaHistoryValid ? 1.0f : 0.0f;
@@ -6770,8 +6786,22 @@ namespace PlutoGE::render
         composeTranslucency();
         composeCameras();
         evaluateTemporalUpscaler();
+        m_outputHdr = {};
         if (!linearOutput && m_displayPipeline && m_displayTarget)
         {
+            // HDR output keeps the highlights in a second target (GetDisplayHdrTexture) while the HDR pipeline is
+            // ready; until then the display shows the SDR image at paper white.
+            const bool hdrDisplay = m_displayHeadroom > 1.0f && m_displayHdrPipeline &&
+                                    m_device->IsPipelineReady(m_displayHdrPipeline.Get());
+            if (hdrDisplay && (!m_displayHdrTarget || m_displayHdrSize != glm::uvec2(m_outputWidth, m_outputHeight)))
+            {
+                m_displayHdrTarget = rhi::Texture(*m_device, m_device->CreateTexture(
+                    {m_outputWidth, m_outputHeight, rhi::Format::R16G16B16A16Float, rhi::TextureUsage::ColorAttachment,
+                     "BasicRenderer display output HDR", true}));
+                m_displayHdrSize = {m_outputWidth, m_outputHeight};
+            }
+            else if (!hdrDisplay && m_displayHdrTarget)
+                m_displayHdrTarget.Reset();
             const BasicDebugViewParameters debugParameters{
                 m_inverseViewProjection,
                 m_postProcessCameraPosition,
@@ -6782,11 +6812,13 @@ namespace PlutoGE::render
             m_device->UpdateBuffer(m_debugViewBuffer.Get(), 0, Bytes(debugParameters));
             rhi::RenderingInfo displayInfo;
             displayInfo.colorAttachments = {m_displayTarget.Get()};
+            if (m_displayHdrTarget)
+                displayInfo.colorAttachments.push_back(m_displayHdrTarget.Get());
             displayInfo.width = m_outputWidth;
             displayInfo.height = m_outputHeight;
             displayInfo.clearDepth = false;
             commands.BeginRendering(displayInfo);
-            commands.BindPipeline(m_displayPipeline.Get());
+            commands.BindPipeline(m_displayHdrTarget ? m_displayHdrPipeline.Get() : m_displayPipeline.Get());
             commands.BindUniformBuffer(0, m_debugViewBuffer.Get());
             commands.BindTexture(1, m_outputColor, m_screenSampler.Get());
             commands.BindTexture(2, m_depthTarget.Get(), m_screenSampler.Get());
@@ -6797,6 +6829,7 @@ namespace PlutoGE::render
             commands.Draw(3);
             commands.EndRendering();
             m_outputColor = m_displayTarget.Get();
+            m_outputHdr = m_displayHdrTarget ? m_displayHdrTarget.Get() : rhi::TextureHandle{};
             if (outlineLayerCount > 0)
             {
                 const ScopedGpuTiming outlineTiming(commands, "RHI Outlines");
@@ -6886,7 +6919,7 @@ namespace PlutoGE::render
         FusedColorParameters parameters;
         parameters.header = {static_cast<float>(effects.size()),
             1.0f,
-            static_cast<float>((m_frameIndex % 4096u) * (1.0 / 60.0)), 0.0f};
+            static_cast<float>((m_frameIndex % 4096u) * (1.0 / 60.0)), DisplayHeadroomForPass()};
         for (std::size_t index = 0; index < effects.size(); ++index)
         {
             const auto &effect = effects[index];

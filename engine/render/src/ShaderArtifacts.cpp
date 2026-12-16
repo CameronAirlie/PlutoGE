@@ -75,6 +75,7 @@ namespace PlutoGE::render
             .displayOutput = {.vertex = Load("DisplayOutput", "vertex"),
                               .fragment = Load("DisplayOutput", "fragment")}};
         result.outline = {Load("SelectionOutline", "vertex"), Load("SelectionOutline", "fragment")};
+        result.displayOutputHdr = {Load("DisplayOutputHdr", "vertex"), Load("DisplayOutputHdr", "fragment")};
         result.particles.vertexShader = Load("Particles", "vertex");
         result.skinning = Load("GpuSkinning", "compute");
         result.particles.fragmentShader = Load("Particles", "fragment");

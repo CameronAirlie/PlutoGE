@@ -472,4 +472,22 @@ namespace PlutoGE::render::rhi
         // The finest mip level sampled (0 is the full-resolution level).
         float minLod = 0.0f;
     };
+
+    // How presented frames are encoded for the display (docs/HDR_OUTPUT.md). HDR modes need a display, driver and
+    // OS that offer them (Windows: "Use HDR" on); a swapchain that cannot falls back to Sdr.
+    enum class DisplayOutputMode : std::uint8_t
+    {
+        Sdr,   // 8-bit, display gamma
+        Hdr10, // 10-bit Rec. 2020 with the ST 2084 (PQ) curve
+        ScRgb, // 16-bit float linear Rec. 709, 1.0 = 80 nits
+    };
+
+    // HDR brightness: paper white is where UI and the SDR range sit; peak is the brightest highlight the tone
+    // mapping reaches. Both in nits (cd/m2).
+    struct DisplayOutputLuminance
+    {
+        float paperWhiteNits = 200.0f;
+        float peakNits = 1000.0f;
+        bool operator==(const DisplayOutputLuminance &) const = default;
+    };
 }

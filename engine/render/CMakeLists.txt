@@ -34,6 +34,7 @@ add_library(PlutoGERender
     src/FoliageWind.cpp
     src/PhysicalSkyModel.cpp
     src/atmosphere/AtmosphereLuts.cpp
+    src/DisplayOutputEncoder.cpp
     src/SkyIrradiance.cpp
     src/RhiRenderService.cpp
     src/LoadingScreenTarget.cpp
@@ -438,6 +439,9 @@ if (PLUTO_SLANGC_EXECUTABLE)
     pluto_add_slang_graphics_shader(DirectionalShadowInstanced "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DirectionalShadow.slang" instancedVertexMain fragmentMain)
     pluto_add_slang_graphics_shader(DirectionalShadowMasked "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DirectionalShadow.slang" vertexMain maskedFragmentMain)
     pluto_add_slang_graphics_shader(DisplayOutput "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DisplayOutput.slang" vertexMain fragmentMain)
+    # HDR output (docs/HDR_OUTPUT.md): the display pass with the highlights kept, and the encoder before present.
+    pluto_add_slang_graphics_shader(DisplayOutputHdr "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DisplayOutput.slang" vertexMain hdrMain)
+    pluto_add_slang_graphics_shader(DisplayEncode "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DisplayEncode.slang" vertexMain fragmentMain)
     pluto_add_slang_graphics_shader(SelectionOutline "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SelectionOutline.slang" vertexMain fragmentMain)
     pluto_add_slang_graphics_shader(RmlUi "${CMAKE_CURRENT_SOURCE_DIR}/shaders/RmlUi.slang" vertexMain fragmentMain)
     pluto_add_slang_graphics_shader(NativeUI "${CMAKE_CURRENT_SOURCE_DIR}/shaders/NativeUI.slang" vertexMain fragmentMain)

@@ -5,6 +5,7 @@
 #include "PlutoGE/render/ShaderArtifacts.h"
 #include "PlutoGE/scene/Scene.h"
 
+#include <algorithm>
 #include <iostream>
 
 namespace PlutoGE::render
@@ -63,6 +64,8 @@ namespace PlutoGE::render
         m_runtimeUiCommands.Clear();
         RmlUiRuntime::Get().Shutdown();
         m_nativeUi.Shutdown();
+        m_displayEncoder.Shutdown();
+        m_displayEncoderFailed = false;
         m_cameraStack.Shutdown();
         m_renderTextures.Shutdown();
         if (m_sceneRenderer)
@@ -163,6 +166,7 @@ namespace PlutoGE::render
             {
                 m_sceneRenderer->Record(frame);
                 m_runtimeUiCommands.Replay(commands);
+                m_presentSource = EncodeForPresent(m_sceneRenderer->GetColorTexture(), m_sceneRenderer->GetDisplayHdrTexture(), false);
                 commands.Submit();
             }
             catch (...)
@@ -170,7 +174,7 @@ namespace PlutoGE::render
                 commands.RecoverInterruptedFrame();
                 throw;
             }
-            if (!m_swapchain->Present(m_sceneRenderer->GetColorTexture(), /*flipY=*/true))
+            if (!m_swapchain->Present(m_presentSource, /*flipY=*/true))
                 throw std::runtime_error("The swapchain could not present the frame");
         });
     }
@@ -205,6 +209,7 @@ namespace PlutoGE::render
             if (m_textureCompression) sceneRenderer->SetTextureCompression(*m_textureCompression);
             m_sceneRenderer = std::move(sceneRenderer);
         }
+        ApplyDisplayHeadroom();
         const bool runtimeUi = cameraData.renderRuntimeUI && scene && scene->HasRmlRuntimeUI();
         const bool nativeUi = cameraData.renderRuntimeUI && scene && NativeUIRenderer::HasContent(*scene);
         const bool anyUi = runtimeUi || nativeUi;
@@ -266,6 +271,9 @@ namespace PlutoGE::render
                                          static_cast<int>(m_swapchain->GetHeight()), ++m_frameSequence,
                                          cameraData.view, cameraData.projection,
                                          !combineRuntimeUiSubmission);
+        // A combined submission is still open for the encode; otherwise the encode submits on its own.
+        const auto presentSource = EncodeForPresent(m_sceneRenderer->GetColorTexture(),
+                                                    m_sceneRenderer->GetDisplayHdrTexture(), !combineRuntimeUiSubmission);
         if (combineRuntimeUiSubmission)
             m_device->GetImmediateContext().Submit();
         if (m_renderThread)
@@ -275,7 +283,49 @@ namespace PlutoGE::render
             m_completedUpscalerStatus = m_sceneRenderer->GetTemporalUpscalerStatus();
         }
         // Scene output uses the same bottom-up texture convention as editor viewports.
-        return m_swapchain->Present(m_sceneRenderer->GetColorTexture(), /*flipY=*/true);
+        return m_swapchain->Present(presentSource, /*flipY=*/true);
+    }
+
+    bool RhiRenderService::PresentTexture(rhi::TextureHandle display, bool flipY)
+    {
+        (void)WaitForFrame();
+        if (!m_swapchain || !m_device)
+            return false;
+        return m_swapchain->Present(EncodeForPresent(display, {}, true), flipY);
+    }
+
+    void RhiRenderService::ApplyDisplayHeadroom()
+    {
+        if (!m_sceneRenderer || !m_swapchain)
+            return;
+        const auto mode = m_swapchain->GetOutputMode();
+        const auto luminance = m_swapchain->GetOutputLuminance();
+        m_sceneRenderer->SetDisplayHeadroom(
+            mode == rhi::DisplayOutputMode::Sdr ? 0.0f
+                                                : luminance.peakNits / std::max(luminance.paperWhiteNits, 1.0f));
+    }
+
+    rhi::TextureHandle RhiRenderService::EncodeForPresent(rhi::TextureHandle display, rhi::TextureHandle hdr,
+                                                          bool ownSubmission)
+    {
+        const auto mode = m_swapchain->GetOutputMode();
+        if (mode == rhi::DisplayOutputMode::Sdr || m_displayEncoderFailed)
+            return display;
+        if (!m_displayEncoder.Available() && !m_displayEncoder.Initialize(*m_device))
+        {
+            std::cerr << "HDR output: the display encoder could not be created (DisplayEncode shaders missing?); "
+                         "presenting the SDR image." << std::endl;
+            m_displayEncoderFailed = true;
+            return display;
+        }
+        auto &commands = m_device->GetImmediateContext();
+        if (ownSubmission)
+            commands.BeginFrame("Display encode");
+        const auto encoded = m_displayEncoder.Encode(commands, display, hdr, m_swapchain->GetWidth(),
+                                                     m_swapchain->GetHeight(), mode, m_swapchain->GetOutputLuminance());
+        if (ownSubmission)
+            commands.Submit();
+        return encoded;
     }
 
     bool RhiRenderService::Resize(std::uint32_t width, std::uint32_t height)

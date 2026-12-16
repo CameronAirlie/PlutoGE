@@ -56,6 +56,24 @@ float3 toneMapCurve(float3 color, float curve)
     return aces(color);
 }
 
+// HDR output (docs/HDR_OUTPUT.md): stretches a curve's linear output from [0, 1] to [0, headroom], where 1 is paper
+// white. Below half of paper white the SDR image is kept exactly; above it the shoulder is undone (as if Reinhard)
+// and compressed again toward the headroom, so highlights the SDR curve squeezed under 1 spread up to the display's
+// peak. A headroom of 1 returns the input.
+float3 expandToneMapHeadroom(float3 color, float headroom)
+{
+    if (headroom <= 1.0001)
+        return color;
+    const float knee = 0.5;
+    const float luminance = dot(max(color, 0.0), float3(0.2126, 0.7152, 0.0722));
+    if (luminance <= knee)
+        return color;
+    const float shoulder = min((luminance - knee) / (1.0 - knee), 0.999);
+    const float excess = shoulder / (1.0 - shoulder) * (1.0 - knee) / (headroom - knee);
+    const float expanded = knee + (headroom - knee) * excess / (1.0 + excess);
+    return color * (expanded / luminance);
+}
+
 uint colorGrainHash(uint value)
 {
     value ^= value >> 16u;

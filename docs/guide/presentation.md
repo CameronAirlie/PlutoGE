@@ -163,6 +163,11 @@ temporal artifacts in motion, not only in a screenshot.
 then enable bloom and tune it until the letters remain legible. If the whole scene
 is washed out, correct exposure/material intensity before increasing bloom quality.
 
+**HDR displays.** Built games can present in HDR10 or scRGB (Project Settings >
+Display > HDR Output) so highlights reach the display's peak brightness; UI stays at
+paper white. Without Windows' *Use HDR* the game falls back to SDR and logs why. See
+[HDR output](../HDR_OUTPUT.md).
+
 [FSR 2](../FSR2.md) and [DLSS](../DLSS.md) have dedicated build/runtime requirements.
 Follow those guides before exposing an upscaling option to players; test a fallback
 and several output resolutions on the intended hardware.

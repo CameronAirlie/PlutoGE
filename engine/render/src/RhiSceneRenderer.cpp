@@ -208,6 +208,7 @@ namespace PlutoGE::render
         if (!renderer->Initialize(device, shaders))
             return false;
         renderer->SetSubmissionLabel(m_submissionLabel);
+        renderer->SetDisplayHeadroom(m_displayHeadroom);
         renderer->SetGpuInstanceCulling(m_gpuInstanceCulling);
         renderer->SetGpuInstanceBatching(m_gpuInstanceBatching);
         renderer->SetPipelineStandIns(PipelineStandInsEnabled());

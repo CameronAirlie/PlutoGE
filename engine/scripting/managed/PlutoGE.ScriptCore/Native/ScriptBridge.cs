@@ -1158,6 +1158,35 @@ internal static unsafe partial class ScriptBridge
     internal static bool SetDisplayVSync(bool value) => _setDisplayVSync != null && _setDisplayVSync(value ? 1 : 0) != 0;
     internal static bool SetSceneShadowResolution(int resolution) => _setSceneShadowResolution != null && _setSceneShadowResolution(resolution) != 0;
 
+    private static delegate* unmanaged[Cdecl]<int> _getHdrOutput;
+    private static delegate* unmanaged[Cdecl]<int, int> _isHdrOutputSupported;
+    private static delegate* unmanaged[Cdecl]<int, int> _setHdrOutput;
+    private static delegate* unmanaged[Cdecl]<float*, float*, int> _getHdrLuminance;
+    private static delegate* unmanaged[Cdecl]<float, float, int> _setHdrLuminance;
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)], EntryPoint = "RegisterHdrOutputApi")]
+    public static int RegisterHdrOutputApi(delegate* unmanaged[Cdecl]<int> getMode,
+        delegate* unmanaged[Cdecl]<int, int> isSupported, delegate* unmanaged[Cdecl]<int, int> setMode,
+        delegate* unmanaged[Cdecl]<float*, float*, int> getLuminance, delegate* unmanaged[Cdecl]<float, float, int> setLuminance)
+    {
+        if (getMode == null || isSupported == null || setMode == null || getLuminance == null || setLuminance == null) return 0;
+        _getHdrOutput = getMode;
+        _isHdrOutputSupported = isSupported;
+        _setHdrOutput = setMode;
+        _getHdrLuminance = getLuminance;
+        _setHdrLuminance = setLuminance;
+        return 1;
+    }
+    internal static int GetHdrOutput() => _getHdrOutput != null ? _getHdrOutput() : 0;
+    internal static bool IsHdrOutputSupported(int mode) => _isHdrOutputSupported != null && _isHdrOutputSupported(mode) != 0;
+    internal static bool SetHdrOutput(int mode) => _setHdrOutput != null && _setHdrOutput(mode) != 0;
+    internal static bool TryGetHdrLuminance(out float paperWhite, out float peak)
+    {
+        float a = 200, b = 1000;
+        bool valid = _getHdrLuminance != null && _getHdrLuminance(&a, &b) != 0;
+        paperWhite = a; peak = b; return valid;
+    }
+    internal static bool SetHdrLuminance(float paperWhite, float peak) => _setHdrLuminance != null && _setHdrLuminance(paperWhite, peak) != 0;
+
     private static delegate* unmanaged[Cdecl]<double> _getFrameRateLimit;
     private static delegate* unmanaged[Cdecl]<double, int> _setFrameRateLimit;
     internal static bool FramePacingSupported => _getFrameRateLimit != null && _setFrameRateLimit != null;

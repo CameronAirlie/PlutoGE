@@ -118,6 +118,10 @@ namespace PlutoGE::assets
         int windowWidth = 1280;
         int windowHeight = 720;
         bool vSyncEnabled = true;
+        // HDR_OUTPUT <Off|HDR10|scRGB> <paper white nits> <peak nits>: the runtime's display output
+        // (docs/HDR_OUTPUT.md). Written only when it differs from SDR at the default brightness.
+        render::rhi::DisplayOutputMode displayOutput = render::rhi::DisplayOutputMode::Sdr;
+        render::rhi::DisplayOutputLuminance displayLuminance;
         // MAX_FRAME_RATE <fps>: the runtime's frame limit; 0 is unlimited (see core::FramePacingSettings).
         float maxFrameRate = 0.0f;
         render::rhi::GraphicsApi graphicsApi = render::rhi::GraphicsApi::Vulkan;

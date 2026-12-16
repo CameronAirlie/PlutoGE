@@ -71,6 +71,7 @@
 #include "SkyQuadratureChecks.h"
 #include "NightSkyChecks.h"
 #include "AtmosphereChecks.h"
+#include "HdrOutputChecks.h"
 #include "SsrRenderingChecks.h"
 #include "TemporalMotionRenderingChecks.h"
 #include "TextureMipRenderingChecks.h"
@@ -214,6 +215,7 @@ int main(int argc, char **argv)
         }
         shaders.displayOutput.vertex.spirv = ReadSpirv("DisplayOutput.vertex.spv");
         shaders.displayOutput.fragment.spirv = ReadSpirv("DisplayOutput.fragment.spv");
+        shaders.displayOutputHdr = { { .spirv = ReadSpirv("DisplayOutputHdr.vertex.spv") }, { .spirv = ReadSpirv("DisplayOutputHdr.fragment.spv") } };
         shaders.outline = {{.spirv = ReadSpirv("SelectionOutline.vertex.spv")}, {.spirv = ReadSpirv("SelectionOutline.fragment.spv")}};
         shaders.backgroundMotion = {{.spirv = ReadSpirv("BackgroundMotion.vertex.spv")}, {.spirv = ReadSpirv("BackgroundMotion.fragment.spv")}};
         shaders.upscalerSharpening = {{.spirv = ReadSpirv("UpscalerSharpening.vertex.spv")}, {.spirv = ReadSpirv("UpscalerSharpening.fragment.spv")}};
@@ -656,6 +658,14 @@ int main(int argc, char **argv)
         if (argc > 1 && std::string_view(argv[1]) == "--see-through-only")
         {
             CheckSeeThroughRendering(renderer, [&](auto texture) { return device.ReadTextureRgba8(texture); });
+            return 0;
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "--hdr-output")
+        {
+            CheckHdrSurfaceSelection();
+            CheckHdrEncoder(device, { .spirv = ReadSpirv("DisplayEncode.vertex.spv") },
+                            { .spirv = ReadSpirv("DisplayEncode.fragment.spv") });
+            CheckHdrHeadroom(renderer, device, [&](auto texture) { return device.ReadTextureRgba8(texture); });
             return 0;
         }
         if (argc > 1 && std::string_view(argv[1]) == "--atmosphere")

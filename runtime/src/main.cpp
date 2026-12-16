@@ -504,6 +504,16 @@ int RunRuntime(int argc, char **argv)
             .fullscreen = false,
         }};
     config.vSync = projectBenchmark ? false : project->GetManifest().vSyncEnabled;
+    // HDR output (docs/HDR_OUTPUT.md); PLUTO_HDR=off|hdr10|scrgb overrides the project for testing displays.
+    config.displayOutput = project->GetManifest().displayOutput;
+    config.displayLuminance = project->GetManifest().displayLuminance;
+    if (const char *hdr = std::getenv("PLUTO_HDR"))
+    {
+        const std::string value = hdr;
+        config.displayOutput = value == "hdr10"   ? PlutoGE::render::rhi::DisplayOutputMode::Hdr10
+                               : value == "scrgb" ? PlutoGE::render::rhi::DisplayOutputMode::ScRgb
+                                                  : PlutoGE::render::rhi::DisplayOutputMode::Sdr;
+    }
     // The project's frame limit; PLUTO_MAX_FPS=<fps> overrides it (0 for unlimited). Benchmarks are never limited.
     config.framePacing.maxFrameRate = project->GetManifest().maxFrameRate;
     if (const char *maxFps = std::getenv("PLUTO_MAX_FPS"))

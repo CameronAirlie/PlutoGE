@@ -28,7 +28,7 @@ each step has to meet the editor rules below before it counts as done.
 | 5 | Anisotropic GGX; shader-graph AO / clear coat / anisotropy outputs | Materials | Done (no anisotropy texture/glTF import) |
 | 6 | Histogram auto exposure (percentile clip, centre weighting) | Post | Done |
 | 7 | Hillaire LUT sky (transmittance, multi-scatter, sky-view, aerial perspective) | Sky | Done (bakes, DDGI, ocean stay analytic) |
-| 8 | HDR10 / scRGB display output | Output | Planned |
+| 8 | HDR10 / scRGB display output | Output | Done |
 | 9 | RG16F motion vectors | Bandwidth | Planned |
 | 10 | Back-face culled shadow casters for closed meshes (auto-detected at import) | Bandwidth | Planned |
 | 11 | Quantised vertex format + position-only stream | Bandwidth | Planned |
@@ -238,3 +238,33 @@ Tests: `PlutoGEVulkanAtmosphereTests` (`--atmosphere`, 8-bit sums of linear outp
 Cost on the Vega 8 at 1280 x 720: tables 0.24 ms; sky pass 0.45 ms, against 0.40 ms for the analytic pass. Not done:
 the CPU bake mirror, DDGI and ray-traced misses, the ocean and the clouds still evaluate the analytic sky.
 
+## Step 8: HDR10 / scRGB display output
+
+Before, every frame was presented as 8-bit display-gamma SDR, so HDR displays showed it at SDR brightness.
+
+- **Modes** (`docs/HDR_OUTPUT.md`): `rhi::DisplayOutputMode` is Sdr, Hdr10 or ScRgb.
+  - The Vulkan swapchain picks the surface format through `SurfaceFormatSelection.h` and enables
+    `VK_EXT_swapchain_colorspace`.
+  - Where the mode is not offered, it falls back to SDR and logs one line saying why.
+- **Tone mapping headroom** (`expandToneMapHeadroom`): peak / paper white. The SDR image is unchanged below half of
+  paper white; highlights spread above it. Both the Tone Mapping pass and the fused colour pass apply it.
+- **Display pass**: an HDR twin of the display target keeps the highlights. The UI still draws into the 8-bit
+  target, so the UI renderers are unchanged.
+- **Encoder** (`DisplayOutputEncoder`): runs before present in `RhiRenderService` and for the loading screen.
+  - Scene pixels take the twin; pixels the UI drew over show at paper white.
+  - It writes PQ Rec. 2020 or scRGB.
+- **Editor.** Project Settings > Display has an HDR Output section: mode, Paper White and Peak Brightness. Each row
+  has a tooltip, and the page says whether the current display offers the mode. The editor itself stays SDR.
+- **Runtime.** The manifest stores an `HDR_OUTPUT` line (only when not the default), and `PLUTO_HDR` overrides it.
+  Scripts get `GraphicsSettings.HdrOutput`, `IsHdrOutputSupported`, `TrySetHdrOutput` and `TrySetHdrBrightness`
+  through the new bridge `RegisterHdrOutputApi`.
+- **Old projects** present in SDR.
+
+Tests: `PlutoGEVulkanHdrOutputTests` (`--hdr-output`):
+- surface selection and SDR fallback;
+- encoder output: scRGB white 2.5, peak clamp 12.5, UI pixel at paper white, PQ within 0.0004;
+- headroom: dim pixels unchanged (86 / 86), highlights above paper white.
+
+`PlutoGEModelAssetTests` covers the manifest round trip.
+
+Not verified: output on a real HDR display (none on the test machine), and the cost of the encoder pass.

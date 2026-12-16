@@ -83,6 +83,10 @@ namespace PlutoGE::core
         platform::WindowConfig windowConfig; // Configuration for the window, set during initialization
         render::rhi::GraphicsApi graphicsApi = render::rhi::GraphicsApi::Vulkan;
         bool vSync = true;
+        // HDR output (docs/HDR_OUTPUT.md). Falls back to SDR, with one log line, where the display does not offer the
+        // mode; the editor host always presents in SDR.
+        render::rhi::DisplayOutputMode displayOutput = render::rhi::DisplayOutputMode::Sdr;
+        render::rhi::DisplayOutputLuminance displayLuminance;
         bool isEditorHost = false;
         render::rhi::TemporalUpscalerOptions temporalUpscaler;
         render::DynamicResolutionSettings dynamicResolution;
@@ -116,6 +120,13 @@ namespace PlutoGE::core
         [[nodiscard]] render::rhi::ISwapchain *GetSwapchain() { return m_swapchain.get(); }
         [[nodiscard]] bool IsVSyncEnabled() const noexcept;
         bool SetVSyncEnabled(bool enabled);
+        // HDR output: the mode frames present in (Sdr when the display does not offer the requested one), whether the
+        // display offers a mode, and changing them. SetDisplayOutput returns false when the mode is not offered.
+        [[nodiscard]] render::rhi::DisplayOutputMode GetDisplayOutput() const noexcept;
+        [[nodiscard]] bool SupportsDisplayOutput(render::rhi::DisplayOutputMode mode) const;
+        bool SetDisplayOutput(render::rhi::DisplayOutputMode mode);
+        [[nodiscard]] render::rhi::DisplayOutputLuminance GetDisplayLuminance() const noexcept;
+        void SetDisplayLuminance(const render::rhi::DisplayOutputLuminance &luminance);
         // Frames per second the host's frames are limited to; 0 is unlimited. See FramePacingSettings.
         [[nodiscard]] double GetMaxFrameRate() const noexcept { return m_framePacer.MaxFrameRate(); }
         void SetMaxFrameRate(double framesPerSecond);

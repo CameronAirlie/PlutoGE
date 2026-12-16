@@ -18,6 +18,7 @@
 #include "PlutoGE/scene/Scene.h"
 #include "PlutoGE/render/rhi/RenderDeviceFactory.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <stdexcept>
@@ -249,6 +250,9 @@ namespace PlutoGE::core
             .width = static_cast<std::uint32_t>((std::max)(extents.width, 1)),
             .height = static_cast<std::uint32_t>((std::max)(extents.height, 1)),
             .vSync = m_config.vSync,
+            // The editor draws its own interface into the swapchain in 8 bits.
+            .outputMode = m_config.isEditorHost ? render::rhi::DisplayOutputMode::Sdr : m_config.displayOutput,
+            .luminance = m_config.displayLuminance,
         };
         stage.emplace("Render device creation");
         auto deviceCreation = render::rhi::CreateRenderDevice(m_config.graphicsApi, presentation);
@@ -335,6 +339,45 @@ namespace PlutoGE::core
         m_config.vSync = enabled;
         UpdateFramePacingCadence();
         return true;
+    }
+
+    render::rhi::DisplayOutputMode Engine::GetDisplayOutput() const noexcept
+    {
+        return m_swapchain ? m_swapchain->GetOutputMode() : render::rhi::DisplayOutputMode::Sdr;
+    }
+
+    bool Engine::SupportsDisplayOutput(render::rhi::DisplayOutputMode mode) const
+    {
+        if (mode == render::rhi::DisplayOutputMode::Sdr)
+            return true;
+        return m_swapchain && !m_config.isEditorHost && m_swapchain->SupportsOutputMode(mode);
+    }
+
+    bool Engine::SetDisplayOutput(render::rhi::DisplayOutputMode mode)
+    {
+        m_config.displayOutput = mode;
+        if (!m_swapchain)
+            return mode == render::rhi::DisplayOutputMode::Sdr;
+        if (m_config.isEditorHost)
+            return mode == render::rhi::DisplayOutputMode::Sdr;
+        if (m_rhiRenderService)
+            (void)m_rhiRenderService->WaitForFrame();
+        return m_swapchain->SetOutputMode(mode);
+    }
+
+    render::rhi::DisplayOutputLuminance Engine::GetDisplayLuminance() const noexcept
+    {
+        return m_swapchain ? m_swapchain->GetOutputLuminance() : m_config.displayLuminance;
+    }
+
+    void Engine::SetDisplayLuminance(const render::rhi::DisplayOutputLuminance &luminance)
+    {
+        render::rhi::DisplayOutputLuminance clamped{std::clamp(luminance.paperWhiteNits, 80.0f, 500.0f),
+                                                    std::clamp(luminance.peakNits, 80.0f, 10000.0f)};
+        clamped.peakNits = std::max(clamped.peakNits, clamped.paperWhiteNits);
+        m_config.displayLuminance = clamped;
+        if (m_swapchain)
+            m_swapchain->SetOutputLuminance(clamped);
     }
 
     void Engine::SetMaxFrameRate(double framesPerSecond)

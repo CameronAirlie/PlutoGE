@@ -9,7 +9,7 @@ struct ColorOperation
 };
 [[vk::binding(0, 0)]] cbuffer Parameters : register(b0, space0)
 {
-    float4 header; // operation count, flipY, time, reserved
+    float4 header; // operation count, flipY, time, HDR headroom (expandToneMapHeadroom; 0 for SDR)
     ColorOperation operations[8];
 };
 [[vk::binding(1, 0)]] Sampler2D sceneTexture : register(t1, space0);
@@ -26,7 +26,8 @@ float4 fragmentMain(FullscreenVertexOutput input) : SV_Target
     {
         const ColorOperation operation = operations[index];
         if (operation.control.x < 0.5)
-            color = pow(toneMapCurve(color * max(operation.control.y, 0.0), operation.parameters[0].x),
+            color = pow(expandToneMapHeadroom(toneMapCurve(color * max(operation.control.y, 0.0), operation.parameters[0].x),
+                                              header.w),
                         1.0 / max(operation.control.z, 0.001));
         else if (operation.control.x < 1.5)
             color = pow(max(color, 0.0), 1.0 / max(operation.control.z, 0.001));

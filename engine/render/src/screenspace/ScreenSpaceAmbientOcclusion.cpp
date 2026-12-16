@@ -77,6 +77,7 @@ namespace PlutoGE::render
         lanes[2] = {settings.historyDepthThreshold, settings.historyNormalThreshold,
                     1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height)};
         lanes[3].z = static_cast<float>(guide.HierarchyLevels());
+        lanes[3].w = std::max(settings.thickness, 0.0f); // SSAOHorizonSampling.slang visibility bitmask
         lanes[5].w = historyValid ? 1.0f : 0.0f;
         auto parameters = MakeScreenSpaceParameters(view, settings.samples, lanes);
         // Current view space to the previous frame's, for history depth comparisons.

@@ -8309,7 +8309,8 @@ namespace PlutoGE::render
                                                  rhi::ICommandContext &commands)
     {
         // Effect lanes (RhiPostProcessAdapter): 0 radius, bias, intensity, power; 1 blur, AO only, temporal blend,
-        // half resolution; 2 history depth and normal thresholds; 3.y estimator. Quality is the sample budget.
+        // half resolution; 2 history depth and normal thresholds; 3.y estimator, 3.z thickness. Quality is the sample
+        // budget.
         const ScreenSpaceAmbientOcclusion::Settings settings{
             .radius = effect.parameters[0].x, .bias = effect.parameters[0].y,
             .intensity = effect.parameters[0].z, .power = effect.parameters[0].w,
@@ -8320,6 +8321,7 @@ namespace PlutoGE::render
             .estimator = effect.parameters[3].y > 0.5f ? ScreenSpaceAmbientOcclusion::Estimator::Horizon
                                                        : ScreenSpaceAmbientOcclusion::Estimator::Spiral,
             .specularOcclusion = effect.parameters[2].z,
+            .thickness = effect.parameters[3].z,
             .halfResolution = effect.parameters[1].w > 0.5f,
             .aoOnly = effect.parameters[1].y > 0.5f};
         auto *guide = PrepareScreenSpaceGuide(ScreenSpaceAmbientOcclusion::GuideDivisor(settings), m_width, m_height,

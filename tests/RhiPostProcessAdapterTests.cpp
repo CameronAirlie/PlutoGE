@@ -16,6 +16,7 @@
 #include "PlutoGE/render/postprocess/ToneMappingEffect.h"
 #include "PlutoGE/render/postprocess/TAAEffect.h"
 #include "PlutoGE/render/postprocess/SSAOEffect.h"
+#include "PlutoGE/render/postprocess/LSAOEffect.h"
 #include "PlutoGE/render/postprocess/SSGIEffect.h"
 #include "PlutoGE/render/postprocess/SSREffect.h"
 #include "PlutoGE/render/HeightFog.h"
@@ -381,6 +382,29 @@ int main()
     }
 
     SSAOEffect ssao;
+    // Thickness (visibility bitmask) reaches lane 3.z: 0.5 m for new effects, 1.5 m for LSAO, 0 for full lists saved
+    // before it existed, and clamps.
+    {
+        SSAOEffect fresh;
+        if (!Near(AdaptPostProcessEffect(fresh)->parameters[3].z, 0.5f))
+            return 170;
+        if (!Near(AdaptPostProcessEffect(LSAOEffect())->parameters[3].z, 1.5f))
+            return 171;
+        auto saved = fresh.GetParameters();
+        std::erase_if(saved, [](const PostProcessParameter &parameter) { return parameter.name == "Thickness"; });
+        SSAOEffect legacy;
+        legacy.SetParameters(saved);
+        if (!Near(AdaptPostProcessEffect(legacy)->parameters[3].z, 0.0f))
+            return 172;
+        SSAOEffect roundTrip;
+        fresh.SetParameters({PostProcessParameter{.name = "Thickness", .value = "0.2"}});
+        roundTrip.SetParameters(fresh.GetParameters());
+        if (!Near(AdaptPostProcessEffect(roundTrip)->parameters[3].z, 0.2f))
+            return 173;
+        fresh.SetParameters({PostProcessParameter{.name = "Thickness", .value = "99"}});
+        if (!Near(AdaptPostProcessEffect(fresh)->parameters[3].z, 10.0f))
+            return 174;
+    }
     // Specular occlusion reaches lane 2.z, is on by default and clamps; off, SSAO keeps the narrower layout.
     {
         SSAOEffect specular;

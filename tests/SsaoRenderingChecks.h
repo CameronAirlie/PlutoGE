@@ -240,3 +240,78 @@ inline void CheckSsaoPerformance(PlutoGE::render::BasicRenderer &renderer, Pluto
         std::cout<<" ("<<samples<<" samples)\n";
     }
 }
+
+// Step 14 of docs/dev/renderer-parity-plan.md: the horizon estimator's visibility bitmask (lane 3.z thickness). A
+// thin post stands in front of a wall and floor. With thin occluders the post stops darkening the wall behind it,
+// the corner keeps its contact occlusion, and very thick occluders come back near the horizon search.
+inline void CheckSsaoThickness(PlutoGE::render::BasicRenderer &renderer, PlutoGE::render::rhi::IRenderDevice &device)
+{
+    using namespace PlutoGE::render;
+    const auto require = [](bool value, const std::string &message) { if (!value) throw std::runtime_error(message); };
+    constexpr std::array<BasicVertex,8> vertices{{
+        {{-2,0,0},{0,1,0},{0,0}},{{2,0,0},{0,1,0},{1,0}},
+        {{2,0,3},{0,1,0},{1,1}},{{-2,0,3},{0,1,0},{0,1}},
+        {{-2,0,0},{0,0,1},{0,0}},{{2,0,0},{0,0,1},{1,0}},
+        {{2,3,0},{0,0,1},{1,1}},{{-2,3,0},{0,0,1},{0,1}}}};
+    constexpr std::array<std::uint32_t,12> indices{0,2,1,0,3,2,4,5,6,4,6,7};
+    auto corner = renderer.CreateMesh({vertices,indices});
+    // A post 6 cm wide and 1.6 m tall, 40 cm in front of the wall.
+    constexpr std::array<BasicVertex,4> postVertices{{
+        {{-.03f,0,.4f},{0,0,1},{0,0}},{{.03f,0,.4f},{0,0,1},{1,0}},
+        {{.03f,1.6f,.4f},{0,0,1},{1,1}},{{-.03f,1.6f,.4f},{0,0,1},{0,1}}}};
+    constexpr std::array<std::uint32_t,6> postIndices{0,1,2,0,2,3};
+    auto post = renderer.CreateMesh({postVertices,postIndices});
+    std::array<BasicDraw,2> draws{BasicDraw{.mesh=&corner}, BasicDraw{.mesh=&post}};
+    draws[1].twoSided = true;
+    BasicLighting lighting;
+    lighting.shadowsEnabled=false; lighting.ambientIntensity=1; lighting.directionalIntensity=0;
+    const glm::vec3 eye(0.0f,1.2f,3.2f);
+    lighting.view=glm::lookAtRH(eye,glm::vec3(0,.7f,0),glm::vec3(0,1,0));
+    lighting.cameraPosition=eye;
+    constexpr std::uint32_t width=128, height=96;
+    require(renderer.Resize(width,height),"SSAO thickness resize failed");
+    constexpr float nearPlane=.1f,farPlane=100;
+    const float f=1.0f/std::tan(glm::radians(50.0f)*.5f);
+    glm::mat4 projection(0);
+    projection[0][0]=f/(float(width)/height); projection[1][1]=f; projection[2][3]=-1;
+    projection[2][2]=device.UsesZeroToOneClipDepth() ? nearPlane/(farPlane-nearPlane) : (farPlane+nearPlane)/(farPlane-nearPlane);
+    projection[3][2]=device.UsesZeroToOneClipDepth() ? farPlane*nearPlane/(farPlane-nearPlane) : 2*farPlane*nearPlane/(farPlane-nearPlane);
+    BasicPostProcessEffect ao{BasicPostProcessEffectType::SSAO};
+    ao.quality=32; ao.parameters[0]={1.5f,.02f,1.25f,1};
+    ao.parameters[1]={2,1,.9f,0}; ao.parameters[2]={.02f,.85f,0,0};
+    ao.parameters[3].y=float(BasicSsaoEstimator::GTAO);
+    // Visibility averaged over the wall beside the post (left and right of it, above the floor), and over the corner.
+    struct Result { float besidePost = 0, corner = 0; };
+    const auto measure = [&](float thickness) {
+        ao.parameters[3].z=thickness;
+        std::vector<float> image;
+        for (int frame=0;frame<16;++frame)
+        {
+            renderer.Render(projection*lighting.view,lighting,draws,std::span(&ao,1),{},
+                PostProcessDebugView::None,nullptr,nullptr,true,{},{},{},true);
+            image=device.ReadTextureRgbaFloat(renderer.GetColorTexture());
+        }
+        require(image.size()==std::size_t(width)*height*4,"SSAO thickness readback failed");
+        Result result;
+        double beside=0, cornerSum=0; std::size_t besideCount=0, cornerCount=0;
+        const auto at=[&](std::uint32_t x,std::uint32_t y){ return image[(std::size_t(y)*width+x)*4]; };
+        for (std::uint32_t y=height*35/100;y<height*55/100;++y)
+            for (std::uint32_t x : {width/2-9,width/2-8,width/2-7,width/2+7,width/2+8,width/2+9})
+            { beside+=at(x,y); ++besideCount; }
+        // The wall-floor crease, away from the post: rows just above it at the image edges.
+        for (std::uint32_t y=0;y<height;++y)
+            for (std::uint32_t x : {6u,7u,8u,width-9,width-8,width-7})
+            { const float v=at(x,y); if (v<0.97f) { cornerSum+=v; ++cornerCount; } }
+        result.besidePost=float(beside/double(besideCount));
+        result.corner=cornerCount ? float(cornerSum/double(cornerCount)) : 1.0f;
+        std::cout<<"SSAO thickness "<<thickness<<": wall beside the post "<<result.besidePost<<", corner crease "
+                 <<result.corner<<" ("<<cornerCount<<" texels)\n";
+        require(cornerCount>4,"SSAO lost the corner's contact occlusion");
+        return result;
+    };
+    const auto horizon=measure(0.0f), thick=measure(50.0f), thin=measure(0.05f);
+    require(thin.besidePost>horizon.besidePost+0.03f,"Thin occluders still darkened the wall behind the post");
+    require(std::abs(thick.besidePost-horizon.besidePost)<std::abs(thin.besidePost-horizon.besidePost),
+            "Very thick occluders did not approach the horizon search");
+    require(thin.corner<0.95f,"Thin occluders lost the corner's occlusion");
+}

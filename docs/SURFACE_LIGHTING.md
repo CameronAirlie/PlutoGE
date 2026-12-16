@@ -15,6 +15,7 @@ its own:
 | Anisotropic highlights | `SurfaceBrdf.slang` `brdfSetAnisotropy` | Material > **Anisotropy** |
 | Shader graph layer outputs | `ShaderGraphEvaluation.slang`, `ShaderGraphCodegen.cpp` | Graph Output > **Ambient Occlusion**, **Clear Coat**, **Clear Coat Roughness**, **Anisotropy** |
 | Specular occlusion | `shaders/SSAOUpsample.slang`, `ScreenSpaceAmbientOcclusion` | SSAO > **Specular Occlusion** |
+| Visibility bitmask AO | `shaders/SSAOHorizonSampling.slang` | SSAO > **Thickness** |
 | Rectangle lights | `shaders/LtcAreaLights.slang` | Light > **Light Type** Rect, **Source Width**, **Source Height** |
 | Contact shadows | `shaders/LightVisibilityCommon.slang`, `LightVisibilityMask` | Light > **Contact Shadow Length** |
 | Tone mapping curves | `shaders/ColorOperations.slang` `toneMapCurve` | Tone Mapping > **Curve** |
@@ -188,6 +189,14 @@ reflection occlusion (sky visibility) runs earlier and composes with it.
 
 It needs material roughness and the environment reflection from the geometry pass, which SSAO now requests
 (`GeometryInputsFor`). With Specular Occlusion at 0, SSAO keeps the narrower indirect-only layout it used before.
+
+**Thickness** (SSAO default 0.5 m, LSAO 1.5 m, 0 to 10). By default the horizon search treats every surface as
+infinitely thick, so a thin pole darkens the wall behind it as if it were a solid block. Above zero, each horizon slice
+keeps a 32-sector visibility bitmask instead (`SSAOHorizonSampling.slang`; Therrien et al., "Screen Space Indirect
+Lighting with Visibility Bitmask", 2023). A sample hides only the sectors between its front surface and the same point
+Thickness behind it, so light reaches past thin objects. Too small a value also thins walls and floors, which weakens
+their creases: in the check scene, 5 cm leaves a corner at 0.91 visibility against 0.80 for infinitely thick surfaces.
+Effects saved before this setting load with Thickness 0 and look as they did. It costs the same as the horizon search.
 
 ## Contact shadows
 

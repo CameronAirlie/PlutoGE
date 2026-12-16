@@ -34,7 +34,7 @@ each step has to meet the editor rules below before it counts as done.
 | 11 | Quantised vertex format + position-only stream | Bandwidth | Partly done (position stream for batched cascade casters; quantised vertices deferred) |
 | 12 | Fused post passes (exposure apply, bloom composite, CA, vignette/grain, sharpen) | Bandwidth | Done (bloom composite, exposure apply; CA, FXAA and sharpen stay separate) |
 | 13 | Compute TAA with LDS tile + Low tier; Low renders at 0.75 scale with TAA upsampling | Temporal | Done |
-| 14 | Merged SSAO/SSGI visibility-bitmask pass (AO, bent normals, short-range bounce) | GI | Planned |
+| 14 | Merged SSAO/SSGI visibility-bitmask pass (AO, bent normals, short-range bounce) | GI | Partly done (bitmask AO with Thickness; merged SSGI bounce and bent normals deferred) |
 | 15 | Indirect-count draws with compacted commands | Geometry | Planned |
 | 16 | Compute cluster culling (import-time clusters, two-phase HiZ, shadows) | Geometry | Planned |
 | 17 | Retire standalone VCT GI (voxel scene stays as DDGI's ray source) | GI | Planned |
@@ -479,3 +479,41 @@ Not measured:
 - ghosting while upsampling moving content (the wider clip may hold history longer).
 
 Upsampled TAA is a simple TAAU, not FSR2-grade reconstruction: no reactive mask and no lock of thin features.
+
+## Step 14: visibility bitmask ambient occlusion
+
+Before, the GTAO horizon search kept one maximum horizon per slice side, which treats every occluder as infinitely
+thick. A thin post darkened the wall behind it as a solid block would.
+
+**Bitmask** (`SSAOHorizonSampling.slang`, pass lane 3.w). With a thickness above zero, each slice keeps a 32-sector
+mask over the half circle about the projected normal. Each sample marks the sectors between its front surface and the
+point Thickness behind it along the view ray. A slice's visibility is the share of sectors left clear, with uniform
+weights across the half circle (not cosine weighted). Thickness 0 runs the previous horizon search unchanged. The
+sample pattern and budget are shared, so the cost is the same.
+
+**Setting.** SSAO and LSAO have a **Thickness** parameter, with a tooltip:
+- SSAO defaults to 0.5 m and LSAO to 1.5 m;
+- a full parameter list saved without it loads with 0, the previous look (the step 6 legacy pattern);
+- the adapter carries it in effect lane 3.z.
+
+There is no quality row, because it costs nothing.
+
+**Deferred.** The plan's merged SSAO/SSGI pass, with bent normals and short-range bounce from the same bitmask:
+- SSGI keeps its own march (`SSGI.slang`);
+- merging needs the bitmask pass to sample lit colour and write irradiance and a bent normal;
+- SSGI's denoise and history would then take those outputs.
+
+That is a rework of both effects' pipelines and their tests, left for a follow-up.
+
+Tests: `PlutoGEVulkanSsaoTests` (`--ssao-only`) adds `CheckSsaoThickness`. A 6 cm post stands 40 cm in front of a wall
+and floor corner:
+
+| Thickness | Wall beside the post | Corner crease |
+| --- | --- | --- |
+| 0 (horizon search) | 0.923 | 0.797 |
+| 50 m | 0.908 | 0.820 |
+| 0.05 m | 0.977 | 0.911 |
+
+`PlutoGERhiPostProcessAdapterTests` checks the defaults (0.5, LSAO 1.5), the legacy load (0), the round trip and the
+clamp. The existing SSAO estimator, motion and resolution checks pass. So do SSGI, post-process, render optimization and
+shader size budgets. `PlutoGEVulkanDdgiTests` fails with its known pre-existing "leaked light into a sealed room".

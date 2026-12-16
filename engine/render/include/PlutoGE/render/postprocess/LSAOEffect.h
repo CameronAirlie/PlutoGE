@@ -20,6 +20,7 @@ namespace PlutoGE::render
                            .sampleCount = 8,
                            .blurRadius = 2,
                            .halfResolution = true,
+                           .thickness = 1.5f,
                        })
         {
         }

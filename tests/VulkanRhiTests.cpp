@@ -432,6 +432,7 @@ int main(int argc, char **argv)
         if (argc > 1 && std::string_view(argv[1]) == "--ssao-only")
         {
             CheckSsaoRendering(renderer,device);
+            CheckSsaoThickness(renderer,device);
             return 0;
         }
         if (argc > 1 && std::string_view(argv[1]) == "--ssgi-only")

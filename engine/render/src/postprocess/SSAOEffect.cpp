@@ -1,6 +1,7 @@
 #include "PlutoGE/render/postprocess/SSAOEffect.h"
 
 #include <algorithm>
+#include <string_view>
 #include <utility>
 
 namespace PlutoGE::render
@@ -33,7 +34,8 @@ namespace PlutoGE::render
           m_sampleCount(config.sampleCount),
           m_blurRadius(config.blurRadius),
           m_halfResolution(config.halfResolution),
-          m_specularOcclusion(config.specularOcclusion)
+          m_specularOcclusion(config.specularOcclusion),
+          m_thickness(config.thickness)
     {
     }
 
@@ -96,6 +98,11 @@ namespace PlutoGE::render
                 .value = std::to_string(m_specularOcclusion),
             },
             PostProcessParameter{
+                .name = "Thickness",
+                .type = PostProcessParameterType::Float,
+                .value = std::to_string(m_thickness),
+            },
+            PostProcessParameter{
                 .name = "AO Only",
                 .type = PostProcessParameterType::Bool,
                 .value = m_outputMode == kAoOnlyMode ? "true" : "false",
@@ -103,8 +110,23 @@ namespace PlutoGE::render
         };
     }
 
+    std::vector<PostProcessParameterInfo> SSAOEffect::GetParameterInfo() const
+    {
+        return {
+            {"Thickness", "Occlusion", "How deep, in metres, each surface is assumed to be. A surface hides only the\n"
+                                       "directions between its front and this far behind it, so light reaches past\n"
+                                       "thin objects (poles, railings, leaves). 0 treats every surface as infinitely\n"
+                                       "thick, as scenes saved before this setting do."},
+        };
+    }
+
     void SSAOEffect::SetParameters(const std::vector<PostProcessParameter> &parameters)
     {
+        // A full parameter list saved before Thickness existed keeps the infinitely thick occluders it was tuned with.
+        const auto has = [&](std::string_view name)
+        { return std::ranges::any_of(parameters, [&](const auto &parameter) { return parameter.name == name; }); };
+        if (!has("Thickness") && has("Radius") && has("Samples"))
+            m_thickness = 0.0f;
         for (const auto &parameter : parameters)
         {
             if (parameter.name == "Radius")
@@ -150,6 +172,10 @@ namespace PlutoGE::render
             else if (parameter.name == "Specular Occlusion")
             {
                 m_specularOcclusion = std::clamp(std::stof(parameter.value), 0.0f, 1.0f);
+            }
+            else if (parameter.name == "Thickness")
+            {
+                m_thickness = std::clamp(std::stof(parameter.value), 0.0f, 10.0f);
             }
             else if (parameter.name == "AO Only")
             {

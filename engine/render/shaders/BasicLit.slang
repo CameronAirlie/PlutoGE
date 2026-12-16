@@ -2084,6 +2084,10 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
     float layerClearCoatRoughness = clearCoatParameters.y;
     float3 layerSheenColor = glass || !kSurfaceLayers ? float3(0.0) : sheenParameters.rgb;
     float layerSheenRoughness = sheenParameters.a;
+    // Anisotropy (SurfaceBrdf.slang brdfSetAnisotropy) in tangent space: the direction (the UV tangent turned by the
+    // material's rotation) times the strength, clearCoatParameters.zw.
+    float2 layerAnisotropy = glass || !kSurfaceLayers || clearCoatParameters.z <= 0.0 ? float2(0.0)
+        : clearCoatParameters.z * float2(cos(clearCoatParameters.w), sin(clearCoatParameters.w));
     if (!skipDetailTextures)
     {
         const float2 layerUv = input.uv * uvScale;
@@ -2152,6 +2156,18 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
                         normalize(cameraPositionAmbient.xyz-input.worldPosition), shaderGraphFrame.x,
                         input.uv*uvScale, sampledColor, normal, materialMetallic, materialRoughness, surfaceEmission,
                         graphState);
+    // The graph's optional layer outputs replace the material's values (ShaderGraphProgramData::outputs2).
+    if (shaderGraph.outputs2.x != 0 && !glass)
+        materialOcclusion = saturate(graphState.layerOutputs.x);
+    if (kSurfaceLayers && !glass)
+    {
+        if (shaderGraph.outputs2.y != 0)
+            layerClearCoat = saturate(graphState.layerOutputs.y);
+        if (shaderGraph.outputs2.z != 0)
+            layerClearCoatRoughness = saturate(graphState.layerOutputs.z);
+        if (shaderGraph.outputs2.w != 0)
+            layerAnisotropy = graphState.anisotropyOutput;
+    }
 #endif
 #ifndef PLUTO_GLASS
     // Decals painted onto opaque surfaces before they shade (frame flag geometryParameters.z); a draw opts out with
@@ -2229,8 +2245,16 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
     const float ndotl = saturate(dot(normal, lightDirection));
     const float dielectricF0 = pow((glassParameters.z - 1.0) / (glassParameters.z + 1.0), 2.0);
     const float3 f0 = glass ? float3(dielectricF0) : lerp(float3(0.04), sampledColor.rgb, materialMetallic);
-    const BrdfSurface brdf = brdfSurface(normal, viewDirection, sampledColor.rgb, materialMetallic, materialRoughness,
-                                         f0, glass ? glassParameters.z : 0.0);
+    BrdfSurface brdf = brdfSurface(normal, viewDirection, sampledColor.rgb, materialMetallic, materialRoughness,
+                                   f0, glass ? glassParameters.z : 0.0);
+    if (kSurfaceLayers && any(layerAnisotropy != 0.0))
+    {
+        // The UV tangent frame, as normal mapping builds it.
+        const float3 anisotropyTangent = normalize(input.worldTangent.xyz);
+        const float3 anisotropyBitangent = normalize(cross(normalize(input.worldNormal), anisotropyTangent)) * input.worldTangent.w;
+        brdfSetAnisotropy(brdf, anisotropyTangent * layerAnisotropy.x + anisotropyBitangent * layerAnisotropy.y,
+                          min(length(layerAnisotropy), 1.0));
+    }
     const float ndotv = brdf.ndotv;
     const SurfaceLayers layers = surfaceLayers(brdf, layerClearCoat, layerClearCoatRoughness, layerSheenColor,
                                                layerSheenRoughness);
@@ -2427,7 +2451,7 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
     const float3 gridDiffuse = ambientGrid.irradiance * diffuseResponse;
     const float3 lightmapDiffuse = lightmap.radiance * diffuseResponse;
     // Crown leaves (meshes and cards) reflect about their leaves' facets, not the crown (foliageCrownSpecularNormal).
-    float3 specularNormal = normal;
+    float3 specularNormal = brdfAnisotropicNormal(brdf);
 #ifndef PLUTO_GLASS
     if (materialTwoSided != 0 && foliageCrownParameters.w != 0.0)
         specularNormal = foliageCrownSpecularNormal(normal, viewDirection, abs(foliageCrownParameters.w));

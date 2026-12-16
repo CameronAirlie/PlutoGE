@@ -264,7 +264,7 @@ namespace PlutoGE::scene
             std::array<std::optional<glm::vec4>,3> emissionChannels;
             std::optional<float> subsurface;
             std::optional<float> occlusionStrength;
-            std::optional<float> clearCoat, clearCoatRoughness, sheenRoughness;
+            std::optional<float> clearCoat, clearCoatRoughness, sheenRoughness, anisotropy, anisotropyRotation;
             std::optional<glm::vec3> sheenColor;
             std::optional<glm::vec3> subsurfaceColor;
             std::optional<float> subsurfaceRadius;
@@ -318,6 +318,11 @@ namespace PlutoGE::scene
                 properties.push_back({prefix + "OcclusionStrength", PropertyType::Float, std::to_string(config.occlusionStrength)});
                 properties.push_back({prefix + "ClearCoat", PropertyType::Float, std::to_string(config.clearCoat)});
                 properties.push_back({prefix + "ClearCoatRoughness", PropertyType::Float, std::to_string(config.clearCoatRoughness)});
+                // Only when set, so scenes saved before anisotropy keep their bytes.
+                if (config.anisotropy != 0.0f)
+                    properties.push_back({prefix + "Anisotropy", PropertyType::Float, std::to_string(config.anisotropy)});
+                if (config.anisotropyRotation != 0.0f)
+                    properties.push_back({prefix + "AnisotropyRotation", PropertyType::Float, std::to_string(config.anisotropyRotation)});
                 properties.push_back({prefix + "SheenColor", PropertyType::String, SerializeVec3(config.sheenColor)});
                 properties.push_back({prefix + "SheenRoughness", PropertyType::Float, std::to_string(config.sheenRoughness)});
                 properties.push_back({prefix + "GraphVariableCount", PropertyType::String, std::to_string(config.shaderGraphVariables.size())});
@@ -493,6 +498,10 @@ namespace PlutoGE::scene
                 serializedMaterial.clearCoat = std::clamp(std::stof(value), 0.0f, 1.0f);
             else if (fieldName == "ClearCoatRoughness")
                 serializedMaterial.clearCoatRoughness = std::clamp(std::stof(value), 0.0f, 1.0f);
+            else if (fieldName == "Anisotropy")
+                serializedMaterial.anisotropy = std::clamp(std::stof(value), 0.0f, 1.0f);
+            else if (fieldName == "AnisotropyRotation")
+                serializedMaterial.anisotropyRotation = std::stof(value);
             else if (fieldName == "SheenColor")
                 serializedMaterial.sheenColor = glm::clamp(ParseVec3(value), glm::vec3(0.0f), glm::vec3(1.0f));
             else if (fieldName == "SheenRoughness")
@@ -630,6 +639,8 @@ namespace PlutoGE::scene
                 material.SetOcclusionStrength(*serializedMaterial.occlusionStrength);
             if (serializedMaterial.clearCoat) material.SetClearCoat(*serializedMaterial.clearCoat);
             if (serializedMaterial.clearCoatRoughness) material.SetClearCoatRoughness(*serializedMaterial.clearCoatRoughness);
+            if (serializedMaterial.anisotropy) material.SetAnisotropy(*serializedMaterial.anisotropy);
+            if (serializedMaterial.anisotropyRotation) material.SetAnisotropyRotation(*serializedMaterial.anisotropyRotation);
             if (serializedMaterial.sheenColor) material.SetSheenColor(*serializedMaterial.sheenColor);
             if (serializedMaterial.sheenRoughness) material.SetSheenRoughness(*serializedMaterial.sheenRoughness);
             if (serializedMaterial.subsurface.has_value())

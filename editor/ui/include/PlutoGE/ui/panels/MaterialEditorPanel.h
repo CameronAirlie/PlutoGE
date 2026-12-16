@@ -64,6 +64,8 @@ namespace PlutoGE::ui
         float m_occlusionStrength = 1.0f;
         float m_clearCoat = 0.0f;
         float m_clearCoatRoughness = 0.0f;
+        float m_anisotropy = 0.0f;
+        float m_anisotropyRotation = 0.0f; // radians
         glm::vec3 m_sheenColor{0.0f};
         float m_sheenRoughness = 0.5f;
         glm::vec3 m_emission{0.0f};

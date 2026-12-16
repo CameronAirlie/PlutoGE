@@ -221,6 +221,24 @@ namespace PlutoGE::ui
             changed |= RenderSlotTextureControls(render::MaterialTextureSlot::ClearCoat);
             changed |= RenderSlotTextureControls(render::MaterialTextureSlot::ClearCoatRoughness);
         }
+        ImGui::SeparatorText("Anisotropy");
+        changed |= ImGui::SliderFloat("Strength##Anisotropy", &m_anisotropy, 0.0f, 1.0f, "%.2f");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Stretches highlights along one direction, as on brushed metal, hair or the\n"
+                              "rings of a spun pan. 0 keeps them round. The direction follows the mesh's UVs;\n"
+                              "a shader graph's Anisotropy output can vary it per pixel.");
+        if (m_anisotropy > 0.0f)
+        {
+            float degrees = glm::degrees(m_anisotropyRotation);
+            if (ImGui::SliderFloat("Rotation##Anisotropy", &degrees, -180.0f, 180.0f, "%.0f deg"))
+            {
+                m_anisotropyRotation = glm::radians(degrees);
+                changed = true;
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Turns the stretch direction away from the texture's U axis (counter-clockwise).\n"
+                                  "Use 90 when the brushing runs along V.");
+        }
         ImGui::SeparatorText("Sheen");
         changed |= ImGui::ColorEdit3("Color##Sheen", &m_sheenColor.x, ImGuiColorEditFlags_Float);
         if (ImGui::IsItemHovered())
@@ -260,6 +278,8 @@ namespace PlutoGE::ui
             m_occlusionStrength = 1.0f;
             m_clearCoat = 0.0f;
             m_clearCoatRoughness = 0.0f;
+            m_anisotropy = 0.0f;
+            m_anisotropyRotation = 0.0f;
             m_sheenColor = glm::vec3(0.0f);
             m_sheenRoughness = 0.5f;
             m_emission = glm::vec3(0.0f);
@@ -316,6 +336,8 @@ namespace PlutoGE::ui
         m_occlusionStrength = config.occlusionStrength;
         m_clearCoat = config.clearCoat;
         m_clearCoatRoughness = config.clearCoatRoughness;
+        m_anisotropy = config.anisotropy;
+        m_anisotropyRotation = config.anisotropyRotation;
         m_sheenColor = config.sheenColor;
         m_sheenRoughness = config.sheenRoughness;
         m_emission = config.emission;
@@ -385,6 +407,8 @@ namespace PlutoGE::ui
         config.occlusionStrength = (std::clamp)(m_occlusionStrength, 0.0f, 1.0f);
         config.clearCoat = (std::clamp)(m_clearCoat, 0.0f, 1.0f);
         config.clearCoatRoughness = (std::clamp)(m_clearCoatRoughness, 0.0f, 1.0f);
+        config.anisotropy = (std::clamp)(m_anisotropy, 0.0f, 1.0f);
+        config.anisotropyRotation = config.anisotropy > 0.0f ? m_anisotropyRotation : 0.0f;
         config.sheenColor = glm::clamp(m_sheenColor, glm::vec3(0.0f), glm::vec3(1.0f));
         config.sheenRoughness = (std::clamp)(m_sheenRoughness, 0.0f, 1.0f);
         config.emission = glm::max(m_emission, glm::vec3(0.0f));
@@ -457,6 +481,8 @@ namespace PlutoGE::ui
         previewConfig.occlusionStrength = m_occlusionStrength;
         previewConfig.clearCoat = m_clearCoat;
         previewConfig.clearCoatRoughness = m_clearCoatRoughness;
+        previewConfig.anisotropy = m_anisotropy;
+        previewConfig.anisotropyRotation = m_anisotropyRotation;
         previewConfig.sheenColor = m_sheenColor;
         previewConfig.sheenRoughness = m_sheenRoughness;
         previewConfig.emission = m_emission;
@@ -485,7 +511,7 @@ namespace PlutoGE::ui
                                   m_subsurface, m_subsurfaceColor.r, m_subsurfaceColor.g, m_subsurfaceColor.b, m_subsurfaceRadius,
                                   m_transmission, m_ior, m_attenuationColor.r, m_attenuationColor.g, m_attenuationColor.b,
                                   m_occlusionStrength, m_clearCoat, m_clearCoatRoughness, m_sheenColor.r, m_sheenColor.g,
-                                  m_sheenColor.b, m_sheenRoughness})
+                                  m_sheenColor.b, m_sheenRoughness, m_anisotropy, m_anisotropyRotation})
             HashPreviewValue(previewRevision, value);
         for (std::size_t slot = 0; slot < render::MaterialTextureSlotCount; ++slot)
         {

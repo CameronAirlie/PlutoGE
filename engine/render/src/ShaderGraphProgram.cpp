@@ -31,7 +31,8 @@ namespace PlutoGE::render
         case K::Normalize: case K::Sine: case K::OneMinus: return {"Value"};
         case K::NoiseTexture: return {"UV","Scale","Strength"};
         case K::TextureSample: case K::SceneColor: case K::SceneDepth: return {"UV"};
-        case K::Output: return {"Albedo","Normal","Metallic","Roughness","Opacity","Emission","Vertex Offset","Direct Lighting"};
+        case K::Output: return {"Albedo","Normal","Metallic","Roughness","Opacity","Emission","Vertex Offset","Direct Lighting",
+                                "Ambient Occlusion","Clear Coat","Clear Coat Roughness","Anisotropy"};
         default: return {};
         }
     }
@@ -429,6 +430,25 @@ namespace PlutoGE::render
                 {
                     auto value=In(out,pins[i],Input(kinds[i]));
                     (i<4?program.data.outputs0[i]:program.data.outputs1[i-4])=value.reg;
+                }
+                // Optional layer outputs: unconnected, the material's own values stay.
+                constexpr const char *layerPins[]{"Ambient Occlusion","Clear Coat","Clear Coat Roughness","Anisotropy"};
+                for(int i=0;i<4;++i)
+                {
+                    if(!links.contains(Key(out.id,layerPins[i]))) continue;
+                    Require(!graph.unlit,std::string(layerPins[i])+" requires a lit surface; disable Unlit surface.");
+                    auto value=In(out,layerPins[i],Constant(glm::vec4(0),1));
+                    if(i<3)
+                    {
+                        Require(value.dimensions==1,std::string(layerPins[i])+" requires a Float.");
+                        program.data.outputs2[i]=value.reg+1;
+                    }
+                    else
+                    {
+                        Require(value.dimensions==1 || value.dimensions==2,
+                            "Anisotropy requires a Float (strength) or a Vec2 (tangent-space direction times strength).");
+                        program.data.outputs2.w=(value.dimensions<<8)|(value.reg+1);
+                    }
                 }
                 if(links.contains(Key(out.id,"Direct Lighting")))
                 {

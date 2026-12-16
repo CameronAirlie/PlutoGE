@@ -7,6 +7,7 @@ struct ShaderGraphData
     int4 header;
     int4 outputs0;
     int4 outputs1;
+    int4 outputs2; // ShaderGraphProgramData::outputs2: optional AO, clear coat, its roughness, anisotropy
     int4 instructions[64];
     float4 values[64];
 };

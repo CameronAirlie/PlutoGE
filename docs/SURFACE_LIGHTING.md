@@ -12,6 +12,8 @@ its own:
 | Spherical and tube lights | `SurfaceBrdf.slang` `brdfAreaLight` | Light > **Source Radius**, **Source Length** |
 | Material ambient occlusion and micro-shadowing | `shaders/AmbientOcclusion.slang` | Material > **Occlusion Texture**, **Occlusion Strength** |
 | Clear coat and sheen layers | `shaders/SurfaceLayers.slang` | Material > **Clear Coat**, **Sheen** |
+| Anisotropic highlights | `SurfaceBrdf.slang` `brdfSetAnisotropy` | Material > **Anisotropy** |
+| Shader graph layer outputs | `ShaderGraphEvaluation.slang`, `ShaderGraphCodegen.cpp` | Graph Output > **Ambient Occlusion**, **Clear Coat**, **Clear Coat Roughness**, **Anisotropy** |
 | Specular occlusion | `shaders/SSAOUpsample.slang`, `ScreenSpaceAmbientOcclusion` | SSAO > **Specular Occlusion** |
 | Rectangle lights | `shaders/LtcAreaLights.slang` | Light > **Light Type** Rect, **Source Width**, **Source Height** |
 | Contact shadows | `shaders/LightVisibilityCommon.slang`, `LightVisibilityMask` | Light > **Contact Shadow Length** |
@@ -125,9 +127,42 @@ Layers are evaluated per light in `layersEvaluate` and for the environment throu
 `coatEnvironmentResponse` and `sheenEnvironmentResponse`; materials whose factors are zero skip them by uniform branch
 and render exactly as before. Glass ignores both.
 
-Limits: the coat shares the base's normal (no clear-coat normal map), and shader-graph materials have no layer
-outputs (the graph's output register lanes are full). SSR traces the base lobe only, so where it hits it replaces
+Limits: the coat shares the base's normal (no clear-coat normal map). SSR traces the base lobe only, so where it hits it replaces
 the coat's environment reflection with the base's; DDGI and SSGI rebuild ambient light without sheen.
+
+## Anisotropy
+
+Material > **Anisotropy** > **Strength** (0 to 1) stretches highlights along one direction: brushed metal, hair, the
+rings of a spun pan. The model is glTF's `KHR_materials_anisotropy`: along the direction, the GGX alpha rises to
+lerp(alpha, 1, strength²); across it, it stays the material's. The direction is the mesh's UV tangent (U) turned by
+**Rotation** (degrees in the editor, radians in the file, counter-clockwise; 90 runs along V).
+
+- Analytic lights use the anisotropic GGX distribution (Burley 2012). Masking stays isotropic, which keeps the extra
+  cost to the distribution; highlights are slightly brighter at grazing angles than a full anisotropic Smith term.
+- Environment light (captures, sky, DDGI reflections) uses a normal bent towards the plane across the direction, more
+  for smooth and strongly stretched surfaces (the KHR sample renderer's bent normal).
+- Anisotropic materials shade with the layers (the `SurfaceLayers` pipeline feature), so they take local lights in
+  the forward pass, like clear coat.
+
+Strength and rotation are written to `.pgemat` files (`Anisotropy=`, `AnisotropyRotation=`) only when set. Not yet:
+an anisotropy texture (`KHR_materials_anisotropy` direction maps) or glTF import of the extension; a shader graph's
+**Anisotropy** output covers per-pixel directions in the meantime.
+
+## Shader graph layer outputs
+
+The graph Output node has four optional pins. Left unconnected, the material's own value applies:
+
+| Pin | Type | Replaces |
+| --- | --- | --- |
+| **Ambient Occlusion** | Float, 0 to 1 | the material's occlusion (ambient, reflections and micro-shadowing) |
+| **Clear Coat** | Float, 0 to 1 | the coat strength |
+| **Clear Coat Roughness** | Float, 0 to 1 | the coat roughness |
+| **Anisotropy** | Float or Vec2 | Float: strength along the UV tangent. Vec2: a tangent-space direction (x along U, y along V) whose length is the strength |
+
+Unlit graphs reject them. Graphs that drive clear coat or anisotropy use the layer pipelines, as materials with those
+factors do; Ambient Occlusion alone does not. The pins are not exposed through subgraph nodes. Compiled graph
+variants changed format (`kShaderGraphCodegenVersion` 2), so precompiled variants in packaged builds are rebuilt by the
+next export.
 
 ## Material texture slots
 

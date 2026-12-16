@@ -1163,6 +1163,8 @@ namespace PlutoGE::render
                               material.diffuseTransmissionTextureChannel, "Scene diffuse transmission");
             draw.clearCoat = std::clamp(material.clearCoat, 0.0f, 1.0f);
             draw.clearCoatRoughness = std::clamp(material.clearCoatRoughness, 0.0f, 1.0f);
+            draw.anisotropy = std::clamp(material.anisotropy, 0.0f, 1.0f);
+            draw.anisotropyRotation = material.anisotropyRotation;
             draw.sheenColor = glm::clamp(material.sheenColor, glm::vec3(0.0f), glm::vec3(1.0f));
             draw.sheenRoughness = std::clamp(material.sheenRoughness, 0.0f, 1.0f);
             draw.terrainLayers = prepareTerrainLayers(material);

@@ -48,6 +48,7 @@
 #include "ParticlePointRenderingChecks.h"
 #include "ParticleScatteringRenderingChecks.h"
 #include "DecalRenderingChecks.h"
+#include "AnisotropyRenderingChecks.h"
 #include "SeeThroughRenderingChecks.h"
 #include "PlutoGE/render/BasicRenderer.h"
 #include "PlutoGE/render/rhi/vulkan/VulkanDevice.h"
@@ -920,6 +921,9 @@ int main(int argc, char **argv)
             return 0;
         CheckSurfaceLayers(renderer, [&](auto texture) { return device.ReadTextureRgba8(texture); });
         if (argc > 1 && std::string_view(argv[1]) == "--surface-layers")
+            return 0;
+        CheckAnisotropy(renderer, [&](auto texture) { return device.ReadTextureRgba8(texture); });
+        if (argc > 1 && std::string_view(argv[1]) == "--anisotropy")
             return 0;
         CheckRectLights(renderer, [&](auto texture) { return device.ReadTextureRgba8(texture); });
         if (argc > 1 && std::string_view(argv[1]) == "--rect-lights")

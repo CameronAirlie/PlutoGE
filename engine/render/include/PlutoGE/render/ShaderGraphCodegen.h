@@ -9,7 +9,7 @@ namespace PlutoGE::render
 {
     // Increment when generated code changes meaning or shape, so cached
     // variants compiled by an older generator are never reused.
-    inline constexpr std::uint32_t kShaderGraphCodegenVersion = 1;
+    inline constexpr std::uint32_t kShaderGraphCodegenVersion = 2; // 2: layer outputs (outputs2)
 
     // Identifies the code a program generates: instructions, stage counts and
     // output registers. Constant and parameter values are excluded because the

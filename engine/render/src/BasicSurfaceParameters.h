@@ -42,8 +42,10 @@ namespace PlutoGE::render
         parameters.occlusion.y = std::clamp(draw.diffuseTransmissionAlbedoTint, 0.0f, 1.0f);
         parameters.diffuseTransmission = {glm::clamp(draw.diffuseTransmissionColor, glm::vec3(0.0f), glm::vec3(1.0f)),
                                           std::clamp(draw.diffuseTransmission, 0.0f, 1.0f)};
+        // zw: anisotropy strength and rotation (BasicLit.slang layerAnisotropy).
         parameters.clearCoat = {std::clamp(draw.clearCoat, 0.0f, 1.0f), std::clamp(draw.clearCoatRoughness, 0.0f, 1.0f),
-                                0.0f, 0.0f};
+                                std::clamp(draw.anisotropy, 0.0f, 1.0f),
+                                std::isfinite(draw.anisotropyRotation) ? draw.anisotropyRotation : 0.0f};
         parameters.sheen = {glm::clamp(draw.sheenColor, glm::vec3(0.0f), glm::vec3(1.0f)),
                             std::clamp(draw.sheenRoughness, 0.0f, 1.0f)};
         const float crown = std::clamp(draw.foliageCrown.w, 0.0f, 1.0f);

@@ -36,11 +36,12 @@ namespace PlutoGE::render
     // shadows and 15 contact hardening. A further feature takes the next id neither header has claimed.
     inline constexpr std::array<std::uint32_t, SurfaceFeatureCount> SurfaceFeatureConstantIds{0, 1, 2, 3, 4, 5, 9, 13, 15};
 
-    // Whether the draw's material has clear coat or sheen, as BasicSurfaceParameters clamps them for the shader.
+    // Whether the draw's material has clear coat, sheen or anisotropy (or a graph driving the layers), as BasicSurfaceParameters clamps them for the shader.
     [[nodiscard]] inline bool UsesSurfaceLayers(const BasicDraw &draw) noexcept
     {
         return std::clamp(draw.clearCoat, 0.0f, 1.0f) > 0.0f || draw.sheenColor.r > 0.0f || draw.sheenColor.g > 0.0f ||
-               draw.sheenColor.b > 0.0f;
+               draw.sheenColor.b > 0.0f || std::clamp(draw.anisotropy, 0.0f, 1.0f) > 0.0f ||
+               (draw.shaderGraphProgram && ShaderGraphHasLayerOutputs(draw.shaderGraphProgram->data));
     }
 
     // What the frame decides about a draw beyond its own data.

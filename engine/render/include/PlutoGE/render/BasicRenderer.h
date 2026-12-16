@@ -869,6 +869,10 @@ namespace PlutoGE::render
         // Layers over the base (SurfaceLayers.slang): none while clearCoat is 0 and sheenColor black.
         float clearCoat = 0.0f;
         float clearCoatRoughness = 0.0f;
+        // Anisotropic highlights (Material::anisotropy): strength 0 to 1 and the direction's turn from the UV
+        // tangent in radians. Forward-shaded with the layers.
+        float anisotropy = 0.0f;
+        float anisotropyRotation = 0.0f;
         glm::vec3 sheenColor{0.0f};
         float sheenRoughness = 0.5f;
         int emissionTexCoord = 0;

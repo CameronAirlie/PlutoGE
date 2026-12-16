@@ -62,6 +62,9 @@ namespace PlutoGE::render
                                       data.outputs1.x, data.outputs1.y})
                     output(reg, layout.surfaceCount);
             if (layout.vertexCount > 0) output(data.outputs1.z, layout.vertexCount);
+            for (int i = 0; i < 4; ++i)
+                if (const int packed = data.outputs2[i]; packed != 0)
+                    output((packed & 255) - 1, layout.surfaceCount);
             return layout;
         }
 
@@ -105,7 +108,7 @@ namespace PlutoGE::render
             }
         };
         mix(kShaderGraphCodegenVersion);
-        for (const auto &vector : {data.header, data.outputs0, data.outputs1})
+        for (const auto &vector : {data.header, data.outputs0, data.outputs1, data.outputs2})
             for (int component = 0; component < 4; ++component) mix(vector[component]);
         const int count = std::clamp(data.header.x, 0, kMaxShaderGraphInstructions);
         for (int i = 0; i < count; ++i)
@@ -129,6 +132,8 @@ namespace PlutoGE::render
             << "#include \"ShaderGraphCommon.slang\"\n\n"
             << "struct ShaderGraphState\n{\n    ShaderGraphInputs inputs;\n";
         for (const int reg : carried) out << "    float4 s" << reg << ";\n";
+        // The optional layer outputs (ShaderGraphProgramData::outputs2), applied by shaderGraphApplyLayerOutputs.
+        out << "    float4 layerOutputs;\n    float2 anisotropyOutput;\n";
         out << "};\n\n";
 
         out << "void evaluateShaderGraph(ShaderGraphData graph, float3 worldPosition, float3 worldNormal,\n"
@@ -146,7 +151,17 @@ namespace PlutoGE::render
                 << ',' << Register(data.outputs0.z) << ',' << Register(data.outputs0.w) << ','
                 << Register(data.outputs1.x) << ',' << Register(data.outputs1.y)
                 << ",color,normal,metallicValue,roughnessValue,emissionValue);\n";
+            const auto layer = [&](int packed) { return packed == 0 ? std::string("0.0") : Register((packed & 255) - 1) + ".x"; };
+            out << "    state.layerOutputs=float4(" << layer(data.outputs2.x) << ',' << layer(data.outputs2.y) << ','
+                << layer(data.outputs2.z) << ',' << layer(data.outputs2.w) << ");\n";
+            out << "    state.anisotropyOutput="
+                << (data.outputs2.w == 0 ? std::string("float2(0.0)")
+                    : (data.outputs2.w >> 8) == 2 ? Register((data.outputs2.w & 255) - 1) + ".xy"
+                    : "float2(" + Register((data.outputs2.w & 255) - 1) + ".x,0.0)")
+                << ";\n";
         }
+        else
+            out << "    state.layerOutputs=float4(0.0);\n    state.anisotropyOutput=float2(0.0);\n";
         out << "}\n\n";
 
         out << "void evaluateShaderGraph(ShaderGraphData graph, float3 worldPosition, float3 worldNormal,\n"

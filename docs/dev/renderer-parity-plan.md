@@ -25,7 +25,7 @@ each step has to meet the editor rules below before it counts as done.
 | 2 | Light channels and spot light cookies | Lights | Done |
 | 3 | Shared local-light shadow atlas (more shadowed spots/points, non-VSM spots) | Lights | Done |
 | 4 | Decals before lighting (albedo/normal/roughness/metallic/emissive channels, batched) | Materials | Done (emissive deferred) |
-| 5 | Anisotropic GGX; shader-graph AO / clear coat / anisotropy outputs | Materials | Planned |
+| 5 | Anisotropic GGX; shader-graph AO / clear coat / anisotropy outputs | Materials | Done (no anisotropy texture/glTF import) |
 | 6 | Histogram auto exposure (percentile clip, centre weighting) | Post | Planned |
 | 7 | Hillaire LUT sky (transmittance, multi-scatter, sky-view, aerial perspective) | Sky | Planned |
 | 8 | HDR10 / scRGB display output | Output | Planned |
@@ -148,4 +148,29 @@ BasicLit Standard, Bindless, Grass and Impostor variants grew 2 KB (budgets rais
 
 Not done: emissive decals (the buffer has no free channel; it needs a fourth target or packing). Not measured: the cost
 on the Vega 8 of many large overlapping decals (each is a scissored fullscreen draw).
+
+## Step 5: anisotropy and shader-graph layer outputs
+
+Before: highlights were always round, so brushed and spun metal could not be authored. Shader graphs could not drive
+ambient occlusion or clear coat, because the graph's output registers were full.
+
+- **Anisotropic GGX** (`SurfaceBrdf.slang`, `docs/SURFACE_LIGHTING.md` "Anisotropy"), using the KHR model. Analytic
+  lights use the anisotropic distribution; environment light uses a bent reflection normal. Material rows
+  **Anisotropy > Strength / Rotation** (degrees), with tooltips. The values reuse the free `clearCoatParameters.zw`, so
+  the material constants did not grow. Anisotropic materials take the layer pipelines.
+- **Graph outputs** Ambient Occlusion, Clear Coat, Clear Coat Roughness and Anisotropy (Float or Vec2), in a new
+  `ShaderGraphProgramData::outputs2` (+16 bytes). The interpreter, generated variants (codegen version 2) and the CPU
+  evaluator all apply them. The Output node's inspector explains them.
+- Materials and inline mesh materials write the new keys only when set.
+
+Tests: `PlutoGEVulkanRhiTests --anisotropy`:
+- a round 23 x 23 highlight becomes 82 x 10 along U and 10 x 82 at 90 degrees;
+- a rotation without strength changes nothing;
+- the graph's Vec2 Anisotropy matches the material exactly;
+- the graph's Clear Coat matches the material's coat (609 vs 609);
+- graph AO 0.2 darkens ambient (612 to 282);
+- the compiler rejects a Vec3 anisotropy, a Vec2 coat and layer outputs on unlit graphs.
+
+Not done: anisotropy textures and glTF `KHR_materials_anisotropy` import. Not measured: the cost of anisotropic
+materials on the Vega 8 (one extra branch in the distribution and two tangent normalisations per pixel).
 

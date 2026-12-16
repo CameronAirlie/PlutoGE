@@ -64,6 +64,11 @@ namespace PlutoGE::assets
         output << "OcclusionStrength=" << config.occlusionStrength << "\n";
         output << "ClearCoat=" << config.clearCoat << "\n";
         output << "ClearCoatRoughness=" << config.clearCoatRoughness << "\n";
+        // Written only when set, so materials saved before anisotropy keep their bytes.
+        if (config.anisotropy != 0.0f)
+            output << "Anisotropy=" << config.anisotropy << "\n";
+        if (config.anisotropyRotation != 0.0f)
+            output << "AnisotropyRotation=" << config.anisotropyRotation << "\n";
         output << "SheenColor=" << config.sheenColor.r << "," << config.sheenColor.g << "," << config.sheenColor.b << "\n";
         output << "SheenRoughness=" << config.sheenRoughness << "\n";
         for (const auto &slot : render::MaterialTextureSlots())

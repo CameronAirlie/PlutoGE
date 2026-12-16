@@ -86,6 +86,12 @@ namespace PlutoGE::render
         Texture *clearCoatRoughnessTexture = nullptr;
         TextureChannel clearCoatRoughnessTextureChannel = TextureChannel::Green;
 
+        // Anisotropy (KHR_materials_anisotropy): highlights stretched along one direction, as on brushed metal, hair
+        // or spun pans. 0 is round; 1 stretches them fully along the direction, which is the mesh's UV tangent turned
+        // by the rotation (radians, counter-clockwise). Shader graphs can drive both per pixel.
+        float anisotropy = 0.0f;
+        float anisotropyRotation = 0.0f;
+
         // Sheen: back-scattering fibres over the base (cloth, velvet, dust); black leaves none. The colour texture
         // (sRGB) and the roughness texture (glTF: alpha) scale their factors.
         glm::vec3 sheenColor{0.0f};
@@ -171,6 +177,8 @@ namespace PlutoGE::render
         void SetOcclusionStrength(float strength) { if (m_config.occlusionStrength != (strength)) { m_config.occlusionStrength = strength; Touch(); } }
         void SetClearCoat(float clearCoat) { if (m_config.clearCoat != (clearCoat)) { m_config.clearCoat = clearCoat; Touch(); } }
         void SetClearCoatRoughness(float roughness) { if (m_config.clearCoatRoughness != (roughness)) { m_config.clearCoatRoughness = roughness; Touch(); } }
+        void SetAnisotropy(float anisotropy) { if (m_config.anisotropy != (anisotropy)) { m_config.anisotropy = anisotropy; Touch(); } }
+        void SetAnisotropyRotation(float radians) { if (m_config.anisotropyRotation != (radians)) { m_config.anisotropyRotation = radians; Touch(); } }
         void SetSheenColor(const glm::vec3 &color) { if (m_config.sheenColor != (color)) { m_config.sheenColor = color; Touch(); } }
         void SetSheenRoughness(float roughness) { if (m_config.sheenRoughness != (roughness)) { m_config.sheenRoughness = roughness; Touch(); } }
         void SetSubsurface(float subsurface) { if (m_config.subsurface != (subsurface)) { m_config.subsurface = subsurface; Touch(); } }

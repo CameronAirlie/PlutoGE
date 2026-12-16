@@ -4,21 +4,23 @@
 # raising a budget, find what grew (tools/Report-ShaderSize.py) and measure a cold start (docs/LOAD_TIMES.md).
 # Before 2026-11-30 the BasicLit fragment was 1426520 bytes.
 
+# 2026-12-16 (renderer-parity step 5): anisotropic GGX (SurfaceBrdf.slang) and the graph layer outputs add 1.5-2.5 KB
+# to every BasicLit variant; under 0.5%, cold start not measured.
 BasicLit.fragment.spv 593920
 BasicLitInstanced.fragment.spv 593920
-BasicLitIndirect.fragment.spv 589824
-BasicLitColorMotion.fragment.spv 585728
-BasicLitCoverage.fragment.spv 573440
+BasicLitIndirect.fragment.spv 593920
+BasicLitColorMotion.fragment.spv 589824
+BasicLitCoverage.fragment.spv 577536
 # 2026-12-16 (renderer-parity step 4): reading the decal buffer (applyDecalBuffer) adds 2 KB to the variants below
 # that were at their budget; under 0.4%, cold start not measured.
-BasicLitStandard.fragment.spv 516096
-BasicLitStandardIndirect.fragment.spv 512000
+BasicLitStandard.fragment.spv 520192
+BasicLitStandardIndirect.fragment.spv 516096
 # 2026-12-16 (renderer-parity step 3): the local shadow atlas's spot faces (evaluateSpotAtlasShadow) add 3 KB.
-BasicLitTerrain.fragment.spv 667648
-BasicLitTerrainIndirect.fragment.spv 663552
-BasicLitBindless.fragment.spv 516096
-BasicLitGrass.fragment.spv 516096
-BasicLitImpostor.fragment.spv 516096
+BasicLitTerrain.fragment.spv 671744
+BasicLitTerrainIndirect.fragment.spv 667648
+BasicLitBindless.fragment.spv 520192
+BasicLitGrass.fragment.spv 520192
+BasicLitImpostor.fragment.spv 520192
 # Glass grew 11% on 2026-12-01 (fog volumes and light glow on the camera-to-pane fog, FogMedia.slang's analytic
 # segments). Its pipelines compile on first use, only in scenes with glass; cold start not measured.
 # Glass grew 7% on 2026-12-08: DDGI for transparent surfaces (DDGIForward.slang with the fallback lattice, most of it),

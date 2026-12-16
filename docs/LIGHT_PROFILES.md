@@ -65,7 +65,7 @@ angles outside 0–180 / 0–360, and a file with no light.
 These passes light with the light's intensity times the profile's mean. That keeps the total light they receive right,
 though not its direction:
 
-- DDGI hit shading (voxel and hardware ray-traced) and voxel cone tracing. Bounce light is diffuse and spread, so
+- DDGI hit shading (voxel and hardware ray-traced). Bounce light is diffuse and spread, so
   this is a close approximation.
 - Smoke particles.
 - Baked lightmaps and ambient volumes. A Mixed or Baked light's indirect light, and a Baked light's direct light, come

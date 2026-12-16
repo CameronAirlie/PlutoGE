@@ -12,7 +12,10 @@ its own:
 | Spherical and tube lights | `SurfaceBrdf.slang` `brdfAreaLight` | Light > **Source Radius**, **Source Length** |
 | Material ambient occlusion and micro-shadowing | `shaders/AmbientOcclusion.slang` | Material > **Occlusion Texture**, **Occlusion Strength** |
 | Clear coat and sheen layers | `shaders/SurfaceLayers.slang` | Material > **Clear Coat**, **Sheen** |
+| Anisotropic highlights | `SurfaceBrdf.slang` `brdfSetAnisotropy` | Material > **Anisotropy** |
+| Shader graph layer outputs | `ShaderGraphEvaluation.slang`, `ShaderGraphCodegen.cpp` | Graph Output > **Ambient Occlusion**, **Clear Coat**, **Clear Coat Roughness**, **Anisotropy** |
 | Specular occlusion | `shaders/SSAOUpsample.slang`, `ScreenSpaceAmbientOcclusion` | SSAO > **Specular Occlusion** |
+| Visibility bitmask AO | `shaders/SSAOHorizonSampling.slang` | SSAO > **Thickness** |
 | Rectangle lights | `shaders/LtcAreaLights.slang` | Light > **Light Type** Rect, **Source Width**, **Source Height** |
 | Contact shadows | `shaders/LightVisibilityCommon.slang`, `LightVisibilityMask` | Light > **Contact Shadow Length** |
 | Tone mapping curves | `shaders/ColorOperations.slang` `toneMapCurve` | Tone Mapping > **Curve** |
@@ -83,8 +86,8 @@ moderate views, up to about 30% at grazing ones, LTC's known weak spot) into `Lt
 uploads as one RGBA16F texture (set 0 binding 8). Clear coat uses a second lookup at its roughness; sheen reflects
 the form factor times its albedo.
 
-Rectangles pack after points and spots in the 32 local-light slots, reusing their lanes (`pointDirectionSpot.w` = 2,
-`pointShape` = half-height and right axis times half-width; `localLightType` decodes them). Limits: no shadow maps
+Rectangles pack after points and spots in the local light records (`LocalLightRecords.slang`), reusing their lanes
+(`directionSpot.w` = 2, `shape` = half-height and right axis times half-width; `localLightType` decodes them). Limits: no shadow maps
 (contact shadows apply); shader-graph custom lighting and voxel GI see a point at the centre with a hemispherical
 cosine; particles and the probe baker treat them as point lights.
 
@@ -125,9 +128,42 @@ Layers are evaluated per light in `layersEvaluate` and for the environment throu
 `coatEnvironmentResponse` and `sheenEnvironmentResponse`; materials whose factors are zero skip them by uniform branch
 and render exactly as before. Glass ignores both.
 
-Limits: the coat shares the base's normal (no clear-coat normal map), and shader-graph materials have no layer
-outputs (the graph's output register lanes are full). SSR traces the base lobe only, so where it hits it replaces
+Limits: the coat shares the base's normal (no clear-coat normal map). SSR traces the base lobe only, so where it hits it replaces
 the coat's environment reflection with the base's; DDGI and SSGI rebuild ambient light without sheen.
+
+## Anisotropy
+
+Material > **Anisotropy** > **Strength** (0 to 1) stretches highlights along one direction: brushed metal, hair, the
+rings of a spun pan. The model is glTF's `KHR_materials_anisotropy`: along the direction, the GGX alpha rises to
+lerp(alpha, 1, strength²); across it, it stays the material's. The direction is the mesh's UV tangent (U) turned by
+**Rotation** (degrees in the editor, radians in the file, counter-clockwise; 90 runs along V).
+
+- Analytic lights use the anisotropic GGX distribution (Burley 2012). Masking stays isotropic, which keeps the extra
+  cost to the distribution; highlights are slightly brighter at grazing angles than a full anisotropic Smith term.
+- Environment light (captures, sky, DDGI reflections) uses a normal bent towards the plane across the direction, more
+  for smooth and strongly stretched surfaces (the KHR sample renderer's bent normal).
+- Anisotropic materials shade with the layers (the `SurfaceLayers` pipeline feature), so they take local lights in
+  the forward pass, like clear coat.
+
+Strength and rotation are written to `.pgemat` files (`Anisotropy=`, `AnisotropyRotation=`) only when set. Not yet:
+an anisotropy texture (`KHR_materials_anisotropy` direction maps) or glTF import of the extension; a shader graph's
+**Anisotropy** output covers per-pixel directions in the meantime.
+
+## Shader graph layer outputs
+
+The graph Output node has four optional pins. Left unconnected, the material's own value applies:
+
+| Pin | Type | Replaces |
+| --- | --- | --- |
+| **Ambient Occlusion** | Float, 0 to 1 | the material's occlusion (ambient, reflections and micro-shadowing) |
+| **Clear Coat** | Float, 0 to 1 | the coat strength |
+| **Clear Coat Roughness** | Float, 0 to 1 | the coat roughness |
+| **Anisotropy** | Float or Vec2 | Float: strength along the UV tangent. Vec2: a tangent-space direction (x along U, y along V) whose length is the strength |
+
+Unlit graphs reject them. Graphs that drive clear coat or anisotropy use the layer pipelines, as materials with those
+factors do; Ambient Occlusion alone does not. The pins are not exposed through subgraph nodes. Compiled graph
+variants changed format (`kShaderGraphCodegenVersion` 2), so precompiled variants in packaged builds are rebuilt by the
+next export.
 
 ## Material texture slots
 
@@ -153,6 +189,14 @@ reflection occlusion (sky visibility) runs earlier and composes with it.
 
 It needs material roughness and the environment reflection from the geometry pass, which SSAO now requests
 (`GeometryInputsFor`). With Specular Occlusion at 0, SSAO keeps the narrower indirect-only layout it used before.
+
+**Thickness** (SSAO default 0.5 m, LSAO 1.5 m, 0 to 10). By default the horizon search treats every surface as
+infinitely thick, so a thin pole darkens the wall behind it as if it were a solid block. Above zero, each horizon slice
+keeps a 32-sector visibility bitmask instead (`SSAOHorizonSampling.slang`; Therrien et al., "Screen Space Indirect
+Lighting with Visibility Bitmask", 2023). A sample hides only the sectors between its front surface and the same point
+Thickness behind it, so light reaches past thin objects. Too small a value also thins walls and floors, which weakens
+their creases: in the check scene, 5 cm leaves a corner at 0.91 visibility against 0.80 for infinitely thick surfaces.
+Effects saved before this setting load with Thickness 0 and look as they did. It costs the same as the horizon search.
 
 ## Contact shadows
 

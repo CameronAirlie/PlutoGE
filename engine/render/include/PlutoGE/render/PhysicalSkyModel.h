@@ -17,12 +17,28 @@ namespace PlutoGE::render
         Manual,
     };
 
+    // How the sky's daylight atmosphere is computed (AtmosphereConfig.h).
+    enum class AtmosphereModel
+    {
+        // The closed-form single-scattering sky every surface, probe and bake also evaluates. Skies saved before
+        // the model existed load with it.
+        Analytic,
+        // Look-up tables with multiple scattering (Hillaire 2020): physically correct sunsets, a sky that changes
+        // with camera altitude and aerial perspective over distant surfaces. Surface lighting reads it through the
+        // sky lighting atlas; probes, bakes and ray-traced reflections keep the analytic sky.
+        PhysicallyBased,
+    };
+
     // Authoring description of a physical sky. Scene components own one of
     // these; everything the renderer derives from it lives in this module.
     // Angles are degrees. Azimuths are measured from north toward east.
     struct PhysicalSkySettings
     {
         // Atmosphere
+        AtmosphereModel atmosphereModel = AtmosphereModel::PhysicallyBased;
+        // Physically Based only: how far surfaces appear, for the haze between them and the camera. 1 treats a
+        // world unit as a metre; 0 turns aerial perspective off.
+        float aerialPerspectiveScale = 1.0f;
         float rayleighStrength = 1.0f;
         float mieStrength = 0.65f;
         float mieAnisotropy = 0.8f;

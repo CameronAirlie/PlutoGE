@@ -2,11 +2,14 @@
 // (SelectLightVisibilitySlots), the surfaces' id-to-slot table, and which scene lights a view shades and gives shadow
 // maps (LocalLightSelector).
 #include "lighting/LightVisibilitySlots.h"
+#include "lighting/LocalLightPacking.h"
+#include "lighting/LocalShadowAtlasLayout.h"
 #include "PlutoGE/render/LocalLightSelection.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <array>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -180,6 +183,116 @@ namespace
         order = types.Order(mixed, camera, viewProjection);
         Check(mixed[order[0]].key == 3 && mixed[order[1]].key == 2 && mixed[order[2]].key == 1,
               "Light types were interleaved");
+
+        // The budget goes to the most important lights of any type: two bright near spots beat three dim far points.
+        LocalLightSelector shared;
+        std::vector<LocalLightCandidate> contest{
+            {.key = 1, .type = LocalLightCandidate::Type::Point, .position = {0, 1, -40}, .range = 50, .intensity = 1},
+            {.key = 2, .type = LocalLightCandidate::Type::Point, .position = {2, 1, -40}, .range = 50, .intensity = 1},
+            {.key = 3, .type = LocalLightCandidate::Type::Point, .position = {-2, 1, -40}, .range = 50, .intensity = 1},
+            {.key = 4, .type = LocalLightCandidate::Type::Spot, .position = {0, 1, -3}, .range = 10, .intensity = 10},
+            {.key = 5, .type = LocalLightCandidate::Type::Spot, .position = {1, 1, -3}, .range = 10, .intensity = 10}};
+        const LocalLightSelectionBudget two{.points = 256, .spots = 256, .total = 2, .pointShadows = 0, .spotShadows = 0};
+        order = shared.Order(contest, camera, viewProjection, two);
+        Check(order.size() == contest.size(), "The cross-type selection dropped or duplicated lights");
+        const auto counts = shared.ShadedCounts();
+        Check(counts[0] == 0 && counts[1] == 2 && counts[2] == 0, "Points took the budget from brighter spots");
+        Check(shared.DroppedCount() == 3, "Lights past the budget were not counted as dropped");
+    }
+
+    // Packing follows the selector's counts, and the frame subset holds the lights brightest at the camera.
+    void CheckPacking()
+    {
+        BasicLighting lighting;
+        lighting.cameraPosition = {0.0f, 0.0f, 0.0f};
+        for (int index = 0; index < 300; ++index)
+        {
+            BasicPointLight light;
+            light.position = {0.0f, 0.0f, -2.0f - float(index)};
+            light.range = 1.0f;
+            light.intensity = 10.0f;
+            lighting.pointLights.push_back(light);
+        }
+        BasicLighting::SpotLight spot;
+        spot.light.position = {0.0f, 0.0f, -0.5f};
+        spot.light.range = 4.0f; // holds the camera
+        spot.light.intensity = 0.1f;
+        lighting.spotLights.push_back(spot);
+        auto counts = PackLocalLightCounts(lighting);
+        Check(counts.points == PLUTO_MAX_LOCAL_LIGHTS && counts.spots == 0, "List-order packing did not fill the budget");
+        Check(DroppedLocalLights(lighting) == 301 - PLUTO_MAX_LOCAL_LIGHTS, "List-order drops were not counted");
+
+        lighting.shadedLocalLights = {100, 1, 0};
+        counts = PackLocalLightCounts(lighting);
+        Check(counts.points == 100 && counts.spots == 1 && counts.rects == 0, "Packing ignored the selector's counts");
+        Check(DroppedLocalLights(lighting) == 0, "A selector's unlit tail was counted as dropped");
+
+        const auto frame = SelectFrameLocalLights(lighting);
+        Check(frame.count == PLUTO_FRAME_LOCAL_LIGHTS, "The frame subset was not filled");
+        Check(std::is_sorted(frame.ids.begin(), frame.ids.end()), "The frame subset is not in id order");
+        // The spot (id 100) holds the camera, so it is in; then the 31 nearest points (ids 0 to 30).
+        Check(frame.ids.back() == 100, "The light around the camera missed the frame subset");
+        for (std::size_t slot = 0; slot + 1 < frame.count; ++slot)
+            Check(frame.ids[slot] == slot, "The frame subset did not hold the nearest lights");
+        std::size_t visited = 0;
+        ForEachFrameLocalLight(lighting, frame, [&](const BasicPointLight &, std::uint32_t slot, std::uint32_t id,
+                                                    PackedLocalLightType type, std::size_t)
+        {
+            Check(slot == visited++ && id == frame.ids[slot], "Frame lights were visited out of order");
+            Check((type == PackedLocalLightType::Spot) == (id == 100), "A frame light had the wrong type");
+        });
+        Check(visited == PLUTO_FRAME_LOCAL_LIGHTS, "Not every frame light was visited");
+    }
+
+    // The local shadow atlas plan: tiles never overlap, the most important keep full-size faces, and nothing is
+    // silently lost.
+    void CheckLocalShadowLayout()
+    {
+        using namespace PlutoGE::render;
+        const auto overlapFree = [](const std::vector<std::uint8_t> &points, const LocalShadowLayout &layout)
+        {
+            std::array<int, PLUTO_LOCAL_SHADOW_GRID_X * PLUTO_LOCAL_SHADOW_GRID_Y> owner;
+            owner.fill(-1);
+            for (std::size_t index = 0; index < layout.tiles.size(); ++index)
+            {
+                const auto &tile = layout.tiles[index];
+                if (!tile.Valid()) continue;
+                const int face = tile.full ? 2 : 1, width = points[index] ? 6 * face : face;
+                for (int y = tile.cellY; y < tile.cellY + face; ++y)
+                    for (int x = tile.cellX; x < tile.cellX + width; ++x)
+                    {
+                        if (x >= PLUTO_LOCAL_SHADOW_GRID_X || y >= PLUTO_LOCAL_SHADOW_GRID_Y) return false;
+                        auto &cell = owner[std::size_t(y * PLUTO_LOCAL_SHADOW_GRID_X + x)];
+                        if (cell >= 0) return false;
+                        cell = int(index);
+                    }
+            }
+            return true;
+        };
+        // Four points: the whole atlas at full size, as the old fixed layout had it.
+        std::vector<std::uint8_t> four(4, 1);
+        auto layout = PlanLocalShadowTiles(four);
+        Check(layout.full == 4 && layout.half == 0 && layout.dropped == 0, "Four point lights keep full-size cubes");
+        Check(overlapFree(four, layout), "Four point cubes overlap");
+        // Eight points: the most important stay full, the rest go half size.
+        std::vector<std::uint8_t> eight(8, 1);
+        layout = PlanLocalShadowTiles(eight);
+        Check(layout.dropped == 0 && layout.full == 2 && layout.half == 6, "Eight point lights share the atlas 2 full + 6 half");
+        Check(layout.tiles[0].full && !layout.tiles[7].full, "The most important point light lost its full-size cube first");
+        Check(overlapFree(eight, layout), "Eight point cubes overlap");
+        // Mixed points and spots, then more than the atlas holds: the least important go without and are counted.
+        std::vector<std::uint8_t> mixed{1, 0, 1, 0, 0, 1, 0, 1, 0, 0};
+        layout = PlanLocalShadowTiles(mixed);
+        Check(layout.dropped == 0 && overlapFree(mixed, layout), "Mixed point and spot shadows did not pack");
+        std::vector<std::uint8_t> crowded(20, 1);
+        layout = PlanLocalShadowTiles(crowded);
+        Check(layout.dropped == 4 && layout.full + layout.half == 16, "Twenty point lights did not keep 16 and drop 4");
+        Check(!layout.tiles[19].Valid() && layout.tiles[0].Valid(), "The least important point light kept its shadow");
+        Check(overlapFree(crowded, layout), "Sixteen half-size point cubes overlap");
+        // The tile code BasicLit.slang decodes.
+        LocalShadowTile tile{3, 2, true};
+        Check(tile.Code() == float(2 * PLUTO_LOCAL_SHADOW_GRID_X + 3 + PLUTO_LOCAL_SHADOW_FULL_TILE), "Tile code layout changed");
+        Check(tile.FaceX(1, 256) == 3 * 256 + 512 && tile.FaceY(256) == 512 && tile.FaceSize(256) == 512, "Tile face placement");
     }
 }
 
@@ -189,6 +302,8 @@ int main()
     {
         CheckSlots();
         CheckSelection();
+        CheckPacking();
+        CheckLocalShadowLayout();
         std::cout << "PASS: light visibility slots, id table and local light selection\n";
         return 0;
     }

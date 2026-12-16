@@ -6,6 +6,10 @@
 //    keep the energy their environment reflections also keep;
 //  - geometric specular antialiasing: roughness is widened by the screen-space variance of the shading normal, so
 //    highlights on dense or curved geometry do not alias into sparkle (surfaceAntialiasedRoughness);
+//  - anisotropy (KHR_materials_anisotropy): the distribution's roughness along the anisotropy direction rises towards
+//    1 with the strength squared, so highlights stretch along it (brushed metal, hair); environment reflections bend
+//    the normal the same way (brdfAnisotropicNormal). Masking stays isotropic, an approximation that keeps the cost to
+//    the distribution;
 //  - area lights: spheres and tubes use the representative point on the light nearest the reflection ray, with the
 //    distribution's normalisation widened by the light's angular size (Karis, "Real Shading in Unreal Engine 4").
 //
@@ -50,6 +54,12 @@ struct BrdfSurface
     float ndotv, smithView;
     float3 energyCompensation;
     float glassIor;      // greater than one selects exact dielectric Fresnel
+    // Anisotropy (brdfSetAnisotropy); anisotropic false keeps the isotropic distribution.
+    bool anisotropic;
+    float anisotropy;               // strength, 0 to 1
+    float3 anisotropyDirection;     // the stretch direction (world, unit, in the surface plane)
+    float3 anisotropyBitangent;     // normal x direction
+    float alphaT, alphaB;           // GGX alpha along and across the direction
 };
 
 BrdfSurface brdfSurface(float3 normal, float3 view, float3 albedo, float metallic, float roughness, float3 f0,
@@ -68,7 +78,43 @@ BrdfSurface brdfSurface(float3 normal, float3 view, float3 albedo, float metalli
     surface.smithView = surface.ndotv / (surface.ndotv * (1.0 - surface.smithK) + surface.smithK);
     surface.energyCompensation = specularEnergyCompensation(f0, roughness, surface.ndotv);
     surface.glassIor = glassIor;
+    surface.anisotropic = false;
+    surface.anisotropy = 0.0;
+    surface.anisotropyDirection = float3(0.0);
+    surface.anisotropyBitangent = float3(0.0);
+    surface.alphaT = alpha;
+    surface.alphaB = alpha;
     return surface;
+}
+
+// Stretches the surface's highlights along `direction` (world space, need not be unit or in the plane) by `strength`
+// (0 to 1), as KHR_materials_anisotropy: alpha along it is lerp(alpha, 1, strength^2), across it unchanged.
+void brdfSetAnisotropy(inout BrdfSurface surface, float3 direction, float strength)
+{
+    strength = saturate(strength);
+    direction -= surface.normal * dot(direction, surface.normal);
+    if (strength <= 0.0001 || dot(direction, direction) < 1e-10) return;
+    surface.anisotropic = true;
+    surface.anisotropy = strength;
+    surface.anisotropyDirection = normalize(direction);
+    surface.anisotropyBitangent = cross(surface.normal, surface.anisotropyDirection);
+    const float alpha = surface.roughness * surface.roughness;
+    surface.alphaT = max(lerp(alpha, 1.0, strength * strength), 0.0001);
+    surface.alphaB = max(alpha, 0.0001);
+}
+
+// The normal environment reflections use on an anisotropic surface: bent towards the plane across the stretch
+// direction, more so when smooth and strongly stretched (the KHR sample renderer's bent normal).
+float3 brdfAnisotropicNormal(BrdfSurface surface)
+{
+    if (!surface.anisotropic) return surface.normal;
+    float3 bent = cross(surface.anisotropyBitangent, surface.view);
+    bent = cross(bent, surface.anisotropyBitangent);
+    if (dot(bent, bent) < 1e-10) return surface.normal;
+    bent = normalize(bent);
+    const float keep = 1.0 - surface.anisotropy * (1.0 - surface.roughness);
+    const float keep4 = keep * keep * keep * keep;
+    return normalize(lerp(bent, surface.normal, keep4));
 }
 
 float3 brdfFresnel(BrdfSurface surface, float hdotv)
@@ -146,7 +192,19 @@ void brdfEvaluate(BrdfSurface surface, BrdfLight light, float ndotl, out float3 
     const float hdotv = saturate(dot(h, surface.view));
     const float3 fresnel = brdfFresnel(surface, hdotv);
     const float smithLight = specularNdotl / max(specularNdotl * (1.0 - surface.smithK) + surface.smithK, 0.0001);
-    const float distribution = brdfDistribution(surface.alphaSquared, ndoth) * light.specularNormalization;
+    float distribution;
+    if (surface.anisotropic)
+    {
+        // Anisotropic GGX (Burley 2012), normalised as the isotropic one.
+        const float tdoth = dot(surface.anisotropyDirection, h);
+        const float bdoth = dot(surface.anisotropyBitangent, h);
+        const float alphaTB = surface.alphaT * surface.alphaB;
+        const float3 f = float3(surface.alphaB * tdoth, surface.alphaT * bdoth, alphaTB * ndoth);
+        const float w2 = alphaTB / max(dot(f, f), 1e-12);
+        distribution = alphaTB * w2 * w2 / BrdfPi * light.specularNormalization;
+    }
+    else
+        distribution = brdfDistribution(surface.alphaSquared, ndoth) * light.specularNormalization;
     specular = distribution * surface.smithView * smithLight * fresnel * surface.energyCompensation /
                max(4.0 * surface.ndotv * specularNdotl, 0.0001) * specularNdotl;
     diffuse = (1.0 - fresnel) * surface.diffuseColor / BrdfPi * ndotl;

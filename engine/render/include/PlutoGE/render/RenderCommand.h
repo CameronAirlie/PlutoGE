@@ -46,6 +46,10 @@ namespace PlutoGE::render
         // Where the draw's secondary UVs land in the scene's lightmap atlas; invalid when it is not lightmapped.
         LightmapRect lightmap;
         bool castsShadow = true;
+        // The light channels the draw receives local lights on (BasicDraw::lightChannels).
+        std::uint8_t lightChannels = 1;
+        // Whether decals paint the draw (BasicDraw::receivesDecals).
+        bool receivesDecals = true;
         // Drawn only into shadow maps (and GI's scene list), never by a camera: RhiSceneRenderer drops it from the camera
         // list (CameraCommandSelection). A mesh hiding joints from cameras casts its full shadow this way.
         bool shadowOnly = false;

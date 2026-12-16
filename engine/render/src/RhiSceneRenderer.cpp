@@ -208,6 +208,7 @@ namespace PlutoGE::render
         if (!renderer->Initialize(device, shaders))
             return false;
         renderer->SetSubmissionLabel(m_submissionLabel);
+        renderer->SetDisplayHeadroom(m_displayHeadroom);
         renderer->SetGpuInstanceCulling(m_gpuInstanceCulling);
         renderer->SetGpuInstanceBatching(m_gpuInstanceBatching);
         renderer->SetPipelineStandIns(PipelineStandInsEnabled());
@@ -545,9 +546,15 @@ namespace PlutoGE::render
         const bool orthographic = std::abs(cameraData.projection[3][3]) > 0.5f;
         const bool useTemporalUpscaler = temporalUpscalerRequested && upscalerSupport.supported;
         // The size before dynamic resolution; the scale only ever lowers it.
+        // Views resolved by native TAA render at the quality tier's Render Scale, which TAA upsamples to the output.
+        const bool nativeTaa = !useTemporalUpscaler && std::ranges::any_of(postProcessEffects, [](const auto *effect)
+            { return effect && effect->IsEnabled() && effect->GetTypeName() == "TAA"; });
+        const float renderScale = nativeTaa && !linearOutput ? m_graphicsQuality.RenderScale() : 1.0f;
         const rhi::Extent2D maximumRenderSize = useTemporalUpscaler
             ? m_device->GetOptimalRenderSize(m_upscalerOptions, outputSize)
-            : outputSize;
+            : renderScale < 1.0f ? rhi::Extent2D{ScaledRenderExtent(outputSize.width, renderScale, 2),
+                                                 ScaledRenderExtent(outputSize.height, renderScale, 2)}
+                                 : outputSize;
         if (maximumRenderSize.width == 0 || maximumRenderSize.height == 0)
             return std::nullopt;
         const float dynamicScale = UpdateDynamicResolution();
@@ -556,6 +563,8 @@ namespace PlutoGE::render
         m_timingStats.dynamicResolutionScale = dynamicScale;
         m_timingStats.renderWidth = renderSize.width;
         m_timingStats.renderHeight = renderSize.height;
+        m_timingStats.outputWidth = outputSize.width;
+        m_timingStats.outputHeight = outputSize.height;
         m_upscalerStatus = {
             .options = m_upscalerOptions,
             .renderSize = renderSize,
@@ -1163,6 +1172,8 @@ namespace PlutoGE::render
                               material.diffuseTransmissionTextureChannel, "Scene diffuse transmission");
             draw.clearCoat = std::clamp(material.clearCoat, 0.0f, 1.0f);
             draw.clearCoatRoughness = std::clamp(material.clearCoatRoughness, 0.0f, 1.0f);
+            draw.anisotropy = std::clamp(material.anisotropy, 0.0f, 1.0f);
+            draw.anisotropyRotation = material.anisotropyRotation;
             draw.sheenColor = glm::clamp(material.sheenColor, glm::vec3(0.0f), glm::vec3(1.0f));
             draw.sheenRoughness = std::clamp(material.sheenRoughness, 0.0f, 1.0f);
             draw.terrainLayers = prepareTerrainLayers(material);
@@ -1686,6 +1697,7 @@ namespace PlutoGE::render
                                                                                             std::move(prepared->shadowClusters)),
                                                                      std::move(prepared->packed.firstIndices), {}, command.mesh->GetContentRevision()})
                                    .first;
+                        mesh->second.closedSubmeshes = std::move(prepared->closedSubmeshes);
                         m_timingStats.meshUploadMs += millisecondsBetween(meshStart, std::chrono::steady_clock::now());
                     }
                     renderMesh = &mesh->second.mesh;
@@ -1718,6 +1730,10 @@ namespace PlutoGE::render
                 draw.lightmap = command.lightmap;
                 if (command.probeDebug.x > 0) draw.contributesToGi = false;
                 draw.castsShadow = draw.castsShadow && command.castsShadow;
+                draw.closedSurface = rigidMesh && command.submeshIndex < rigidMesh->closedSubmeshes.size() &&
+                                     rigidMesh->closedSubmeshes[command.submeshIndex] != 0;
+                draw.lightChannels = command.lightChannels == 0 ? std::uint8_t(1) : command.lightChannels;
+                draw.receivesDecals = command.receivesDecals;
                 draw.staticGeometry = command.isStatic;
                 draw.hasMoved = command.hasMoved;
                 draw.foliageWind = command.foliageWind;
@@ -2003,6 +2019,8 @@ namespace PlutoGE::render
             }
             const auto lightOrder = m_localLightSelector.Order(candidates, glm::vec3(glm::inverse(cameraData.view)[3]),
                                                                cameraData.projection * cameraData.view);
+            effectiveLighting.shadedLocalLights = m_localLightSelector.ShadedCounts();
+            effectiveLighting.droppedLocalLights = m_localLightSelector.DroppedCount();
             for (const auto index : lightOrder)
             {
                 const auto *light = localSceneLights[index];
@@ -2014,6 +2032,12 @@ namespace PlutoGE::render
                 local.contactShadowLength = m_graphicsQuality.AllowsContactShadows() ? light->contactShadowLength : 0.0f;
                 local.tracedShadows = lighting.localShadowsEnabled && light->tracedShadows && m_graphicsQuality.AllowsTracedShadows();
                 local.volumetricScattering = light->volumetricScattering;
+                local.lightChannels = light->lightChannels == 0 ? std::uint8_t(1) : light->lightChannels;
+                if (light->type == scene::LightType::Spot && light->cookie)
+                {
+                    local.cookie = uploadTexture(light->cookie, rhi::Format::R8G8B8A8Srgb, TextureCacheKind::Srgb, "Light cookie");
+                    local.cookieRight = light->right;
+                }
                 // Nadir along the light's forward axis (a spot's beam), horizontal 0 along its x axis.
                 if (light->type != scene::LightType::Rect)
                     local.profile = {light->profile, light->direction, light->right};
@@ -2272,6 +2296,8 @@ namespace PlutoGE::render
             effectiveLighting.physicalSkyEnabled = true;
             effectiveLighting.physicalSkyExposure = sky->exposure;
             effectiveLighting.physicalSkyParameters = sky->parameters;
+            effectiveLighting.physicalSkyAtmosphere =
+                m_graphicsQuality.AllowsPhysicallyBasedSky() ? sky->atmosphere : glm::vec4(0.0f);
         }
         if (effectiveLighting.shadowsEnabled)
         {
@@ -2408,14 +2434,10 @@ namespace PlutoGE::render
                                                      { return (effect.type == BasicPostProcessEffectType::SSAO && effect.parameters[1].y > 0.5f) ||
                                                               (effect.type == BasicPostProcessEffectType::SSGI && effect.parameters[1].z > 0.5f) ||
                                                               (effect.type == BasicPostProcessEffectType::DDGI && IsDdgiTerminalView(effect)) ||
-                                                              (effect.type == BasicPostProcessEffectType::VCTGI &&
-                                                               (effect.parameters[3].z > 0.5f || effect.parameters[3].x > 0.5f)) ||
                                                               (effect.type == BasicPostProcessEffectType::SceneComposite && effect.quality != 0u); });
         if (terminalDiagnostic != basicEffects.end())
         {
-            const bool displayIndirect = (terminalDiagnostic->type == BasicPostProcessEffectType::VCTGI &&
-                terminalDiagnostic->parameters[3].z > 0.5f && terminalDiagnostic->parameters[3].x == 0.0f) ||
-                terminalDiagnostic->type == BasicPostProcessEffectType::SSGI ||
+            const bool displayIndirect = terminalDiagnostic->type == BasicPostProcessEffectType::SSGI ||
                 terminalDiagnostic->type == BasicPostProcessEffectType::DDGI;
             basicEffects.erase(terminalDiagnostic + 1, basicEffects.end());
             if (displayIndirect)
@@ -2526,7 +2548,7 @@ namespace PlutoGE::render
         m_timingStats.sceneSetupMs = millisecondsBetween(translationEnd, setupEnd);
         auto &giDraws = preparation.gi.draws;
         if (std::ranges::any_of(basicEffects, [](const auto &effect)
-            { return effect.type == BasicPostProcessEffectType::VCTGI || effect.type == BasicPostProcessEffectType::DDGI; }))
+            { return effect.type == BasicPostProcessEffectType::DDGI; }))
         {
             // shadowCommands is the frontend's unculled scene list. GI needs
             // its materials and non-shadow-casting surfaces as well.
@@ -2817,6 +2839,22 @@ namespace PlutoGE::render
                 // An unresolved textured decal must not become a solid square.
                 if (config.albedoTexture && !draw.texture)
                     continue;
+                // The decal buffer's writes (DecalBufferConfig.h). A normal needs the material's normal texture: without
+                // one the flag would only flatten the receiver's own normal map, so it is dropped.
+                std::uint32_t decalFlags = 0;
+                if (command.affectsAlbedo)
+                    decalFlags |= PLUTO_DECAL_AFFECTS_ALBEDO;
+                if (command.affectsNormal && config.normalTexture)
+                {
+                    draw.normalTexture = uploadTexture(config.normalTexture, rhi::Format::R8G8B8A8Unorm,
+                        TextureCacheKind::Normal, "Decal normal");
+                    if (draw.normalTexture)
+                        decalFlags |= PLUTO_DECAL_AFFECTS_NORMAL | PLUTO_DECAL_NORMAL_TEXTURE;
+                }
+                if (command.affectsSurface)
+                    decalFlags |= PLUTO_DECAL_AFFECTS_SURFACE;
+                draw.parameters.surface = {config.roughness, config.metallic, command.normalStrength,
+                    static_cast<float>(decalFlags)};
                 decals.push_back(draw);
             }
         }
@@ -3004,6 +3042,22 @@ namespace PlutoGE::render
         m_timingStats.recordedShadowInstanceCount = frameStats.shadowInstances;
         m_timingStats.shadowObjectUploadCount = frameStats.shadowObjectUploads;
         m_timingStats.shadowCascadeUpdateCount = frameStats.shadowCascadeUpdates;
+        m_timingStats.shadowFaceCulledDrawCount = frameStats.shadowFaceCulledDraws;
+        m_timingStats.positionStreamShadowDrawCount = frameStats.positionStreamShadowDraws;
+        m_timingStats.gpuDrivenDrawCount = frameStats.gpuDrivenDraws;
+        m_timingStats.gpuDrivenBatchCount = frameStats.gpuDrivenBatches;
+        m_timingStats.gpuDrivenCountBatchCount = frameStats.gpuDrivenCountBatches;
+        m_timingStats.gpuDrivenCompactedCommands = frameStats.gpuDrivenCompactedCommands;
+        m_timingStats.gpuDrivenVisibleCommands = frameStats.gpuDrivenVisibleCommands;
+        m_timingStats.gpuDrivenCompactionValid = frameStats.gpuDrivenCompactionValid;
+        m_timingStats.gpuDrivenCommandCount = frameStats.gpuDrivenCommands;
+        m_timingStats.gpuDrivenClusteredDrawCount = frameStats.gpuDrivenClusteredDraws;
+        m_timingStats.gpuDrivenClustersTested = frameStats.gpuDrivenClustersTested;
+        m_timingStats.ddgiReflectionTraceTexels = frameStats.ddgiReflectionTraceTexels;
+        m_timingStats.ddgiReflectionTraceSkipped = frameStats.ddgiReflectionTraceSkipped;
+        m_timingStats.fusedPostPassCount = frameStats.fusedPostPasses;
+        m_timingStats.computeTaaResolveCount = frameStats.computeTaaResolves;
+        m_timingStats.taaUpsampledResolveCount = frameStats.taaUpsampledResolves;
         m_timingStats.shadowCascadeCacheHitCount = frameStats.shadowCascadeCacheHits;
         m_timingStats.shadowCascadeTargetCount = frameStats.shadowCascadeTargets;
         m_timingStats.shadowCastersBelowTexelSize = frameStats.shadowCastersBelowTexelSize;
@@ -3014,6 +3068,11 @@ namespace PlutoGE::render
         m_timingStats.rayTracedReflectionStatus = frameStats.rayTracedReflectionStatus;
         m_timingStats.lightVisibilitySlots = frameStats.lightVisibilitySlots;
         m_timingStats.tracedShadowLights = frameStats.tracedShadowLights;
+        m_timingStats.shadedLocalLights = frameStats.shadedLocalLights;
+        m_timingStats.droppedLocalLights = frameStats.droppedLocalLights;
+        m_timingStats.overflowedLightCookies = frameStats.overflowedLightCookies;
+        m_timingStats.localShadowMaps = frameStats.localShadowMaps;
+        m_timingStats.droppedLocalShadows = frameStats.droppedLocalShadows;
         m_timingStats.rayTracedMovingInstances = frameStats.rayTracedMovingInstances;
         m_timingStats.lightOcclusionSource = frameStats.lightOcclusionSource ? frameStats.lightOcclusionSource : "";
         m_timingStats.occlusion = frameStats.occlusion;

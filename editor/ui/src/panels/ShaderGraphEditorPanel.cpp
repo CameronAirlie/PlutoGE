@@ -66,7 +66,8 @@ namespace PlutoGE::ui
         constexpr const char *kPinsNoise[] = {"UV", "Scale", "Strength"};
         constexpr const char *kPinsNoiseOutput[] = {"Value", "Color"};
         constexpr const char *kPinsSubgraph[] = {"A","B","C","D"};
-        constexpr const char *kPinsOutput[] = {"Albedo", "Normal", "Metallic", "Roughness", "Opacity", "Emission", "Vertex Offset", "Direct Lighting"};
+        constexpr const char *kPinsOutput[] = {"Albedo", "Normal", "Metallic", "Roughness", "Opacity", "Emission", "Vertex Offset", "Direct Lighting",
+                                               "Ambient Occlusion", "Clear Coat", "Clear Coat Roughness", "Anisotropy"};
 
         constexpr ImU32 kPinAnyColor = IM_COL32(170, 176, 188, 255);
         constexpr ImU32 kPinFloatColor = IM_COL32(230, 190, 92, 255);
@@ -151,7 +152,7 @@ namespace PlutoGE::ui
             case render::ShaderGraphNodeKind::Subgraph:
                 count=4; return const_cast<const char **>(kPinsSubgraph);
             case render::ShaderGraphNodeKind::Output:
-                count = 8;
+                count = 12;
                 return const_cast<const char **>(kPinsOutput);
             default:
                 count = 0;
@@ -1752,6 +1753,13 @@ namespace PlutoGE::ui
                 }
                 else if(selectedNode->kind>=render::ShaderGraphNodeKind::LightDirection && selectedNode->kind<=render::ShaderGraphNodeKind::ShadowAttenuation) {
                     ImGui::TextWrapped("Evaluated for each scene light. Connect this branch to Direct Lighting. Your graph supplies the complete RGB contribution, including light colour, distance falloff and shadow response.");
+                }
+                else if(selectedNode->kind==render::ShaderGraphNodeKind::Output) {
+                    ImGui::TextWrapped("Ambient Occlusion, Clear Coat, Clear Coat Roughness and Anisotropy are optional: "
+                        "left unconnected, the material's own values apply. Ambient Occlusion (Float, 0-1) darkens ambient light, "
+                        "reflections and, slightly, direct light. Anisotropy takes a Float (strength along the UV tangent) or a "
+                        "Vec2 (a tangent-space direction whose length is the strength), for brushed or spun metal. Clear coat and "
+                        "anisotropy shade in the forward pass, which costs more per pixel.");
                 }
                 else if(selectedNode->kind==render::ShaderGraphNodeKind::Step) {
                     ImGui::TextWrapped("Returns 0 below Edge and 1 at or above Edge. Connect a Float or Parameter to set the threshold.");

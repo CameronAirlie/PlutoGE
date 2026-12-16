@@ -18,7 +18,6 @@
 #include "PlutoGE/render/postprocess/SSGIEffect.h"
 #include "PlutoGE/render/postprocess/SSREffect.h"
 #include "PlutoGE/render/postprocess/SceneCompositeEffect.h"
-#include "PlutoGE/render/postprocess/VoxelConeTracingEffect.h"
 
 #include <algorithm>
 #include <array>
@@ -179,6 +178,10 @@ namespace PlutoGE::render
                 result.parameters[1] = {settings.adaptationSpeedDown,
                                         AutoExposureEffect::Ev100ToLuminance(settings.lowLightEv),
                                         settings.lowLightDarkening, 0.0f};
+                // Metering (AutoExposure.slang): mode, the ignored dark and bright shares, centre weight.
+                result.parameters[2] = {settings.metering == AutoExposureMetering::Histogram ? 1.0f : 0.0f,
+                                        settings.ignoreDarkPercent * 0.01f, settings.ignoreBrightPercent * 0.01f,
+                                        settings.centreWeight};
                 return result;
             });
         }
@@ -192,6 +195,7 @@ namespace PlutoGE::render
                 result.quality = static_cast<std::uint32_t>(config.sampleCount);
                 result.parameters[0] = {config.radius, config.bias, config.intensity, config.power};
                 result.parameters[3].y = static_cast<float>(BasicSsaoEstimator::GTAO);
+                result.parameters[3].z = config.thickness;
                 result.parameters[1] = {static_cast<float>(config.blurRadius),
                                         typed.IsAoOnly() ? 1.0f : 0.0f,
                                         config.temporalBlend,
@@ -256,33 +260,6 @@ namespace PlutoGE::render
             });
         }
 
-        std::optional<BasicPostProcessEffect> AdaptVctgi(const IPostProcessEffect &effect)
-        {
-            return AdaptTyped<VoxelConeTracingEffect>(effect, [](const VoxelConeTracingEffect &typed)
-            {
-                const auto settings = typed.GetSettings();
-                BasicPostProcessEffect result{BasicPostProcessEffectType::VCTGI};
-                result.historyOwner = &typed;
-                result.quality = static_cast<std::uint32_t>(settings.coneCount);
-                result.parameters[0] = {settings.volumeSize, settings.intensity, settings.aperture, settings.maxDistance};
-                result.parameters[1] = {settings.normalBias, settings.temporalBlend,
-                                        settings.historyDepthThreshold, settings.historyNormalThreshold};
-                result.parameters[2] = {static_cast<float>(settings.resolution),
-                                        static_cast<float>(settings.cascadeCount),
-                                        static_cast<float>(settings.traceResolutionDivisor),
-                                        static_cast<float>(settings.updateInterval)};
-                result.parameters[5].z = settings.updateSpeed - 1.0f; // Zero-initialized packets retain normal speed.
-                result.parameters[5].y = settings.secondaryBounce;
-                result.parameters[5].x = settings.localLightBounce - 1.0f; // Zero-initialized packets retain unit gain.
-                result.parameters[4] = {settings.worldCache ? 1.0f : 0.0f, settings.cacheSize, float(settings.cacheUpdates), settings.injectLocalLights ? 1.0f : 0.0f};
-                result.parameters[3] = {static_cast<float>(settings.debugView),
-                                        static_cast<float>(settings.voxelizationLodBias),
-                                        settings.indirectOnly ? 1.0f : 0.0f,
-                                        static_cast<float>(settings.voxelizationCommandBudget)};
-                return result;
-            });
-        }
-
         std::optional<BasicPostProcessEffect> AdaptDdgi(const IPostProcessEffect &effect)
         {
             return AdaptTyped<DDGIEffect>(effect, [](const DDGIEffect &typed)
@@ -306,7 +283,6 @@ namespace PlutoGE::render
             AdapterRegistration{"SSGI", AdaptSsgi},
             AdapterRegistration{"SSR", AdaptSsr},
             AdapterRegistration{"SceneComposite", AdaptSceneComposite},
-            AdapterRegistration{"VCTGI", AdaptVctgi},
             AdapterRegistration{"DDGI", AdaptDdgi},
         };
     }
@@ -328,7 +304,7 @@ namespace PlutoGE::render
         if (adapted->type == BasicPostProcessEffectType::DepthOfField)
             adapted->parameters[2] = {nearPlane, farPlane, 0.0f, 0.0f};
         // Only SSAO's shader expects clip planes in 5.xy. Other depth-based
-        // effects own these fields (VCT uses them for its two bounce gains).
+        // effects own these fields.
         // Shared camera depth parameters are supplied separately in 5.zw.
         if (adapted->type == BasicPostProcessEffectType::SSAO)
         {

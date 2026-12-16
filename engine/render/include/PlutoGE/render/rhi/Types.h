@@ -36,7 +36,9 @@ namespace PlutoGE::render::rhi
         BC4RUnorm,
         BC5RgUnorm,
         BC7RgbaUnorm,
-        BC7RgbaSrgb
+        BC7RgbaSrgb,
+        // Two-channel half float (motion vectors, BasicRenderer::MotionVectorFormat). Appended to keep values stable.
+        R16G16Float
     };
     enum class BufferUsage : std::uint8_t
     {
@@ -372,6 +374,9 @@ namespace PlutoGE::render::rhi
         VertexLayout vertexLayout;
         PrimitiveTopology topology = PrimitiveTopology::TriangleList;
         CullMode cullMode = CullMode::Back;
+        // ICommandContext::SetCullMode may change cullMode per draw (shadow casters of closed meshes). Each bind of
+        // the pipeline starts at cullMode.
+        bool dynamicCullMode = false;
         CompareOperation depthCompare = CompareOperation::GreaterOrEqual;
         bool depthTest = true;
         bool depthWrite = true;
@@ -471,5 +476,23 @@ namespace PlutoGE::render::rhi
         float maxAnisotropy = 1.0f;
         // The finest mip level sampled (0 is the full-resolution level).
         float minLod = 0.0f;
+    };
+
+    // How presented frames are encoded for the display (docs/HDR_OUTPUT.md). HDR modes need a display, driver and
+    // OS that offer them (Windows: "Use HDR" on); a swapchain that cannot falls back to Sdr.
+    enum class DisplayOutputMode : std::uint8_t
+    {
+        Sdr,   // 8-bit, display gamma
+        Hdr10, // 10-bit Rec. 2020 with the ST 2084 (PQ) curve
+        ScRgb, // 16-bit float linear Rec. 709, 1.0 = 80 nits
+    };
+
+    // HDR brightness: paper white is where UI and the SDR range sit; peak is the brightest highlight the tone
+    // mapping reaches. Both in nits (cd/m2).
+    struct DisplayOutputLuminance
+    {
+        float paperWhiteNits = 200.0f;
+        float peakNits = 1000.0f;
+        bool operator==(const DisplayOutputLuminance &) const = default;
     };
 }

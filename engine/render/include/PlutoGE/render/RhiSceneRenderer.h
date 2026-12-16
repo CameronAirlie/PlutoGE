@@ -111,6 +111,12 @@ namespace PlutoGE::render
         std::string rayTracedReflectionStatus = "Off";
         // Local light shadow mask: slots used, how many are traced against the world, and the world source.
         std::size_t lightVisibilitySlots = 0, tracedShadowLights = 0, rayTracedMovingInstances = 0;
+        // Local lights shaded, and those that light the view but missed the PLUTO_MAX_LOCAL_LIGHTS budget.
+        std::size_t shadedLocalLights = 0, droppedLocalLights = 0;
+        // Spot lights whose cookie found no atlas layer (PLUTO_LIGHT_COOKIE_CAPACITY distinct cookies a frame).
+        std::uint32_t overflowedLightCookies = 0;
+        // Local lights with a shadow map in the local shadow atlas, and casters left without one (FrameStats).
+        std::size_t localShadowMaps = 0, droppedLocalShadows = 0;
         std::string lightOcclusionSource;
         std::size_t recordedGeometryDepthDrawCount = 0;
         std::uint32_t geometryColorOutputs = 0;
@@ -154,6 +160,27 @@ namespace PlutoGE::render
         std::size_t recordedShadowInstanceCount = 0;
         std::size_t shadowObjectUploadCount = 0;
         std::size_t shadowCascadeUpdateCount = 0;
+        // Cascade caster draws of closed meshes that drew only their faces toward the light.
+        std::size_t shadowFaceCulledDrawCount = 0;
+        // Batched cascade caster draws that read only the packed position stream (12 bytes a vertex, not 72).
+        std::size_t positionStreamShadowDrawCount = 0;
+        // GPU-driven opaque: draws and multi-draw calls, calls drawn from compacted visible commands, and the
+        // latest read-back totals of compacted and visible commands (valid once read back).
+        std::size_t gpuDrivenDrawCount = 0, gpuDrivenBatchCount = 0, gpuDrivenCountBatchCount = 0;
+        std::size_t gpuDrivenCompactedCommands = 0, gpuDrivenVisibleCommands = 0;
+        bool gpuDrivenCompactionValid = false;
+        // Indirect commands (draw clusters of split draws count one each) and draws split into clusters.
+        std::size_t gpuDrivenCommandCount = 0, gpuDrivenClusteredDrawCount = 0;
+        bool gpuDrivenClustersTested = false;
+        // DDGI's Reflection Trace (BasicRenderer::FrameStats): texels traced, or why a requested trace was skipped.
+        std::uint32_t ddgiReflectionTraceTexels = 0;
+        const char *ddgiReflectionTraceSkipped = nullptr;
+        // Full-screen post passes (bloom composite, exposure apply) folded into the fused tone and color pass.
+        std::size_t fusedPostPassCount = 0;
+        // TAA this frame: resolves run as the compute pass, and resolves that upsampled the render to the output.
+        std::size_t computeTaaResolveCount = 0;
+        std::size_t taaUpsampledResolveCount = 0;
+        std::uint32_t outputWidth = 0, outputHeight = 0;
         std::size_t shadowCascadeCacheHitCount = 0;
         std::size_t shadowCascadeTargetCount = 0;
         VirtualShadowStats virtualShadows;
@@ -378,6 +405,17 @@ namespace PlutoGE::render
         [[nodiscard]] const glm::mat4 &GetPreviousViewProjection() const noexcept;
 
         [[nodiscard]] rhi::TextureHandle GetColorTexture() const noexcept;
+        // HDR output (BasicRenderer::SetDisplayHeadroom), kept across Initialize.
+        void SetDisplayHeadroom(float headroom) noexcept
+        {
+            m_displayHeadroom = headroom;
+            if (m_renderer)
+                m_renderer->SetDisplayHeadroom(headroom);
+        }
+        [[nodiscard]] rhi::TextureHandle GetDisplayHdrTexture() const noexcept
+        {
+            return m_renderer ? m_renderer->GetDisplayHdrTexture() : rhi::TextureHandle{};
+        }
         [[nodiscard]] rhi::TextureHandle GetDepthTexture() const noexcept;
         [[nodiscard]] rhi::TextureHandle GetNormalTexture() const noexcept;
         [[nodiscard]] rhi::TextureHandle GetMaterialTexture() const noexcept;
@@ -421,6 +459,7 @@ namespace PlutoGE::render
       bool m_gpuInstanceBatching = true;
       rhi::IRenderDevice *m_device = nullptr;
       std::unique_ptr<BasicRenderer> m_renderer;
+      float m_displayHeadroom = 0.0f;
       std::unique_ptr<RhiSkinningExecutor> m_skinningExecutor;
       std::unique_ptr<RhiDrawPreparationCache> m_drawPreparation;
       // Created when a scene first has a realtime reflection capture.
@@ -447,6 +486,8 @@ namespace PlutoGE::render
           std::map<InstanceLodKey, std::shared_ptr<const BasicInstanceLodChain>> instanceLods;
           // Each submesh's shadow caster LOD chain (BasicDraw::shadowCasterLods), by submesh.
           std::unordered_map<std::size_t, std::shared_ptr<const ShadowCasterLodChain>> shadowCasterLods;
+          // PreparedMeshUpload::closedSubmeshes.
+          std::vector<std::uint8_t> closedSubmeshes; // bytes, not bits: workers write them in parallel
       };
       std::unordered_map<const Mesh *, CachedMesh> m_meshes;
       struct SkinnedMesh

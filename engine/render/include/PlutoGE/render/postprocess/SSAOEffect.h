@@ -23,6 +23,10 @@ namespace PlutoGE::render
         // How much ambient occlusion also occludes environment reflections (0 to 1), through the visibility of the
         // reflection lobe (SSAOUpsample.slang). SSR hits replace the occluded reflection where it finds them.
         float specularOcclusion = 1.0f;
+        // Occluder thickness in metres (step 14 of docs/dev/renderer-parity-plan.md): above zero, a sample occludes
+        // only the directions between its front and this far behind it, so thin objects (poles, railings, leaves)
+        // stop darkening what lies behind them. Zero treats every surface as infinitely thick (scenes saved before).
+        float thickness = 0.5f;
     };
 
     class SSAOEffect : public IPostProcessEffect
@@ -34,12 +38,13 @@ namespace PlutoGE::render
         std::string GetTypeName() const override { return m_typeName; }
         std::string GetDisplayName() const override { return m_displayName; }
         std::vector<PostProcessParameter> GetParameters() const override;
+        std::vector<PostProcessParameterInfo> GetParameterInfo() const override;
         void SetParameters(const std::vector<PostProcessParameter> &parameters) override;
         [[nodiscard]] SSAOEffectConfig GetConfig() const
         {
             return {m_typeName, m_displayName, m_radius, m_bias, m_intensity, m_power,
                     m_temporalBlend, m_historyDepthThreshold, m_historyNormalThreshold,
-                    m_sampleCount, m_blurRadius, m_halfResolution, m_specularOcclusion};
+                    m_sampleCount, m_blurRadius, m_halfResolution, m_specularOcclusion, m_thickness};
         }
         [[nodiscard]] bool IsAoOnly() const noexcept { return m_outputMode != 0; }
 
@@ -56,6 +61,7 @@ namespace PlutoGE::render
         float m_historyDepthThreshold = 0.0f;
         float m_historyNormalThreshold = 0.0f;
         float m_specularOcclusion = 1.0f;
+        float m_thickness = 0.5f;
         int m_sampleCount = 0;
         int m_blurRadius = 0;
         int m_outputMode = 0;

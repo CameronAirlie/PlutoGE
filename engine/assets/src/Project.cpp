@@ -961,6 +961,21 @@ namespace PlutoGE::assets
                 continue;
             }
 
+            if (tokens[0] == "HDR_OUTPUT" && tokens.size() >= 2)
+            {
+                manifest.displayOutput = tokens[1] == "HDR10"   ? render::rhi::DisplayOutputMode::Hdr10
+                                         : tokens[1] == "scRGB" ? render::rhi::DisplayOutputMode::ScRgb
+                                                                : render::rhi::DisplayOutputMode::Sdr;
+                float paperWhite = 0.0f, peak = 0.0f;
+                if (tokens.size() >= 3 && ParseFloat(tokens[2], paperWhite) && std::isfinite(paperWhite))
+                    manifest.displayLuminance.paperWhiteNits = std::clamp(paperWhite, 80.0f, 500.0f);
+                if (tokens.size() >= 4 && ParseFloat(tokens[3], peak) && std::isfinite(peak))
+                    manifest.displayLuminance.peakNits = std::clamp(peak, 80.0f, 10000.0f);
+                manifest.displayLuminance.peakNits =
+                    std::max(manifest.displayLuminance.peakNits, manifest.displayLuminance.paperWhiteNits);
+                continue;
+            }
+
             if (tokens[0] == "MAX_FRAME_RATE" && tokens.size() >= 2)
             {
                 float rate = 0.0f;
@@ -1443,6 +1458,14 @@ namespace PlutoGE::assets
         output << "WINDOW_TITLE\t" << EscapeText(m_manifest.windowTitle) << '\n';
         output << "WINDOW_SIZE\t" << m_manifest.windowWidth << '\t' << m_manifest.windowHeight << '\n';
         output << "VSYNC\t" << (m_manifest.vSyncEnabled ? 1 : 0) << '\n';
+        if (m_manifest.displayOutput != render::rhi::DisplayOutputMode::Sdr ||
+            m_manifest.displayLuminance != render::rhi::DisplayOutputLuminance{})
+            output << "HDR_OUTPUT\t"
+                   << (m_manifest.displayOutput == render::rhi::DisplayOutputMode::Hdr10   ? "HDR10"
+                       : m_manifest.displayOutput == render::rhi::DisplayOutputMode::ScRgb ? "scRGB"
+                                                                                          : "Off")
+                   << '\t' << m_manifest.displayLuminance.paperWhiteNits << '\t'
+                   << m_manifest.displayLuminance.peakNits << '\n';
         output << "MAX_FRAME_RATE\t" << m_manifest.maxFrameRate << '\n';
         output << "GRAPHICS_API\tVulkan\n";
         output << "RUNTIME_UPSCALER\t"

@@ -1,8 +1,10 @@
 # Decals
 
-PlutoGE decals are box-projected into the deferred G-buffer between opaque
-geometry and lighting. They receive scene lighting without requiring a mesh and
-are clipped by both the projector volume and the receiving surface normal.
+PlutoGE decals are box-projected into a decal buffer after the depth prepass and
+before surfaces shade. Lighting, shadows, reflections and GI therefore see the
+decal's colour, normal map and roughness/metallic, as if they were part of the
+surface. Decals are clipped by both the projector volume and the receiving
+surface normal.
 
 ## Bullet impact
 
@@ -64,11 +66,38 @@ Material-reference strings can use `[MaterialAsset]` alongside
 `[SerializedField]` to get a filtered material dropdown and material
 drag-and-drop support in the script inspector.
 
-## Current scope
+## What a decal changes
 
-The pass currently consumes the material's base color, albedo map, UV scale, and
-alpha settings, and modifies G-buffer albedo only. This is intentional for the first implementation:
-it covers bullet holes, dirt, paint, blood, and signage while keeping the
-material contract simple. Normal, roughness, metallic, and emissive decal
-channels can later be added to the same command and pass without changing the
-scene-facing API.
+Each decal has three switches in the inspector, saved only when changed (older
+scenes load unchanged):
+
+| Inspector row | Default | Effect |
+| --- | --- | --- |
+| Affects Albedo | on | Paints the material's colour and albedo map, times the tint. |
+| Affects Normal | on | Bends lighting with the material's normal texture. Without a normal texture, nothing changes and the inspector says so. **Normal Strength** (0-4, default 1) scales the bumps. |
+| Affects Roughness/Metallic | off | Replaces the surface's roughness and metallic with the material's factors: puddles (roughness 0.1), exposed metal (metallic 1). |
+
+The decal's alpha (albedo map alpha in Blend mode, times the tint's alpha and the
+lifetime fade) blends every channel, so one texture's alpha shapes a scratch's
+colour, bumps and shine together. Overlapping decals blend in the order drawn.
+
+Meshes have a **Receive Decals** toggle next to Cast Shadows. Turn it off for
+characters, vehicles and pickups so blood or scorch marks on the floor do not
+paint them as they pass through.
+
+## How it renders
+
+`Decals.slang bufferMain` draws each decal as a fullscreen triangle, scissored to
+its projector box, into three targets at render size (`DecalBufferConfig.h`):
+albedo (sRGB), normal (encoded world normal) and roughness/metallic, all
+premultiplied by coverage. The receiver's facing for `Normal Cutoff` and for the
+normal map's tangent frame comes from the depth buffer. Every opaque lit shader
+(`BasicLit.slang applyDecalBuffer`) reads the three targets before wetness and
+lighting; meshes with Receive Decals off skip them. Glass and other transparent
+surfaces never receive decals.
+
+The buffer needs the depth prepass. In the rare frames without one (some debug
+views), decals fall back to the older path: albedo composited over the lit image,
+without normals or roughness/metallic.
+
+Not supported yet: emissive decals.

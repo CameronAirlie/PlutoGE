@@ -1726,6 +1726,34 @@ namespace PlutoGE::scripting
             try { return core::Engine::GetInstance().SetVSyncEnabled(enabled != 0) ? 1 : 0; }
             catch (...) { return 0; }
         }
+        // HDR output (docs/HDR_OUTPUT.md): modes are rhi::DisplayOutputMode values.
+        int32_t GetHdrOutput() { return static_cast<int32_t>(core::Engine::GetInstance().GetDisplayOutput()); }
+        int32_t IsHdrOutputSupported(int32_t mode)
+        {
+            if (mode < 0 || mode > 2) return 0;
+            try { return core::Engine::GetInstance().SupportsDisplayOutput(static_cast<render::rhi::DisplayOutputMode>(mode)) ? 1 : 0; }
+            catch (...) { return 0; }
+        }
+        int32_t SetHdrOutput(int32_t mode)
+        {
+            if (mode < 0 || mode > 2) return 0;
+            try { return core::Engine::GetInstance().SetDisplayOutput(static_cast<render::rhi::DisplayOutputMode>(mode)) ? 1 : 0; }
+            catch (...) { return 0; }
+        }
+        int32_t GetHdrLuminance(float *paperWhite, float *peak)
+        {
+            if (!paperWhite || !peak) return 0;
+            const auto luminance = core::Engine::GetInstance().GetDisplayLuminance();
+            *paperWhite = luminance.paperWhiteNits;
+            *peak = luminance.peakNits;
+            return 1;
+        }
+        int32_t SetHdrLuminance(float paperWhite, float peak)
+        {
+            if (!std::isfinite(paperWhite) || !std::isfinite(peak)) return 0;
+            core::Engine::GetInstance().SetDisplayLuminance({paperWhite, peak});
+            return 1;
+        }
         double GetFrameRateLimit() { return core::Engine::GetInstance().GetMaxFrameRate(); }
         int32_t SetFrameRateLimit(double framesPerSecond)
         {
@@ -4041,6 +4069,7 @@ namespace PlutoGE::scripting
         int(PLUTO_HOST_CALL *registerGraphicsQualityApi)(void *, void *, void *) = nullptr;
         int(PLUTO_HOST_CALL *registerDisplayApi)(void *, void *, void *) = nullptr;
         int(PLUTO_HOST_CALL *registerFramePacingApi)(void *, void *) = nullptr;
+        int(PLUTO_HOST_CALL *registerHdrOutputApi)(void *, void *, void *, void *, void *) = nullptr;
         register_scene_api_fn registerSceneApi = nullptr;
         int(PLUTO_HOST_CALL *registerSceneStreamingApi)(void *) = nullptr;
         register_scriptable_object_api_fn registerScriptableObjectApi = nullptr;
@@ -4189,6 +4218,7 @@ namespace PlutoGE::scripting
             impl.registerGraphicsQualityApi = nullptr;
             impl.registerDisplayApi = nullptr;
             impl.registerFramePacingApi = nullptr;
+            impl.registerHdrOutputApi = nullptr;
             impl.registerSceneApi = nullptr;
             impl.registerSceneStreamingApi = nullptr;
             impl.registerScriptableObjectApi = nullptr;
@@ -4638,6 +4668,7 @@ namespace PlutoGE::scripting
                 LoadManagedExport(impl, HOST_TEXT("RegisterGraphicsQualityApi"), impl.registerGraphicsQualityApi) &&
                 LoadManagedExport(impl, HOST_TEXT("RegisterDisplayApi"), impl.registerDisplayApi) &&
                 LoadManagedExport(impl, HOST_TEXT("RegisterFramePacingApi"), impl.registerFramePacingApi) &&
+                LoadManagedExport(impl, HOST_TEXT("RegisterHdrOutputApi"), impl.registerHdrOutputApi) &&
                 LoadManagedExport(impl, HOST_TEXT("RegisterSceneApi"), impl.registerSceneApi) &&
                 LoadManagedExport(impl, HOST_TEXT("RegisterScriptableObjectApi"), impl.registerScriptableObjectApi) &&
                 LoadManagedExport(impl, HOST_TEXT("RegisterComponentApi"), impl.registerComponentApi) &&
@@ -5224,6 +5255,17 @@ namespace PlutoGE::scripting
                 reinterpret_cast<void *>(&SetFrameRateLimit)) == 0)
         {
             setManagedBridgeFailure("RegisterFramePacingApi");
+            return false;
+        }
+
+        if (!m_impl->registerHdrOutputApi || m_impl->registerHdrOutputApi(
+                reinterpret_cast<void *>(&GetHdrOutput),
+                reinterpret_cast<void *>(&IsHdrOutputSupported),
+                reinterpret_cast<void *>(&SetHdrOutput),
+                reinterpret_cast<void *>(&GetHdrLuminance),
+                reinterpret_cast<void *>(&SetHdrLuminance)) == 0)
+        {
+            setManagedBridgeFailure("RegisterHdrOutputApi");
             return false;
         }
 

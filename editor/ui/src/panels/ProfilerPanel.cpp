@@ -255,6 +255,34 @@ namespace PlutoGE::ui
             ImGui::Text("  Tight bounds: %u; refined: %u; recovered: %u; budget limits: %u",
                         occlusion.tightBounds, occlusion.refined, occlusion.refinementRejected, occlusion.budgetExceeded);
         }
+        if (rhiScene.gpuDrivenDrawCount != 0)
+        {
+            if (rhiScene.gpuDrivenCountBatchCount != 0 && rhiScene.gpuDrivenCompactionValid)
+                ImGui::Text("GPU-driven opaque: %llu draws in %llu calls; %llu of %llu commands visible after compaction (delayed)",
+                            static_cast<unsigned long long>(rhiScene.gpuDrivenDrawCount),
+                            static_cast<unsigned long long>(rhiScene.gpuDrivenBatchCount),
+                            static_cast<unsigned long long>(rhiScene.gpuDrivenVisibleCommands),
+                            static_cast<unsigned long long>(rhiScene.gpuDrivenCompactedCommands));
+            else
+                ImGui::Text("GPU-driven opaque: %llu draws in %llu calls; not compacted",
+                            static_cast<unsigned long long>(rhiScene.gpuDrivenDrawCount),
+                            static_cast<unsigned long long>(rhiScene.gpuDrivenBatchCount));
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Standard opaque materials draw through a few multi-draw calls. With GPU occlusion culling on\n"
+                                  "(Occlusion culling: Cull), a compute pass packs the commands that survived it and each call\n"
+                                  "reads its draw count from the GPU, so hidden objects cost no command processing. Without\n"
+                                  "occlusion culling, or on GPUs without drawIndirectCount, hidden commands draw no instances.");
+            ImGui::Text("  Cluster culling: %llu draws split into %llu commands%s",
+                        static_cast<unsigned long long>(rhiScene.gpuDrivenClusteredDrawCount),
+                        static_cast<unsigned long long>(rhiScene.gpuDrivenCommandCount),
+                        rhiScene.gpuDrivenClusteredDrawCount == 0 ? "" :
+                        rhiScene.gpuDrivenClustersTested ? ", tested against this frame's depth" : ", untested (no depth hierarchy)");
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("With occlusion culling on Cull, meshes of more than 256 triangles draw as 256-triangle\n"
+                                  "clusters. Each cluster's box is tested against the view and the depth drawn so far, so the\n"
+                                  "hidden parts of a partly visible mesh skip vertex shading. Same image. Skinned and deforming\n"
+                                  "meshes and non-standard materials draw whole.");
+        }
         ImGui::Text("  Mode: %s", render::GeometryDiagnosticName(rhiScene.geometryDiagnosticMode));
         ImGui::Text("  Triangles: %llu opaque, %llu masked, %llu transparent, %llu outline",
                     static_cast<unsigned long long>(rhiScene.geometryTriangles[0]),
@@ -270,6 +298,18 @@ namespace PlutoGE::ui
                     static_cast<unsigned long long>(rhiScene.recordedShadowDrawsByCascade[1]),
                     static_cast<unsigned long long>(rhiScene.recordedShadowDrawsByCascade[2]),
                     static_cast<unsigned long long>(rhiScene.recordedShadowDrawsByCascade[3]));
+        ImGui::Text("  Closed-mesh casters: %llu draws drew only faces toward the sun",
+                    static_cast<unsigned long long>(rhiScene.shadowFaceCulledDrawCount));
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Watertight, one-sided, opaque meshes skip their faces turned from the light in shadow\n"
+                              "cascades (same shadows, about half the triangles). Open meshes, two-sided or masked\n"
+                              "materials and skinned meshes draw every face. Virtual shadow maps do not cull yet.");
+        ImGui::Text("  Position-only casters: %llu draws read 12 bytes a vertex",
+                    static_cast<unsigned long long>(rhiScene.positionStreamShadowDrawCount));
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Batched opaque cascade casters read a packed copy of each mesh's positions instead of\n"
+                              "the full 72-byte vertex (same shadows, a sixth of the vertex fetch). Masked, skinned or\n"
+                              "CPU-deformed meshes and meshes created with the geometry arena off read full vertices.");
         ImGui::Text("  Shadow cache: %llu hits, %llu updates, %llu allocated cascade targets",
                     static_cast<unsigned long long>(rhiScene.shadowCascadeCacheHitCount),
                     static_cast<unsigned long long>(rhiScene.shadowCascadeUpdateCount),
@@ -328,6 +368,33 @@ namespace PlutoGE::ui
         ImGui::Text("  Post process: %.2f ms, upscaler: %.2f ms, submit: %.2f ms",
                     rhiScene.postProcessRecordingMs, rhiScene.temporalUpscalerMs,
                     rhiScene.submitMs);
+        ImGui::Text("  Fused post passes: %llu folded into tone and color",
+                    static_cast<unsigned long long>(rhiScene.fusedPostPassCount));
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("A Bloom composite and an Auto Exposure application placed directly ahead of Tone\n"
+                              "Mapping, Gamma or Color Grading run inside the fused tone and color pass, saving a\n"
+                              "full-screen read and write each. Another effect between them keeps the passes separate.");
+        if (rhiScene.taaUpsampledResolveCount > 0)
+            ImGui::Text("  TAA: upsampling %u x %u to %u x %u", rhiScene.renderWidth, rhiScene.renderHeight,
+                        rhiScene.outputWidth, rhiScene.outputHeight);
+        else if (rhiScene.computeTaaResolveCount > 0)
+            ImGui::Text("  TAA: compute resolve at %u x %u", rhiScene.renderWidth, rhiScene.renderHeight);
+        if (ImGui::IsItemHovered() && (rhiScene.taaUpsampledResolveCount > 0 || rhiScene.computeTaaResolveCount > 0))
+            ImGui::SetTooltip("Upsampling: the quality tier's Render Scale (Quality Settings panel) renders\n"
+                              "below the output and TAA reconstructs it over several frames, drawing its resolve.\n"
+                              "Otherwise TAA resolves in a compute pass that reads each pixel's neighbourhood once\n"
+                              "per 8x8 tile.");
+        if (rhiScene.ddgiReflectionTraceTexels != 0 || rhiScene.ddgiReflectionTraceSkipped)
+        {
+            if (rhiScene.ddgiReflectionTraceSkipped)
+                ImGui::Text("  DDGI reflection trace: skipped, %s", rhiScene.ddgiReflectionTraceSkipped);
+            else
+                ImGui::Text("  DDGI reflection trace: %u texels (half resolution)", rhiScene.ddgiReflectionTraceTexels);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("DDGI's Reflection Trace marches the voxel scene along each glossy pixel's reflection\n"
+                                  "and reflects what it meets, shaded from the surface cache where it is on. Its cost is\n"
+                                  "the RHI DDGI / Reflection trace pass. Quality tiers below High turn it off.");
+        }
         ImGui::Text("  Camera stack composition: %.2f ms", rhiScene.cameraCompositionMs);
         for (const auto &scope : rhi.gpuScopes)
             ImGui::Text("%s: %.2f ms GPU, %.2f ms CPU recording", scope.name.c_str(),

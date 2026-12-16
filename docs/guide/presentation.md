@@ -153,15 +153,28 @@ Tune in this order so later effects do not obscure fundamental lighting errors:
 5. Bloom, grading, fog, depth of field, and motion blur: add enough to communicate
    the scene without hiding controls or important targets.
 
+Effect order matters for cost. Place **Bloom**, then **Auto Exposure**, directly
+ahead of **Tone Mapping**, **Gamma Correction** or **Color Grading**. In that
+order the renderer composites the bloom and applies the exposure inside the tone
+and color pass, which saves a full-screen pass for each. The image is the same. An
+effect placed between them, such as Chromatic Aberration, keeps the passes
+separate. The Profiler shows how many passes were folded on its "Fused post
+passes" line.
+
 SSAO approximates local occlusion. SSR and SSGI derive information from the camera
-view and cannot represent all off-screen geometry. Voxel cone tracing and other
-advanced GI paths have their own setup and cost; see [VCT world cache](../vct-world-cache.md).
+view and cannot represent all off-screen geometry. DDGI traces probes through a voxel
+scene instead, with its own setup and cost; see [DDGI](../DDGI.md).
 TAA uses temporal history, while FXAA is an image-space edge filter. Evaluate
 temporal artifacts in motion, not only in a screenshot.
 
 **Example: emissive sign.** Make its emissive material visible with bloom disabled,
 then enable bloom and tune it until the letters remain legible. If the whole scene
 is washed out, correct exposure/material intensity before increasing bloom quality.
+
+**HDR displays.** Built games can present in HDR10 or scRGB (Project Settings >
+Display > HDR Output) so highlights reach the display's peak brightness; UI stays at
+paper white. Without Windows' *Use HDR* the game falls back to SDR and logs why. See
+[HDR output](../HDR_OUTPUT.md).
 
 [FSR 2](../FSR2.md) and [DLSS](../DLSS.md) have dedicated build/runtime requirements.
 Follow those guides before exposing an upscaling option to players; test a fallback
@@ -170,7 +183,11 @@ and several output resolutions on the intended hardware.
 ## Physical sky and volumetric clouds
 
 PhysicalSkyComponent exposes Rayleigh/Mie scattering, ozone, sun and moon colors
-and intensity, exposure, and night-sky controls. The sun follows the scene's
+and intensity, exposure, and night-sky controls. Its *Atmosphere Model* is
+Physically Based for new skies: look-up tables with multiple scattering, a sky
+that changes with camera altitude, and *Aerial Perspective* haze over distant
+surfaces. Skies saved earlier keep the cheaper Analytic model. See
+[atmosphere models](../PHYSICAL_SKY_ATMOSPHERE.md). The sun follows the scene's
 directional light; rotate that light to change the time of day. Everything at
 night follows from it:
 

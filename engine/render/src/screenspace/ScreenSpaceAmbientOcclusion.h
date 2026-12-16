@@ -32,6 +32,9 @@ namespace PlutoGE::render
             float historyWeight = 0.9f, historyDepthThreshold = 0.02f, historyNormalThreshold = 0.85f;
             Estimator estimator = Estimator::Horizon;
             float specularOcclusion = 1.0f;
+            // Horizon estimator only: occluder thickness in metres for the visibility bitmask; 0 keeps the horizon
+            // search (every surface infinitely thick).
+            float thickness = 0.0f;
             bool halfResolution = true;
             // Writes visibility instead of the composite (diagnostic).
             bool aoOnly = false;

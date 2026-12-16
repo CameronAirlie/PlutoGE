@@ -34,6 +34,11 @@ float ssaoHorizonVisibility(float2 uv, float3 position, float3 normal,
     const uint slices = pattern.x;
     const uint steps = pattern.y;
     const float3 viewDirection = abs(pass.projection[3][2]) > 0.000001 ? normalize(-position) : float3(0,0,1);
+    // Lane 3.w: occluder thickness in metres. Above zero, each slice keeps a visibility bitmask (Therrien et al.,
+    // Screen Space Indirect Lighting with Visibility Bitmask, 2023): a sample hides only the sectors between its front
+    // surface and the same point `thickness` behind it, so light passes behind thin objects. Zero keeps the
+    // horizon search, which treats every surface as infinitely thick.
+    const float thickness = pass.parameters[3].w;
     float visibility = 0.0;
     for (uint slice=0; slice<slices; ++slice)
     {
@@ -52,6 +57,7 @@ float ssaoHorizonVisibility(float2 uv, float3 position, float3 normal,
         // cos(n + pi/2) and cos(n - pi/2).
         const float2 emptyHorizon = float2(-sinNormal, sinNormal);
         float2 horizon = emptyHorizon;
+        uint occludedSectors = 0u;
         for (uint step=0; step<steps; ++step)
         {
             // Stratified, center-heavy search preserves crevices without adding
@@ -70,10 +76,30 @@ float ssaoHorizonVisibility(float2 uv, float3 position, float3 normal,
                 const float3 delta = samplePosition-position;
                 const float distance = length(delta);
                 if (distance<=0.0001 || dot(delta,normal)<=bias) continue;
+                if (thickness > 0.0)
+                {
+                    if (distance > radius) continue;
+                    // The sectors, across the half circle about the normal, from the sample's front to its back.
+                    const float3 back = samplePosition - viewDirection * thickness - position;
+                    const float sideSign = side == 0 ? 1.0 : -1.0;
+                    const float frontAngle = sideSign * fastAcos(clamp(dot(delta, viewDirection) / distance, -1.0, 1.0));
+                    const float backAngle = sideSign * fastAcos(clamp(dot(normalize(back), viewDirection), -1.0, 1.0));
+                    const float2 span = saturate((float2(min(frontAngle, backAngle), max(frontAngle, backAngle)) -
+                                                  normalAngle) / pi + 0.5);
+                    const uint first = min(uint(span.x * 32.0), 31u);
+                    const uint count = min(uint(ceil(span.y * 32.0)), 32u) - first;
+                    occludedSectors |= count >= 32u ? 0xffffffffu : ((1u << count) - 1u) << first;
+                    continue;
+                }
                 const float falloff = saturate((radius-distance)/max(radius*0.5,0.0001));
                 const float cosine = dot(delta,viewDirection)/distance;
                 horizon[side] = max(horizon[side],lerp(emptyHorizon[side],cosine,falloff));
             }
+        }
+        if (thickness > 0.0)
+        {
+            visibility += 1.0 - float(countbits(occludedSectors)) / 32.0;
+            continue;
         }
         const float left = max(normalAngle-pi*0.5,-fastAcos(clamp(horizon.y,-1.0,1.0)));
         const float right = min(normalAngle+pi*0.5,fastAcos(clamp(horizon.x,-1.0,1.0)));

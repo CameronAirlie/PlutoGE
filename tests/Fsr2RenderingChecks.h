@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PlutoGE/render/BasicRenderer.h"
+#include "PlutoGE/render/DdgiPacket.h"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -54,14 +55,11 @@ void CheckFsr2Rendering(PlutoGE::render::BasicRenderer &renderer, Device &device
     draw.baseColorTexture = texture.Get();
     BasicLighting lighting; lighting.shadowsEnabled = false;
     lighting.ambientIntensity = 1; lighting.directionalIntensity = 0;
-    BasicPostProcessEffect effect{BasicPostProcessEffectType::VCTGI};
-    effect.historyOwner = &effect;
-    effect.quality = 1;
-    // Zero GI energy must leave scene detail intact, even with GI history on.
-    effect.parameters[0] = {40,0,1.2f,20};
-    effect.parameters[1] = {.35f,.92f,.25f,.9f};
-    effect.parameters[2] = {64,1,0,1};
-    effect.parameters[3] = {0,0,0,8};
+    // DDGI replaces the ambient light with its probes' (temporal probe history), which must leave the jittered material
+    // detail intact. Its irradiance differs from the ambient's, so detail is compared relative to brightness.
+    DdgiSettings gi;
+    const int giOwner = 0;
+    const auto effect = EncodeDdgiPacket(gi, &giOwner);
     const glm::mat4 projection(1);
     std::array<double,2> detail{};
     for (unsigned withGi = 0; withGi < 2; ++withGi)
@@ -77,12 +75,15 @@ void CheckFsr2Rendering(PlutoGE::render::BasicRenderer &renderer, Device &device
                         PostProcessDebugView::None, &frame, &projection);
         if (!renderer.WasTemporalUpscalerEvaluated()) throw std::runtime_error("FSR2 dispatch failed");
         const auto pixels = device.ReadTextureRgba8(renderer.GetColorTexture());
-        double contrast = 0;
+        double contrast = 0, brightness = 0;
         for (unsigned y = 48; y < 144; ++y)
             for (unsigned x = 24; x < 168; ++x)
+            {
                 contrast += std::abs(int(std::to_integer<unsigned char>(pixels[(y*192+x)*4])) -
                                      int(std::to_integer<unsigned char>(pixels[(y*192+x-1)*4])));
-        if (index >= 162) detail[withGi] += contrast;
+                brightness += std::to_integer<unsigned char>(pixels[(y*192+x)*4]);
+            }
+        if (index >= 162) detail[withGi] += contrast / std::max(brightness, 1.0);
     }
     }
     device.ReleaseTemporalUpscalerContext(987654);

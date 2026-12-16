@@ -184,7 +184,8 @@ namespace PlutoGE::core
         const auto width = static_cast<unsigned>(extents.width), height = static_cast<unsigned>(extents.height);
         if (swapchain->GetWidth() != width || swapchain->GetHeight() != height)
             if (!m_engine.GetRhiRenderService().Resize(width, height)) return;
-        if (!Render(status, width, height) || !swapchain->Present(GetTexture(), /*flipY=*/true))
+        // Through the render service, which encodes the frame when the display is in HDR.
+        if (!Render(status, width, height) || !m_engine.GetRhiRenderService().PresentTexture(GetTexture(), /*flipY=*/true))
             throw std::runtime_error("Could not present loading screen");
     }
 }

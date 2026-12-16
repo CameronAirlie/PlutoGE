@@ -4,6 +4,7 @@
 #include "LightVisibilitySlots.h"
 #include "../screenspace/ScreenSpacePass.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -54,6 +55,8 @@ namespace PlutoGE::render
         [[nodiscard]] rhi::TextureHandle Mask() const noexcept { return m_mask.Get(); }
         // Surfaces' light id to slot table for the prepared frame (all zero when nothing was prepared).
         [[nodiscard]] const LightVisibilitySlotTable &SlotTable() const noexcept { return m_table; }
+        // Each packed local light's slot plus one for the prepared frame (0 none), which its record carries.
+        [[nodiscard]] std::uint8_t LocalSlot(std::size_t id) const noexcept { return id < m_localSlots.size() ? m_localSlots[id] : 0; }
         // Slots the prepared frame gives a world test, and the source running them (null for none).
         [[nodiscard]] std::size_t TracedSlots() const noexcept { return m_tracedSlots; }
         [[nodiscard]] const ILightOcclusionSource *OcclusionSource() const noexcept { return m_source; }
@@ -69,6 +72,7 @@ namespace PlutoGE::render
         ScreenSpaceTarget m_mask;
         rhi::BufferHandle m_parameters;
         LightVisibilitySlotTable m_table{};
+        std::array<std::uint8_t, PLUTO_MAX_LOCAL_LIGHTS> m_localSlots{};
         ILightOcclusionSource *m_source = nullptr;
         std::size_t m_tracedSlots = 0;
     };

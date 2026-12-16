@@ -66,6 +66,11 @@ namespace PlutoGE::render
         s.metallic=glm::clamp(r[g.outputs0.z].x,0.0f,1.0f);
         s.roughness=glm::clamp(r[g.outputs0.w].x,.04f,1.0f);
         s.emission=glm::max(glm::vec3(r[g.outputs1.y]),glm::vec3(0));
+        const auto layer=[&](int packed){return r[(packed&255)-1];};
+        if(g.outputs2.x!=0)s.occlusion=glm::clamp(layer(g.outputs2.x).x,0.0f,1.0f);
+        if(g.outputs2.y!=0)s.clearCoat=glm::clamp(layer(g.outputs2.y).x,0.0f,1.0f);
+        if(g.outputs2.z!=0)s.clearCoatRoughness=glm::clamp(layer(g.outputs2.z).x,0.0f,1.0f);
+        if(g.outputs2.w!=0)s.anisotropy=(g.outputs2.w>>8)==2?glm::vec2(layer(g.outputs2.w)):glm::vec2(layer(g.outputs2.w).x,0.0f);
         return s;
     }
 

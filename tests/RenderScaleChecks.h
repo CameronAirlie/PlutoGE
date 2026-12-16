@@ -3,6 +3,8 @@
 // writes its own render-sized target, so the display pass stretches a complete image over the whole output. Before
 // auto exposure wrote into output-sized targets, only the top-left render-sized corner was filled.
 #include "PlutoGE/render/BasicRenderer.h"
+#include "PlutoGE/render/RhiPostProcessAdapter.h"
+#include "PlutoGE/render/postprocess/AutoExposureEffect.h"
 
 #include <array>
 #include <cmath>
@@ -28,7 +30,8 @@ void CheckRenderScaleOutput(PlutoGE::render::BasicRenderer &renderer, Device &, 
     lighting.shadowsEnabled = false;
     lighting.ambientIntensity = 0.5f;
     std::array<BasicPostProcessEffect, 2> effects{};
-    effects[0].type = BasicPostProcessEffectType::AutoExposure;
+    // The effect's own defaults: zero lanes would meter to an exposure of zero now the test package has the shaders.
+    effects[0] = *AdaptPostProcessEffect(AutoExposureEffect{});
     effects[1].type = BasicPostProcessEffectType::ToneMapping;
     // Half the output on each axis.
     if (!renderer.Resize(32, 32, 64, 64))

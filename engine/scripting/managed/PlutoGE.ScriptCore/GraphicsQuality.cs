@@ -65,17 +65,23 @@ public sealed record GraphicsQuality
     [QualitySetting("globalIllumination")] public bool GlobalIllumination { get; init; } = true;
     /// <summary>DDGI rays per probe ceiling, 32-256. A change restarts the probes.</summary>
     [QualitySetting("giRays")] public int GiRays { get; init; } = 256;
+    /// <summary>Allows DDGI's Reflection Trace (a voxel ray per glossy pixel at half resolution).</summary>
+    [QualitySetting("giReflectionTrace")] public bool GiReflectionTrace { get; init; } = true;
     /// <summary>Screen-space GI march steps ceiling, 4-32.</summary>
     [QualitySetting("ssgiSteps")] public int SsgiSteps { get; init; } = 32;
     /// <summary>Screen-space GI rays per pixel ceiling, 1-4.</summary>
     [QualitySetting("ssgiRays")] public int SsgiRays { get; init; } = 4;
-    /// <summary>Voxel cone tracing GI cones ceiling, 1-6.</summary>
-    [QualitySetting("vctCones")] public int VctCones { get; init; } = 6;
-    /// <summary>Share of the view voxel cone tracing GI is traced at, at most (0.25-1).</summary>
-    [QualitySetting("vctTraceResolution")] public float VctTraceResolution { get; init; } = 1;
+    /// <summary>Retired with voxel cone traced GI; has no effect.</summary>
+    [Obsolete("Voxel cone traced GI was retired (DDGI replaces it); this setting has no effect.")]
+    public int VctCones { get; init; } = 6;
+    /// <summary>Retired with voxel cone traced GI; has no effect.</summary>
+    [Obsolete("Voxel cone traced GI was retired (DDGI replaces it); this setting has no effect.")]
+    public float VctTraceResolution { get; init; } = 1;
     [QualitySetting("reflections")] public bool Reflections { get; init; } = true;
     /// <summary>Screen-space reflection march steps ceiling, 8-128.</summary>
     [QualitySetting("reflectionSteps")] public int ReflectionSteps { get; init; } = 128;
+    /// <summary>A Physical Sky's Physically Based atmosphere; off, it draws with the Analytic model.</summary>
+    [QualitySetting("physicallyBasedSky")] public bool PhysicallyBasedSky { get; init; } = true;
     /// <summary>Volumetric clouds. Fog is never skipped: the fog ceilings make it cheaper instead.</summary>
     [QualitySetting("volumetrics")] public bool Volumetrics { get; init; } = true;
     /// <summary>Volumetric cloud march steps ceiling, 8-128.</summary>
@@ -98,6 +104,9 @@ public sealed record GraphicsQuality
     [QualitySetting("particleDensity")] public float ParticleDensity { get; init; } = 1;
 
     // Post-processing
+    /// <summary>Share of the output resolution views with TAA render at (0.5-1); TAA upsamples to the output. Views
+    /// without TAA, or using DLSS or FSR2, render at full resolution.</summary>
+    [QualitySetting("renderScale")] public float RenderScale { get; init; } = 1;
     [QualitySetting("bloom")] public bool Bloom { get; init; } = true;
     /// <summary>Bloom downsample passes ceiling, 1-8.</summary>
     [QualitySetting("bloomPasses")] public int BloomPasses { get; init; } = 8;

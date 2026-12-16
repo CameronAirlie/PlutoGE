@@ -37,6 +37,8 @@ namespace PlutoGE::render::rhi
         void EndRendering() override;
         void SetViewport(const Viewport &viewport) override;
         void SetScissor(const Scissor &scissor) override;
+        void SetCullMode(CullMode mode) override;
+        [[nodiscard]] bool SupportsDynamicCullMode() const noexcept override;
         [[nodiscard]] bool SupportsDepthRegionClear() const noexcept override;
         void ClearDepthRegion(const Scissor &region, float depth) override;
         [[nodiscard]] bool SupportsColorRegionClear() const noexcept override;
@@ -53,6 +55,9 @@ namespace PlutoGE::render::rhi
         void DrawIndexedIndirect(BufferHandle buffer, std::size_t offset) override;
         [[nodiscard]] std::uint32_t MaxIndexedIndirectBatchSize() const noexcept override;
         void DrawIndexedIndirectBatch(BufferHandle buffer, std::size_t offset, std::uint32_t count) override;
+        [[nodiscard]] bool SupportsIndirectCount() const noexcept override;
+        void DrawIndexedIndirectCount(BufferHandle buffer, std::size_t offset, BufferHandle countBuffer,
+                                      std::size_t countOffset, std::uint32_t maxCount) override;
         bool QueueBufferReadback(BufferHandle, std::size_t, BufferReadbackCallback) override { return false; }
         void Draw(std::uint32_t vertexCount, std::uint32_t firstVertex = 0) override;
         void DrawIndexed(std::uint32_t indexCount, std::uint32_t firstIndex = 0, std::int32_t vertexOffset = 0) override;

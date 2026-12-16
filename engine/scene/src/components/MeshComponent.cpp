@@ -264,7 +264,7 @@ namespace PlutoGE::scene
             std::array<std::optional<glm::vec4>,3> emissionChannels;
             std::optional<float> subsurface;
             std::optional<float> occlusionStrength;
-            std::optional<float> clearCoat, clearCoatRoughness, sheenRoughness;
+            std::optional<float> clearCoat, clearCoatRoughness, sheenRoughness, anisotropy, anisotropyRotation;
             std::optional<glm::vec3> sheenColor;
             std::optional<glm::vec3> subsurfaceColor;
             std::optional<float> subsurfaceRadius;
@@ -318,6 +318,11 @@ namespace PlutoGE::scene
                 properties.push_back({prefix + "OcclusionStrength", PropertyType::Float, std::to_string(config.occlusionStrength)});
                 properties.push_back({prefix + "ClearCoat", PropertyType::Float, std::to_string(config.clearCoat)});
                 properties.push_back({prefix + "ClearCoatRoughness", PropertyType::Float, std::to_string(config.clearCoatRoughness)});
+                // Only when set, so scenes saved before anisotropy keep their bytes.
+                if (config.anisotropy != 0.0f)
+                    properties.push_back({prefix + "Anisotropy", PropertyType::Float, std::to_string(config.anisotropy)});
+                if (config.anisotropyRotation != 0.0f)
+                    properties.push_back({prefix + "AnisotropyRotation", PropertyType::Float, std::to_string(config.anisotropyRotation)});
                 properties.push_back({prefix + "SheenColor", PropertyType::String, SerializeVec3(config.sheenColor)});
                 properties.push_back({prefix + "SheenRoughness", PropertyType::Float, std::to_string(config.sheenRoughness)});
                 properties.push_back({prefix + "GraphVariableCount", PropertyType::String, std::to_string(config.shaderGraphVariables.size())});
@@ -493,6 +498,10 @@ namespace PlutoGE::scene
                 serializedMaterial.clearCoat = std::clamp(std::stof(value), 0.0f, 1.0f);
             else if (fieldName == "ClearCoatRoughness")
                 serializedMaterial.clearCoatRoughness = std::clamp(std::stof(value), 0.0f, 1.0f);
+            else if (fieldName == "Anisotropy")
+                serializedMaterial.anisotropy = std::clamp(std::stof(value), 0.0f, 1.0f);
+            else if (fieldName == "AnisotropyRotation")
+                serializedMaterial.anisotropyRotation = std::stof(value);
             else if (fieldName == "SheenColor")
                 serializedMaterial.sheenColor = glm::clamp(ParseVec3(value), glm::vec3(0.0f), glm::vec3(1.0f));
             else if (fieldName == "SheenRoughness")
@@ -630,6 +639,8 @@ namespace PlutoGE::scene
                 material.SetOcclusionStrength(*serializedMaterial.occlusionStrength);
             if (serializedMaterial.clearCoat) material.SetClearCoat(*serializedMaterial.clearCoat);
             if (serializedMaterial.clearCoatRoughness) material.SetClearCoatRoughness(*serializedMaterial.clearCoatRoughness);
+            if (serializedMaterial.anisotropy) material.SetAnisotropy(*serializedMaterial.anisotropy);
+            if (serializedMaterial.anisotropyRotation) material.SetAnisotropyRotation(*serializedMaterial.anisotropyRotation);
             if (serializedMaterial.sheenColor) material.SetSheenColor(*serializedMaterial.sheenColor);
             if (serializedMaterial.sheenRoughness) material.SetSheenRoughness(*serializedMaterial.sheenRoughness);
             if (serializedMaterial.subsurface.has_value())
@@ -1125,6 +1136,10 @@ namespace PlutoGE::scene
             properties.push_back({"GenerateLightmapUvs", PropertyType::Bool, "true"});
         if (m_lightmapScale != 1.0f)
             properties.push_back({"Lightmap Scale", PropertyType::Float, std::to_string(m_lightmapScale)});
+        if (m_lightChannels != 1)
+            properties.push_back({"Light Channels", PropertyType::Int, std::to_string(m_lightChannels)});
+        if (!m_receivesDecals)
+            properties.push_back({"Receive Decals", PropertyType::Bool, "false"});
         // Written only when set, so ordinary meshes serialize as before.
         if (!m_cameraHiddenJoints.empty())
             properties.push_back({"Camera Hidden Joints", PropertyType::String, CameraTagFilter::FormatTagList(m_cameraHiddenJoints)});
@@ -1289,6 +1304,13 @@ namespace PlutoGE::scene
             else if (property.name == "MinShadowLod")
             {
                 m_minShadowLod = std::clamp(std::stoi(property.value), 0, MaxMinShadowLod);
+            }
+            else if (property.name == "Receive Decals")
+                SetReceivesDecals(property.value == "true" || property.value == "1");
+            else if (property.name == "Light Channels")
+            {
+                try { SetLightChannels(std::uint8_t(std::clamp(std::stoi(property.value), 0, 255))); }
+                catch (const std::exception &) {}
             }
             else if (property.name == "Cast Shadows")
             {
@@ -2087,6 +2109,8 @@ namespace PlutoGE::scene
                 command.submeshIndex = static_cast<uint32_t>(submeshIndex);
                 command.minShadowLodIndex = static_cast<uint32_t>(m_minShadowLod);
                 command.castsShadow = m_castShadows;
+                command.lightChannels = m_lightChannels;
+                command.receivesDecals = m_receivesDecals;
                 if (m_drawDistance > 0.0f)
                     command.maxDrawDistance = m_drawDistance;
                 if (m_shadowDistance > 0.0f)

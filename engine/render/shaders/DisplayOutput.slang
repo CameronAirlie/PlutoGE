@@ -92,3 +92,20 @@ float4 fragmentMain(FullscreenVertexOutput input) : SV_Target
     }
     return float4(debugSample(debugViewMode, uv), 1.0);
 }
+
+// HDR output (docs/HDR_OUTPUT.md): the display target as fragmentMain writes it, for the UI to draw over, and the
+// unclamped image with its highlights for DisplayEncode.slang.
+struct HdrDisplayOutput
+{
+    float4 display : SV_Target0;
+    float4 hdr : SV_Target1;
+};
+
+[shader("fragment")]
+HdrDisplayOutput hdrMain(FullscreenVertexOutput input)
+{
+    HdrDisplayOutput output;
+    output.display = fragmentMain(input);
+    output.hdr = debugViewMode == 0 ? float4(clamp(sceneTexture.Sample(input.uv).rgb, 0.0, 64.0), 1.0) : output.display;
+    return output;
+}

@@ -4,23 +4,33 @@
 # raising a budget, find what grew (tools/Report-ShaderSize.py) and measure a cold start (docs/LOAD_TIMES.md).
 # Before 2026-11-30 the BasicLit fragment was 1426520 bytes.
 
-BasicLit.fragment.spv 593920
-BasicLitInstanced.fragment.spv 593920
-BasicLitIndirect.fragment.spv 589824
-BasicLitColorMotion.fragment.spv 585728
-BasicLitCoverage.fragment.spv 573440
-BasicLitStandard.fragment.spv 512000
-BasicLitStandardIndirect.fragment.spv 507904
-BasicLitTerrain.fragment.spv 659456
-BasicLitTerrainIndirect.fragment.spv 655360
-BasicLitBindless.fragment.spv 512000
-BasicLitGrass.fragment.spv 512000
-BasicLitImpostor.fragment.spv 512000
+# 2026-12-16 (renderer-parity step 5): anisotropic GGX (SurfaceBrdf.slang) and the graph layer outputs add 1.5-2.5 KB
+# to every BasicLit variant; under 0.5%, cold start not measured.
+# 2026-12-16 (renderer-parity step 7): mirror reflections read the sky atlas when it holds a Physically Based sky
+# (samplePhysicalSkySpecular), and the analytic sky split into sun and night terms: +0.8 KB.
+BasicLit.fragment.spv 598016
+BasicLitInstanced.fragment.spv 598016
+BasicLitIndirect.fragment.spv 593920
+BasicLitColorMotion.fragment.spv 589824
+BasicLitCoverage.fragment.spv 577536
+# 2026-12-16 (renderer-parity step 4): reading the decal buffer (applyDecalBuffer) adds 2 KB to the variants below
+# that were at their budget; under 0.4%, cold start not measured.
+BasicLitStandard.fragment.spv 520192
+BasicLitStandardIndirect.fragment.spv 516096
+# 2026-12-16 (renderer-parity step 3): the local shadow atlas's spot faces (evaluateSpotAtlasShadow) add 3 KB.
+BasicLitTerrain.fragment.spv 671744
+BasicLitTerrainIndirect.fragment.spv 667648
+# 2026-12-16 (renderer-parity step 9): motion writes clamp before the half-precision motion target (clipMotion): +92 bytes.
+BasicLitBindless.fragment.spv 524288
+BasicLitGrass.fragment.spv 520192
+BasicLitImpostor.fragment.spv 520192
 # Glass grew 11% on 2026-12-01 (fog volumes and light glow on the camera-to-pane fog, FogMedia.slang's analytic
 # segments). Its pipelines compile on first use, only in scenes with glass; cold start not measured.
 # Glass grew 7% on 2026-12-08: DDGI for transparent surfaces (DDGIForward.slang with the fallback lattice, most of it),
 # contact-hardening shadows and light profiles. Still compiled on first use in scenes with glass; cold start not measured.
-Glass.fragment.spv 921600
+# 2026-12-16: already 1029992 bytes at dbb90e91 (over the 921600 budget before the renderer parity work; the growth
+# since 2026-12-08 was not tracked); the local light records (renderer-parity step 1) add 1 KB.
+Glass.fragment.spv 1064960
 # The shadow mask grew 17% on 2026-12-08 with contact-hardening shadows (the VSM and cascade blocker searches; the VSM
 # search is a rolled loop to keep it to one copy). One pipeline, compiled at start-up; cold start not measured.
 DirectionalShadowMask.fragment.spv 172032

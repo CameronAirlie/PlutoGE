@@ -123,6 +123,8 @@ bool deferredSurfaceLight(float4 screenPosition, out DeferredSurfaceLight light)
         receiver.screenPosition = float4(screenPosition.xy, depth, 1.0);
         receiver.occlusion = material.a;
         receiver.diffuseTransmittance = 0.0;
+        // Only draws on the default channel defer their local lights (DeferredLocalLightEligible).
+        receiver.lightChannels = 1u;
         const SurfaceLayers layers = surfaceLayers(brdf, 0.0, 0.0, float3(0.0), 0.0);
         ShaderGraphState graphState = (ShaderGraphState)0;
         float3 lighting = 0.0, specular = 0.0;

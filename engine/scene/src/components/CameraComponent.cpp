@@ -494,7 +494,8 @@ namespace PlutoGE::scene
         for (const auto &[index, serializedEffect] : serializedEffects)
             legacy.push_back({serializedEffect.typeName, serializedEffect.enabled, serializedEffect.parameters});
         m_postProcess.SetLegacyHeightFog(assets::LegacyHeightFog(legacy));
-        for (auto &[index, serializedEffect] : serializedEffects)
+        assets::MigrateRetiredPostProcessEffects(legacy, "A camera");
+        for (auto &serializedEffect : legacy)
         {
             auto effect = render::CreatePostProcessEffect(serializedEffect.typeName);
             if (!effect)

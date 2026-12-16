@@ -456,6 +456,10 @@ namespace PlutoGE::ui
                << rhiScene.materialPreparationHits << " reused\n";
         report << "RHI shader graph draws: " << rhiScene.graphSpecializedDraws << " specialised / "
                << rhiScene.graphInterpretedDraws << " interpreted (pending, unsupported backend or no Slang runtime)\n";
+        report << "RHI local shadows: " << rhiScene.localShadowMaps << " in the atlas, " << rhiScene.droppedLocalShadows
+               << " casters without one\n";
+        report << "RHI local lights: " << rhiScene.shadedLocalLights << " shaded, " << rhiScene.droppedLocalLights
+               << " over the budget (unlit)\n";
         report << "RHI occlusion mode: " << render::OcclusionModeName(rhiScene.occlusionMode)
                << ", active: " << rhiScene.occlusionActive << "\n";
         if (rhiScene.occlusionActive && rhiScene.occlusion.available)
@@ -499,6 +503,20 @@ namespace PlutoGE::ui
                << rhiScene.recordedShadowDrawsByCascade[2] << ", "
                << rhiScene.recordedShadowDrawsByCascade[3] << " by cascade; "
                << rhiScene.shadowObjectUploadCount << " object uploads)\n";
+        report << "RHI shadow closed-mesh casters (faces toward the light only): " << rhiScene.shadowFaceCulledDrawCount << " draws\n";
+        report << "RHI shadow position-stream casters (12-byte vertex fetch): " << rhiScene.positionStreamShadowDrawCount << " draws\n";
+        report << "RHI GPU-driven opaque: " << rhiScene.gpuDrivenDrawCount << " draws as " << rhiScene.gpuDrivenCommandCount
+               << " commands (" << rhiScene.gpuDrivenClusteredDrawCount << " split into clusters"
+               << (rhiScene.gpuDrivenClustersTested ? ", tested" : "") << ") in " << rhiScene.gpuDrivenBatchCount
+               << " multi-draw calls, " << rhiScene.gpuDrivenCountBatchCount << " with compacted counts";
+        if (rhiScene.gpuDrivenCompactionValid)
+            report << " (delayed: " << rhiScene.gpuDrivenVisibleCommands << " of " << rhiScene.gpuDrivenCompactedCommands
+                   << " commands visible)";
+        report << "\n";
+        if (rhiScene.ddgiReflectionTraceSkipped)
+            report << "RHI DDGI reflection trace: skipped, " << rhiScene.ddgiReflectionTraceSkipped << "\n";
+        else if (rhiScene.ddgiReflectionTraceTexels != 0)
+            report << "RHI DDGI reflection trace: " << rhiScene.ddgiReflectionTraceTexels << " half-resolution texels\n";
         report << "RHI shadow cascade cache: " << rhiScene.shadowCascadeCacheHitCount << " hits, "
                << rhiScene.shadowCascadeUpdateCount << " updates, " << rhiScene.shadowCascadeTargetCount << " allocated targets; "
                << rhiScene.retainedShadowCascades << " projections retained\n";
@@ -563,6 +581,10 @@ namespace PlutoGE::ui
         report << "RHI instance binning CPU: " << rhiScene.instanceBinningMs << " ms\n";
         report << "RHI geometry recording CPU: " << rhiScene.geometryRecordingMs << " ms\n";
         report << "RHI post-process recording CPU: " << rhiScene.postProcessRecordingMs << " ms\n";
+        report << "RHI fused post passes (bloom composite, exposure apply): " << rhiScene.fusedPostPassCount << "\n";
+        report << "RHI TAA: " << rhiScene.computeTaaResolveCount << " compute resolves, "
+               << rhiScene.taaUpsampledResolveCount << " upsampled (" << rhiScene.renderWidth << "x" << rhiScene.renderHeight
+               << " to " << rhiScene.outputWidth << "x" << rhiScene.outputHeight << ")\n";
         report << "RHI camera stack composition CPU: " << rhiScene.cameraCompositionMs << " ms\n";
         report << "RHI temporal upscaler CPU: " << rhiScene.temporalUpscalerMs << " ms\n";
         report << "RHI submit CPU: " << rhiScene.submitMs << " ms\n";

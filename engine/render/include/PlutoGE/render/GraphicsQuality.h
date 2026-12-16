@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PlutoGE/render/BasicRenderer.h"
+#include "PlutoGE/render/DdgiSettings.h"
 #include "PlutoGE/render/QualityDetail.h"
 #include "PlutoGE/render/TextureResolution.h"
 #include <algorithm>
@@ -40,12 +41,12 @@ namespace PlutoGE::render
         static constexpr std::uint32_t MinCloudSteps = 8, MaxCloudSteps = 128;
         static constexpr float MinCloudResolution = 0.25f, MinParticleDensity = 0.1f;
         static constexpr std::uint32_t MinPointShadowResolution = 128, MaxPointShadowResolution = 512;
+        static constexpr std::uint32_t MinLocalShadowMaps = 0, MaxLocalShadowMaps = 32;
         static constexpr std::uint32_t MinBloomPasses = 1, MaxBloomPasses = 8;
         // DepthOfFieldQuality and MotionBlurQuality: Balanced, High, Cinematic.
         static constexpr std::uint32_t MaxEffectQualityLevel = 2;
         static constexpr std::uint32_t MinSsgiSteps = 4, MaxSsgiSteps = 32, MinSsgiRays = 1, MaxSsgiRays = 4;
-        static constexpr std::uint32_t MinVctCones = 1, MaxVctCones = 6;
-        static constexpr float MinVctTraceResolution = 0.25f;
+        static constexpr float MinRenderScale = 0.5f;
 
         bool enabled = false;
 
@@ -70,6 +71,8 @@ namespace PlutoGE::render
         std::uint32_t spotShadowResolution = MaxSpotShadowResolution;
         // Point lights' cube-face resolution in the point shadow atlas (BasicLighting::pointShadowResolution).
         std::uint32_t pointShadowResolution = MaxPointShadowResolution;
+        // Local lights given shadow maps in the local light shadow atlas (BasicLighting::localShadowMapLimit).
+        std::uint32_t localShadowMaps = MaxLocalShadowMaps;
         // Screen-space contact shadows from the sun and local lights.
         bool contactShadows = true;
         // Distant shadows past the shadow distance: terrain and forest canopies (BasicLighting::distantShadows).
@@ -90,13 +93,16 @@ namespace PlutoGE::render
         bool globalIllumination = true;
         // DDGI rays per probe. A change rebuilds the probe volume, which then converges afresh.
         std::uint32_t giRays = MaxGiRays;
-        // Screen-space GI march steps and rays per pixel; voxel cone tracing GI's cones and trace resolution share.
+        // DDGI's Reflection Trace: a voxel ray per glossy pixel at half resolution (DdgiSettings::reflectionTrace).
+        bool giReflectionTrace = true;
+        // Screen-space GI march steps and rays per pixel.
         std::uint32_t ssgiSteps = MaxSsgiSteps;
         std::uint32_t ssgiRays = MaxSsgiRays;
-        std::uint32_t vctCones = MaxVctCones;
-        float vctTraceResolution = 1.0f;
         bool reflections = true;
         std::uint32_t reflectionSteps = MaxReflectionSteps;
+        // A Physical Sky set to the Physically Based atmosphere (AtmosphereConfig.h) keeps it; off, it draws with the
+        // analytic model (about 0.3 ms less on an integrated GPU, no aerial perspective).
+        bool physicallyBasedSky = true;
         // Volumetric clouds. Fog is not skipped by any tier: the fog ceilings make it cheaper instead.
         bool volumetrics = true;
         std::uint32_t cloudSteps = MaxCloudSteps;
@@ -115,8 +121,10 @@ namespace PlutoGE::render
         // simulated and drawn.
         float particleDensity = 1.0f;
 
-        // Post-processing: switches, bloom's downsample passes, and depth of field's and motion blur's quality levels
-        // (0 Balanced, 1 High, 2 Cinematic).
+        // Post-processing: the share of the output resolution views with TAA render at (TAA upsamples to the output),
+        // switches, bloom's downsample passes, and depth of field's and motion blur's quality levels (0 Balanced,
+        // 1 High, 2 Cinematic).
+        float renderScale = 1.0f;
         bool bloom = true;
         std::uint32_t bloomPasses = MaxBloomPasses;
         bool depthOfField = true;
@@ -144,6 +152,7 @@ namespace PlutoGE::render
         void Apply(BasicLighting &lighting) const noexcept
         {
             if (!enabled) return;
+            if (!physicallyBasedSky) lighting.physicalSkyAtmosphere = glm::vec4(0.0f);
             lighting.shadowResolution = std::min(lighting.shadowResolution, shadowResolution);
             lighting.shadowCascadeCount = std::min(lighting.shadowCascadeCount, shadowCascades);
             lighting.shadowDistance = lighting.shadowDistance > 0 ? std::min(lighting.shadowDistance, shadowDistance) : shadowDistance;
@@ -152,6 +161,7 @@ namespace PlutoGE::render
             if (cascadedShadows) lighting.shadowMethod = ShadowMethod::Cascaded;
             lighting.virtualShadowSpotResolution = std::min(lighting.virtualShadowSpotResolution, spotShadowResolution);
             lighting.pointShadowResolution = std::min(lighting.pointShadowResolution, pointShadowResolution);
+            lighting.localShadowMapLimit = std::min<std::size_t>(lighting.localShadowMapLimit, localShadowMaps);
             lighting.foliageDetail = std::min(lighting.foliageDetail, foliageDetail);
             lighting.drawDistanceScale = std::min(lighting.drawDistanceScale, drawDistance);
             if (!contactShadows) lighting.contactShadowLength = 0.0f;
@@ -177,6 +187,9 @@ namespace PlutoGE::render
             if (!enabled) return;
             switch (effect.type)
             {
+            case BasicPostProcessEffectType::PhysicalSky: // atmosphere.x: the Physically Based model
+                if (!physicallyBasedSky) effect.atmosphere = glm::vec4(0.0f);
+                break;
             case BasicPostProcessEffectType::SSAO: // quality: kernel samples (AdaptSsao)
                 effect.quality = std::min(effect.quality, ambientOcclusionSamples);
                 break;
@@ -185,14 +198,16 @@ namespace PlutoGE::render
                 break;
             case BasicPostProcessEffectType::DDGI: // quality: blended rays per probe (EncodeDdgiPacket)
                 effect.quality = std::min(effect.quality, giRays);
+                // lane 2.y: the switches (DdgiReflectionTraceFlag)
+                if (!giReflectionTrace)
+                {
+                    const auto flags = static_cast<std::uint32_t>(std::max(std::lround(effect.parameters[2].y), 0L));
+                    effect.parameters[2].y = static_cast<float>(flags & ~DdgiReflectionTraceFlag);
+                }
                 break;
             case BasicPostProcessEffectType::SSGI: // quality: march steps; lane 1.x: rays per pixel (AdaptSsgi)
                 effect.quality = std::min(effect.quality, ssgiSteps);
                 effect.parameters[1].x = std::min(effect.parameters[1].x, static_cast<float>(ssgiRays));
-                break;
-            case BasicPostProcessEffectType::VCTGI: // quality: cones; lane 2.z: trace resolution divisor (AdaptVctgi)
-                effect.quality = std::min(effect.quality, vctCones);
-                effect.parameters[2].z = std::max(effect.parameters[2].z, static_cast<float>(ResolutionDivisor(vctTraceResolution)));
                 break;
             case BasicPostProcessEffectType::Bloom: // quality: downsample passes (AdaptBloom)
                 effect.quality = std::min(effect.quality, bloomPasses);
@@ -256,6 +271,11 @@ namespace PlutoGE::render
         [[nodiscard]] bool AllowsContactShadows() const noexcept { return !enabled || contactShadows; }
         // Local lights carry their own traced-shadow flag; clear it unless this allows them.
         [[nodiscard]] bool AllowsTracedShadows() const noexcept { return !enabled || tracedShadows; }
+        // A Physically Based sky's atmosphere (BasicPostProcessEffect::atmosphere); clear it unless this allows it.
+        [[nodiscard]] bool AllowsPhysicallyBasedSky() const noexcept { return !enabled || physicallyBasedSky; }
+        // The share of the output resolution a view with native TAA renders at (step 13 of
+        // docs/dev/renderer-parity-plan.md). SDK upscalers keep their own quality modes.
+        [[nodiscard]] float RenderScale() const noexcept { return enabled ? std::clamp(renderScale, MinRenderScale, 1.0f) : 1.0f; }
 
         // Caps a detail grass layer's density and distances; the renderer sanitizes the result.
         void Apply(DetailGrassLayer &layer) const noexcept
@@ -275,8 +295,7 @@ namespace PlutoGE::render
             {
             case BasicPostProcessEffectType::SSAO: return ambientOcclusion;
             case BasicPostProcessEffectType::SSGI:
-            case BasicPostProcessEffectType::DDGI:
-            case BasicPostProcessEffectType::VCTGI: return globalIllumination;
+            case BasicPostProcessEffectType::DDGI: return globalIllumination;
             case BasicPostProcessEffectType::SSR: return reflections;
             // Fog is the scene's own medium (a Height Fog, Fog Volumes): every tier draws it, at its fog ceilings.
             case BasicPostProcessEffectType::VolumetricCloud: return volumetrics;

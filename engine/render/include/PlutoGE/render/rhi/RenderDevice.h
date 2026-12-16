@@ -97,6 +97,11 @@ namespace PlutoGE::render::rhi
         virtual void EndRendering() = 0;
         virtual void SetViewport(const Viewport &viewport) = 0;
         virtual void SetScissor(const Scissor &scissor) = 0;
+        // The cull mode of the following draws until the next BindPipeline, for pipelines created with
+        // GraphicsPipelineDescriptor::dynamicCullMode; ignored by others and by contexts that cannot (see
+        // SupportsDynamicCullMode).
+        virtual void SetCullMode(CullMode mode) { (void)mode; }
+        [[nodiscard]] virtual bool SupportsDynamicCullMode() const noexcept { return false; }
         [[nodiscard]] virtual bool SupportsDepthRegionClear() const noexcept { return false; }
         // Requires an active depth attachment. Clears only the given rectangle;
         // used by cached atlases without discarding neighbouring tiles.
@@ -128,6 +133,13 @@ namespace PlutoGE::render::rhi
             for (std::uint32_t index = 0; index < count; ++index)
                 DrawIndexedIndirect(buffer, offset + index * 20);
         }
+        // True when the draw count of a multi-draw can come from a buffer (Vulkan 1.2 drawIndirectCount). Implies a
+        // nonzero MaxIndexedIndirectBatchSize.
+        [[nodiscard]] virtual bool SupportsIndirectCount() const noexcept { return false; }
+        // Draws min(the 32-bit count at `countOffset` in `countBuffer`, maxCount) consecutive five-word commands
+        // from `offset`. maxCount is at most MaxIndexedIndirectBatchSize; both offsets are four-byte aligned.
+        virtual void DrawIndexedIndirectCount(BufferHandle, std::size_t, BufferHandle, std::size_t, std::uint32_t)
+        { throw std::logic_error("Indirect-count drawing is unsupported"); }
         // Diagnostic snapshots only. Delivery occurs at a later completed frame;
         // this must never add a fence wait or participate in rendering decisions.
         using BufferReadbackCallback = std::function<void(std::span<const std::byte>)>;
@@ -213,6 +225,8 @@ namespace PlutoGE::render::rhi
         std::uint32_t width = 0;
         std::uint32_t height = 0;
         bool vSync = true;
+        DisplayOutputMode outputMode = DisplayOutputMode::Sdr;
+        DisplayOutputLuminance luminance;
     };
 
     class ISwapchain
@@ -229,8 +243,18 @@ namespace PlutoGE::render::rhi
         virtual bool Resize(std::uint32_t width, std::uint32_t height) = 0;
         virtual void SetOverlayPreparation(OverlayRecorder recorder) { (void)recorder; }
         virtual void SetOverlayRecorder(OverlayRecorder recorder) { (void)recorder; }
-        // Flip the source vertically when presenting bottom-up scene output on Vulkan.
+        // Flip the source vertically when presenting bottom-up scene output on Vulkan. In an HDR mode the source
+        // must already be encoded for it (DisplayOutputEncoder.h).
         virtual bool Present(TextureHandle source, bool flipY = false) = 0;
+
+        // The mode frames are presented in: the requested one, or Sdr when the display cannot show it.
+        [[nodiscard]] virtual DisplayOutputMode GetOutputMode() const noexcept { return DisplayOutputMode::Sdr; }
+        // Whether the display, driver and OS currently offer `mode`.
+        [[nodiscard]] virtual bool SupportsOutputMode(DisplayOutputMode mode) const { return mode == DisplayOutputMode::Sdr; }
+        // Requests `mode`. False when it is not offered; the swapchain then presents in Sdr.
+        virtual bool SetOutputMode(DisplayOutputMode mode) { return mode == DisplayOutputMode::Sdr; }
+        [[nodiscard]] virtual DisplayOutputLuminance GetOutputLuminance() const noexcept { return {}; }
+        virtual void SetOutputLuminance(const DisplayOutputLuminance &luminance) { (void)luminance; }
     };
 
     class IRenderDevice

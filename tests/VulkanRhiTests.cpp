@@ -48,6 +48,8 @@
 #include "ParticlePointRenderingChecks.h"
 #include "ParticleScatteringRenderingChecks.h"
 #include "DecalRenderingChecks.h"
+#include "AnisotropyRenderingChecks.h"
+#include "AutoExposureChecks.h"
 #include "SeeThroughRenderingChecks.h"
 #include "PlutoGE/render/BasicRenderer.h"
 #include "PlutoGE/render/rhi/vulkan/VulkanDevice.h"
@@ -68,6 +70,11 @@
 #include "BufferUploadChecks.h"
 #include "SkyQuadratureChecks.h"
 #include "NightSkyChecks.h"
+#include "AtmosphereChecks.h"
+#include "HdrOutputChecks.h"
+#include "ShadowFaceCullingChecks.h"
+#include "PostPassFusionChecks.h"
+#include "ComputeTaaChecks.h"
 #include "SsrRenderingChecks.h"
 #include "TemporalMotionRenderingChecks.h"
 #include "TextureMipRenderingChecks.h"
@@ -76,11 +83,10 @@
 #include "DeferredCaptureChecks.h"
 #include "DeferredLocalLightChecks.h"
 #include "PrepassedCoverageChecks.h"
-#include "VctWorldCacheRenderingChecks.h"
 #include "GlobalIlluminationRenderingChecks.h"
 #include "RayTracedReflectionChecks.h"
 #include "LightOcclusionRenderingChecks.h"
-#include "VctPublicationChecks.h"
+#include "VoxelSceneChecks.h"
 #include "VirtualShadowPerformanceChecks.h"
 #include "VirtualShadowStaticLayerChecks.h"
 #include "VsmOnlyRenderingChecks.h"
@@ -143,6 +149,9 @@ int main(int argc, char **argv)
         BasicRendererShaderPackage shaders;
         shaders.vertex.spirv = ReadSpirv("BasicLit.vertex.spv");
         shaders.skyQuadrature = { { .spirv = ReadSpirv("SkyQuadrature.vertex.spv") }, { .spirv = ReadSpirv("SkyQuadrature.fragment.spv") } };
+        shaders.skyAtmosphere = { { .spirv = ReadSpirv("PhysicalSkyAtmosphere.vertex.spv") }, { .spirv = ReadSpirv("PhysicalSkyAtmosphere.fragment.spv") } };
+        shaders.atmosphereLuts = { { { .spirv = ReadSpirv("AtmosphereTransmittance.fragment.spv") }, { .spirv = ReadSpirv("AtmosphereMultipleScattering.fragment.spv") },
+                                     { .spirv = ReadSpirv("AtmosphereSkyView.fragment.spv") }, { .spirv = ReadSpirv("AtmosphereAerialPerspective.fragment.spv") } } };
         shaders.cloudShadow = { { .spirv = ReadSpirv("CloudShadow.vertex.spv") }, { .spirv = ReadSpirv("CloudShadow.fragment.spv") } };
         shaders.cloudTemporal = { { .spirv = ReadSpirv("CloudTemporal.vertex.spv") }, { .spirv = ReadSpirv("CloudTemporal.fragment.spv") } };
         shaders.directionalShadowMask = { { .spirv = ReadSpirv("DirectionalShadowMask.vertex.spv") },
@@ -208,6 +217,7 @@ int main(int argc, char **argv)
         }
         shaders.displayOutput.vertex.spirv = ReadSpirv("DisplayOutput.vertex.spv");
         shaders.displayOutput.fragment.spirv = ReadSpirv("DisplayOutput.fragment.spv");
+        shaders.displayOutputHdr = { { .spirv = ReadSpirv("DisplayOutputHdr.vertex.spv") }, { .spirv = ReadSpirv("DisplayOutputHdr.fragment.spv") } };
         shaders.outline = {{.spirv = ReadSpirv("SelectionOutline.vertex.spv")}, {.spirv = ReadSpirv("SelectionOutline.fragment.spv")}};
         shaders.backgroundMotion = {{.spirv = ReadSpirv("BackgroundMotion.vertex.spv")}, {.spirv = ReadSpirv("BackgroundMotion.fragment.spv")}};
         shaders.upscalerSharpening = {{.spirv = ReadSpirv("UpscalerSharpening.vertex.spv")}, {.spirv = ReadSpirv("UpscalerSharpening.fragment.spv")}};
@@ -238,7 +248,8 @@ int main(int argc, char **argv)
                         .gather = fullscreen("DDGIGather"), .upsampledApply = fullscreen("DDGIUpsampledApply"),
                         .rayQueryTrace = {.spirv = ReadSpirv("DDGIRayQueryTrace.compute.spv")},
                         .rayQueryTraceTextured = {.spirv = ReadSpirv("DDGIRayQueryTraceTextured.compute.spv")},
-                        .rayQueryVisibility = {.spirv = ReadSpirv("DDGIRayQueryVisibility.compute.spv")}};
+                        .rayQueryVisibility = {.spirv = ReadSpirv("DDGIRayQueryVisibility.compute.spv")},
+                        .reflectionTrace = {.spirv = ReadSpirv("DDGIReflectionTrace.compute.spv")}};
         loadPostProcess(BasicPostProcessEffectType::SSR, "SSR");
         loadPostProcess(BasicPostProcessEffectType::VolumetricFog, "VolumetricFog");
         loadPostProcess(BasicPostProcessEffectType::PhysicalSky, "PhysicalSky");
@@ -268,6 +279,9 @@ int main(int argc, char **argv)
         loadPostProcess(BasicPostProcessEffectType::ChromaticAberration, "ChromaticAberration");
         loadPostProcess(BasicPostProcessEffectType::LensFlare, "LensFlare");
         loadPostProcess(BasicPostProcessEffectType::MotionBlur, "MotionBlur");
+        // The shipped package fuses tone and color passes; other checks here compare against separate passes.
+        if (argc > 1 && std::string_view(argv[1]) == "--post-pass-fusion")
+            shaders.fusedColor = spirvPass("FusedColor");
         constexpr std::array<const char *, 4> bloomModules{
             "BloomPrefilter", "BloomDownsample", "BloomUpsample", "BloomComposite"};
         for (std::size_t index = 0; index < bloomModules.size(); ++index)
@@ -295,22 +309,22 @@ int main(int argc, char **argv)
         }
         shaders.vctCompute[0].spirv = ReadSpirv("VCTResolve.compute.spv");
         shaders.vctCompute[1].spirv = ReadSpirv("VCTDirectionalMip.compute.spv");
-        shaders.vctCompute[2].spirv = ReadSpirv("VCTProbeUpdate.compute.spv");
-        shaders.vctCompute[4].spirv = ReadSpirv("VCTRelight.compute.spv");
-        shaders.vctCompute[3].spirv = ReadSpirv("VCTBounceUpdate.compute.spv");
+        shaders.vctCompute[2].spirv = ReadSpirv("VCTBounceUpdate.compute.spv");
+        shaders.vctCompute[3].spirv = ReadSpirv("VCTRelight.compute.spv");
         shaders.vctVoxelization.vertexShader.spirv = ReadSpirv("VCTVoxelize.vertex.spv");
         shaders.vctVoxelization.geometryShader.spirv = ReadSpirv("VCTVoxelize.geometry.spv");
         shaders.vctVoxelization.fragmentShader.spirv = ReadSpirv("VCTVoxelize.fragment.spv");
-        constexpr std::array<const char *, 2> vctModules{"VCTConeTrace", "VCTTemporal"};
-        for (std::size_t index = 0; index < vctModules.size(); ++index)
-        {
-            shaders.vctPostProcess[index].vertex.spirv = ReadSpirv((std::string(vctModules[index]) + ".vertex.spv").c_str());
-            shaders.vctPostProcess[index].fragment.spirv = ReadSpirv((std::string(vctModules[index]) + ".fragment.spv").c_str());
-        }
         shaders.particles.vertexShader.spirv = ReadSpirv("Particles.vertex.spv");
         shaders.particleInstancedVertex.spirv = ReadSpirv("ParticlesInstanced.vertex.spv");
         shaders.decals = { { .spirv = ReadSpirv("Decals.vertex.spv") }, { .spirv = ReadSpirv("Decals.fragment.spv") } };
         shaders.decalSnapshot = { { .spirv = ReadSpirv("DecalSnapshot.vertex.spv") }, { .spirv = ReadSpirv("DecalSnapshot.fragment.spv") } };
+        shaders.lightCookieCopy = { { .spirv = ReadSpirv("LightCookieCopy.vertex.spv") }, { .spirv = ReadSpirv("LightCookieCopy.fragment.spv") } };
+        shaders.autoExposure[0] = {{.spirv = ReadSpirv("AutoExposureMeter.vertex.spv")}, {.spirv = ReadSpirv("AutoExposureMeter.fragment.spv")}};
+        shaders.autoExposure[1] = {{.spirv = ReadSpirv("AutoExposureApply.vertex.spv")}, {.spirv = ReadSpirv("AutoExposureApply.fragment.spv")}};
+        shaders.autoExposureHistogram[0].spirv = ReadSpirv("AutoExposureHistogramClear.compute.spv");
+        shaders.taaCompute.spirv = ReadSpirv("TAACompute.compute.spv");
+        shaders.autoExposureHistogram[1].spirv = ReadSpirv("AutoExposureHistogramBuild.compute.spv");
+        shaders.decalBuffer = { { .spirv = ReadSpirv("DecalBuffer.vertex.spv") }, { .spirv = ReadSpirv("DecalBuffer.fragment.spv") } };
         shaders.particles.fragmentShader.spirv = ReadSpirv("Particles.fragment.spv");
         LoadRenderOptimizationShaders(shaders);
         if (argc > 1 && std::string_view(argv[1]) == "--source-texture-refresh")
@@ -411,6 +425,7 @@ int main(int argc, char **argv)
         if (argc > 1 && std::string_view(argv[1]) == "--ssao-only")
         {
             CheckSsaoRendering(renderer,device);
+            CheckSsaoThickness(renderer,device);
             return 0;
         }
         if (argc > 1 && std::string_view(argv[1]) == "--ssgi-only")
@@ -646,6 +661,25 @@ int main(int argc, char **argv)
             CheckSeeThroughRendering(renderer, [&](auto texture) { return device.ReadTextureRgba8(texture); });
             return 0;
         }
+        if (argc > 1 && std::string_view(argv[1]) == "--hdr-output")
+        {
+            CheckHdrSurfaceSelection();
+            CheckHdrEncoder(device, { .spirv = ReadSpirv("DisplayEncode.vertex.spv") },
+                            { .spirv = ReadSpirv("DisplayEncode.fragment.spv") });
+            CheckHdrHeadroom(renderer, device, [&](auto texture) { return device.ReadTextureRgba8(texture); });
+            return 0;
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "--atmosphere")
+        {
+            CheckAtmosphere(renderer, [&](auto texture) { return device.ReadTextureRgba8(texture); },
+                            [&] { return device.GetTimingStats("Scene"); });
+            return 0;
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "--auto-exposure")
+        {
+            CheckAutoExposureHistogram(renderer, [&](auto texture) { return device.ReadTextureRgba8(texture); });
+            return 0;
+        }
         if (argc > 1 && std::string_view(argv[1]) == "--decals-only")
         {
             CheckDecalRendering(renderer, device, [&](auto texture) { return device.ReadTextureRgba8(texture); });
@@ -656,23 +690,14 @@ int main(int argc, char **argv)
             CheckVctRemovedCharacter(renderer);
             return 0;
         }
+        if (argc > 1 && std::string_view(argv[1]) == "--ddgi-reflection-trace")
+        {
+            CheckDdgiReflectionTrace(renderer, [&](rhi::TextureHandle texture) { return device.ReadTextureRgba8(texture); });
+            return 0;
+        }
         if (argc > 1 && std::string_view(argv[1]) == "--vct-publication")
         {
             CheckVctIncrementalPublication(renderer, [&](rhi::TextureHandle texture) { return device.ReadTextureRgba8(texture); });
-            return 0;
-        }
-        if (argc > 1 && (std::string_view(argv[1]) == "--vct-world-cache" || std::string_view(argv[1]) == "--vct-world-cache-full"))
-        {
-            renderer.SetIncrementalVctPublicationEnabled(std::string_view(argv[1]) != "--vct-world-cache-full");
-            CheckVctWorldCacheRendering(renderer, [&](rhi::TextureHandle texture)
-            {
-                return device.ReadTextureRgba8(texture);
-            });
-            CheckVctSecondaryBounce(renderer, [&](rhi::TextureHandle texture) { return device.ReadTextureRgba8(texture); });
-            CheckVctSmallEmitters(renderer, [&](rhi::TextureHandle texture)
-            {
-                return device.ReadTextureRgba8(texture);
-            });
             return 0;
         }
 
@@ -864,6 +889,28 @@ int main(int argc, char **argv)
             }, &device, projectSettings, captureSettings);
             return 0;
         }
+        if (argc > 1 && std::string_view(argv[1]) == "--shadow-face-culling")
+        {
+            CheckClosedSurfaceDetection();
+            CheckShadowFaceCulling(renderer, [&](auto texture) { return device.ReadTextureRgbaFloat(texture); });
+            return 0;
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "--compute-taa")
+        {
+            CheckComputeTaa(renderer, [&](auto texture) { return device.ReadTextureRgba8(texture); });
+            CheckTaaUpsampling(renderer, [&](auto texture) { return device.ReadTextureRgba8(texture); });
+            return 0;
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "--post-pass-fusion")
+        {
+            CheckPostPassFusion(renderer, [&](auto texture) { return device.ReadTextureRgba8(texture); });
+            return 0;
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "--shadow-position-stream")
+        {
+            CheckShadowPositionStream(renderer, [&](auto texture) { return device.ReadTextureRgbaFloat(texture); });
+            return 0;
+        }
         if (argc > 1 && std::string_view(argv[1]) == "--opaque-shadow-batching")
         {
             CheckOpaqueShadowBatching(renderer, device, [&](auto texture) { return device.ReadTextureRgba8(texture); });
@@ -887,6 +934,8 @@ int main(int argc, char **argv)
         });
         CheckLightClusters(renderer, [&](auto texture) { return device.ReadTextureRgba8(texture); },
                            device.GetImmediateContext().SupportsAsyncCompute());
+        CheckManyLocalLights(renderer, [&](auto texture) { return device.ReadTextureRgba8(texture); });
+        CheckLightCookiesAndChannels(renderer, device, [&](auto texture) { return device.ReadTextureRgba8(texture); });
         if (argc > 1 && std::string_view(argv[1]) == "--light-clusters")
             return 0;
         CheckDeferredLocalLights(renderer, [&](auto texture) { return device.ReadTextureRgba8(texture); });
@@ -917,6 +966,9 @@ int main(int argc, char **argv)
         CheckSurfaceLayers(renderer, [&](auto texture) { return device.ReadTextureRgba8(texture); });
         if (argc > 1 && std::string_view(argv[1]) == "--surface-layers")
             return 0;
+        CheckAnisotropy(renderer, [&](auto texture) { return device.ReadTextureRgba8(texture); });
+        if (argc > 1 && std::string_view(argv[1]) == "--anisotropy")
+            return 0;
         CheckRectLights(renderer, [&](auto texture) { return device.ReadTextureRgba8(texture); });
         if (argc > 1 && std::string_view(argv[1]) == "--rect-lights")
             return 0;
@@ -942,6 +994,7 @@ int main(int argc, char **argv)
         if (argc > 1 && std::string_view(argv[1]) == "--ray-tracing")
             return 0;
         CheckGpuDrivenOpaque(renderer, device, [&](auto texture) { return device.ReadTextureRgba8(texture); });
+        CheckGpuClusterCulling(renderer, device, [&](auto texture) { return device.ReadTextureRgba8(texture); });
         if (argc > 1 && std::string_view(argv[1]) == "--gpu-driven")
             return 0;
         if (argc > 1 && std::string_view(argv[1]) == "--shadows-only")
@@ -1254,18 +1307,13 @@ int main(int argc, char **argv)
             std::cerr << "Vulkan volumetric fog returned an invalid image\n";
             return 17;
         }
+        // The retired VCT GI slot: nothing produces it, and a stray packet is skipped.
         auto vctgi = BasicPostProcessEffect{BasicPostProcessEffectType::VCTGI};
         vctgi.quality = 3;
-        vctgi.parameters[0] = {16.0f, 1.0f, 0.5f, 32.0f};
-        vctgi.parameters[1] = {0.1f, 0.9f, 0.05f, 0.8f};
-        vctgi.parameters[2] = {32.0f, 1.0f, 1.0f, 1.0f};
-        vctgi.parameters[3].w = 256.0f;
-        vctgi.parameters[4] = {1.0f, 48.0f, 256.0f, 0.0f};
-        for (int frame = 0; frame < 72; ++frame)
-            renderer.Render(projection * view, neutralLighting, draws, std::span(&vctgi, 1));
+        renderer.Render(projection * view, neutralLighting, draws, std::span(&vctgi, 1));
         if (device.ReadTextureRgba8(renderer.GetColorTexture()).size() != 96u * 64u * 4u)
         {
-            std::cerr << "Vulkan VCTGI returned an invalid image\n";
+            std::cerr << "Vulkan retired VCTGI packet returned an invalid image\n";
             return 9;
         }
         auto colorGrading = BasicPostProcessEffect{BasicPostProcessEffectType::ColorGrading};

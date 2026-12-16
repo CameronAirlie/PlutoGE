@@ -138,10 +138,19 @@ namespace PlutoGE::render
         glm::ivec4 header{0}; // instruction count, unlit, vertex instruction count, reserved
         glm::ivec4 outputs0{0}; // albedo, normal, metallic, roughness
         glm::ivec4 outputs1{0}; // opacity, emission, world-space vertex offset, packed surface count << 8 | direct lighting register + 1 (0 = PBR)
+        // Optional surface outputs, each its register + 1 (0 keeps the material's value): ambient occlusion, clear
+        // coat, clear coat roughness, and anisotropy with its value's component count << 8 (1: strength along the UV
+        // tangent; 2: a tangent-space direction whose length is the strength).
+        glm::ivec4 outputs2{0};
         std::array<glm::ivec4, kMaxShaderGraphInstructions> instructions{};
         std::array<glm::vec4, kMaxShaderGraphInstructions> values{};
     };
-    static_assert(sizeof(ShaderGraphProgramData) == 2096);
+    static_assert(sizeof(ShaderGraphProgramData) == 2112);
+    // Whether the program drives clear coat or anisotropy, which shade with the surface layers (SurfaceFeatures.h).
+    [[nodiscard]] inline bool ShaderGraphHasLayerOutputs(const ShaderGraphProgramData &data) noexcept
+    {
+        return data.outputs2.y != 0 || data.outputs2.z != 0 || data.outputs2.w != 0;
+    }
     struct ShaderGraphProgram
     {
         ShaderGraphProgramData data;
@@ -192,6 +201,9 @@ namespace PlutoGE::render
         glm::vec3 lightDirection{0,0,1}, lightColor{1}, directLighting{0};
         float lightAttenuation=1, shadowAttenuation=1;
         float metallic=0, roughness=1;
+        // Optional outputs (ShaderGraphProgramData::outputs2); unchanged when the graph leaves them unconnected.
+        float occlusion=1, clearCoat=0, clearCoatRoughness=0;
+        glm::vec2 anisotropy{0};
     };
     using ShaderGraphTextureSampler = std::function<glm::vec4(int,glm::vec2)>;
     ShaderGraphSample EvaluateShaderGraph(const ShaderGraphProgram &program, ShaderGraphSample sample,

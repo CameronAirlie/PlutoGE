@@ -22,7 +22,13 @@ namespace PlutoGE::render
                                 SceneSlot = 6, IndirectSlot = 7, StateTextureSlot = 8, IrradianceTextureSlot = 9,
                                 DistanceTextureSlot = 10, EnvironmentSpecularSlot = 11, OcclusionSlot = 12,
                                 GatheredIrradianceSlot = 13, GatheredRadianceSlot = 14, GatheredFarSlot = 15,
-                                RadianceTextureSlot = 16;
+                                RadianceTextureSlot = 16, TracedReflectionSlot = 17;
+        // DDGIReflectionTrace.slang bindings (the voxel scene's are VoxelSceneBinding's, 4 and 8-13; the surface cache's
+        // SurfaceCacheBinding's).
+        constexpr std::uint32_t TraceVolumeSlot = 0, TraceScreenSlot = 1, TraceOutputSlot = 2, TraceStateSlot = 3,
+                                TraceFirstSurfaceSlot = 5, TraceIrradianceSlot = 14, TraceDistanceSlot = 15,
+                                TraceOcclusionSlot = 16, TraceDepthSlot = 17, TraceNormalSlot = 18, TraceMaterialSlot = 19;
+        constexpr std::uint32_t ReflectionTraceGroup = 8;
         // Sharpness of the visibility moments' cosine lobe (RTXGI's default).
         constexpr float DistanceExponent = 50.0f;
         // Sharpness of the sky visibility lobe (half power at about 17 degrees): wide enough to hold a few rays per
@@ -90,7 +96,7 @@ namespace PlutoGE::render
                     {slot, 0, slot, rhi::ResourceBindingType::UniformBuffer, rhi::ShaderStageMask::AllGraphics});
             for (const auto slot : {DepthSlot, NormalSlot, AlbedoSlot, MaterialSlot, SceneSlot, IndirectSlot,
                                     StateTextureSlot, IrradianceTextureSlot, DistanceTextureSlot,
-                                    EnvironmentSpecularSlot, RadianceTextureSlot})
+                                    EnvironmentSpecularSlot, RadianceTextureSlot, TracedReflectionSlot})
                 descriptor.resourceBindings.push_back(
                     {slot, 0, slot, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::AllGraphics});
             descriptor.resourceBindings.push_back(
@@ -100,6 +106,27 @@ namespace PlutoGE::render
                     descriptor.resourceBindings.push_back(
                         {slot, 0, slot, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment});
             return rhi::GraphicsPipeline(device, device.CreateGraphicsPipeline(descriptor));
+        }
+
+        rhi::GraphicsPipeline CreateReflectionTracePipeline(rhi::IRenderDevice &device, const ScreenSpaceShaderCode &shader)
+        {
+            rhi::ComputePipelineDescriptor descriptor;
+            descriptor.computeShader = shader;
+            descriptor.debugName = "DDGI reflection trace";
+            const auto bind = [&](std::uint32_t slot, rhi::ResourceBindingType type)
+            { descriptor.resourceBindings.push_back({slot, 0, slot, type, rhi::ShaderStageMask::Compute}); };
+            bind(TraceVolumeSlot, rhi::ResourceBindingType::UniformBuffer);
+            bind(TraceScreenSlot, rhi::ResourceBindingType::UniformBuffer);
+            bind(TraceOutputSlot, rhi::ResourceBindingType::StorageImage);
+            bind(TraceStateSlot, rhi::ResourceBindingType::SampledTexture);
+            for (std::uint32_t cascade = 0; cascade < 3; ++cascade)
+                bind(TraceFirstSurfaceSlot + cascade, rhi::ResourceBindingType::StorageImage);
+            for (const auto slot : {TraceIrradianceSlot, TraceDistanceSlot, TraceDepthSlot, TraceNormalSlot, TraceMaterialSlot})
+                bind(slot, rhi::ResourceBindingType::SampledTexture);
+            bind(TraceOcclusionSlot, rhi::ResourceBindingType::StorageBuffer);
+            VoxelSceneBinding::Describe(descriptor);
+            SurfaceCacheBinding::Describe(descriptor.resourceBindings, rhi::ShaderStageMask::Compute);
+            return rhi::GraphicsPipeline(device, device.CreateComputePipeline(descriptor));
         }
     }
 
@@ -124,11 +151,18 @@ namespace PlutoGE::render
             m_upsampledApply = CreateScreenPipeline(device, shaders.upsampledApply, {DataFormat, DataFormat, DataFormat},
                                                     "DDGI interpolated apply", true);
         }
+        if (HasShader(shaders.reflectionTrace))
+        {
+            m_reflectionTrace = CreateReflectionTracePipeline(device, shaders.reflectionTrace);
+            if (!m_traceEmptyCache.Initialize(device, "DDGI reflection trace empty surface cache"))
+                m_reflectionTrace.Reset();
+        }
         m_pointSampler = rhi::Sampler(device, device.CreateSampler({false, false, "DDGI point sampler"}));
         m_linearSampler = rhi::Sampler(device, device.CreateSampler({true, false, "DDGI atlas sampler"}));
         m_volumeUniforms.Initialize(device, "DDGI volume parameters");
         m_screenUniforms.Initialize(device, "DDGI screen parameters");
         m_forwardUniforms.Initialize(device, "DDGI forward parameters");
+        m_traceVoxelUniforms.Initialize(device, "DDGI reflection trace voxel parameters");
         m_device = &device;
         return Available();
     }
@@ -302,6 +336,7 @@ namespace PlutoGE::render
         m_volumeUniforms.BeginFrame();
         m_screenUniforms.BeginFrame();
         m_forwardUniforms.BeginFrame();
+        m_traceVoxelUniforms.BeginFrame();
         const auto &grid = m_grid;
         m_stats = {.framesPerSweep = grid.FramesPerSweep(0)};
 
@@ -445,8 +480,9 @@ namespace PlutoGE::render
     }
 
     ScreenSpaceLighting DdgiVolume::Apply(rhi::ICommandContext &commands, const ScreenSpaceView &view,
-                                          const ScreenSpaceLighting &lighting)
+                                          const ScreenSpaceLighting &lighting, const DdgiReflectionTraceInputs *trace)
     {
+        m_stats.reflectionTraceTexels = 0;
         if (!Available() || !m_hasResources || !lighting.color || !lighting.indirect)
             return lighting;
         const rhi::TextureDescriptor output{.width = view.width, .height = view.height, .format = DataFormat,
@@ -465,8 +501,46 @@ namespace PlutoGE::render
         if (!reflections)
             parameters.reflection.x = 0.0f;
         const auto environmentSpecular = reflections ? lighting.environmentSpecular : lighting.indirect;
+        // The reflection trace replaces the probes' reflection where the sky is blocked, so it needs reflection
+        // occlusion; the probe spheres view draws over the scene and does not read it.
+        const bool traced = trace && trace->Valid() && m_reflectionTrace && m_settings.reflectionTrace && reflections &&
+                            parameters.reflection.x > 0.0f && view.material && m_settings.debugView != PLUTO_DDGI_VIEW_PROBES;
+        parameters.sky.z = traced ? m_settings.reflectionTraceRoughness : 0.0f;
         const auto volume = m_volumeUniforms.Push(parameters);
         const auto screen = m_screenUniforms.Push(MakeScreenSpaceParameters(view, 0, {}));
+        if (traced)
+        {
+            const rhi::TextureDescriptor traceTarget{.width = (view.width + 1) / 2, .height = (view.height + 1) / 2,
+                .format = DataFormat, .usage = rhi::TextureUsage::Sampled, .debugName = "DDGI reflection trace",
+                .sampled = true, .storage = true, .mipLevels = 1};
+            m_tracedReflection.Ensure(*m_device, traceTarget);
+            commands.BeginGpuScope("RHI DDGI / Reflection trace");
+            commands.BindPipeline(m_reflectionTrace.Get());
+            VoxelSceneBinding::Bind(commands, VoxelSceneBinding::Upload(m_traceVoxelUniforms, trace->scene), trace->scene);
+            if (trace->bindSurfaceCache)
+                trace->bindSurfaceCache(commands);
+            else
+                m_traceEmptyCache.Bind(commands);
+            commands.BindUniformBuffer(TraceVolumeSlot, volume);
+            commands.BindUniformBuffer(TraceScreenSlot, screen);
+            commands.BindStorageImage(TraceOutputSlot, m_tracedReflection.Get());
+            commands.BindTexture(TraceStateSlot, m_states.Get(), m_pointSampler.Get());
+            for (std::uint32_t cascade = 0; cascade < 3; ++cascade)
+                commands.BindStorageImage(TraceFirstSurfaceSlot + cascade,
+                                          trace->scene.surfaceRecords[cascade < trace->scene.validCascades ? cascade : 0]);
+            commands.BindTexture(TraceIrradianceSlot, m_irradiance.Get(), m_linearSampler.Get());
+            commands.BindTexture(TraceDistanceSlot, m_distance.Get(), m_linearSampler.Get());
+            commands.BindStorageBuffer(TraceOcclusionSlot, m_occlusion.Get());
+            commands.BindTexture(TraceDepthSlot, view.depth, m_pointSampler.Get());
+            commands.BindTexture(TraceNormalSlot, view.normal, m_pointSampler.Get());
+            commands.BindTexture(TraceMaterialSlot, view.material, m_pointSampler.Get());
+            commands.Dispatch((traceTarget.width + ReflectionTraceGroup - 1) / ReflectionTraceGroup,
+                              (traceTarget.height + ReflectionTraceGroup - 1) / ReflectionTraceGroup, 1);
+            const std::array tracedImage{m_tracedReflection.Get()};
+            commands.ComputeImageBarrier(tracedImage);
+            commands.EndGpuScope();
+            m_stats.reflectionTraceTexels = traceTarget.width * traceTarget.height;
+        }
         const auto bindApply = [&](const rhi::GraphicsPipeline &pipeline)
         {
             commands.BindPipeline(pipeline.Get());
@@ -486,6 +560,9 @@ namespace PlutoGE::render
             commands.BindTexture(RadianceTextureSlot, m_radiance ? m_radiance.Get() : m_irradiance.Get(),
                                  m_linearSampler.Get());
             commands.BindStorageBuffer(OcclusionSlot, m_occlusion.Get());
+            // Without the trace (ddgiSky.z 0) the irradiance atlas stands in for the unread binding.
+            commands.BindTexture(TracedReflectionSlot, traced ? m_tracedReflection.Get() : m_irradiance.Get(),
+                                 m_pointSampler.Get());
         };
 
         // Probe lookups for one pixel in four, interpolated at full resolution; or for every pixel.
@@ -559,6 +636,7 @@ namespace PlutoGE::render
         m_gatheredIrradiance.Reset();
         m_gatheredRadiance.Reset();
         m_gatheredFar.Reset();
+        m_tracedReflection.Reset();
     }
 
     void DdgiVolume::ReleaseResources() noexcept
@@ -576,6 +654,7 @@ namespace PlutoGE::render
         m_volumeUniforms.Reset();
         m_screenUniforms.Reset();
         m_forwardUniforms.Reset();
+        m_traceVoxelUniforms.Reset();
         m_cascades.clear();
         m_schedulers.clear();
         m_hasResources = false;

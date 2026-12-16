@@ -28,6 +28,7 @@ namespace PlutoGE::render
             && a.surfaceTextures == b.surfaceTextures && a.surfaceTextureChannels == b.surfaceTextureChannels
             && a.occlusionStrength == b.occlusionStrength
             && a.clearCoat == b.clearCoat && a.clearCoatRoughness == b.clearCoatRoughness
+            && a.anisotropy == b.anisotropy && a.anisotropyRotation == b.anisotropyRotation
             && a.sheenColor == b.sheenColor && a.sheenRoughness == b.sheenRoughness
             && a.graphTextures==b.graphTextures && a.graphSamplers==b.graphSamplers
             && a.graphPassOrder == b.graphPassOrder
@@ -43,6 +44,8 @@ namespace PlutoGE::render
             && a.diffuseTransmission == b.diffuseTransmission
             && a.diffuseTransmissionColor == b.diffuseTransmissionColor
             && a.diffuseTransmissionAlbedoTint == b.diffuseTransmissionAlbedoTint
+            && a.lightChannels == b.lightChannels
+            && a.receivesDecals == b.receivesDecals
             && a.surfaceType == b.surfaceType
             && a.transmission == b.transmission
             && a.ior == b.ior
@@ -190,6 +193,8 @@ namespace PlutoGE::render
         HashBatchValue(hash, draw.occlusionStrength);
         HashBatchValue(hash, draw.clearCoat);
         HashBatchValue(hash, draw.clearCoatRoughness);
+        HashBatchValue(hash, draw.anisotropy);
+        HashBatchValue(hash, draw.anisotropyRotation);
         HashBatchValue(hash, draw.sheenColor);
         HashBatchValue(hash, draw.sheenRoughness);
         HashBatchValue(hash, draw.metallic);
@@ -205,6 +210,8 @@ namespace PlutoGE::render
         HashBatchValue(hash, draw.diffuseTransmission);
         HashBatchValue(hash, draw.diffuseTransmissionColor);
         HashBatchValue(hash, draw.diffuseTransmissionAlbedoTint);
+        HashBatchValue(hash, draw.lightChannels);
+        HashBatchValue(hash, draw.receivesDecals);
         HashBatchValue(hash, draw.surfaceType);
         HashBatchValue(hash, draw.transmission);
         HashBatchValue(hash, draw.ior);

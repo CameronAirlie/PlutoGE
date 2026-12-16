@@ -3,19 +3,39 @@
 // point's distance with the occluder's, filtered by the froxels' averaging rather than by a kernel. Lights without a
 // shadow map are unshadowed.
 //
-// Requires FogLightingParameters.slang (the frame's local lights and point shadow matrices) and
+// Requires FogLightingParameters.slang (the frame's local lights) and
 // DirectionalVolumeShadow.slang (the virtual shadow maps: vsm, virtualShadowAtlas, virtualShadowTable).
 #ifndef PLUTO_FOG_LIGHT_SHADOWS
 #define PLUTO_FOG_LIGHT_SHADOWS
 #include "../include/PlutoGE/render/FogMediaConfig.h"
+#include "../include/PlutoGE/render/LocalShadowConfig.h"
 
 [[vk::binding(PLUTO_FOG_POINT_SHADOW_SLOT, 0)]] Sampler2D fogPointShadowAtlas;
+
+// The local shadow atlas texel `texel` of face `face` of the tile `code` (BasicLit.slang localShadowTile), as a
+// texture coordinate; `faceSize` receives the face's size in texels.
+float2 fogLocalShadowUv(uint code, uint face, float2 uv, out float faceSize)
+{
+    const float cell = max(fogPointParameters.z, 2.0) * 0.5;
+    const uint index = code & (PLUTO_LOCAL_SHADOW_FULL_TILE - 1u);
+    faceSize = code >= PLUTO_LOCAL_SHADOW_FULL_TILE ? 2.0 * cell : cell;
+    const float2 origin = float2(index % PLUTO_LOCAL_SHADOW_GRID_X, index / PLUTO_LOCAL_SHADOW_GRID_X) * cell;
+    const float2 texel = (clamp(floor(uv * faceSize), 0.0, faceSize - 1.0) + 0.5);
+    return (origin + float2(face * faceSize, 0.0) + texel) /
+           (float2(PLUTO_LOCAL_SHADOW_GRID_X, PLUTO_LOCAL_SHADOW_GRID_Y) * cell);
+}
+// The distance along a face's axis that the atlas's stored projected depth stands for (settings.yz's transform first).
+float fogLocalShadowDistance(float stored, float2 depthTransform, float range)
+{
+    const float nearPlane = PLUTO_LOCAL_SHADOW_NEAR, farPlane = max(range, 0.02);
+    const float ndc = (stored - depthTransform.y) / max(depthTransform.x, 1e-6);
+    return farPlane * nearPlane / max(farPlane - ndc * (farPlane - nearPlane), 1e-6);
+}
 
 // The cube face a ray from the light leaves through, and where (BasicLit.slang pointShadowFace and pointShadowUv).
 float fogPointShadowVisibility(uint light, float3 position)
 {
     const float4 settings = fogPointSettings[light];
-    const uint row = uint(settings.x);
     const float3 ray = position - fogPointPositionRange[light].xyz;
     const float3 axis = abs(ray);
     uint face;
@@ -37,14 +57,11 @@ float fogPointShadowVisibility(uint light, float3 position)
     }
     float2 uv = p * 0.5 + 0.5;
     if (fogPointParameters.y > 0.5) uv.y = 1.0 - uv.y;
-    const float resolution = max(fogPointParameters.z, 1.0);
-    uv = (clamp(floor(uv * resolution), 0.0, resolution - 1.0) + 0.5) / resolution;
-    const float stored = fogPointShadowAtlas.SampleLevel((uv + float2(face, row)) / float2(6, 4), 0).r;
-    // The atlas holds the occluder's projected depth along the face axis (a 90 degree perspective from 0.01 m to the
-    // light's range, then settings.yz's depth transform). Back to a distance along that axis.
-    const float nearPlane = 0.01, farPlane = max(fogPointPositionRange[light].w, 0.02);
-    const float ndc = (stored - settings.z) / max(settings.y, 1e-6);
-    const float occluder = farPlane * nearPlane / max(farPlane - ndc * (farPlane - nearPlane), 1e-6);
+    float faceSize;
+    const float stored = fogPointShadowAtlas.SampleLevel(fogLocalShadowUv(uint(settings.x), face, uv, faceSize), 0).r;
+    // The atlas holds the occluder's projected depth along the face axis (a 90 degree perspective from
+    // PLUTO_LOCAL_SHADOW_NEAR to the light's range, then settings.yz's depth transform). Back to a distance along that axis.
+    const float occluder = fogLocalShadowDistance(stored, settings.yz, fogPointPositionRange[light].w);
     const float receiver = max(axis.x, max(axis.y, axis.z));
     return receiver <= occluder * 1.02 + 0.05 ? 1.0 : 0.0;
 }
@@ -66,6 +83,27 @@ float fogSpotShadowVisibility(uint light, float3 position)
     return 1.0;
 }
 
+// A spot light's face in the local shadow atlas (BasicLit.slang evaluateSpotAtlasShadow), one comparison.
+float fogSpotAtlasShadowVisibility(uint light, float3 position)
+{
+    const float3 forward = fogPointDirectionSpot[light].xyz;
+    const float3 worldUp = abs(forward.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0);
+    const float3 side = normalize(cross(forward, worldUp));
+    const float3 up = cross(side, forward);
+    const float outerCos = clamp(fogPointSettings[light].z, 0.01, 0.9999);
+    const float tanHalf = sqrt(1.0 - outerCos * outerCos) / outerCos;
+    const float3 offset = position - fogPointPositionRange[light].xyz;
+    const float along = dot(offset, forward);
+    if (along <= PLUTO_LOCAL_SHADOW_NEAR) return 1.0;
+    float2 uv = float2(dot(offset, side), dot(offset, up)) / (along * tanHalf) * 0.5 + 0.5;
+    if (fogPointParameters.y > 0.5) uv.y = 1.0 - uv.y;
+    if (any(uv <= 0.0) || any(uv >= 1.0)) return 1.0;
+    float faceSize;
+    const float stored = fogPointShadowAtlas.SampleLevel(fogLocalShadowUv(uint(fogPointSettings[light].x), 0, uv, faceSize), 0).r;
+    const float occluder = fogLocalShadowDistance(stored, float2(1.0, 0.0), fogPointPositionRange[light].w);
+    return along <= occluder * 1.02 + 0.05 ? 1.0 : 0.0;
+}
+
 float fogLocalLightShadow(uint light, float3 position)
 {
     const uint type = uint(fogPointDirectionSpot[light].w + 0.5);
@@ -73,6 +111,8 @@ float fogLocalLightShadow(uint light, float3 position)
         return fogPointShadowVisibility(light, position);
     if (type == 1u && fogPointSettings[light].y >= 0.0)
         return fogSpotShadowVisibility(light, position);
+    if (type == 1u && fogPointSettings[light].x >= 0.0)
+        return fogSpotAtlasShadowVisibility(light, position);
     return 1.0;
 }
 #define FOG_MEDIA_LIGHT_SHADOW(light, position) fogLocalLightShadow(light, position)

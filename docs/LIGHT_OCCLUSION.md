@@ -35,8 +35,10 @@ occlusion)**.
 ## Choosing lights
 
 `LocalLightSelector` (`LocalLightSelection.h`) orders a view's scene lights before the renderer packs them. The renderer
-shades at most 16 points, 16 spots and 32 local lights in all, and gives shadow maps to the first casters in list
-order. Scene order used to decide both, so the first lights authored won wherever they were.
+shades at most 256 local lights of any type (`PLUTO_MAX_LOCAL_LIGHTS`), and gives shadow maps to the first casters in
+list order. The budget goes to the most important lights across types: each type's share is how many of its lights rank
+among the 256 best, so dim far points cannot crowd out a bright spot. Lights that would light the view but miss the
+budget are counted (`FrameStats::droppedLocalLights`); the editor viewport's status bar warns when there are any. Scene order used to decide both, so the first lights authored won wherever they were.
 
 A light's importance is its brightness at the camera (intensity over squared distance), cut to a twentieth when its range
 lies outside the view's side planes. It still lights what the camera sees through GI and reflections, so it stays

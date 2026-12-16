@@ -1,5 +1,6 @@
 #include "PlutoGE/assets/AssetPathPolicy.h"
 #include <unordered_set>
+#include <cmath>
 #include <functional>
 #include "PlutoGE/platform/ContentPack.h"
 #include <PlutoGE/assets/AssetManager.h>
@@ -2542,6 +2543,17 @@ namespace PlutoGE::assets
                         ParseFloat(value, config.clearCoatRoughness);
                         config.clearCoatRoughness = std::clamp(config.clearCoatRoughness, 0.0f, 1.0f);
                     }
+                    else if (key == "Anisotropy")
+                    {
+                        ParseFloat(value, config.anisotropy);
+                        config.anisotropy = std::clamp(config.anisotropy, 0.0f, 1.0f);
+                    }
+                    else if (key == "AnisotropyRotation")
+                    {
+                        ParseFloat(value, config.anisotropyRotation);
+                        if (!std::isfinite(config.anisotropyRotation))
+                            config.anisotropyRotation = 0.0f;
+                    }
                     else if (key == "SheenColor")
                     {
                         ParseVec3(value, config.sheenColor);
@@ -3190,6 +3202,7 @@ namespace PlutoGE::assets
             }
             asset.effects.push_back(std::move(effect));
         }
+        MigrateRetiredPostProcessEffects(asset.effects, "Post-process preset '" + assetReference + "'");
         m_postProcessPresetCache[assetReference] = asset;
         if (loaded)
             *loaded = true;

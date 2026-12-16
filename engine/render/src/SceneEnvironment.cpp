@@ -70,6 +70,8 @@ namespace PlutoGE::render
                 effect.exposure = settings.exposure;
                 effect.parameters = render::PackPhysicalSkyParameters(settings, celestial);
                 effect.worldToLocal = glm::mat4(celestial.worldToCelestial);
+                if (settings.atmosphereModel == render::AtmosphereModel::PhysicallyBased)
+                    effect.atmosphere = {1.0f, std::max(settings.aerialPerspectiveScale, 0.0f) * 0.001f, 0.0f, 0.0f};
                 effects.push_back(effect);
                 skyAmbient = render::MeanPhysicalSkyRadiance(settings, celestial);
             }

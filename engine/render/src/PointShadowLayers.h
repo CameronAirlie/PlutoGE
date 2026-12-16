@@ -1,4 +1,5 @@
 #pragma once
+#include "PlutoGE/render/LocalShadowConfig.h"
 #include "PlutoGE/render/ShadowFaceCache.h"
 #include <algorithm>
 #include <array>
@@ -22,7 +23,7 @@ namespace PlutoGE::render
         std::unordered_map<std::uint64_t, unsigned> m_stableFrames, m_nextStableFrames;
         std::vector<unsigned> m_casterFrames;
       public:
-        static constexpr std::size_t FaceCount = 24;
+        static constexpr std::size_t FaceCount = PLUTO_LOCAL_SHADOW_FACES;
         // A caster joins the static layer only after this many unchanged frames,
         // and leaves it on its first change. Each change of membership rebuilds
         // the static faces it touches, so a guard pausing for a moment between

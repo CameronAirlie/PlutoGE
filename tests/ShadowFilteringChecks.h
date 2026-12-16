@@ -351,6 +351,99 @@ void CheckShadowFiltering(PlutoGE::render::BasicRenderer &renderer, ReadPixels r
             if (static_cast<unsigned char>(blocked[center]) > static_cast<unsigned char>(reference[center]) / 2)
                 throw std::runtime_error("Spotlight bias detached a nearby blocker shadow");
         }
+    // Spots past the virtual shadow maps' PLUTO_VSM_SPOT_COUNT take a face in the local shadow atlas
+    // (LocalShadowConfig.h): four decoy spots out of reach hold the virtual shadow maps, and the fifth must still shadow
+    // its receiver, without acne on tilted self-casting receivers.
+    {
+        BasicLighting::SpotLight decoy{{{6, 6, 6}, 4, {1, 0, 0}, 2, true}, {1, 0, 0}};
+        lighting.spotLights.assign(4, decoy);
+        lighting.spotLights.push_back({{{0, 0, 1.2f}, 4, {1, 0, 0}, 2, false}, {0, 0, -1}});
+        receiver.model = glm::translate(glm::mat4(1), glm::vec3(0, 0, .2f));
+        caster = receiver;
+        caster.model[3].z = .7f;
+        const int unshadowed = spotFrame();
+        lighting.spotLights[4].light.castsShadows = true;
+        for (int frame = 0; frame < 8; ++frame) spotFrame();
+        const int shadowed = spotFrame();
+        if (renderer.GetFrameStats().localShadowMaps != 1 || renderer.GetFrameStats().droppedLocalShadows != 0)
+            throw std::runtime_error("The fifth shadowed spot did not take a local shadow atlas face");
+        if (unshadowed < dark + 40 || shadowed > unshadowed - 30)
+            throw std::runtime_error("An atlas-shadowed spot did not shadow its receiver (unshadowed " +
+                                     std::to_string(unshadowed) + ", shadowed " + std::to_string(shadowed) + ")");
+        caster.model[3].x = 3;
+        for (int frame = 0; frame < 4; ++frame) spotFrame();
+        if (spotFrame() < unshadowed - 3) throw std::runtime_error("An atlas spot shadow kept a moved caster");
+        // An off-centre caster and an off-axis spot: the atlas face must land its shadow where the spot's virtual shadow
+        // map does (a mirrored projection would move it).
+        {
+            caster.model = glm::translate(glm::mat4(1), glm::vec3(.35f, .5f, .7f)) * glm::scale(glm::mat4(1), glm::vec3(.4f));
+            auto offAxis = lighting.spotLights[4];
+            offAxis.light.position = {.3f, -.4f, 1.6f};
+            offAxis.direction = glm::normalize(glm::vec3(0, 0, .2f) - offAxis.light.position);
+            offAxis.cone = {60, 70};
+            const auto atlasSpots = lighting.spotLights;
+            lighting.spotLights[4] = offAxis;
+            for (int frame = 0; frame < 4; ++frame) surfaceFrame();
+            const auto atlasImage = surfaceFrame();
+            lighting.spotLights = {offAxis};
+            for (int frame = 0; frame < 12; ++frame) surfaceFrame();
+            const auto virtualImage = surfaceFrame();
+            int differing = 0;
+            for (std::size_t index = 0; index < atlasImage.size(); index += 4)
+            {
+                const int a = static_cast<unsigned char>(atlasImage[index]), v = static_cast<unsigned char>(virtualImage[index]);
+                differing += std::abs(a - v) > 40 ? 1 : 0;
+            }
+            lighting.spotLights[0].light.castsShadows = false;
+            const auto unshadowedImage = surfaceFrame();
+            lighting.spotLights[0].light.castsShadows = true;
+            int shadowCoverage = 0;
+            for (std::size_t index = 0; index < atlasImage.size(); index += 4)
+                shadowCoverage += static_cast<unsigned char>(unshadowedImage[index]) >
+                                  static_cast<unsigned char>(virtualImage[index]) + 40 ? 1 : 0;
+            std::cout << "Atlas spot shadow vs virtual: " << differing << " pixels differ, shadow covers "
+                      << shadowCoverage << " pixels\n";
+            if (shadowCoverage < 500)
+                throw std::runtime_error("The off-centre spot shadow fixture casts too small a shadow to compare");
+            if (differing > 256 * 256 / 50)
+                throw std::runtime_error("The atlas spot shadow landed away from the virtual one (" + std::to_string(differing) + " pixels)");
+            lighting.spotLights = atlasSpots;
+            caster = receiver;
+            caster.model[3].z = .7f;
+        }
+        auto &spot = lighting.spotLights[4];
+        spot.cone = {100, 120};
+        spot.light.intensity = 10;
+        for (float tilt : {-30.f, 0.f, 30.f})
+            for (float side : {-1.f, 1.f})
+            {
+                receiver.model = glm::translate(glm::mat4(1), glm::vec3(0, 0, .2f)) *
+                    glm::rotate(glm::mat4(1), glm::radians(tilt), glm::vec3(0, 1, 0));
+                caster = receiver;
+                spot.light.position = {side * 1.4f, 0, 1.4f};
+                spot.direction = glm::normalize(glm::vec3(0, 0, .2f) - spot.light.position);
+                spot.light.castsShadows = false;
+                const auto reference = surfaceFrame();
+                spot.light.castsShadows = true;
+                for (int frame = 0; frame < 4; ++frame) surfaceFrame();
+                const auto selfShadowed = surfaceFrame();
+                int checked = 0, acne = 0;
+                for (int y = 80; y < 176; ++y) for (int x = 80; x < 176; ++x)
+                {
+                    const auto index = (y * 256 + x) * 4;
+                    const int expected = static_cast<unsigned char>(reference[index]);
+                    if (expected < 12) continue;
+                    ++checked;
+                    if (static_cast<unsigned char>(selfShadowed[index]) < expected - 3) ++acne;
+                }
+                std::cout << "Atlas spot receiver tilt=" << tilt << ", side=" << side << ", acne=" << acne << "/" << checked << '\n';
+                if (checked < 100 || acne > checked / 100)
+                    throw std::runtime_error("Atlas-shadowed spot receiver has self-shadow acne");
+            }
+        lighting.spotLights.resize(1);
+        lighting.spotLights[0] = {{{0, 0, 1.2f}, 4, {1, 0, 0}, 10, true}, {0, 0, -1}};
+        lighting.spotLights[0].cone = {100, 120};
+    }
     // Point-only lighting must cache independently of directional/VSM state.
     lighting = BasicLighting{};
     lighting.shadowsEnabled = false;
@@ -452,6 +545,29 @@ void CheckShadowFiltering(PlutoGE::render::BasicRenderer &renderer, ReadPixels r
         lighting.pointShadowResolution = 512;
         if (pointFrame() != fullResolution)
             throw std::runtime_error("Returning to 512 texels per face did not restore the point shadow image");
+        // Eight shadowed points share the local shadow atlas: the least important (listed last) gets half-size faces
+        // and still shadows; past the quality limit it goes without, and is counted.
+        const auto testLight = lighting.pointLights[0];
+        lighting.pointLights.clear();
+        for (int decoy = 0; decoy < 7; ++decoy)
+            lighting.pointLights.push_back({{20.0f + 3.0f * float(decoy), 20, 20}, 4, {1, 0, 0}, 4, true});
+        lighting.pointLights.push_back(testLight);
+        caster.castsShadow = false;
+        const auto manyUnshadowed = red(pointFrame());
+        caster.castsShadow = true;
+        const auto manyShadowed = red(pointFrame());
+        if (renderer.GetFrameStats().localShadowMaps != 8 || renderer.GetFrameStats().droppedLocalShadows != 0)
+            throw std::runtime_error("Eight shadowed point lights did not all take atlas cubes (" +
+                                     std::to_string(renderer.GetFrameStats().localShadowMaps) + ")");
+        if (manyShadowed >= manyUnshadowed)
+            throw std::runtime_error("A half-size atlas point cube did not darken the receiver");
+        lighting.localShadowMapLimit = 7;
+        if (red(pointFrame()) != manyUnshadowed || renderer.GetFrameStats().droppedLocalShadows != 1)
+            throw std::runtime_error("The point light past the local shadow limit kept its shadow or went uncounted");
+        lighting.localShadowMapLimit = BasicLighting{}.localShadowMapLimit;
+        lighting.pointLights = {testLight};
+        std::cout << "Local shadow atlas: eight point cubes (half-size shadow " << manyShadowed << " of " << manyUnshadowed
+                  << "), limit reported\n";
     }
     // Update one cube face while retaining an independently populated opposite
     // face. Compare both retained and updated content with a full refresh.

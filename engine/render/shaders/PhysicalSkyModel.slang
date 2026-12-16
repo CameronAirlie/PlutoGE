@@ -110,9 +110,9 @@ float physicalSkyMoonVisibility(PhysicalSky sky)
     return sky.night * smoothstep(PLUTO_SKY_MOONLIGHT_BEGIN, PLUTO_SKY_MOONLIGHT_END, sky.moonDirection.y);
 }
 
-// Broad in-scattered radiance: sunlight, twilight, moonlight, airglow and
-// light pollution. Excludes the discs and stars.
-float3 physicalSkyAtmosphere(PhysicalSky sky, float3 direction)
+// Sunlight scattered by the analytic atmosphere, with the afterglow once the sun is down. The Physically Based
+// atmosphere replaces this term with its sky view LUT (AtmosphereCommon.slang atmosphereSkyRadiance).
+float3 physicalSkySunAtmosphere(PhysicalSky sky, float3 direction)
 {
     float3 radiance = physicalSkySingleScattering(sky, direction, sky.sunDirection) *
                       sky.sunColor * sky.sunIntensity * sky.day;
@@ -123,8 +123,15 @@ float3 physicalSkyAtmosphere(PhysicalSky sky, float3 direction)
     // band elsewhere. Single scattering already reddens the low sun.
     radiance += (float3(0.9, 0.55, 0.5) * 0.02 + float3(1.0, 0.3, 0.08) * (sunsetAlignment * 0.16)) *
                 sky.twilight * sky.twilight * horizon * sky.sunIntensity;
-    radiance += physicalSkySingleScattering(sky, direction, sky.moonDirection) *
-                sky.moonColor * sky.moonSkyRadiance * physicalSkyMoonVisibility(sky);
+    return radiance;
+}
+
+// Moonlight, airglow and light pollution: the night sky both atmosphere models share.
+float3 physicalSkyNightAtmosphere(PhysicalSky sky, float3 direction)
+{
+    const float up = saturate(direction.y);
+    float3 radiance = physicalSkySingleScattering(sky, direction, sky.moonDirection) *
+                      sky.moonColor * sky.moonSkyRadiance * physicalSkyMoonVisibility(sky);
     // Dim airglow remains after astronomical twilight; avoid a daylight-sized floor.
     radiance += lerp(float3(0.002, 0.003, 0.009), float3(0.012, 0.022, 0.06), pow(up, 0.35)) *
                 sky.airglow * sky.night;
@@ -132,13 +139,26 @@ float3 physicalSkyAtmosphere(PhysicalSky sky, float3 direction)
     return radiance;
 }
 
-float3 physicalSkySunDisc(PhysicalSky sky, float3 direction)
+// Broad in-scattered radiance: sunlight, twilight, moonlight, airglow and
+// light pollution. Excludes the discs and stars.
+float3 physicalSkyAtmosphere(PhysicalSky sky, float3 direction)
+{
+    return physicalSkySunAtmosphere(sky, direction) + physicalSkyNightAtmosphere(sky, direction);
+}
+
+// The sun disc and its halo, seen through `transmittance`.
+float3 physicalSkySunDiscThrough(PhysicalSky sky, float3 direction, float3 transmittance)
 {
     const float cosine = dot(direction, sky.sunDirection);
     const float disc = smoothstep(cos(sky.sunRadius * 1.35), cos(sky.sunRadius), cosine) *
                        smoothstep(-0.08, 0.02, sky.sunDirection.y);
     const float halo = pow(max(cosine, 0.0), 512.0) * sky.day * 0.08;
-    return sky.sunColor * sky.sunIntensity * (disc + halo) * physicalSkyLightTransmittance(sky, sky.sunDirection);
+    return sky.sunColor * sky.sunIntensity * (disc + halo) * transmittance;
+}
+
+float3 physicalSkySunDisc(PhysicalSky sky, float3 direction)
+{
+    return physicalSkySunDiscThrough(sky, direction, physicalSkyLightTransmittance(sky, sky.sunDirection));
 }
 
 // Blends to the ground below the horizon and applies sky exposure.

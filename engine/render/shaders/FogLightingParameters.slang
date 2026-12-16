@@ -46,7 +46,6 @@ cbuffer FogLightingParameters : register(b7, space0)
     float4 fogPointColorIntensity[32];
     float4 fogPointSettings[32];
     float4 fogPointDirectionSpot[32];
-    column_major float4x4 fogPointShadowMatrices[24];
     float4 fogPointParameters;
     float4 fogIblOriginIntensity[4];
     float4 fogIblSizeBlend[4];

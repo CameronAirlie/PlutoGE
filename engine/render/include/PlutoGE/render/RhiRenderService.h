@@ -1,5 +1,6 @@
 #pragma once
 #include "PlutoGE/render/GraphicsQualityPresets.h"
+#include "PlutoGE/render/DisplayOutputEncoder.h"
 #include "PlutoGE/render/RenderCommandView.h"
 
 #include "PlutoGE/render/BasicRenderer.h"
@@ -40,6 +41,9 @@ namespace PlutoGE::render
         // later. Waits for the frame in flight.
         void SetTextureCompression(const TextureCompressionSettings &settings);
         bool Initialize(rhi::IRenderDevice &device, rhi::ISwapchain &swapchain);
+        // Presents a finished 8-bit frame drawn outside the scene renderer (the loading screen), encoded first when
+        // the swapchain is in an HDR mode so it shows at paper white.
+        bool PresentTexture(rhi::TextureHandle display, bool flipY);
         void Shutdown();
         void SetTemporalUpscalerOptions(rhi::TemporalUpscalerOptions options) noexcept;
         [[nodiscard]] rhi::TemporalUpscalerSupport GetTemporalUpscalerSupport() const;
@@ -135,6 +139,15 @@ namespace PlutoGE::render
         DynamicResolutionSettings m_dynamicResolution;
         rhi::DeferredCommandList m_runtimeUiCommands;
         NativeUIRenderer m_nativeUi;
+        // HDR output (docs/HDR_OUTPUT.md): encodes scene frames for a swapchain in an HDR mode.
+        DisplayOutputEncoder m_displayEncoder;
+        bool m_displayEncoderFailed = false;
+        rhi::TextureHandle m_presentSource; // the render thread's frame to present
+        // The headroom the scene renders with for the swapchain's mode, before each frame.
+        void ApplyDisplayHeadroom();
+        // Encodes for an HDR swapchain on the immediate context; returns what to present. With `ownSubmission` it
+        // records and submits a submission of its own, otherwise it appends to the open one for the caller to submit.
+        rhi::TextureHandle EncodeForPresent(rhi::TextureHandle display, rhi::TextureHandle hdr, bool ownSubmission);
         // The scene's OutlineComponents, gathered each frame (storage reused).
         SceneOutline m_sceneOutline;
         RhiSceneTimingStats m_completedTimingStats;

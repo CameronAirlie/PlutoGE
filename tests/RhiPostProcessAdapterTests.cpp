@@ -4,7 +4,8 @@
 #include "PlutoGE/render/VctSceneSelection.h"
 #include "PlutoGE/scene/components/LightComponent.h"
 #include "PlutoGE/scene/DirectionalShadowLighting.h"
-#include "PlutoGE/render/postprocess/VoxelConeTracingEffect.h"
+#include "PlutoGE/render/postprocess/DDGIEffect.h"
+#include "PlutoGE/assets/PostProcessPresetAsset.h"
 #include "PlutoGE/render/postprocess/ColorGradingEffect.h"
 #include "PlutoGE/render/postprocess/ChromaticAberrationEffect.h"
 #include "PlutoGE/render/postprocess/BloomEffect.h"
@@ -16,6 +17,7 @@
 #include "PlutoGE/render/postprocess/ToneMappingEffect.h"
 #include "PlutoGE/render/postprocess/TAAEffect.h"
 #include "PlutoGE/render/postprocess/SSAOEffect.h"
+#include "PlutoGE/render/postprocess/LSAOEffect.h"
 #include "PlutoGE/render/postprocess/SSGIEffect.h"
 #include "PlutoGE/render/postprocess/SSREffect.h"
 #include "PlutoGE/render/HeightFog.h"
@@ -109,7 +111,7 @@ int main()
         shadowSettings.virtualShadowMaxPageAge != 12 || shadowSettings.virtualShadowAllowOversizedPages ||
         !Near(shadowSettings.virtualShadowCoarseMinCasterTexels, 1.25f) || shadowSettings.virtualShadowPageBudget != 500) return 112;
 
-    VoxelConeTracingEffect vct;
+    // The voxel scene's region helpers (VctRelighting.h), which DDGI's voxel scene still uses.
     std::array<VctLocalLight, 1> oldLight{{{{2,2,2,1}, {1,1,1,1}, {}, {}}}};
     auto movedLight = oldLight;
     movedLight[0].positionRange.x = 6;
@@ -127,75 +129,34 @@ int main()
     if (VctResolveRegion({},32).VoxelCount() || VctNextMipRegion({}).VoxelCount()) return 142;
     const auto united = VctUnionRegion({{2,4,6,0},{2,2,2,0}}, {{7,1,6,0},{1,1,1,0}});
     if (united.origin != glm::uvec4(2,1,6,0) || united.extent != glm::uvec4(6,5,2,0)) return 143;
-    VctProbeSchedule priority;
-    priority.Prioritize({2,3,4}, {4,4,5});
-    unsigned updated = 0;
-    const auto update = [&](unsigned first, unsigned count) {
-        if (first != 2 + 3 * 16 + 4 * 256 || count != 2) throw std::runtime_error("Incorrect priority probe region");
-        updated += count;
-    };
-    if (priority.UpdatePriority(8, update) != 2 || updated != 2 || priority.UpdatePriority(8, update) != 0) return 134;
-    if (!Near(vct.GetSettings().updateSpeed, 1.0f)) return 112;
-    vct.ApplyParameters({{"Update Interval", PostProcessParameterType::Int, "8"}});
-    if(vct.GetSettings().updateInterval!=8 || VctUpdateInterval(8,4)!=2) return 118;
-    vct.ApplyParameters({{"Refresh Interval (frames)", PostProcessParameterType::Int, "1"}});
-    if(vct.GetSettings().updateInterval!=1 || VctUpdateInterval(1,4)!=1 ||
-       !Near(VctHistoryWeight(.92f,4),std::pow(.92f,4))) return 119;
-
-    vct.ApplyParameters({{"Update Speed", PostProcessParameterType::Float, "4"}});
-    VoxelConeTracingEffect savedSpeed;
-    savedSpeed.ApplyParameters(vct.GetParameters());
-    if (!Near(savedSpeed.GetSettings().updateSpeed, 4) ||
-        !Near(AdaptPostProcessEffect(savedSpeed, .1f, 1000)->parameters[5].z, 3)) return 113;
+    if (VctUpdateInterval(8,4) != 2 || VctUpdateInterval(1,4) != 1 || !Near(VctHistoryWeight(.92f,4),std::pow(.92f,4))) return 119;
     if (VctUpdateBudget(65536, 4) != 262144 || VctUpdateBudget(8, .25f) != 2 ||
         VctBounceSlices(128, 4) != 16 || VctUpdateInterval(8, 4) != 2) return 114;
-    VctProbeSchedule slowSchedule, fastSchedule;
-    slowSchedule.Refresh(); fastSchedule.Refresh();
-    for (int frame = 0; frame < 16; ++frame)
-    {
-        slowSchedule.Advance(slowSchedule.Budget(64, .25f), .25f);
-        fastSchedule.Advance(fastSchedule.Budget(64, 4), 4);
-    }
-    if (slowSchedule.initialized != 256 || fastSchedule.initialized != 4096) return 115;
-    vct.ApplyParameters({{"Update Speed", PostProcessParameterType::Float, "nan"}});
-    if (!Near(vct.GetSettings().updateSpeed, 1)) return 116;
-    vct.ApplyParameters({{"Update Speed", PostProcessParameterType::Float, "1000"}});
-    if (!Near(vct.GetSettings().updateSpeed, 16)) return 117;
-    vct.ApplyParameters({{"Update Speed", PostProcessParameterType::Float, "1"}});
 
-    for (const bool enabled : {false, true})
+    // Voxel Cone Traced GI was retired (renderer parity step 17): saved stacks load DDGI with its voxel settings, or
+    // drop it beside an existing DDGI, and nothing registers or adapts the old type.
+    if (CreatePostProcessEffect("VCTGI") || std::ranges::any_of(GetPostProcessEffectDescriptors(),
+            [](const auto &descriptor) { return std::string_view(descriptor.typeName) == "VCTGI"; })) return 175;
     {
-        vct.ApplyParameters({{.name = "Inject Local Lights", .type = PostProcessParameterType::Bool,
-                              .value = enabled ? "true" : "false"}});
-        const auto packet = AdaptPostProcessEffect(vct);
-        if (!packet || !Near(packet->parameters[4].w, enabled ? 1.0f : 0.0f) ||
-            !Near(packet->parameters[2].z, float(vct.GetSettings().traceResolutionDivisor)))
-            return 99;
-    }
-
-    vct.ApplyParameters({{.name = "Local Light Bounce", .type = PostProcessParameterType::Float, .value = "3"}});
-    if (!Near(AdaptPostProcessEffect(vct)->parameters[5].x, 2.0f) ||
-        !Near(vct.GetSettings().localLightBounce, 3.0f)) return 100;
-
-    for (const float gain : {0.0f, 0.5f, 1.0f})
-    {
-        vct.ApplyParameters({{.name = "Secondary Bounce", .type = PostProcessParameterType::Float,
-                              .value = std::to_string(gain)}});
-        if (!Near(AdaptPostProcessEffect(vct)->parameters[5].y, gain) ||
-            !Near(vct.GetSettings().secondaryBounce, gain)) return 107;
-        // Exercise the camera decoration actually used by RhiSceneRenderer.
-        // It previously replaced these gains with near/far clipping distances,
-        // silently forcing secondary GI on even when its control was zero.
-        for (const float farPlane : {100.0f, 5000.0f})
-        {
-            const auto scenePacket = AdaptPostProcessEffect(vct, 0.1f, farPlane);
-            if (!scenePacket || !Near(scenePacket->parameters[5].y, gain) ||
-                !Near(scenePacket->parameters[5].x, 2.0f))
-            {
-                std::cerr << "Scene camera parameters overwrote VCT bounce controls\n";
-                return 108;
-            }
-        }
+        std::vector<PlutoGE::assets::PostProcessEffectAsset> stack{
+            {"SSR", true, {}},
+            {"VCTGI", false, {{"Volume Size", PostProcessParameterType::Float, "100"},
+                              {"Cascade Count", PostProcessParameterType::Int, "1"},
+                              {"Intensity", PostProcessParameterType::Float, "1.5"},
+                              {"Cone Count", PostProcessParameterType::Int, "4"},
+                              {"World Cache", PostProcessParameterType::Bool, "true"}}},
+            {"VCTGI", true, {}}};
+        if (!PlutoGE::assets::MigrateRetiredPostProcessEffects(stack, "The adapter test")) return 176;
+        if (stack.size() != 2 || stack[1].typeName != "DDGI" || stack[1].enabled) return 177;
+        DDGIEffect migrated;
+        migrated.ApplyParameters(stack[1].parameters);
+        const auto &voxels = migrated.GetSettings().voxels;
+        if (!Near(voxels.volumeSize, 100) || voxels.cascades != 1 || !Near(migrated.GetSettings().intensity, 1.5f)) return 178;
+        std::vector<PlutoGE::assets::PostProcessEffectAsset> both{{"DDGI", true, {}}, {"VCTGI", true, {}}};
+        if (!PlutoGE::assets::MigrateRetiredPostProcessEffects(both, "The adapter test") || both.size() != 1 ||
+            both[0].typeName != "DDGI") return 179;
+        std::vector<PlutoGE::assets::PostProcessEffectAsset> none{{"DDGI", true, {}}};
+        if (PlutoGE::assets::MigrateRetiredPostProcessEffects(none, "The adapter test")) return 180;
     }
 
     SSAOEffect cameraAo;
@@ -381,6 +342,29 @@ int main()
     }
 
     SSAOEffect ssao;
+    // Thickness (visibility bitmask) reaches lane 3.z: 0.5 m for new effects, 1.5 m for LSAO, 0 for full lists saved
+    // before it existed, and clamps.
+    {
+        SSAOEffect fresh;
+        if (!Near(AdaptPostProcessEffect(fresh)->parameters[3].z, 0.5f))
+            return 170;
+        if (!Near(AdaptPostProcessEffect(LSAOEffect())->parameters[3].z, 1.5f))
+            return 171;
+        auto saved = fresh.GetParameters();
+        std::erase_if(saved, [](const PostProcessParameter &parameter) { return parameter.name == "Thickness"; });
+        SSAOEffect legacy;
+        legacy.SetParameters(saved);
+        if (!Near(AdaptPostProcessEffect(legacy)->parameters[3].z, 0.0f))
+            return 172;
+        SSAOEffect roundTrip;
+        fresh.SetParameters({PostProcessParameter{.name = "Thickness", .value = "0.2"}});
+        roundTrip.SetParameters(fresh.GetParameters());
+        if (!Near(AdaptPostProcessEffect(roundTrip)->parameters[3].z, 0.2f))
+            return 173;
+        fresh.SetParameters({PostProcessParameter{.name = "Thickness", .value = "99"}});
+        if (!Near(AdaptPostProcessEffect(fresh)->parameters[3].z, 10.0f))
+            return 174;
+    }
     // Specular occlusion reaches lane 2.z, is on by default and clamps; off, SSAO keeps the narrower layout.
     {
         SSAOEffect specular;

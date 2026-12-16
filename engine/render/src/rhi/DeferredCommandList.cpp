@@ -47,6 +47,15 @@ namespace PlutoGE::render::rhi
         Record([scissor](ICommandContext &target) { target.SetScissor(scissor); });
     }
 
+    void DeferredCommandList::SetCullMode(CullMode mode)
+    {
+        Record([mode](ICommandContext &target) { target.SetCullMode(mode); });
+    }
+    bool DeferredCommandList::SupportsDynamicCullMode() const noexcept
+    {
+        return m_replayTarget && m_replayTarget->SupportsDynamicCullMode();
+    }
+
     bool DeferredCommandList::SupportsDepthRegionClear() const noexcept
     {
         return m_replayTarget && m_replayTarget->SupportsDepthRegionClear();
@@ -130,6 +139,15 @@ namespace PlutoGE::render::rhi
     void DeferredCommandList::DrawIndexedIndirectBatch(BufferHandle buffer, std::size_t offset, std::uint32_t count)
     {
         Record([buffer, offset, count](ICommandContext &target) { target.DrawIndexedIndirectBatch(buffer, offset, count); });
+    }
+    bool DeferredCommandList::SupportsIndirectCount() const noexcept
+    {
+        return m_replayTarget && m_replayTarget->SupportsIndirectCount();
+    }
+    void DeferredCommandList::DrawIndexedIndirectCount(BufferHandle buffer, std::size_t offset, BufferHandle countBuffer,
+                                                       std::size_t countOffset, std::uint32_t maxCount)
+    {
+        Record([=](ICommandContext &target) { target.DrawIndexedIndirectCount(buffer, offset, countBuffer, countOffset, maxCount); });
     }
     void DeferredCommandList::Draw(std::uint32_t vertexCount, std::uint32_t firstVertex)
     {

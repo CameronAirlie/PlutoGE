@@ -66,6 +66,8 @@ namespace PlutoGE::render
             .glassDepthCopy = {.vertex = Load("GlassDepthCopy", "vertex"), .fragment = Load("GlassDepthCopy", "fragment")},
             .decals = {.vertex = Load("Decals", "vertex"), .fragment = Load("Decals", "fragment")},
             .decalSnapshot = {.vertex = Load("DecalSnapshot", "vertex"), .fragment = Load("DecalSnapshot", "fragment")},
+            .lightCookieCopy = {.vertex = Load("LightCookieCopy", "vertex"), .fragment = Load("LightCookieCopy", "fragment")},
+            .decalBuffer = {.vertex = Load("DecalBuffer", "vertex"), .fragment = Load("DecalBuffer", "fragment")},
             .shadowVertex = Load("DirectionalShadow", "vertex"),
             .shadowInstancedVertex = Load("DirectionalShadowInstanced", "vertex"),
             .shadowFragment = Load("DirectionalShadow", "fragment"),
@@ -73,6 +75,7 @@ namespace PlutoGE::render
             .displayOutput = {.vertex = Load("DisplayOutput", "vertex"),
                               .fragment = Load("DisplayOutput", "fragment")}};
         result.outline = {Load("SelectionOutline", "vertex"), Load("SelectionOutline", "fragment")};
+        result.displayOutputHdr = {Load("DisplayOutputHdr", "vertex"), Load("DisplayOutputHdr", "fragment")};
         result.particles.vertexShader = Load("Particles", "vertex");
         result.skinning = Load("GpuSkinning", "compute");
         result.particles.fragmentShader = Load("Particles", "fragment");
@@ -97,6 +100,9 @@ namespace PlutoGE::render
                                       Load("VolumetricFogScatteringMedia", "fragment")};
         result.fusedColor = {Load("FusedColor", "vertex"), Load("FusedColor", "fragment")};
         result.skyQuadrature = {Load("SkyQuadrature", "vertex"), Load("SkyQuadrature", "fragment")};
+        result.skyAtmosphere = {Load("PhysicalSkyAtmosphere", "vertex"), Load("PhysicalSkyAtmosphere", "fragment")};
+        result.atmosphereLuts = {Load("AtmosphereTransmittance", "fragment"), Load("AtmosphereMultipleScattering", "fragment"),
+                                 Load("AtmosphereSkyView", "fragment"), Load("AtmosphereAerialPerspective", "fragment")};
         result.cloudShadow = {Load("CloudShadow", "vertex"), Load("CloudShadow", "fragment")};
         result.cloudTemporal = {Load("CloudTemporal", "vertex"), Load("CloudTemporal", "fragment")};
         result.opaqueShadow = {Load("OpaqueShadow", "vertex"), Load("OpaqueShadow", "fragment")};
@@ -132,7 +138,8 @@ namespace PlutoGE::render
                        .upsampledApply = {Load("DDGIUpsampledApply", "vertex"), Load("DDGIUpsampledApply", "fragment")},
                        .rayQueryTrace = Load("DDGIRayQueryTrace", "compute"),
                        .rayQueryTraceTextured = Load("DDGIRayQueryTraceTextured", "compute"),
-                       .rayQueryVisibility = Load("DDGIRayQueryVisibility", "compute")};
+                       .rayQueryVisibility = Load("DDGIRayQueryVisibility", "compute"),
+                       .reflectionTrace = Load("DDGIReflectionTrace", "compute")};
         const auto addPostProcess = [&](BasicPostProcessEffectType type, std::string_view module)
         {
             result.postProcess[static_cast<std::size_t>(type)] = {
@@ -158,6 +165,9 @@ namespace PlutoGE::render
                                   .fragment = Load("AutoExposureMeter", "fragment")};
         result.autoExposure[1] = {.vertex = Load("AutoExposureApply", "vertex"),
                                   .fragment = Load("AutoExposureApply", "fragment")};
+        result.autoExposureHistogram = {Load("AutoExposureHistogramClear", "compute"),
+                                        Load("AutoExposureHistogramBuild", "compute")};
+        result.taaCompute = Load("TAACompute", "compute");
         constexpr std::array<std::string_view, 4> bloomModules{
             "BloomPrefilter", "BloomDownsample", "BloomUpsample", "BloomComposite"};
         for (std::size_t index = 0; index < bloomModules.size(); ++index)
@@ -222,9 +232,8 @@ namespace PlutoGE::render
         }
         result.vctCompute[0] = Load("VCTResolve", "compute");
         result.vctCompute[1] = Load("VCTDirectionalMip", "compute");
-        result.vctCompute[2] = Load("VCTProbeUpdate", "compute");
-        result.vctCompute[4] = Load("VCTRelight", "compute");
-        result.vctCompute[3] = Load("VCTBounceUpdate", "compute");
+        result.vctCompute[2] = Load("VCTBounceUpdate", "compute");
+        result.vctCompute[3] = Load("VCTRelight", "compute");
         result.surfaceCache = {.captureVertex = Load("SurfaceCacheCapture", "vertex"),
                                .captureFragment = Load("SurfaceCacheCapture", "fragment"),
                                .lighting = Load("SurfaceCacheLighting", "compute"),
@@ -233,11 +242,6 @@ namespace PlutoGE::render
         result.vctVoxelization.vertexShader = Load("VCTVoxelize", "vertex");
         result.vctVoxelization.geometryShader = Load("VCTVoxelize", "geometry");
         result.vctVoxelization.fragmentShader = Load("VCTVoxelize", "fragment");
-        constexpr std::array<std::string_view, 2> vctModules{
-            "VCTConeTrace", "VCTTemporal"};
-        for (std::size_t index = 0; index < vctModules.size(); ++index)
-            result.vctPostProcess[index] = {.vertex = Load(vctModules[index], "vertex"),
-                                            .fragment = Load(vctModules[index], "fragment")};
         result.graphVariants = ShaderGraphVariantCache::ForShaderPackage(m_root);
         return result;
     }

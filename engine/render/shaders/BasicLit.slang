@@ -30,6 +30,8 @@ cbuffer VirtualShadowData : register(b1, space0) { VirtualShadowParameters vsm; 
 #define PLUTO_SKY_LIGHTING_ATLAS skyQuadratureTexture
 
 #include "SceneLightingParameters.slang"
+#include "LocalLightRecords.slang"
+#include "../include/PlutoGE/render/LocalShadowConfig.h"
 #include "LightClusters.slang"
 #include "SurfaceSunOcclusion.slang"
 #include "LightProfileSampling.slang"
@@ -39,8 +41,60 @@ cbuffer VirtualShadowData : register(b1, space0) { VirtualShadowParameters vsm; 
 // The share of local light `light`'s intensity it sends along `fromLight` (unit, from the light): 1 without a profile.
 float localLightProfile(uint light, float3 fromLight)
 {
-    return sampleLightProfile(lightProfileAtlas, pointProfileAxis[light], pointProfileRight[light].xyz, fromLight);
+    return sampleLightProfile(lightProfileAtlas, localLightRecords[light].profileAxis, localLightRecords[light].profileRight.xyz, fromLight);
 }
+
+#include "../include/PlutoGE/render/LightCookieConfig.h"
+// Spot light cookies (docs/LIGHT_COOKIES.md, render/src/lighting/LightCookieAtlas.h): square layers stacked vertically.
+[[vk::binding(PLUTO_LIGHT_COOKIE_BINDING, 0)]] Sampler2D lightCookieAtlas;
+// The colour spot light `light`'s cookie gives the direction `fromLight` (unit, from the light): its texture projected
+// over the outer cone as a projector shows it: u along the light's right axis (shape.yzw), v down the image, which is
+// forward x right (looking along the light, image up is right x forward). 1 without a cookie.
+float3 localLightCookie(uint light, float3 fromLight)
+{
+    const float layer = localLightRecords[light].extra.z - 1.0;
+    if (layer < 0.0) return 1.0;
+    const float3 forward = localLightRecords[light].directionSpot.xyz;
+    const float3 right = localLightRecords[light].shape.yzw;
+    const float3 down = cross(forward, right);
+    const float along = dot(fromLight, forward);
+    if (along <= 0.0) return 0.0;
+    const float outerCos = clamp(localLightRecords[light].settings.z, 0.01, 0.9999);
+    const float tanOuter = sqrt(1.0 - outerCos * outerCos) / outerCos;
+    float2 uv = float2(dot(fromLight, right), dot(fromLight, down)) / (along * tanOuter) * 0.5 + 0.5;
+    // Clamped half a texel inside the layer, so filtering never reads the next one.
+    const float inset = 0.5 / float(PLUTO_LIGHT_COOKIE_SIZE);
+    uv = clamp(uv, inset, 1.0 - inset);
+    return lightCookieAtlas.SampleLevel(float2(uv.x, (layer + uv.y) / float(PLUTO_LIGHT_COOKIE_CAPACITY)), 0.0).rgb;
+}
+
+#ifndef PLUTO_GLASS
+#include "../include/PlutoGE/render/DecalBufferConfig.h"
+// The decal buffer (DecalBufferConfig.h): the view's decals, drawn before surfaces shade.
+[[vk::binding(PLUTO_DECAL_BUFFER_ALBEDO_BINDING, 0)]] Sampler2D decalBufferAlbedo;
+[[vk::binding(PLUTO_DECAL_BUFFER_NORMAL_BINDING, 0)]] Sampler2D decalBufferNormal;
+[[vk::binding(PLUTO_DECAL_BUFFER_SURFACE_BINDING, 0)]] Sampler2D decalBufferSurface;
+// Blends the decals at this pixel into the surface's material: each target holds the decals' premultiplied values and
+// their coverage.
+void applyDecalBuffer(float2 pixel, inout float3 albedo, inout float3 normal, inout float roughness, inout float metallic)
+{
+    uint width, height;
+    decalBufferAlbedo.GetDimensions(width, height);
+    const float2 uv = pixel / float2(width, height);
+    const float4 decalAlbedo = decalBufferAlbedo.SampleLevel(uv, 0.0);
+    albedo = albedo * (1.0 - decalAlbedo.a) + decalAlbedo.rgb;
+    const float4 decalNormal = decalBufferNormal.SampleLevel(uv, 0.0);
+    if (decalNormal.a > 0.001)
+    {
+        const float3 average = decalNormal.rgb / decalNormal.a * 2.0 - 1.0;
+        const float3 blended = lerp(normal, average, decalNormal.a);
+        normal = dot(blended, blended) > 1e-8 ? normalize(blended) : normal;
+    }
+    const float4 decalSurface = decalBufferSurface.SampleLevel(uv, 0.0);
+    roughness = roughness * (1.0 - decalSurface.a) + decalSurface.r;
+    metallic = metallic * (1.0 - decalSurface.a) + decalSurface.g;
+}
+#endif
 
 #ifndef PLUTO_GLASS
 // The light visibility mask (LightVisibilityCommon.slang): contact shadows and traced world occlusion for up to
@@ -54,17 +108,14 @@ float localLightProfile(uint light, float3 fromLight)
 // The light visibility mask's id for the directional light (local lights use their index).
 static const uint LightVisibilityDirectional = PLUTO_LIGHT_VISIBILITY_DIRECTIONAL;
 
-// How much of light `lightId` reaches this fragment past contact occluders and, for traced lights, the world: its mask
-// slot where the mask was traced for this surface, else 1 (lights without a slot, draws absent from the coverage depth,
-// transparent surfaces, no mask).
-float lightVisibility(float4 fragmentPosition, bool transparentPass, uint lightId)
+// The level held in light visibility mask slot `slot` plus one for this fragment, else 1 (no slot, draws absent from
+// the coverage depth, transparent surfaces, no mask).
+float lightVisibilitySlot(float4 fragmentPosition, bool transparentPass, uint slot)
 {
 #ifdef PLUTO_GLASS
     return 1.0;
 #else
-    if (transparentPass || lightVisibilityParameters.x < 0.5 || lightId >= uint(PLUTO_LIGHT_VISIBILITY_IDS)) return 1.0;
-    const uint slot = lightVisibilitySlots[lightId / 4u][lightId % 4u];
-    if (slot == 0u) return 1.0;
+    if (transparentPass || lightVisibilityParameters.x < 0.5 || slot == 0u) return 1.0;
     const float4 mask = lightVisibilityMask.Load(int3(int2(fragmentPosition.xy), 0));
     if (abs(mask.a - fragmentPosition.z) > 0.0001 * fragmentPosition.z + 1.e-7) return 1.0;
     // Slot s is level (s % 4) of channel s / 4: an exact integer of PLUTO_LIGHT_VISIBILITY_BITS-bit fields.
@@ -74,6 +125,20 @@ float lightVisibility(float4 fragmentPosition, bool transparentPass, uint lightI
     const uint shift = (index % uint(PLUTO_LIGHT_VISIBILITY_SLOTS_PER_CHANNEL)) * uint(PLUTO_LIGHT_VISIBILITY_BITS);
     return float((packed >> shift) & uint(PLUTO_LIGHT_VISIBILITY_LEVELS)) / float(PLUTO_LIGHT_VISIBILITY_LEVELS);
 #endif
+}
+
+// How much of light `lightId` reaches this fragment past contact occluders and, for traced lights, the world: its mask
+// slot where the mask was traced for this surface, else 1. Local lights carry their slot in their record instead
+// (localLightVisibility); the id table holds the directional light's.
+float lightVisibility(float4 fragmentPosition, bool transparentPass, uint lightId)
+{
+    if (lightId >= uint(PLUTO_LIGHT_VISIBILITY_IDS)) return 1.0;
+    return lightVisibilitySlot(fragmentPosition, transparentPass, lightVisibilitySlots[lightId / 4u][lightId % 4u]);
+}
+
+float localLightVisibility(float4 fragmentPosition, bool transparentPass, uint light)
+{
+    return lightVisibilitySlot(fragmentPosition, transparentPass, uint(localLightRecords[light].extra.x + 0.5));
 }
 
 struct VertexInput
@@ -113,6 +178,19 @@ struct VertexOutput
     float4 grassTint : TEXCOORD11;
 #endif
 };
+
+// Motion vectors (UV units) are stored in half precision (BasicRenderer::MotionVectorFormat): clamp so a vertex near
+// the camera plane cannot overflow to infinity. 32 screens of motion is already "no history".
+float2 clampMotion(float2 motion)
+{
+    return clamp(motion, -32.0, 32.0);
+}
+
+float4 clipMotion(float4 currentClip, float4 previousClip)
+{
+    return float4(clampMotion((currentClip.xy / max(abs(currentClip.w), 0.00001) -
+                               previousClip.xy / max(abs(previousClip.w), 0.00001)) * 0.5), 0.0, 1.0);
+}
 
 struct FragmentOutput
 {
@@ -379,6 +457,8 @@ static const uint SurfaceTextureSheenRoughness = 4;
 static const uint SurfaceTextureDiffuseTransmission = 5;
 bool surfaceTexturePresent(uint texture) { return (surfaceTextureParameters.x & (1u << texture)) != 0u; }
 uint surfaceTextureChannel(uint texture) { return (surfaceTextureParameters.y >> (2u * texture)) & 3u; }
+// The light channels the draw receives (BasicSurfaceParameters textures.z); 0, as bindless materials hold, is channel 1.
+uint surfaceLightChannels() { return surfaceTextureParameters.z == 0u ? 1u : surfaceTextureParameters.z; }
 #include "AmbientOcclusion.slang"
 #include "DiffuseResponse.slang"
 [[vk::binding(5, 1)]]
@@ -701,21 +781,43 @@ float2 pointShadowUv(uint face, float3 ray)
 // the actual sampled texel, not the fragment's depth, remains valid across
 // perspective cube faces and avoids slope-dependent self-shadowing on side
 // faces. Returns false where the plane is edge-on or behind the light (lit).
-bool pointShadowPlaneDepth(uint row, uint face, float2 uv, float3 lightPosition, float3 receiverNormal,
+// The projected depth a shadow face (a perspective from PLUTO_LOCAL_SHADOW_NEAR to `range`, zero-to-one clip depth)
+// stores for a point `distance` along its axis.
+float localShadowDepth(float distance, float range)
+{
+    const float nearPlane = PLUTO_LOCAL_SHADOW_NEAR;
+    return range / (range - nearPlane) * (1.0 - nearPlane / max(distance, nearPlane));
+}
+// A local shadow atlas tile (LocalShadowConfig.h): xy its first texel, z a face's size in texels.
+float3 localShadowTile(uint code)
+{
+    const float cell = pointParameters.z * 0.5;
+    const uint index = code & (PLUTO_LOCAL_SHADOW_FULL_TILE - 1u);
+    return float3(float2(index % PLUTO_LOCAL_SHADOW_GRID_X, index / PLUTO_LOCAL_SHADOW_GRID_X) * cell,
+                  code >= PLUTO_LOCAL_SHADOW_FULL_TILE ? 2.0 * cell : cell);
+}
+float2 localShadowAtlasSize() { return float2(PLUTO_LOCAL_SHADOW_GRID_X, PLUTO_LOCAL_SHADOW_GRID_Y) * pointParameters.z * 0.5; }
+// The atlas texel `texel` (fractional, within face `face`'s square) of `tile`, as a texture coordinate.
+float2 localShadowAtlasUv(float3 tile, uint face, float2 texel)
+{
+    return (tile.xy + float2(face * tile.z, 0.0) + texel) / localShadowAtlasSize();
+}
+
+bool pointShadowPlaneDepth(float range, uint face, float2 uv, float3 lightPosition, float3 receiverNormal,
                            float planeDistance, float2 depthTransform, out float depth)
 {
     depth = 0.0;
     const float3 ray = pointShadowRay(face, uv);
     const float denominator = dot(receiverNormal, ray);
     if (abs(denominator) < 1.e-6 || planeDistance / denominator <= 0) return false;
-    const float4 clip = mul(pointShadowMatrices[row * 6 + face], float4(lightPosition + ray * (planeDistance / denominator), 1));
-    depth = (clip.z / clip.w) * depthTransform.x + depthTransform.y;
+    // The ray's component along the face axis is 1, so the plane point lies this far along it.
+    depth = localShadowDepth(planeDistance / denominator, range) * depthTransform.x + depthTransform.y;
     return true;
 }
 
 // One tap of the general filter. Texels past the face edge re-project onto
 // the cube face that owns their ray.
-float pointShadowReprojectedTap(uint row, uint face, float2 texel, float resolution, float3 lightPosition,
+float pointShadowReprojectedTap(float3 tile, float range, uint face, float2 texel, float resolution, float3 lightPosition,
                                 float3 receiverNormal, float planeDistance, float2 depthTransform)
 {
     const float3 tapRay = pointShadowRay(face, texel / resolution);
@@ -723,19 +825,22 @@ float pointShadowReprojectedTap(uint row, uint face, float2 texel, float resolut
     float2 tapUv = pointShadowUv(tapFace, tapRay);
     tapUv = (clamp(floor(tapUv * resolution), 0.0, resolution - 1.0) + 0.5) / resolution;
     float planeDepth;
-    if (!pointShadowPlaneDepth(row, tapFace, tapUv, lightPosition, receiverNormal, planeDistance, depthTransform, planeDepth))
+    if (!pointShadowPlaneDepth(range, tapFace, tapUv, lightPosition, receiverNormal, planeDistance, depthTransform, planeDepth))
         return 1.0;
-    const float depth = pointShadowAtlas.SampleLevel((tapUv + float2(tapFace, row)) / float2(6, 4), 0).r;
+    const float depth = pointShadowAtlas.SampleLevel(localShadowAtlasUv(tile, tapFace, tapUv * resolution), 0).r;
     // Only floating-point/raster precision bias remains necessary.
     return planeDepth - 0.000001 <= depth ? 1.0 : 0.0;
 }
 
-float evaluatePointShadow(uint row, float3 lightPosition, float3 world, float3 receiverNormal, float2 depthTransform)
+float evaluatePointShadow(uint code, float4 lightPositionRange, float3 world, float3 receiverNormal, float2 depthTransform)
 {
+    const float3 lightPosition = lightPositionRange.xyz;
+    const float range = lightPositionRange.w;
     float3 ray = world - lightPosition;
     if (dot(ray, ray) < 1.e-12) return 1.0;
     const uint face = pointShadowFace(ray);
-    const float resolution = pointParameters.z;
+    const float3 tile = localShadowTile(code);
+    const float resolution = tile.z;
     const float2 center = floor(pointShadowUv(face, ray) * resolution) + 0.5;
     const float planeDistance = dot(receiverNormal, ray);
     // Within one face, the cube projection is a perspective projection from
@@ -746,9 +851,9 @@ float evaluatePointShadow(uint row, float3 lightPosition, float3 world, float3 r
     // multiply-add. The nine atlas reads are then independent and branch-free.
     float depth0, depthX, depthY;
     if (all(center > 1.0) && all(center < resolution - 1.0) &&
-        pointShadowPlaneDepth(row, face, center / resolution, lightPosition, receiverNormal, planeDistance, depthTransform, depth0) &&
-        pointShadowPlaneDepth(row, face, (center + float2(1.0, 0.0)) / resolution, lightPosition, receiverNormal, planeDistance, depthTransform, depthX) &&
-        pointShadowPlaneDepth(row, face, (center + float2(0.0, 1.0)) / resolution, lightPosition, receiverNormal, planeDistance, depthTransform, depthY))
+        pointShadowPlaneDepth(range, face, center / resolution, lightPosition, receiverNormal, planeDistance, depthTransform, depth0) &&
+        pointShadowPlaneDepth(range, face, (center + float2(1.0, 0.0)) / resolution, lightPosition, receiverNormal, planeDistance, depthTransform, depthX) &&
+        pointShadowPlaneDepth(range, face, (center + float2(0.0, 1.0)) / resolution, lightPosition, receiverNormal, planeDistance, depthTransform, depthY))
     {
         const float3 centerRay = pointShadowRay(face, center / resolution);
         const float3 denominators = float3(dot(receiverNormal, centerRay),
@@ -759,7 +864,7 @@ float evaluatePointShadow(uint row, float3 lightPosition, float3 world, float3 r
         [unroll] for (int y = -1; y <= 1; ++y)
             [unroll] for (int x = -1; x <= 1; ++x)
             {
-                const float depth = pointShadowAtlas.SampleLevel(((center + float2(x, y)) / resolution + float2(face, row)) / float2(6, 4), 0).r;
+                const float depth = pointShadowAtlas.SampleLevel(localShadowAtlasUv(tile, face, center + float2(x, y)), 0).r;
                 // The plane can still turn edge-on between the solved texels.
                 const float denominator = denominators.x + x * denominators.y + y * denominators.z;
                 const bool facing = abs(denominator) >= 1.e-6 && planeDistance / denominator > 0;
@@ -770,8 +875,46 @@ float evaluatePointShadow(uint row, float3 lightPosition, float3 world, float3 r
     float visibility = 0;
     for (int y = -1; y <= 1; ++y)
         for (int x = -1; x <= 1; ++x)
-            visibility += pointShadowReprojectedTap(row, face, center + float2(x, y), resolution, lightPosition,
+            visibility += pointShadowReprojectedTap(tile, range, face, center + float2(x, y), resolution, lightPosition,
                                                     receiverNormal, planeDistance, depthTransform) / 9.0;
+    return visibility;
+}
+
+// A spot light's shadow face in the local shadow atlas (spots without a virtual shadow map): a perspective over the outer
+// cone from the light along its axis, with the basis BasicRenderer builds (forward, and up the world's y unless the
+// spot points nearly along it). 3 x 3 comparisons, the receiver pushed off its surface by about a texel.
+float evaluateSpotAtlasShadow(uint light, float3 world, float3 normal, float3 toLight)
+{
+    const float3 position = localLightRecords[light].positionRange.xyz;
+    const float range = localLightRecords[light].positionRange.w;
+    const float3 forward = localLightRecords[light].directionSpot.xyz;
+    const float3 worldUp = abs(forward.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0);
+    const float3 side = normalize(cross(forward, worldUp));
+    const float3 up = cross(side, forward);
+    const float outerCos = clamp(localLightRecords[light].settings.z, 0.01, 0.9999);
+    const float tanHalf = sqrt(1.0 - outerCos * outerCos) / outerCos;
+    const float3 tile = localShadowTile(uint(localLightRecords[light].settings.x));
+    if (dot(normal, toLight) < 0.0) normal = -normal;
+    const float along = dot(world - position, forward);
+    if (along <= PLUTO_LOCAL_SHADOW_NEAR) return 1.0;
+    // A texel spans this much world at the receiver; offset along the normal by that, more at grazing angles.
+    const float texelWorld = 2.0 * along * tanHalf / tile.z;
+    const float slope = 1.0 - saturate(dot(normal, toLight));
+    const float3 receiver = world + normal * texelWorld * (1.0 + 2.0 * slope);
+    const float3 offset = receiver - position;
+    const float distance = max(dot(offset, forward), PLUTO_LOCAL_SHADOW_NEAR);
+    float2 uv = float2(dot(offset, side), dot(offset, up)) / (distance * tanHalf) * 0.5 + 0.5;
+    if (pointParameters.y > 0.5) uv.y = 1.0 - uv.y;
+    if (any(uv <= 0.0) || any(uv >= 1.0)) return 1.0;
+    const float depth = localShadowDepth(distance, range) - 0.00001;
+    const float2 center = floor(uv * tile.z) + 0.5;
+    float visibility = 0.0;
+    [unroll] for (int y = -1; y <= 1; ++y)
+        [unroll] for (int x = -1; x <= 1; ++x)
+        {
+            const float2 texel = clamp(center + float2(x, y), 0.5, tile.z - 0.5);
+            visibility += depth <= pointShadowAtlas.SampleLevel(localShadowAtlasUv(tile, 0, texel), 0).r ? 1.0 / 9.0 : 0.0;
+        }
     return visibility;
 }
 
@@ -1778,6 +1921,7 @@ struct LocalLightReceiver
     float4 screenPosition;       // SV_Position (the light visibility mask)
     float occlusion;             // material occlusion (micro-shadowing)
     float3 diffuseTransmittance; // light leaving the far side (zero for ordinary surfaces)
+    uint lightChannels;          // light channels the surface receives (BasicDraw::lightChannels; record extra.y)
 };
 
 // Adds every local light reaching `receiver` to `lighting` (and its specular share to `specularLighting`). Inlined so
@@ -1793,27 +1937,28 @@ void accumulateLocalLights(LocalLightReceiver receiver, BrdfSurface brdf, Surfac
     uint light;
     while (kSurfaceLocalLights && (transparentPass || pointParameters.w != 6.0) && localLightIterator.next(light))
     {
-        const float3 offset = pointPositionRange[light].xyz - receiver.position;
+        const float3 offset = localLightRecords[light].positionRange.xyz - receiver.position;
         const float distance = length(offset);
-        const float range = pointPositionRange[light].w;
+        const float range = localLightRecords[light].positionRange.w;
         if (range <= 0.0 || distance >= range) continue;
+        if ((uint(localLightRecords[light].extra.y) & receiver.lightChannels) == 0u) continue;
         if (localLightType(light) == LocalLightRect)
         {
             // A one-sided rectangle facing pointDirectionSpot.xyz (LtcAreaLights.slang). Its intensity is along the
             // normal, so its radiance is intensity over area; corners are relative to the surface.
-            const float3 forward = pointDirectionSpot[light].xyz;
-            const float3 rightHalf = pointShape[light].yzw;
-            const float3 upHalf = normalize(cross(rightHalf, forward)) * pointShape[light].x;
+            const float3 forward = localLightRecords[light].directionSpot.xyz;
+            const float3 rightHalf = localLightRecords[light].shape.yzw;
+            const float3 upHalf = normalize(cross(rightHalf, forward)) * localLightRecords[light].shape.x;
             const float3 corners[4] = {offset - rightHalf - upHalf, offset + rightHalf - upHalf,
                                        offset + rightHalf + upHalf, offset - rightHalf + upHalf};
             float3 diffuseRect, specularRect;
             ltcRectLight(brdf, layers, corners, diffuseRect, specularRect);
-            const float area = max(4.0 * length(rightHalf) * pointShape[light].x, 1e-6);
+            const float area = max(4.0 * length(rightHalf) * localLightRecords[light].shape.x, 1e-6);
             const float window = 1.0 - smoothstep(range * 0.9, range, distance);
             const float3 toCentre = offset / max(distance, 0.0001);
             const float rectVisibility = microShadowing(receiver.occlusion, dot(receiver.normal, toCentre)) *
-                                         lightVisibility(receiver.screenPosition, transparentPass, light);
-            const float3 intensity = pointColorIntensity[light].rgb * pointColorIntensity[light].w;
+                                         localLightVisibility(receiver.screenPosition, transparentPass, light);
+            const float3 intensity = localLightRecords[light].colorIntensity.rgb * localLightRecords[light].colorIntensity.w;
             const float3 rectRadiance = intensity / area * window * rectVisibility;
             if (customLighting)
                 // Graph lighting takes one direction: the rectangle as a cosine emitter at its centre.
@@ -1828,10 +1973,10 @@ void accumulateLocalLights(LocalLightReceiver receiver, BrdfSurface brdf, Surfac
             continue;
         }
         // Source shape (SceneLightingParameters.slang): sphere radius, tube axis times length.
-        const float tubeLength = length(pointShape[light].yzw);
+        const float tubeLength = length(localLightRecords[light].shape.yzw);
         float3 l;
-        const BrdfLight shape = brdfAreaLight(brdf, offset, pointShape[light].x,
-            tubeLength > 0.0 ? pointShape[light].yzw / tubeLength : float3(0.0), tubeLength, l);
+        const BrdfLight shape = brdfAreaLight(brdf, offset, localLightRecords[light].shape.x,
+            tubeLength > 0.0 ? localLightRecords[light].shape.yzw / tubeLength : float3(0.0), tubeLength, l);
         const float nl = saturate(dot(receiver.normal, l));
         float3 diffusePoint, specularPoint;
         brdfEvaluate(brdf, shape, nl, diffusePoint, specularPoint);
@@ -1844,30 +1989,32 @@ void accumulateLocalLights(LocalLightReceiver receiver, BrdfSurface brdf, Surfac
         const float3 shadowReceiver = farNdotL > 0.0 && dot(receiver.planeNormal, l) < 0.0 ? -receiver.planeNormal : receiver.planeNormal;
         // Standard lighting scales by nl, so surfaces facing away from the
         // light need no shadow lookup. Custom graph lighting receives visibility.
-        if (pointSettings[light].x >= 0.0 && (customLighting || nl > 0.0 || farNdotL > 0.0))
-        {
-            const uint row = uint(pointSettings[light].x);
-            visibility = evaluatePointShadow(row, pointPositionRange[light].xyz, shadowPosition, shadowReceiver, pointSettings[light].yz);
-        }
+        if (localLightType(light) == LocalLightPoint && localLightRecords[light].settings.x >= 0.0 &&
+            (customLighting || nl > 0.0 || farNdotL > 0.0))
+            visibility = evaluatePointShadow(uint(localLightRecords[light].settings.x), localLightRecords[light].positionRange,
+                                             shadowPosition, shadowReceiver, localLightRecords[light].settings.yz);
         float attenuation = (1.0 - smoothstep(range * 0.9, range, distance)) / max(distance * distance, 0.0001);
         // Its photometric profile towards the receiver, from the emitter's centre (points and spots; rectangles have none).
         attenuation *= localLightProfile(light, -offset / max(distance, 0.0001));
+        float3 lightColor = localLightRecords[light].colorIntensity.rgb * localLightRecords[light].colorIntensity.w;
         if (localLightType(light) == LocalLightSpot)
         {
-            attenuation *= smoothstep(pointSettings[light].z, max(pointSettings[light].w, pointSettings[light].z + 0.000001), dot(-l, pointDirectionSpot[light].xyz));
-            if (attenuation > 0 && pointSettings[light].y >= 0)
-                visibility = evaluateSpotVirtualShadow(uint(pointSettings[light].y), shadowPosition,
+            lightColor *= localLightCookie(light, -l);
+            attenuation *= smoothstep(localLightRecords[light].settings.z, max(localLightRecords[light].settings.w, localLightRecords[light].settings.z + 0.000001), dot(-l, localLightRecords[light].directionSpot.xyz));
+            if (attenuation > 0 && localLightRecords[light].settings.y >= 0)
+                visibility = evaluateSpotVirtualShadow(uint(localLightRecords[light].settings.y), shadowPosition,
                     shadowReceiver, l, receiver.worldDx, receiver.worldDy);
+            else if (attenuation > 0 && localLightRecords[light].settings.x >= 0)
+                visibility = evaluateSpotAtlasShadow(light, shadowPosition, shadowReceiver, l);
         }
         if (farNdotL > 0.0)
-            lighting += receiver.diffuseTransmittance / PI * farNdotL * pointColorIntensity[light].rgb *
-                             pointColorIntensity[light].w * attenuation * visibility;
+            lighting += receiver.diffuseTransmittance / PI * farNdotL * lightColor * attenuation * visibility;
         visibility *= microShadowing(receiver.occlusion, nl) *
-                      lightVisibility(receiver.screenPosition, transparentPass, light);
-        const float3 pointRadiance = pointColorIntensity[light].rgb * pointColorIntensity[light].w * attenuation * visibility;
+                      localLightVisibility(receiver.screenPosition, transparentPass, light);
+        const float3 pointRadiance = lightColor * attenuation * visibility;
         if(customLighting)
             lighting += evaluateShaderGraphLighting(shaderGraph,graphState,l,
-                pointColorIntensity[light].rgb*pointColorIntensity[light].w,attenuation,visibility);
+                lightColor,attenuation,visibility);
         else lighting += (diffusePoint + specularPoint) * pointRadiance;
         specularLighting += specularPoint * pointRadiance;
     }
@@ -1950,6 +2097,10 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
     float layerClearCoatRoughness = clearCoatParameters.y;
     float3 layerSheenColor = glass || !kSurfaceLayers ? float3(0.0) : sheenParameters.rgb;
     float layerSheenRoughness = sheenParameters.a;
+    // Anisotropy (SurfaceBrdf.slang brdfSetAnisotropy) in tangent space: the direction (the UV tangent turned by the
+    // material's rotation) times the strength, clearCoatParameters.zw.
+    float2 layerAnisotropy = glass || !kSurfaceLayers || clearCoatParameters.z <= 0.0 ? float2(0.0)
+        : clearCoatParameters.z * float2(cos(clearCoatParameters.w), sin(clearCoatParameters.w));
     if (!skipDetailTextures)
     {
         const float2 layerUv = input.uv * uvScale;
@@ -2018,6 +2169,24 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
                         normalize(cameraPositionAmbient.xyz-input.worldPosition), shaderGraphFrame.x,
                         input.uv*uvScale, sampledColor, normal, materialMetallic, materialRoughness, surfaceEmission,
                         graphState);
+    // The graph's optional layer outputs replace the material's values (ShaderGraphProgramData::outputs2).
+    if (shaderGraph.outputs2.x != 0 && !glass)
+        materialOcclusion = saturate(graphState.layerOutputs.x);
+    if (kSurfaceLayers && !glass)
+    {
+        if (shaderGraph.outputs2.y != 0)
+            layerClearCoat = saturate(graphState.layerOutputs.y);
+        if (shaderGraph.outputs2.z != 0)
+            layerClearCoatRoughness = saturate(graphState.layerOutputs.z);
+        if (shaderGraph.outputs2.w != 0)
+            layerAnisotropy = graphState.anisotropyOutput;
+    }
+#endif
+#ifndef PLUTO_GLASS
+    // Decals painted onto opaque surfaces before they shade (frame flag geometryParameters.z); a draw opts out with
+    // surfaceTextureParameters.w bit 0 (BasicDraw::receivesDecals).
+    if (!transparentPass && geometryParameters.z > 0.5 && (surfaceTextureParameters.w & 1u) == 0u)
+        applyDecalBuffer(input.position.xy, sampledColor.rgb, normal, materialRoughness, materialMetallic);
 #endif
     // Rain soaks opaque lit surfaces (WeatherComponent); a uniform branch, free when dry.
     if (!transparentPass && shaderGraph.header.y == 0 && surfaceWeather.x > 0.0)
@@ -2035,8 +2204,7 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
         output.color = float4(sampledColor.rgb + surfaceEmission, sampledColor.a);
         output.normal = float4(normal * 0.5 + 0.5, 1.0);
         output.material = float4(materialMetallic, materialRoughness, length(surfaceEmission), 1.0);
-        output.motion = float4((input.currentClip.xy / max(abs(input.currentClip.w), 0.00001) -
-                               input.previousClip.xy / max(abs(input.previousClip.w), 0.00001)) * 0.5, 0.0, 1.0);
+        output.motion = clipMotion(input.currentClip, input.previousClip);
         output.albedo = float4(sampledColor.rgb, 1.0);
         output.debug = float4(saturate(input.objectDebug), 0.0, 1.0, 1.0);
         return output;
@@ -2049,8 +2217,7 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
         output.color = float4(sampledColor.rgb + surfaceEmission, sampledColor.a);
         output.normal = float4(normal * 0.5 + 0.5, 1);
         output.material = float4(materialMetallic, materialRoughness, length(surfaceEmission), 1.0);
-        output.motion = float4((input.currentClip.xy / max(abs(input.currentClip.w), 0.00001) -
-                               input.previousClip.xy / max(abs(input.previousClip.w), 0.00001)) * 0.5, 0, 1);
+        output.motion = clipMotion(input.currentClip, input.previousClip);
         output.albedo = float4(sampledColor.rgb, 1.0);
         output.debug = float4(saturate(input.objectDebug), 0, 1, 1);
         return output;
@@ -2089,8 +2256,16 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
     const float ndotl = saturate(dot(normal, lightDirection));
     const float dielectricF0 = pow((glassParameters.z - 1.0) / (glassParameters.z + 1.0), 2.0);
     const float3 f0 = glass ? float3(dielectricF0) : lerp(float3(0.04), sampledColor.rgb, materialMetallic);
-    const BrdfSurface brdf = brdfSurface(normal, viewDirection, sampledColor.rgb, materialMetallic, materialRoughness,
-                                         f0, glass ? glassParameters.z : 0.0);
+    BrdfSurface brdf = brdfSurface(normal, viewDirection, sampledColor.rgb, materialMetallic, materialRoughness,
+                                   f0, glass ? glassParameters.z : 0.0);
+    if (kSurfaceLayers && any(layerAnisotropy != 0.0))
+    {
+        // The UV tangent frame, as normal mapping builds it.
+        const float3 anisotropyTangent = normalize(input.worldTangent.xyz);
+        const float3 anisotropyBitangent = normalize(cross(normalize(input.worldNormal), anisotropyTangent)) * input.worldTangent.w;
+        brdfSetAnisotropy(brdf, anisotropyTangent * layerAnisotropy.x + anisotropyBitangent * layerAnisotropy.y,
+                          min(length(layerAnisotropy), 1.0));
+    }
     const float ndotv = brdf.ndotv;
     const SurfaceLayers layers = surfaceLayers(brdf, layerClearCoat, layerClearCoatRoughness, layerSheenColor,
                                                layerSheenRoughness);
@@ -2114,6 +2289,7 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
     localReceiver.screenPosition = input.position;
     localReceiver.occlusion = materialOcclusion;
     localReceiver.diffuseTransmittance = diffuseTransmittance;
+    localReceiver.lightChannels = surfaceLightChannels();
     // A pipeline whose local lights the deferred pass adds (kSurfaceDeferredLocalLights) leaves them out here.
     if (!kSurfaceDeferredLocalLights || transparentPass)
         accumulateLocalLights(localReceiver, brdf, layers, transparentPass, customLighting, graphState, pointLighting,
@@ -2286,7 +2462,7 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
     const float3 gridDiffuse = ambientGrid.irradiance * diffuseResponse;
     const float3 lightmapDiffuse = lightmap.radiance * diffuseResponse;
     // Crown leaves (meshes and cards) reflect about their leaves' facets, not the crown (foliageCrownSpecularNormal).
-    float3 specularNormal = normal;
+    float3 specularNormal = brdfAnisotropicNormal(brdf);
 #ifndef PLUTO_GLASS
     if (materialTwoSided != 0 && foliageCrownParameters.w != 0.0)
         specularNormal = foliageCrownSpecularNormal(normal, viewDirection, abs(foliageCrownParameters.w));
@@ -2532,7 +2708,7 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
     // Signed current-minus-previous displacement in normalized Y-up units.
     // Temporal upscaler adapters convert direction and texture orientation.
     // Keeping the buffer unbiased preserves sub-pixel precision around zero.
-    output.motion = float4((currentNdc - previousNdc) * 0.5, 0.0, 1.0);
+    output.motion = float4(clampMotion((currentNdc - previousNdc) * 0.5), 0.0, 1.0);
     // Alpha carries the far side's response for the passes rebuilding ambient light (DiffuseResponse.slang).
     output.albedo = float4(sampledColor.rgb, encodeFoliageTransmittance(diffuseTransmittance, sampledColor.rgb));
     output.debug = float4(saturate(input.objectDebug), normalizedCascade,
@@ -2562,7 +2738,7 @@ FragmentOutput shadeFragment(VertexOutput input, bool frontFacing, SurfaceDeriva
         output.color = float4(color,1);
         output.normal = float4(n*0.5+0.5,1);
         output.material = float4(0,1,0,1);
-        output.motion = float4((input.currentClip.xy/max(abs(input.currentClip.w),0.00001)-input.previousClip.xy/max(abs(input.previousClip.w),0.00001))*0.5,0,1);
+        output.motion = clipMotion(input.currentClip, input.previousClip);
         output.albedo = float4(0,0,0,1);
         output.debug = float4(0,0,1,1);
         return output;
@@ -2576,8 +2752,7 @@ FragmentOutput shadeFragment(VertexOutput input, bool frontFacing, SurfaceDeriva
         output.color = float4(baseColor.rgb, 1.0);
         output.normal = float4(normalize(input.worldNormal) * 0.5 + 0.5, 1.0);
         output.material = float4(0.0, 1.0, length(baseColor.rgb), 1.0);
-        output.motion = float4((input.currentClip.xy / max(abs(input.currentClip.w), 0.00001) -
-                               input.previousClip.xy / max(abs(input.previousClip.w), 0.00001)) * 0.5, 0.0, 1.0);
+        output.motion = clipMotion(input.currentClip, input.previousClip);
         output.albedo = float4(0.0, 0.0, 0.0, 1.0);
         output.debug = float4(0.0, 0.0, 1.0, 1.0);
         return output;
@@ -2588,8 +2763,7 @@ FragmentOutput shadeFragment(VertexOutput input, bool frontFacing, SurfaceDeriva
         output.color = float4(0.5, 0.5, 0.5, 1);
         output.normal = float4(normalize(input.worldNormal) * 0.5 + 0.5, 1);
         output.material = float4(0, 1, 0, 1);
-        output.motion = float4((input.currentClip.xy / max(abs(input.currentClip.w), 0.00001) -
-                               input.previousClip.xy / max(abs(input.previousClip.w), 0.00001)) * 0.5, 0, 1);
+        output.motion = clipMotion(input.currentClip, input.previousClip);
         output.albedo = float4(0.5, 0.5, 0.5, 1);
         output.debug = float4(saturate(input.objectDebug), 0, 1, 1);
         return output;

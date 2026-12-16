@@ -144,4 +144,166 @@ void CheckGpuDrivenOpaque(PlutoGE::render::BasicRenderer &renderer, PlutoGE::ren
                                     BasicPostProcessEffect{BasicPostProcessEffectType::ToneMapping}};
     compare(surfaceEffects, OcclusionMode::Cull, "GPU-driven surface outputs");
     renderer.SetGpuDrivenOpaqueEnabled(true);
+
+    // Indirect-count compaction: the multi-draws read only the commands occlusion kept, with the same image.
+    if (!renderer.IndirectCountCompactionAvailable())
+    {
+        std::cout << "GPU-driven compaction: unavailable (no drawIndirectCount); skipped\n";
+        return;
+    }
+    lighting.occlusionMode = OcclusionMode::Cull;
+    const auto renderCompaction = [&](bool compaction)
+    {
+        renderer.SetIndirectCountCompactionEnabled(compaction);
+        // Readbacks arrive frames later.
+        for (int frame = 0; frame < 6; ++frame)
+            renderer.Render(projection * lighting.view, lighting, draws, {});
+        return readPixels(renderer.GetColorTexture());
+    };
+    const auto uncompacted = renderCompaction(false);
+    require(renderer.GetFrameStats().gpuDrivenCountBatches == 0, "Compaction off still drew with count buffers");
+    const auto compacted = renderCompaction(true);
+    const auto &stats = renderer.GetFrameStats();
+    require(stats.gpuDrivenCountBatches == stats.gpuDrivenBatches && stats.gpuDrivenCountBatches != 0,
+            "Compaction drew " + std::to_string(stats.gpuDrivenCountBatches) + " of " +
+            std::to_string(stats.gpuDrivenBatches) + " multi-draws with count buffers");
+    require(stats.gpuDrivenCompactionValid, "Compaction counts were never read back");
+    require(stats.gpuDrivenCompactedCommands == draws.size(), "Compaction read back " +
+            std::to_string(stats.gpuDrivenCompactedCommands) + " commands, not " + std::to_string(draws.size()));
+    require(stats.gpuDrivenVisibleCommands > 0 && stats.gpuDrivenVisibleCommands < stats.gpuDrivenCompactedCommands,
+            "Compaction kept " + std::to_string(stats.gpuDrivenVisibleCommands) + " of " +
+            std::to_string(stats.gpuDrivenCompactedCommands) + " commands behind the wall");
+    require(stats.occlusionActive && stats.gpuDrivenVisibleCommands + stats.occlusion.rejected == draws.size(),
+            "Compaction kept " + std::to_string(stats.gpuDrivenVisibleCommands) + " commands but occlusion rejected " +
+            std::to_string(stats.occlusion.rejected) + " of " + std::to_string(draws.size()));
+    require(compacted.size() == uncompacted.size() && !compacted.empty(), "Compaction readback size mismatch");
+    for (std::size_t index = 0; index < compacted.size(); ++index)
+        if (compacted[index] != uncompacted[index])
+            throw std::runtime_error("GPU-driven compaction changed the image at byte " + std::to_string(index));
+    std::cout << "GPU-driven compaction: " << stats.gpuDrivenVisibleCommands << " of " << stats.gpuDrivenCompactedCommands
+              << " commands drawn through " << stats.gpuDrivenCountBatches << " count-buffer multi-draws; image unchanged\n";
+}
+
+// Cluster culling: a dense wall split into column clusters, its ends outside the view and its middle behind a box,
+// must draw the image of whole draws and of the bound path while the hidden clusters get no instances.
+template <class ReadPixels>
+void CheckGpuClusterCulling(PlutoGE::render::BasicRenderer &renderer, PlutoGE::render::rhi::IRenderDevice &device,
+                            ReadPixels readPixels)
+{
+    using namespace PlutoGE::render;
+    (void)device;
+    const auto require = [](bool value, const std::string &message) { if (!value) throw std::runtime_error(message); };
+    constexpr std::uint32_t width = 160, height = 120;
+    require(renderer.Resize(width, height), "Cluster fixture resize failed");
+
+    // 24 columns of 128 quads, column by column: each column is one 256-triangle draw cluster.
+    constexpr std::uint32_t columns = 24, rows = 128;
+    std::vector<BasicVertex> wallVertices;
+    for (std::uint32_t x = 0; x <= columns; ++x)
+        for (std::uint32_t y = 0; y <= rows; ++y)
+            wallVertices.push_back({{{float(x) / columns * 2 - 1, float(y) / rows * 2 - 1, 0}}, {{0, 0, 1}},
+                                    {{float(x) / columns * 4, float(y) / rows}}});
+    std::vector<std::uint32_t> wallIndices;
+    for (std::uint32_t x = 0; x < columns; ++x)
+        for (std::uint32_t y = 0; y < rows; ++y)
+        {
+            const auto a = x * (rows + 1) + y, b = a + rows + 1;
+            wallIndices.insert(wallIndices.end(), {a, b, b + 1, a, b + 1, a + 1});
+        }
+    auto wall = renderer.CreateMesh({wallVertices, wallIndices});
+    require(wall.GetDrawClusters().size() == columns, "The wall has " + std::to_string(wall.GetDrawClusters().size()) +
+            " draw clusters, not " + std::to_string(columns));
+    constexpr std::array<BasicVertex, 8> cubeVertices = {{
+        {{{-0.5f, -0.5f, -0.5f}}, {{-0.577f, -0.577f, -0.577f}}, {{0, 0}}},
+        {{{0.5f, -0.5f, -0.5f}}, {{0.577f, -0.577f, -0.577f}}, {{1, 0}}},
+        {{{0.5f, 0.5f, -0.5f}}, {{0.577f, 0.577f, -0.577f}}, {{1, 1}}},
+        {{{-0.5f, 0.5f, -0.5f}}, {{-0.577f, 0.577f, -0.577f}}, {{0, 1}}},
+        {{{-0.5f, -0.5f, 0.5f}}, {{-0.577f, -0.577f, 0.577f}}, {{0, 0}}},
+        {{{0.5f, -0.5f, 0.5f}}, {{0.577f, -0.577f, 0.577f}}, {{1, 0}}},
+        {{{0.5f, 0.5f, 0.5f}}, {{0.577f, 0.577f, 0.577f}}, {{1, 1}}},
+        {{{-0.5f, 0.5f, 0.5f}}, {{-0.577f, 0.577f, 0.577f}}, {{0, 1}}},
+    }};
+    constexpr std::array<std::uint32_t, 36> cubeIndices = {
+        0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 4, 7, 0, 7, 3,
+        1, 2, 6, 1, 6, 5, 3, 7, 6, 3, 6, 2, 0, 1, 5, 0, 5, 4};
+    auto cube = renderer.CreateMesh({cubeVertices, cubeIndices});
+
+    std::vector<BasicDraw> draws;
+    BasicDraw wallDraw;
+    wallDraw.mesh = &wall;
+    wallDraw.model = glm::scale(glm::translate(glm::mat4(1), glm::vec3(0, 0, -12)), glm::vec3(30, 5, 1));
+    wallDraw.baseColor = {0.8f, 0.5f, 0.3f, 1};
+    wallDraw.roughness = 0.6f;
+    wallDraw.shadowBoundsCenter = glm::vec3(wallDraw.model[3]);
+    wallDraw.shadowBoundsRadius = 31.0f;
+    OcclusionCulling::SetRigidBounds(wallDraw, glm::vec3(-1, -1, 0), glm::vec3(1, 1, 0));
+    draws.push_back(wallDraw);
+    BasicDraw box;
+    box.mesh = &cube;
+    box.model = glm::scale(glm::translate(glm::mat4(1), glm::vec3(0, 0, -3)), glm::vec3(2.4f, 6, 0.5f));
+    box.baseColor = {0.3f, 0.6f, 0.9f, 1};
+    box.shadowBoundsCenter = glm::vec3(box.model[3]);
+    box.shadowBoundsRadius = 4.0f;
+    OcclusionCulling::SetRigidBounds(box, glm::vec3(-0.5f), glm::vec3(0.5f));
+    draws.push_back(box);
+
+    BasicLighting lighting;
+    lighting.view = glm::lookAtRH(glm::vec3(0, 0, 2), glm::vec3(0, 0, -3), glm::vec3(0, 1, 0));
+    lighting.cameraPosition = glm::vec3(glm::inverse(lighting.view)[3]);
+    lighting.directionalDirection = glm::normalize(glm::vec3(0.3f, -1, -0.4f));
+    lighting.ambientIntensity = 0.3f;
+    lighting.occlusionMode = OcclusionMode::Cull;
+    glm::mat4 projection(0.0f);
+    constexpr float nearPlane = 0.1f, farPlane = 100.0f;
+    const float focal = 1.0f / std::tan(glm::radians(60.0f) * 0.5f);
+    projection[0][0] = focal / (float(width) / float(height));
+    projection[1][1] = focal;
+    projection[2][2] = nearPlane / (farPlane - nearPlane);
+    projection[2][3] = -1.0f;
+    projection[3][2] = farPlane * nearPlane / (farPlane - nearPlane);
+
+    const auto render = [&](bool gpuDriven, bool clusters, bool compaction)
+    {
+        renderer.SetGpuDrivenOpaqueEnabled(gpuDriven);
+        renderer.SetClusterCullingEnabled(clusters);
+        renderer.SetIndirectCountCompactionEnabled(compaction);
+        for (int frame = 0; frame < 6; ++frame)
+            renderer.Render(projection * lighting.view, lighting, draws, {});
+        return readPixels(renderer.GetColorTexture());
+    };
+    const auto same = [&](const auto &a, const auto &b, const char *label)
+    {
+        require(a.size() == b.size() && !a.empty(), std::string(label) + ": readback size mismatch");
+        for (std::size_t index = 0; index < a.size(); ++index)
+            if (a[index] != b[index])
+                throw std::runtime_error(std::string(label) + ": changed the image at byte " + std::to_string(index));
+    };
+    const auto bound = render(false, true, true);
+    const auto whole = render(true, false, true);
+    require(renderer.GetFrameStats().gpuDrivenClusteredDraws == 0 && renderer.GetFrameStats().gpuDrivenCommands == draws.size(),
+            "Cluster culling off still split draws");
+    same(bound, whole, "GPU-driven whole draws");
+    const auto clustered = render(true, true, true);
+    const auto stats = renderer.GetFrameStats();
+    require(stats.gpuDrivenClusteredDraws == 1 && stats.gpuDrivenCommands == columns + 1,
+            "Cluster culling split " + std::to_string(stats.gpuDrivenClusteredDraws) + " draws into " +
+            std::to_string(stats.gpuDrivenCommands) + " commands");
+    require(stats.gpuDrivenClustersTested, "Clusters were not tested against the depth hierarchy");
+    same(whole, clustered, "Cluster culling");
+    if (renderer.IndirectCountCompactionAvailable())
+    {
+        require(stats.gpuDrivenCompactionValid && stats.gpuDrivenCompactedCommands == columns + 1,
+                "Cluster compaction read back " + std::to_string(stats.gpuDrivenCompactedCommands) + " commands");
+        // The box hides the middle columns and the view the outer ones; the box itself stays.
+        require(stats.gpuDrivenVisibleCommands > 2 && stats.gpuDrivenVisibleCommands < columns - 4,
+                "Cluster culling kept " + std::to_string(stats.gpuDrivenVisibleCommands) + " of " +
+                std::to_string(columns + 1) + " commands");
+    }
+    const auto uncompacted = render(true, true, false);
+    same(whole, uncompacted, "Cluster culling without compaction");
+    std::cout << "GPU cluster culling: wall of " << columns << " clusters, " << stats.gpuDrivenVisibleCommands << " of "
+              << stats.gpuDrivenCommands << " commands visible; image matches whole draws and the bound path\n";
+    renderer.SetGpuDrivenOpaqueEnabled(true);
+    renderer.SetClusterCullingEnabled(true);
+    renderer.SetIndirectCountCompactionEnabled(true);
 }

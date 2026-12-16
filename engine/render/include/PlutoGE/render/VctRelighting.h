@@ -1,12 +1,28 @@
 #pragma once
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <span>
 #include <glm/glm.hpp>
 
 namespace PlutoGE::render
 {
+    // The voxel scene's update speed scales its per-frame budgets and history (DDGI's Voxel Update Speed).
+    inline float VctUpdateSpeed(float speed)
+    { return std::isfinite(speed) ? std::clamp(speed, 0.125f, 16.0f) : 1.0f; }
+    inline float VctHistoryWeight(float base, float speed)
+    { return std::pow(std::clamp(base, 0.0f, 0.98f), VctUpdateSpeed(speed)); }
+    inline std::uint32_t VctUpdateBudget(std::uint32_t base, float speed)
+    { return std::max(1u, static_cast<std::uint32_t>(std::ceil(base * VctUpdateSpeed(speed)))); }
+    inline std::uint32_t VctUpdateInterval(std::uint32_t frames, float speed)
+    { return std::max(1u, static_cast<std::uint32_t>(std::ceil(frames / VctUpdateSpeed(speed)))); }
+    inline std::uint32_t VctBounceSlices(std::uint32_t resolution, float speed)
+    {
+        const auto baseGroups = std::max(1u, 32768u / (resolution * resolution) / 4u);
+        return std::min(resolution, VctUpdateBudget(baseGroups, speed) * 4u);
+    }
+
     struct VctLocalLight
     {
         glm::vec4 positionRange{}, colorIntensity{}, directionSpot{}, cone{};

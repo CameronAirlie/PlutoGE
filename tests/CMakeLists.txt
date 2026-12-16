@@ -223,6 +223,8 @@ pluto_link_engine(PlutoGEVulkanRhiTests)
 target_compile_definitions(PlutoGEVulkanRhiTests PRIVATE
     PLUTO_RHI_TEST_SHADER_DIR="${CMAKE_BINARY_DIR}/engine/render/shaders")
 target_include_directories(PlutoGEVulkanRhiTests PRIVATE ${CMAKE_SOURCE_DIR}/engine/render/src)
+# HdrOutputChecks.h feeds rhi/vulkan/SurfaceFormatSelection.h surface format lists.
+target_link_libraries(PlutoGEVulkanRhiTests PRIVATE volk)
 add_test(NAME PlutoGEVulkanRhiTests COMMAND PlutoGEVulkanRhiTests)
 add_test(NAME PlutoGEVulkanFoliageTransmissionTests COMMAND PlutoGEVulkanRhiTests --foliage-transmission)
 add_test(NAME PlutoGEVulkanOpaqueShadowBatchingTests COMMAND PlutoGEVulkanRhiTests --opaque-shadow-batching)
@@ -275,8 +277,8 @@ add_test(NAME PlutoGEVulkanVsmStaticLayerTests COMMAND PlutoGEVulkanRhiTests --v
 add_test(NAME PlutoGEVulkanDisabledEffectTests COMMAND PlutoGEVulkanRhiTests --disabled-effects)
 add_test(NAME PlutoGEVulkanVctPublicationTests COMMAND PlutoGEVulkanRhiTests --vct-publication)
 add_test(NAME PlutoGEVulkanVsmPerformanceTests COMMAND PlutoGEVulkanRhiTests --vsm-performance)
-add_test(NAME PlutoGEVctWorldCacheRenderingTests COMMAND PlutoGEVulkanRhiTests --vct-world-cache)
 add_test(NAME PlutoGEVctRemovedCharacterTests COMMAND PlutoGEVulkanRhiTests --vct-removed-character)
+add_test(NAME PlutoGEVulkanDdgiReflectionTraceTests COMMAND PlutoGEVulkanRhiTests --ddgi-reflection-trace)
 
 add_executable(PlutoGEVulkanPresentationTests VulkanPresentationTests.cpp)
 pluto_link_engine(PlutoGEVulkanPresentationTests)
@@ -330,15 +332,6 @@ target_link_libraries(PlutoGEModelAssetTests PRIVATE
 )
 
 add_test(NAME PlutoGEModelAssetTests COMMAND PlutoGEModelAssetTests)
-
-# The VCT probe refresh schedule (CPU).
-add_executable(PlutoGEVctShaderTests
-    VctShaderTests.cpp
-)
-
-pluto_link_engine(PlutoGEVctShaderTests)
-
-add_test(NAME PlutoGEVctProbeCacheTests COMMAND PlutoGEVctShaderTests)
 
 add_executable(PlutoGERuntimeUITests
     RuntimeUITests.cpp
@@ -710,6 +703,13 @@ endif()
 add_test(NAME PlutoGEVulkanParticlePointTests COMMAND PlutoGEVulkanRhiTests --particles-points-only)
 add_test(NAME PlutoGEVulkanParticleScatteringTests COMMAND PlutoGEVulkanRhiTests --particle-scattering)
 add_test(NAME PlutoGEVulkanDecalTests COMMAND PlutoGEVulkanRhiTests --decals-only)
+add_test(NAME PlutoGEVulkanAutoExposureTests COMMAND PlutoGEVulkanRhiTests --auto-exposure)
+add_test(NAME PlutoGEVulkanAtmosphereTests COMMAND PlutoGEVulkanRhiTests --atmosphere)
+add_test(NAME PlutoGEVulkanHdrOutputTests COMMAND PlutoGEVulkanRhiTests --hdr-output)
+add_test(NAME PlutoGEVulkanShadowFaceCullingTests COMMAND PlutoGEVulkanRhiTests --shadow-face-culling)
+add_test(NAME PlutoGEVulkanShadowPositionStreamTests COMMAND PlutoGEVulkanRhiTests --shadow-position-stream)
+add_test(NAME PlutoGEVulkanPostPassFusionTests COMMAND PlutoGEVulkanRhiTests --post-pass-fusion)
+add_test(NAME PlutoGEVulkanComputeTaaTests COMMAND PlutoGEVulkanRhiTests --compute-taa)
 add_test(NAME PlutoGEVulkanSeeThroughTests COMMAND PlutoGEVulkanRhiTests --see-through-only)
 add_test(NAME PlutoGEVulkanPreparedNormalMipsTests COMMAND PlutoGEVulkanRhiTests --prepared-normal-mips)
 
@@ -1559,10 +1559,10 @@ set(PLUTO_GPU_TESTS
     PlutoGEVulkanGpuInstanceBatchingTests PlutoGEVulkanNightSkyTests PlutoGEVulkanRenderOptimizationTests
     PlutoGEVulkanSkinningTests PlutoGEOrthographicUpscalerTests PlutoGEVulkanFsr2Tests PlutoGEVulkanSsrTests
     PlutoGEVulkanVsmOnlyTests PlutoGEVulkanContactHardeningShadowTests PlutoGEVulkanLightProfileTests PlutoGEVulkanVsmMembershipTests PlutoGEVulkanVsmReceiverReuseTests
-    PlutoGEVulkanVsmStaticLayerTests PlutoGEVulkanDisabledEffectTests PlutoGEVulkanVctPublicationTests
-    PlutoGEVulkanVsmPerformanceTests PlutoGEVctWorldCacheRenderingTests PlutoGEVctRemovedCharacterTests
+    PlutoGEVulkanVsmStaticLayerTests PlutoGEVulkanDisabledEffectTests PlutoGEVulkanVctPublicationTests PlutoGEVulkanDdgiReflectionTraceTests
+    PlutoGEVulkanVsmPerformanceTests PlutoGEVctRemovedCharacterTests
     PlutoGEVulkanPresentationTests PlutoGEVulkanNativeUIRender PlutoGEVulkanParticlePointTests
-    PlutoGEVulkanParticleScatteringTests PlutoGEVulkanDecalTests PlutoGEVulkanSeeThroughTests
+    PlutoGEVulkanParticleScatteringTests PlutoGEVulkanDecalTests PlutoGEVulkanAutoExposureTests PlutoGEVulkanAtmosphereTests PlutoGEVulkanHdrOutputTests PlutoGEVulkanShadowFaceCullingTests PlutoGEVulkanShadowPositionStreamTests PlutoGEVulkanPostPassFusionTests PlutoGEVulkanComputeTaaTests PlutoGEVulkanSeeThroughTests
     PlutoGEVulkanPreparedNormalMipsTests PlutoGEVulkanTemporalMotionTests PlutoGEVulkanPreparationCacheTests
     PlutoGEVulkanEditorFoliageTests PlutoGEVulkanCameraStackTests PlutoGEVulkanRenderTextureTests
     PlutoGEVulkanBufferUploadTests PlutoGEVulkanGpuSkinningTests PlutoGEVulkanOpaqueBatchingTests

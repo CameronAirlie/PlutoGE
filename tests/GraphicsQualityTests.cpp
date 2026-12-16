@@ -20,7 +20,7 @@ static void Check(bool condition, std::source_location where = std::source_locat
 static void Run()
 {
     const GraphicsQuality authored;
-    Check(!authored.enabled && authored.Allows(BasicPostProcessEffectType::VCTGI));
+    Check(!authored.enabled && authored.Allows(BasicPostProcessEffectType::DDGI));
     BasicLighting source;
     source.shadowResolution = 256;
     source.shadowCascadeCount = 1;
@@ -31,7 +31,7 @@ static void Run()
     Check(lighting.shadowResolution == 256 && lighting.shadowCascadeCount == 1 && lighting.shadowDistance == 20);
     Check(!lighting.shadowsEnabled && lighting.shadowMethod == ShadowMethod::Cascaded);
     Check(source.shadowMethod == ShadowMethod::Virtual);
-    Check(!low.Allows(BasicPostProcessEffectType::VCTGI) && !low.Allows(BasicPostProcessEffectType::SSR));
+    Check(!low.Allows(BasicPostProcessEffectType::DDGI) && !low.Allows(BasicPostProcessEffectType::SSR));
     Check(!low.Allows(BasicPostProcessEffectType::VolumetricCloud));
     Check(low.Allows(BasicPostProcessEffectType::ToneMapping) && low.Allows(BasicPostProcessEffectType::TAA));
     for (auto preset : {GraphicsPreset::Low, GraphicsPreset::Medium, GraphicsPreset::High, GraphicsPreset::Ultra})
@@ -165,11 +165,13 @@ static void Run()
               low.cascadedShadows && !low.ambientOcclusion && !low.globalIllumination && !low.reflections &&
               !low.volumetrics && !low.bloom && !low.depthOfField && !low.motionBlur && low.foliageDetail == 0.6f &&
               !low.contactShadows && !low.tracedShadows && !low.foliageShadowSway && !low.terrainAntiTiling &&
+              !low.physicallyBasedSky && !low.AllowsPhysicallyBasedSky() &&
               low.grassDensity == 0.4f && low.grassDistance == 0.5f && low.fogSteps == 8);
         Check(medium.shadowResolution == 1024 && medium.shadowCascades == 2 && medium.shadowDistance == 80 &&
               medium.cascadedShadows && medium.ambientOcclusion && !medium.globalIllumination && !medium.reflections &&
               !medium.volumetrics && medium.bloom && !medium.depthOfField && !medium.motionBlur &&
-              medium.foliageDetail == 0.75f && medium.contactShadows && medium.grassDistance == 0.75f);
+              medium.foliageDetail == 0.75f && medium.contactShadows && medium.grassDistance == 0.75f &&
+              medium.physicallyBasedSky);
         Check(high.shadowResolution == 2048 && !high.cascadedShadows && high.globalIllumination && !high.depthOfField &&
               high.foliageDetail == 1.0f && high.fogSteps == 64 && high.anisotropicFiltering == 8);
         Check(ultra.shadowResolution == 4096 && ultra.shadowDistance == 300 && ultra.depthOfField && ultra.motionBlur &&
@@ -224,21 +226,28 @@ static void Run()
         Check(capped(BasicPostProcessEffectType::SSAO, 32).quality == 8 && capped(BasicPostProcessEffectType::SSAO, 4).quality == 4);
         Check(capped(BasicPostProcessEffectType::SSR, 48).quality == 16);
         Check(capped(BasicPostProcessEffectType::DDGI, 96).quality == 64);
+        // Below High the Reflection Trace's switch is cleared, its roughness and the other switches kept.
+        {
+            // Lane 2.y as EncodeDdgiPacket writes it: two other switches, the trace's, and roughness 0.40.
+            const auto others = 1u | (1u << 4), roughness = 40u << DdgiReflectionTraceRoughnessShift;
+            BasicPostProcessEffect packet{BasicPostProcessEffectType::DDGI};
+            packet.parameters[2].y = static_cast<float>(others | DdgiReflectionTraceFlag | roughness);
+            auto high = packet;
+            low.Apply(packet);
+            Check(static_cast<std::uint32_t>(packet.parameters[2].y) == (others | roughness));
+            GraphicsQuality::FromPreset(GraphicsPreset::High).Apply(high);
+            Check(static_cast<std::uint32_t>(high.parameters[2].y) == (others | DdgiReflectionTraceFlag | roughness));
+        }
         // Clouds pack light steps above the primary steps' byte: only the primary steps are capped.
         const auto cloud = capped(BasicPostProcessEffectType::VolumetricCloud, 64u | (6u << 8u), 2);
         Check((cloud.quality & 0xFFu) == 16u && (cloud.quality >> 8u) == 6u && cloud.volumetricResolutionDivisor == 4);
         Check(capped(BasicPostProcessEffectType::TAA, 77).quality == 77);
-        // SSGI: steps and rays per pixel (lane 1.x); VCT: cones and the trace divisor (lane 2.z), never finer.
+        // SSGI: steps and rays per pixel (lane 1.x), never finer.
         BasicPostProcessEffect ssgi{BasicPostProcessEffectType::SSGI};
         ssgi.quality = 16;
         ssgi.parameters[1].x = 2;
         low.Apply(ssgi);
         Check(ssgi.quality == 8 && ssgi.parameters[1].x == 1.0f);
-        BasicPostProcessEffect vct{BasicPostProcessEffectType::VCTGI};
-        vct.quality = 5;
-        vct.parameters[2].z = 2;
-        low.Apply(vct);
-        Check(vct.quality == 3 && vct.parameters[2].z == 4.0f);
         // Bloom passes and the depth-of-field and motion-blur quality levels.
         Check(capped(BasicPostProcessEffectType::Bloom, 6).quality == 3);
         Check(capped(BasicPostProcessEffectType::DepthOfField, 2).quality == 0 &&

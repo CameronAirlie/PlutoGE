@@ -18,6 +18,8 @@
 #include "PlutoGE/assets/Project.h"
 #include "PlutoGE/render/DebugDraw.h"
 #include "PlutoGE/render/RhiRenderService.h"
+#include "PlutoGE/render/LightClusterConfig.h"
+#include "PlutoGE/render/LightCookieConfig.h"
 #include "PlutoGE/render/Material.h"
 #include "PlutoGE/render/Texture.h"
 #include "PlutoGE/ui/EditorShell.h"
@@ -1845,6 +1847,56 @@ namespace PlutoGE::ui
                                 ImVec2(statusMin.x + textSize.x + 5, statusMin.y + textSize.y + 3),
                                 IM_COL32(32, 33, 36, 210), 3.0f);
             draw->AddText(statusMin, IM_COL32(166, 170, 178, 255), status.c_str());
+            // Lights past the shading budget go dark without this: name the cost so it is never silent.
+            const auto dropped = m_rhiRenderService->GetTimingStats().droppedLocalLights;
+            float warningX = statusMin.x + textSize.x + 16.0f;
+            if (dropped > 0)
+            {
+                const std::string warning = std::to_string(dropped) + (dropped == 1 ? " light" : " lights") + " over budget";
+                const ImVec2 warningSize = ImGui::CalcTextSize(warning.c_str());
+                const ImVec2 warningMin(warningX, statusMin.y);
+                warningX += warningSize.x + 16.0f;
+                const ImVec2 warningMax(warningMin.x + warningSize.x + 5, warningMin.y + warningSize.y + 3);
+                draw->AddRectFilled(ImVec2(warningMin.x - 5, warningMin.y - 3), warningMax, IM_COL32(74, 52, 20, 225), 3.0f);
+                draw->AddText(warningMin, IM_COL32(255, 196, 92, 255), warning.c_str());
+                if (ImGui::IsMouseHoveringRect(ImVec2(warningMin.x - 5, warningMin.y - 3), warningMax))
+                    ImGui::SetTooltip("This view shades the %d most important local lights (brightest at the camera,\n"
+                                      "those in view first). %zu more light the view but are left unlit.\n"
+                                      "Lower their Range, turn off distant ones, or bake them (Light Mode: Baked).",
+                                      PLUTO_MAX_LOCAL_LIGHTS, dropped);
+            }
+            // Shadow casters past the local shadow budget shine through walls: name them.
+            if (const auto shadows = m_rhiRenderService->GetTimingStats().droppedLocalShadows; shadows > 0)
+            {
+                const std::string warning = std::to_string(shadows) + (shadows == 1 ? " shadow" : " shadows") + " over budget";
+                const ImVec2 warningSize = ImGui::CalcTextSize(warning.c_str());
+                const ImVec2 warningMin(warningX, statusMin.y);
+                warningX += warningSize.x + 16.0f;
+                const ImVec2 warningMax(warningMin.x + warningSize.x + 5, warningMin.y + warningSize.y + 3);
+                draw->AddRectFilled(ImVec2(warningMin.x - 5, warningMin.y - 3), warningMax, IM_COL32(74, 52, 20, 225), 3.0f);
+                draw->AddText(warningMin, IM_COL32(255, 196, 92, 255), warning.c_str());
+                if (ImGui::IsMouseHoveringRect(ImVec2(warningMin.x - 5, warningMin.y - 3), warningMax))
+                    ImGui::SetTooltip("%zu shadow-casting point or spot lights have no shadow map this frame: the\n"
+                                      "most important %zu share the local shadow atlas (Graphics Quality: Shadowed\n"
+                                      "local lights caps it). Turn off Casts Shadows on lights that do not need it,\n"
+                                      "or lower their Range so less important ones stop competing.",
+                                      shadows, m_rhiRenderService->GetTimingStats().localShadowMaps);
+            }
+            // Spots whose cookie found no atlas layer shine uncookied: say so rather than drop it quietly.
+            if (const auto cookies = m_rhiRenderService->GetTimingStats().overflowedLightCookies; cookies > 0)
+            {
+                const std::string warning = std::to_string(cookies) + (cookies == 1 ? " cookie" : " cookies") + " over budget";
+                const ImVec2 warningSize = ImGui::CalcTextSize(warning.c_str());
+                const ImVec2 warningMin(warningX, statusMin.y);
+                const ImVec2 warningMax(warningMin.x + warningSize.x + 5, warningMin.y + warningSize.y + 3);
+                draw->AddRectFilled(ImVec2(warningMin.x - 5, warningMin.y - 3), warningMax, IM_COL32(74, 52, 20, 225), 3.0f);
+                draw->AddText(warningMin, IM_COL32(255, 196, 92, 255), warning.c_str());
+                if (ImGui::IsMouseHoveringRect(ImVec2(warningMin.x - 5, warningMin.y - 3), warningMax))
+                    ImGui::SetTooltip("A frame lights with up to %d different cookie textures. %u more spot lights\n"
+                                      "use other cookies and shine without them. Share cookie textures between\n"
+                                      "lights, or clear the Cookie of lights that do not need one.",
+                                      PLUTO_LIGHT_COOKIE_CAPACITY, unsigned(cookies));
+            }
             draw->PopClipRect();
         }
         if (m_config.editorViewport)

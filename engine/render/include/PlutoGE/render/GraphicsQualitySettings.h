@@ -262,6 +262,12 @@ namespace PlutoGE::render
                     "stores less; a change rebuilds the point shadow atlas.",
                     Shadows, Resolution, &Q::pointShadowResolution, double(Q::MinPointShadowResolution),
                     double(Q::MaxPointShadowResolution), {256, 512, 512, 512}},
+                GraphicsQualitySetting{"localShadowMaps", "Shadowed local lights",
+                    "Caps how many point and spot lights get a shadow map in the shared local shadow atlas, most "
+                    "important first (spots with a virtual shadow map do not count). Lights past it shine through "
+                    "walls unless traced shadows stop them. More lights share the atlas at lower resolution.",
+                    Shadows, Count, &Q::localShadowMaps, double(Q::MinLocalShadowMaps), double(Q::MaxLocalShadowMaps),
+                    {4, 8, 16, 32}},
                 Allow("contactShadows", "Contact shadows",
                     "Allows screen-space contact shadows from the sun and local lights.", Shadows, &Q::contactShadows,
                     {0, 1, 1, 1}),
@@ -288,7 +294,7 @@ namespace PlutoGE::render
                     Lighting, Count, &Q::ambientOcclusionSamples, double(Q::MinAmbientOcclusionSamples),
                     double(Q::MaxAmbientOcclusionSamples), {8, 16, 32, 32}},
                 Allow("globalIllumination", "Global illumination",
-                    "Allows SSGI, DDGI probes and voxel cone tracing GI. Baked ambient volumes stay on.", Lighting,
+                    "Allows SSGI and DDGI probes. Baked ambient volumes stay on.", Lighting,
                     &Q::globalIllumination, {0, 0, 1, 1}),
                 GraphicsQualitySetting{"giRays", "GI rays per probe",
                     "Caps the rays each DDGI probe traces per update. Fewer converge more slowly and flicker more under "
@@ -300,12 +306,10 @@ namespace PlutoGE::render
                 GraphicsQualitySetting{"ssgiRays", "Screen-space GI rays",
                     "Caps screen-space GI's rays per pixel; fewer are noisier before its temporal filter settles.",
                     Lighting, Count, &Q::ssgiRays, double(Q::MinSsgiRays), double(Q::MaxSsgiRays), {1, 1, 4, 4}},
-                GraphicsQualitySetting{"vctCones", "Voxel GI cones",
-                    "Caps the cones voxel cone tracing GI traces per pixel; fewer give blotchier indirect light.",
-                    Lighting, Count, &Q::vctCones, double(Q::MinVctCones), double(Q::MaxVctCones), {3, 4, 6, 6}},
-                GraphicsQualitySetting{"vctTraceResolution", "Voxel GI resolution",
-                    "Caps the share of the view voxel cone tracing GI is traced at (rounded to a whole divisor).",
-                    Lighting, Scale, &Q::vctTraceResolution, Q::MinVctTraceResolution, 1.0, {0.25, 0.25, 1.0, 1.0}},
+                Allow("giReflectionTrace", "GI reflection trace",
+                    "Allows DDGI's Reflection Trace: one voxel ray per glossy pixel at half resolution, so floors and "
+                    "polished surfaces reflect what the room holds where SSR misses. Off, they reflect the probes' "
+                    "blurred light.", Lighting, &Q::giReflectionTrace, {0, 0, 1, 1}),
                 Allow("reflections", "Screen-space reflections",
                     "Allows SSR; material environment reflections and reflection captures remain.", Lighting,
                     &Q::reflections, {0, 0, 1, 1}),
@@ -313,6 +317,10 @@ namespace PlutoGE::render
                     "Caps the steps each screen-space reflection ray marches; fewer miss thin and distant objects.",
                     Lighting, Count, &Q::reflectionSteps, double(Q::MinReflectionSteps), double(Q::MaxReflectionSteps),
                     {16, 32, 128, 128}},
+                Allow("physicallyBasedSky", "Physically based sky",
+                    "Lets a Physical Sky use its Physically Based atmosphere: multiple scattering, altitude and aerial "
+                    "perspective. Off, it draws with the Analytic model, about 0.3 ms cheaper on an integrated GPU.",
+                    Lighting, &Q::physicallyBasedSky, {0, 1, 1, 1}),
                 Allow("volumetrics", "Volumetric clouds",
                     "Allows volumetric clouds. Fog is never skipped: the Fog rows make it cheaper instead.", Lighting,
                     &Q::volumetrics, {0, 0, 1, 1}),
@@ -343,6 +351,11 @@ namespace PlutoGE::render
                     "burst): fewer particles to simulate and to fill. Lifetimes and motion stay as authored.",
                     Effects, Scale, &Q::particleDensity, Q::MinParticleDensity, 1.0, {0.5, 0.75, 1.0, 1.0}},
                 // Post-processing
+                GraphicsQualitySetting{"renderScale", "Render scale",
+                    "Share of the output resolution that views with TAA render at; TAA upsamples each frame to the "
+                    "output, gathering detail over several frames. 75% shades about half the pixels. Views without TAA, "
+                    "and views using DLSS or FSR2 (which have their own quality modes), render at full resolution.",
+                    PostProcessing, Scale, &Q::renderScale, Q::MinRenderScale, 1.0, {0.75, 1.0, 1.0, 1.0}},
                 Allow("bloom", "Bloom and lens flare", "Allows bloom and lens flare.", PostProcessing, &Q::bloom,
                     {0, 1, 1, 1}),
                 GraphicsQualitySetting{"bloomPasses", "Bloom passes",

@@ -17,6 +17,10 @@
 #include "PlutoGE/render/ForestHaze.h"
 #include "PlutoGE/render/ImpostorLayout.h"
 #include "PlutoGE/render/LightProfile.h"
+#include "PlutoGE/render/LightCookieConfig.h"
+#include "PlutoGE/render/LocalShadowConfig.h"
+#include "PlutoGE/render/DecalBufferConfig.h"
+#include "PlutoGE/render/AutoExposureConfig.h"
 #include "PlutoGE/render/LocalLight.h"
 #include "PlutoGE/render/LodDistanceScale.h"
 #include "PlutoGE/render/Outline.h"
@@ -32,7 +36,6 @@
 #include "PlutoGE/render/PhysicalSkyLayout.h"
 #include "PlutoGE/render/SkyIrradiance.h"
 
-#include "PlutoGE/render/VctProbeCache.h"
 #include "PlutoGE/render/VctRelighting.h"
 #include "PlutoGE/render/RenderDebugView.h"
 #include "PlutoGE/render/ShadowMethod.h"
@@ -83,6 +86,7 @@ namespace PlutoGE::render
     struct DdgiVoxelScene;
     struct DdgiForwardResources;
     class DirectionalShadowMask;
+    class AtmosphereLuts;
     class DeferredSurfaceLighting;
     class OutlinePass;
     class DdgiVolume;
@@ -108,7 +112,9 @@ namespace PlutoGE::render
     class CascadedShadowLayers;
     class PointShadowLayers;
     class LightClusterGrid;
+    struct LocalLightRecord;
     class LightProfileAtlas;
+    class LightCookieAtlas;
     class GpuDrivenOpaque;
     class GpuInstanceCulling;
     class DetailGrassRenderer;
@@ -134,6 +140,8 @@ namespace PlutoGE::render
         PhysicalSky,
         VolumetricCloud,
         SceneComposite,
+        // Retired (Voxel Cone Traced GI, renderer parity step 17): nothing produces it and the renderer skips it. The
+        // slot stays so the types after it keep their indices.
         VCTGI,
         Ocean,
         DDGI,
@@ -185,7 +193,6 @@ namespace PlutoGE::render
             return BasicPostProcessStage::ProbeLighting;
         case BasicPostProcessEffectType::SSGI:
         case BasicPostProcessEffectType::SceneComposite:
-        case BasicPostProcessEffectType::VCTGI:
             return BasicPostProcessStage::LightingComposite;
         case BasicPostProcessEffectType::SSAO:
             return BasicPostProcessStage::AmbientOcclusion;
@@ -252,8 +259,6 @@ namespace PlutoGE::render
             return BasicPostProcessInput::Depth | BasicPostProcessInput::Normal | BasicPostProcessInput::Material |
                    BasicPostProcessInput::Albedo | BasicPostProcessInput::Indirect |
                    BasicPostProcessInput::EnvironmentSpecular;
-        case BasicPostProcessEffectType::VCTGI:
-            return BasicPostProcessInput::Depth | BasicPostProcessInput::Normal;
         case BasicPostProcessEffectType::SSR:
             return BasicPostProcessInput::Depth | BasicPostProcessInput::Normal | BasicPostProcessInput::Motion |
                    BasicPostProcessInput::Material | BasicPostProcessInput::Albedo | BasicPostProcessInput::EnvironmentSpecular;
@@ -375,6 +380,8 @@ namespace PlutoGE::render
         // The hardware ray tracing source (DDGIRayQueryTrace.slang): SPIR-V only. The textured trace samples hit
         // materials' textures (rhi::RayTracingSupport::texturedHits); optional.
         rhi::ComputePipelineDescriptor::ShaderCode rayQueryTrace, rayQueryTraceTextured, rayQueryVisibility;
+        // The reflection trace (DdgiSettings::reflectionTrace, DDGIReflectionTrace.slang); optional.
+        rhi::ComputePipelineDescriptor::ShaderCode reflectionTrace;
     };
 
 
@@ -403,7 +410,16 @@ namespace PlutoGE::render
         BasicPostProcessShaderPackage glassSceneCopy;
         BasicPostProcessShaderPackage glassColorCopy, glassDepthCopy;
         BasicPostProcessShaderPackage decals, decalSnapshot;
+        // Draws spot light cookies into their atlas layers (LightCookieCopy.slang).
+        BasicPostProcessShaderPackage lightCookieCopy;
+        // Decals into the decal buffer before surfaces shade (Decals.slang bufferMain).
+        BasicPostProcessShaderPackage decalBuffer;
         BasicPostProcessShaderPackage skyQuadrature;
+        // The Physically Based atmosphere (AtmosphereConfig.h): the sky pass that reads its look-up tables
+        // (PhysicalSky.slang atmosphereMain) and the tables' fragment entries in AtmosphereLuts::Pass order, which
+        // share skyAtmosphere's vertex shader. Without them such skies draw with the analytic model.
+        BasicPostProcessShaderPackage skyAtmosphere;
+        std::array<rhi::GraphicsPipelineDescriptor::ShaderCode, 4> atmosphereLuts;
         BasicPostProcessShaderPackage cloudShadow;
         BasicPostProcessShaderPackage cloudTemporal;
         // Reference SSR: trace, upsample and composite, horizontal filter, the trace for fewer than 16 rays per
@@ -432,6 +448,9 @@ namespace PlutoGE::render
         // Clustered local-light culling (LightClusterCulling.slang). Without it every light is evaluated.
         rhi::ComputePipelineDescriptor::ShaderCode lightClusterCulling;
         BasicPostProcessShaderPackage displayOutput;
+        // HDR output (docs/HDR_OUTPUT.md): the display pass that also keeps the highlights (DisplayOutput.slang
+        // hdrMain). Without it HDR displays show the SDR image at paper white.
+        BasicPostProcessShaderPackage displayOutputHdr;
         // Optional screen-space outlines composited over the display output (SelectionOutline.slang, OutlinePass).
         BasicPostProcessShaderPackage outline;
         std::array<BasicPostProcessShaderPackage,
@@ -439,6 +458,10 @@ namespace PlutoGE::render
             postProcess;
         std::array<BasicPostProcessShaderPackage, 4> bloom;
         std::array<BasicPostProcessShaderPackage, 2> autoExposure;
+        // Histogram metering (AutoExposureHistogram.slang): clear, build. Without them Histogram meters as Average.
+        std::array<rhi::ComputePipelineDescriptor::ShaderCode, 2> autoExposureHistogram;
+        // The TAA resolve as a compute pass over shared 8x8 tiles (TAA.slang computeMain). Without it TAA draws.
+        rhi::ComputePipelineDescriptor::ShaderCode taaCompute;
         // Raw AO (spiral), denoise + temporal resolve, raw AO (horizons); then the extra denoise passes and the
         // full-resolution upsample and composite.
         std::array<BasicPostProcessShaderPackage, 3> ssao;
@@ -466,7 +489,8 @@ namespace PlutoGE::render
         // above it and the light reaching it, which every ocean pixel would otherwise compute. Optional: without it the
         // camera always counts as above the water.
         BasicPostProcessShaderPackage oceanCamera;
-        std::array<rhi::ComputePipelineDescriptor::ShaderCode, 5> vctCompute;
+        // The voxel scene DDGI's rays march: accumulation resolve, directional mips, secondary bounce, relight.
+        std::array<rhi::ComputePipelineDescriptor::ShaderCode, 4> vctCompute;
         // The surface cache (docs/dev/surface-cache-plan.md): card capture, card lighting, VCT's relight reading the
         // cache, and its debug views. Optional: without them DDGI's Surface Cache setting does nothing.
         struct SurfaceCacheShaders
@@ -503,7 +527,6 @@ namespace PlutoGE::render
         } fogMedia;
         BasicPostProcessShaderPackage fusedColor;
         rhi::GraphicsPipelineDescriptor vctVoxelization;
-        std::array<BasicPostProcessShaderPackage, 2> vctPostProcess; // cone trace, temporal resolve
         // Screen-space GI (SSGI.slang): trace (compute), edge-aware filter, temporal accumulation and composite.
         rhi::ComputePipelineDescriptor::ShaderCode ssgiTrace;
         BasicPostProcessShaderPackage ssgiFilter, ssgiTemporal, ssgiComposite;
@@ -523,12 +546,18 @@ namespace PlutoGE::render
         [[nodiscard]] std::uint32_t GetIndexCount() const noexcept { return m_indexCount; }
         [[nodiscard]] std::uint64_t GetRevision() const noexcept { return m_revision; }
         [[nodiscard]] std::span<const ShadowGeometryCluster> GetShadowClusters() const noexcept { return m_shadowClusters; }
+        // DrawClusterTriangleCount-triangle index ranges with object-space bounds, for GPU cluster culling. Empty for
+        // meshes of one cluster, skinned meshes and meshes whose vertices were rewritten.
+        [[nodiscard]] std::span<const ShadowGeometryCluster> GetDrawClusters() const noexcept { return m_drawClusters; }
         // Where the geometry lives: buffers of the mesh's own, or a range of a geometry arena page shared with other
         // meshes. Either way indices are stored rebased by the mesh's first vertex, so draws use a vertex offset of
         // zero, and the mesh's indices start at BaseIndex in IndexBuffer: bind the index buffer at that offset to draw
         // with mesh-relative first indices, or at zero and add BaseIndex to batch draws of several meshes.
         [[nodiscard]] rhi::BufferHandle VertexBuffer() const noexcept { return m_vertexBuffer; }
         [[nodiscard]] rhi::BufferHandle IndexBuffer() const noexcept { return m_indexBuffer; }
+        // Packed float3 positions at the same vertex indices as VertexBuffer (geometry arena meshes), for depth-only
+        // passes; null for meshes without one and once a mesh's vertices have been rewritten.
+        [[nodiscard]] rhi::BufferHandle PositionBuffer() const noexcept { return m_positionBuffer; }
         [[nodiscard]] std::uint32_t BaseIndex() const noexcept { return m_baseIndex; }
         // The mesh's first vertex in VertexBuffer, and how many it has.
         [[nodiscard]] std::uint32_t BaseVertex() const noexcept { return m_baseVertex; }
@@ -544,7 +573,7 @@ namespace PlutoGE::render
         // Owned buffers, or the arena range (kept alive here) for meshes in a geometry arena.
         rhi::Buffer m_ownedVertexBuffer, m_ownedIndexBuffer;
         std::shared_ptr<const void> m_arenaRange;
-        rhi::BufferHandle m_vertexBuffer, m_indexBuffer;
+        rhi::BufferHandle m_vertexBuffer, m_indexBuffer, m_positionBuffer;
         std::uint32_t m_baseVertex = 0, m_baseIndex = 0;
         std::uint32_t m_indexCount = 0;
         std::size_t m_vertexCount = 0;
@@ -554,6 +583,7 @@ namespace PlutoGE::render
         std::shared_ptr<RhiGpuSkinningState> m_gpuSkinningState;
         std::vector<std::uint32_t> m_shadowIndices;
         std::vector<ShadowGeometryCluster> m_shadowClusters;
+        std::vector<ShadowGeometryCluster> m_drawClusters;
     };
 
     // A terrain draw's layers on the GPU (RhiSceneRenderer builds them from a TerrainLayerSet): two weight maps
@@ -860,6 +890,10 @@ namespace PlutoGE::render
         // Layers over the base (SurfaceLayers.slang): none while clearCoat is 0 and sheenColor black.
         float clearCoat = 0.0f;
         float clearCoatRoughness = 0.0f;
+        // Anisotropic highlights (Material::anisotropy): strength 0 to 1 and the direction's turn from the UV
+        // tangent in radians. Forward-shaded with the layers.
+        float anisotropy = 0.0f;
+        float anisotropyRotation = 0.0f;
         glm::vec3 sheenColor{0.0f};
         float sheenRoughness = 0.5f;
         int emissionTexCoord = 0;
@@ -879,6 +913,13 @@ namespace PlutoGE::render
         float diffuseTransmission = 0.0f;
         glm::vec3 diffuseTransmissionColor{1.0f};
         float diffuseTransmissionAlbedoTint = 0.0f;
+        // The light channels this draw receives local lights on (docs/LIGHT_CHANNELS.md): bit i is channel i + 1. A
+        // local light lights the draw when their masks share a bit; the sun and ambient light every channel. Draws off
+        // the default (1) shade forward, outside the deferred local-light and GPU-driven paths.
+        std::uint8_t lightChannels = 1;
+        // Whether decals in the decal buffer paint this draw (DecalBufferConfig.h). Off for characters and props that
+        // walk through decals, so blood or paint does not slide over them.
+        bool receivesDecals = true;
         std::uint32_t surfaceType = 0;
         float transmission = 0.0f;
         float ior = 1.45f;
@@ -886,6 +927,9 @@ namespace PlutoGE::render
         glm::vec3 attenuationColor{1.0f};
         float attenuationDistance = 1.0f;
         bool twoSided = false;
+        // The drawn range closes its surface (IsClosedSurface): shadow passes draw only its faces toward the light
+        // when the material is opaque and one-sided (ShadowCasterCullMode).
+        bool closedSurface = false;
         // A Blend draw tested against no depth: it shows through everything in front of it (MaterialConfig::seeThrough).
         bool seeThrough = false;
         float outlineWidth = 0.0f;
@@ -1036,12 +1080,18 @@ namespace PlutoGE::render
         glm::vec4 color{1}, projectorNormal{0, 0, 1, 0};
         glm::vec4 material{1, 1, 0, 0.5f}; // UV scale, alpha mode, cutoff.
         glm::vec4 viewport{0}; // inverse size, clip convention bits, texture present.
+        // The decal buffer (DecalBufferConfig.h): roughness, metallic, normal strength, and PLUTO_DECAL_* flags (what
+        // the decal changes; albedo alone by default). The renderer fills cameraPosition.
+        glm::vec4 surface{1.0f, 0.0f, 1.0f, 1.0f};
+        glm::vec4 cameraPosition{0.0f};
     };
-    static_assert(sizeof(BasicDecalParameters) == 192);
+    static_assert(sizeof(BasicDecalParameters) == 224);
     struct BasicDecalDraw
     {
         BasicDecalParameters parameters;
         rhi::TextureHandle texture;
+        // Tangent-space normals (decal buffer only), applied when surface.w has PLUTO_DECAL_AFFECTS_NORMAL.
+        rhi::TextureHandle normalTexture;
     };
 
     struct BasicPointLight
@@ -1069,6 +1119,12 @@ namespace PlutoGE::render
         // A photometric profile (docs/LIGHT_PROFILES.md) shaping a point or spot light's intensity by direction;
         // `intensity` is then its peak. Rectangles ignore it.
         LightProfileBinding profile;
+        // Bit i lights draws on light channel i + 1 (BasicDraw::lightChannels).
+        std::uint8_t lightChannels = 1;
+        // A spot light's cookie (docs/LIGHT_COOKIES.md): an image projected over its cone that tints and masks it, with
+        // `cookieRight` the image's +x direction (made orthogonal to the spot's axis). Point lights ignore it.
+        rhi::TextureHandle cookie;
+        glm::vec3 cookieRight{1.0f, 0.0f, 0.0f};
         // The intensity passes that light without the profile's directions use (global illumination): the profile's
         // mean, so they receive the light's whole output.
         [[nodiscard]] float UnshapedIntensity() const noexcept { return intensity * profile.UnshapedScale(); }
@@ -1128,6 +1184,9 @@ namespace PlutoGE::render
         // Each shadowed point light's cube-face size in texels (the point shadow atlas is 6 x 4 faces), a power of two
         // in [MinPointShadowResolution, MaxPointShadowResolution]. A change rebuilds the atlas. GraphicsQuality caps it.
         std::uint32_t pointShadowResolution = 512;
+        // Most local lights given a shadow map in the local light shadow atlas (shadowed points, and spots without a
+        // virtual shadow map), most important first; the rest are reported in FrameStats::droppedLocalShadows.
+        std::size_t localShadowMapLimit = PLUTO_LOCAL_SHADOW_POINTS + PLUTO_LOCAL_SHADOW_SPOTS;
         // The scene's wind (WindComponent, SceneEnvironment.cpp). Calm by default: draws with a foliage wind response
         // then render exactly as rigid geometry.
         SceneWindSettings wind{};
@@ -1145,6 +1204,11 @@ namespace PlutoGE::render
         struct SpotLight { BasicPointLight light; glm::vec3 direction{0,-1,0}; SpotCone cone; };
         std::vector<SpotLight> spotLights;
         std::vector<BasicRectLight> rectLights;
+        // How many of the first lights of each list (points, spots, rectangles) the view shades, when a
+        // LocalLightSelector ordered them (the rest stay listed for GI); the default shades in list order up to
+        // PLUTO_MAX_LOCAL_LIGHTS. `droppedLocalLights` counts lights that would light the view but missed the budget.
+        std::array<std::size_t, 3> shadedLocalLights{SIZE_MAX, SIZE_MAX, SIZE_MAX};
+        std::size_t droppedLocalLights = 0;
         glm::vec3 cameraPosition{0.0f};
         glm::mat4 view{1.0f};
         float ambientIntensity = 0.3f;
@@ -1202,6 +1266,8 @@ namespace PlutoGE::render
         bool physicalSkyEnabled = false;
         float physicalSkyExposure = 1.0f;
         std::array<glm::vec4, PLUTO_SKY_LANE_COUNT> physicalSkyParameters{};
+        // The sky effect's atmosphere (BasicPostProcessEffect::atmosphere): x 1 for the Physically Based model.
+        glm::vec4 physicalSkyAtmosphere{0.0f};
         // The physical sky's current irradiance, for ambient volumes baked with a live sky
         // (SkyIrradiance.h). Unset without a physical sky: such volumes fall back to flat ambient.
         std::optional<SkyIrradianceSH> skyIrradiance;
@@ -1306,8 +1372,6 @@ namespace PlutoGE::render
         // Ray Traced option (x enabled, y max distance).
         // Every depth-reading effect's 5.zw are the camera's clip planes
         // (RhiSceneRenderer): never put effect settings there.
-        // VCT uses lane 2.z for trace divisor and lane 4.w for local injection.
-        // Lane 5.x is local gain minus one; 5.y is secondary bounce (0 disables).
         // VolumetricFog (PackHeightFogEffect, HeightFog.h) uses lanes 0-3 for
         // its medium and haze, 4.y/4.z for noise strength/frequency, 6.xz for
         // wind velocity and 6.y for the local light contribution; the renderer
@@ -1318,6 +1382,9 @@ namespace PlutoGE::render
         // the renderer writes 3.y (current-sample weight), 4.w and 5.w.
         std::array<glm::vec4, PLUTO_POST_PROCESS_LANES> parameters{};
         glm::mat4 worldToLocal{1.0f};
+        // PhysicalSky: x 1 for the Physically Based atmosphere (AtmosphereConfig.h), y its aerial perspective scale
+        // in km per world unit (0 off).
+        glm::vec4 atmosphere{0.0f};
         const void *historyOwner = nullptr; // CPU-only identity for persistent effect resources
         // Volumetric trace resolution; 1 retains the full-resolution reference.
         std::uint32_t volumetricResolutionDivisor = 2;
@@ -1350,6 +1417,10 @@ namespace PlutoGE::render
         // small (BasicLighting::rayTracedMinimumInstanceRadius) or beyond the probe volume's reach; whether the top
         // level was rebuilt this frame.
         bool ddgiHardwareRays = false;
+        // DDGI's Reflection Trace: half-resolution texels traced this frame, or why a requested trace was skipped (a
+        // static string; null when it ran or was not requested).
+        std::uint32_t ddgiReflectionTraceTexels = 0;
+        const char *ddgiReflectionTraceSkipped = nullptr;
         // The surface cache DDGI's Surface Cache setting runs (docs/dev/surface-cache-plan.md): its objects, those with
         // resident cards, the cards captured and lit this frame, and the objects its lookup grid holds. Zero when off.
         std::size_t surfaceCacheObjects = 0, surfaceCacheResident = 0, surfaceCacheCaptured = 0, surfaceCacheLit = 0,
@@ -1397,10 +1468,38 @@ namespace PlutoGE::render
         bool occlusionActive = false;
         // Local lights shading culled through the cluster grid; zero when every fragment evaluated every light.
         std::size_t clusteredLocalLights = 0;
+        // Local lights the view shades, and those it leaves out past PLUTO_MAX_LOCAL_LIGHTS (least important first).
+        std::size_t shadedLocalLights = 0;
+        std::size_t droppedLocalLights = 0;
+        // Spot lights this frame whose cookie found no atlas layer (PLUTO_LIGHT_COOKIE_CAPACITY): shone uncookied.
+        std::uint32_t overflowedLightCookies = 0;
+        // Decals drawn into the decal buffer before lighting (zero when they composite after lighting instead).
+        std::uint32_t decalBufferDraws = 0;
+        // Auto exposure frames metered by histogram (AutoExposureHistogram.slang).
+        std::uint32_t exposureHistograms = 0;
+        // TAA resolves this frame that ran as the compute pass (SetComputeTaaEnabled).
+        std::uint32_t computeTaaResolves = 0;
+        // TAA resolves this frame that upsampled a render smaller than the output (native TAA upsampling).
+        std::uint32_t taaUpsampledResolves = 0;
+        // Full-screen passes folded into the fused tone and color pass this frame (bloom composite, exposure apply).
+        std::uint32_t fusedPostPasses = 0;
+        // Local lights with a shadow map in the local light shadow atlas, and shadow-casting lights left without one
+        // (past BasicLighting::localShadowMapLimit or the atlas's room).
+        std::size_t localShadowMaps = 0;
+        std::size_t droppedLocalShadows = 0;
         // Light-cluster culling dispatches; unchanged views and lights reuse the previous masks.
         std::uint32_t lightClusterUpdates = 0;
         // Opaque draws submitted through GPU-driven multi-draw indirect calls, those calls, and live bindless materials.
         std::size_t gpuDrivenDraws = 0, gpuDrivenBatches = 0, gpuDrivenMaterials = 0;
+        // GPU-driven multi-draws that took their draw count from the compacted visible commands this frame
+        // (SetIndirectCountCompactionEnabled), and the latest read-back command totals (an earlier frame's).
+        std::size_t gpuDrivenCountBatches = 0;
+        std::size_t gpuDrivenCompactedCommands = 0, gpuDrivenVisibleCommands = 0;
+        bool gpuDrivenCompactionValid = false;
+        // GPU-driven indirect commands (one per draw, or per draw cluster of a split draw), draws split into draw
+        // clusters (SetClusterCullingEnabled), and whether this frame's depth hierarchy tested the clusters.
+        std::size_t gpuDrivenCommands = 0, gpuDrivenClusteredDraws = 0;
+        bool gpuDrivenClustersTested = false;
         // Instanced draws binned by GpuInstanceCulling (their triangles and instances are not counted), and the
         // multi-draw batches they were binned in (equal to the draws without batching).
         std::size_t gpuBinnedDraws = 0, gpuBinnedBatches = 0;
@@ -1438,6 +1537,10 @@ namespace PlutoGE::render
         // Distinct cascade caster materials this frame (each shared by every draw using it).
         std::size_t shadowMaterialUploads = 0;
         std::size_t shadowInstances = 0;
+        // Cascade caster draws that culled the faces turned from the light (closed meshes; SetShadowFaceCullingEnabled).
+        std::size_t shadowFaceCulledDraws = 0;
+        // Batched cascade caster draws that fetched only the packed position stream (SetPositionStreamEnabled).
+        std::size_t positionStreamShadowDraws = 0;
         std::size_t shadowCascadeUpdates = 0;
         std::size_t shadowCascadeCacheHits = 0;
         // Casters the redrawn cascades skipped as narrower than BasicLighting::shadowCasterMinimumTexels.
@@ -1524,6 +1627,9 @@ namespace PlutoGE::render
         // The local lights' photometric profiles (BasicLit.slang lightProfileAtlas; LightProfileConfig.h).
         static constexpr std::uint32_t LightProfileSlot = PLUTO_LIGHT_PROFILE_SLOT;
         static constexpr std::uint32_t LightProfileAtlasBinding = PLUTO_LIGHT_PROFILE_BINDING;
+        static constexpr std::uint32_t LightCookieSlot = PLUTO_LIGHT_COOKIE_SLOT;
+        static constexpr std::array<std::uint32_t, 3> DecalBufferSlots{
+            PLUTO_DECAL_BUFFER_ALBEDO_SLOT, PLUTO_DECAL_BUFFER_NORMAL_SLOT, PLUTO_DECAL_BUFFER_SURFACE_SLOT};
 
         // Runs outside a rendering pass with command recording open. The
         // callback may append camera work, but must not begin or submit a frame.
@@ -1651,16 +1757,48 @@ namespace PlutoGE::render
         // Standard opaque draws read bindless materials and draw through multi-draw indirect calls (Vulkan with
         // bindless textures). The image is identical; switching it off binds each draw's material, for comparisons.
         void SetGpuDrivenOpaqueEnabled(bool enabled) noexcept { m_gpuDrivenOpaqueEnabled = enabled; }
+        // With GPU occlusion culling, GPU-driven multi-draws read only the commands that survived it, packed by a
+        // compute pass, with the draw count from a buffer (step 15 of docs/dev/renderer-parity-plan.md; needs
+        // drawIndirectCount). On by default; the image is the same either way.
+        void SetIndirectCountCompactionEnabled(bool enabled) noexcept { m_indirectCountCompaction = enabled; }
+        // With GPU occlusion culling (Cull), GPU-driven draws of meshes with several draw clusters
+        // (BasicMesh::GetDrawClusters, 256 triangles) draw one command per cluster; each cluster's box is tested
+        // against the view and this frame's depth hierarchy (step 16 of docs/dev/renderer-parity-plan.md). On by
+        // default; the image is the same either way.
+        void SetClusterCullingEnabled(bool enabled) noexcept { m_clusterCulling = enabled; }
+        // True when the device can draw with count buffers.
+        [[nodiscard]] bool IndirectCountCompactionAvailable() const noexcept;
         // Rigid meshes created afterwards share geometry arena buffers (Vulkan), so shadow-page draws of different
         // meshes batch into one indirect draw. The output is identical; switching it off is for comparisons.
         void SetGeometryArenaEnabled(bool enabled);
         // Binds a mesh's vertex and index buffers for draws with mesh-relative first indices.
         static void BindMeshBuffers(rhi::ICommandContext &commands, const BasicMesh &mesh);
+        // Batched cascade casters of meshes that have a packed position stream (BasicMesh::PositionBuffer) fetch 12
+        // bytes a vertex instead of the whole 72-byte vertex (step 11 of docs/dev/renderer-parity-plan.md). On by
+        // default; the shadow maps are the same either way.
+        void SetPositionStreamEnabled(bool enabled) noexcept
+        {
+            if (m_positionStreamEnabled != enabled)
+            {
+                m_positionStreamEnabled = enabled;
+                m_shadowCacheValid.fill(false);
+            }
+        }
         void SetOpaqueShadowBatchingEnabled(bool enabled) noexcept
         {
             if (m_opaqueShadowBatchingEnabled != enabled)
             {
                 m_opaqueShadowBatchingEnabled = enabled;
+                m_shadowCacheValid.fill(false);
+            }
+        }
+        // Cascade casters of closed, one-sided opaque meshes draw only their faces toward the light (step 10 of
+        // docs/dev/renderer-parity-plan.md). On by default; the shadow maps are the same either way.
+        void SetShadowFaceCullingEnabled(bool enabled) noexcept
+        {
+            if (m_shadowFaceCullingEnabled != enabled)
+            {
+                m_shadowFaceCullingEnabled = enabled;
                 m_shadowCacheValid.fill(false);
             }
         }
@@ -1698,6 +1836,30 @@ namespace PlutoGE::render
         void ReuseDirectionalShadowsForFrame(VirtualShadowReceivers receivers) noexcept { m_reusedShadowReceivers = receivers; }
 
         [[nodiscard]] rhi::TextureHandle GetColorTexture() const noexcept { return m_outputColor; }
+        // Screen motion in UV units, half precision (4 bytes a pixel; RG32F before 2026-12). Every pass writing or
+        // reading the motion target declares this; BasicLit.slang clampMotion keeps writes finite.
+        static constexpr rhi::Format MotionVectorFormat = rhi::Format::R16G16Float;
+        // HDR output (docs/HDR_OUTPUT.md). The headroom is the display's peak over paper white; above 1 tone mapping
+        // spreads highlights up to it and the frame keeps them in GetDisplayHdrTexture, the display target's twin
+        // before UI and outlines, for DisplayOutputEncoder. 0 or 1 is SDR.
+        void SetDisplayHeadroom(float headroom) noexcept { m_displayHeadroom = headroom; }
+        // A bloom composite and auto exposure application directly ahead of tone and color effects run inside the
+        // fused tone and color pass, saving a full-screen read and write each (step 12 of
+        // docs/dev/renderer-parity-plan.md). On by default; switching it off is for comparisons.
+        void SetPostPassFusionEnabled(bool enabled) noexcept { m_postPassFusionEnabled = enabled; }
+        // TAA resolves in a compute pass whose 8x8 groups load their 3x3 neighbourhoods into shared memory once
+        // (step 13 of docs/dev/renderer-parity-plan.md). On by default; the image is the same either way.
+        void SetComputeTaaEnabled(bool enabled) noexcept { m_computeTaaEnabled = enabled; }
+        [[nodiscard]] float GetDisplayHeadroom() const noexcept { return m_displayHeadroom; }
+        // Empty unless the last frame was rendered for an HDR display.
+        [[nodiscard]] rhi::TextureHandle GetDisplayHdrTexture() const noexcept { return m_outputHdr; }
+        // A directional shadow cascade's depth (R32Float, light space), for diagnostics and tests; empty before the
+        // cascade is first drawn.
+        [[nodiscard]] rhi::TextureHandle GetShadowCascadeTexture(std::size_t cascade) const noexcept
+        {
+            return cascade < m_shadowColorTargets.size() && m_shadowColorTargets[cascade] ? m_shadowColorTargets[cascade].Get()
+                                                                                          : rhi::TextureHandle{};
+        }
         [[nodiscard]] rhi::TextureHandle GetDepthTexture() const noexcept { return m_depthTarget.Get(); }
         [[nodiscard]] rhi::TextureHandle GetNormalTexture() const noexcept { return m_normalTarget.Get(); }
         [[nodiscard]] rhi::TextureHandle GetMaterialTexture() const noexcept { return m_materialTarget.Get(); }
@@ -1810,6 +1972,8 @@ namespace PlutoGE::render
         PipelineStandIns<std::uint64_t> m_bindlessStandIns;
         std::unique_ptr<GpuDrivenOpaque> m_gpuDriven;
         bool m_gpuDrivenOpaqueEnabled = true;
+        bool m_indirectCountCompaction = true;
+        bool m_clusterCulling = true;
         std::unique_ptr<GpuInstanceCulling> m_gpuInstanceCulling;
         std::unique_ptr<DetailGrassRenderer> m_detailGrass;
         std::span<const BasicDetailGrassField> m_detailGrassFields;
@@ -1852,17 +2016,31 @@ namespace PlutoGE::render
         std::uint64_t m_renderCount = 0, m_occlusionHierarchyRender = 0;
         glm::vec3 m_occlusionHierarchyCamera{0.0f};
         std::shared_ptr<ShaderGraphVariantCache> m_graphVariants;
+        // Passes RenderFusedColor folds in ahead of its operations.
+        struct FusedColorPrefix
+        {
+            rhi::TextureHandle bloom;      // Bloom's reconstructed glow (RenderBloom without its composite)
+            float bloomIntensity = 0.0f;
+            rhi::TextureHandle exposure;   // the metered exposure (RenderAutoExposure without its application)
+        };
         [[nodiscard]] rhi::TextureHandle RenderFusedColor(rhi::TextureHandle source,
             std::span<const BasicPostProcessEffect> effects, rhi::ICommandContext &commands,
-            std::size_t bufferIndex, std::size_t &targetIndex);
+            std::size_t bufferIndex, std::size_t &targetIndex, const FusedColorPrefix &prefix = {});
         [[nodiscard]] rhi::TextureHandle CompositeVolumetric(rhi::TextureHandle source,
             rhi::TextureHandle trace, std::uint32_t traceWidth, std::uint32_t traceHeight,
             rhi::ICommandContext &commands, std::size_t &targetIndex, rhi::TextureHandle oceanVolumeDepth = {});
+        // `composite` false: returns the reconstructed glow for the fused pass instead of the composited scene (null
+        // when bloom cannot run).
         [[nodiscard]] rhi::TextureHandle RenderBloom(rhi::TextureHandle source,
-                                                     const BasicPostProcessEffect &effect);
+                                                     const BasicPostProcessEffect &effect, bool composite = true);
+        // With `meteredExposure`, only meters: stores the 1x1 exposure texture there (null when exposure cannot run)
+        // and returns the source unchanged. `bloomGlow`: a glow not yet composited into the source, which the meter adds
+        // to what it measures.
         [[nodiscard]] rhi::TextureHandle RenderAutoExposure(rhi::TextureHandle source,
                                                             const BasicPostProcessEffect &effect,
-                                                            rhi::ICommandContext &commands, std::size_t &targetIndex);
+                                                            rhi::ICommandContext &commands, std::size_t &targetIndex,
+                                                            rhi::TextureHandle *meteredExposure = nullptr,
+                                                            rhi::TextureHandle bloomGlow = {}, float bloomIntensity = 0.0f);
         // Screen-space state for this frame's camera and G-buffer (see ScreenSpacePass.h).
         [[nodiscard]] ScreenSpaceView MakeScreenSpaceView(std::uint32_t width, std::uint32_t height) const;
         // Chooses this frame's light visibility slots and prepares the mask; `shadowMaps` flags the packed local lights
@@ -1901,20 +2079,12 @@ namespace PlutoGE::render
                                                     const BasicLighting &lighting,
                                                     std::span<const BasicDraw> draws,
                                                     rhi::ICommandContext &commands);
-        [[nodiscard]] rhi::TextureHandle RenderVctgi(rhi::TextureHandle source,
-                                                     const BasicPostProcessEffect &effect,
-                                                     const BasicLighting &lighting,
-                                                     std::span<const BasicDraw> draws,
-                                                     rhi::ICommandContext &commands);
-        // The voxel scene (VCT's progressively voxelized, relit and bounced cascades) that VCT GI cone-traces and DDGI
-        // probes ray-march. One effect configures it per frame: VCT GI when present, otherwise DDGI.
+        // The voxel scene (progressively voxelized, relit and bounced cascades) that DDGI probes ray-march, configured
+        // by DDGI's voxel settings. Its code keeps the VCT names of the retired Voxel Cone Traced GI it came from.
         struct VoxelSceneSettings
         {
             std::uint32_t resolution = 64, cascades = 2, updateInterval = 1, commandBudget = 8;
             float volumeSize = 48.0f, updateSpeed = 1.0f, localLightBounce = 1.0f, secondaryBounce = 1.0f;
-            // Reserves the last cascade for VCT's stationary world-cache source.
-            bool worldCache = false;
-            float cacheSize = 432.0f;
             bool injectLocalLights = false;
             // DDGI's Surface Cache: cascades take direct light from the cache, refreshing a slab at a time.
             bool surfaceCache = false;
@@ -1944,7 +2114,9 @@ namespace PlutoGE::render
         VirtualShadowReceivers m_directionalShadowReceivers, m_reusedShadowReceivers;
         std::unique_ptr<OcclusionCulling> m_occlusion;
         std::unique_ptr<LightClusterGrid> m_lightClusters;
+        std::vector<LocalLightRecord> m_localLightRecordScratch;
         std::unique_ptr<LightProfileAtlas> m_lightProfiles;
+        std::unique_ptr<LightCookieAtlas> m_lightCookies;
         bool m_clusteredLighting = true;
         std::unique_ptr<RhiGpuSkinning> m_gpuSkinning;
         std::unique_ptr<DeferredProbeIrradiance> m_deferredProbeIrradiance;
@@ -2077,8 +2249,14 @@ namespace PlutoGE::render
         rhi::TextureHandle m_frameDiffuseProbeAtlas{};
         // lighting with the directional light dimmed by the clouds over the camera, for GI ray sources.
         [[nodiscard]] BasicLighting CloudShadedGiLighting(const BasicLighting &lighting) const;
-        std::array<glm::vec4, PLUTO_SKY_LANE_COUNT + 1> m_skyEnvironmentParameters{};
+        // The sky lanes, the frame's sky settings and its atmosphere (SkyQuadrature.slang skyAtmosphere).
+        std::array<glm::vec4, PLUTO_SKY_LANE_COUNT + 2> m_skyEnvironmentParameters{};
         bool m_skyEnvironmentValid = false;
+        // The Physically Based atmosphere's look-up tables (AtmosphereLuts.h) and the sky pass that reads them;
+        // m_atmosphereLutsDrawn: this frame drew them, for its sky.
+        std::unique_ptr<AtmosphereLuts> m_atmosphereLuts;
+        rhi::GraphicsPipeline m_skyAtmospherePipeline;
+        bool m_atmosphereLutsDrawn = false;
         rhi::Texture m_glassDepthCopy;
         rhi::Buffer m_transparencyPassBuffer;
         rhi::GraphicsPipeline m_pipeline;
@@ -2089,6 +2267,20 @@ namespace PlutoGE::render
         std::vector<rhi::BufferHandle> m_shadowMaterials;
         std::vector<rhi::Buffer> m_shadowMaterialBuffers;
         rhi::GraphicsPipeline m_displayPipeline;
+        rhi::GraphicsPipeline m_displayHdrPipeline;
+        rhi::Texture m_displayHdrTarget;
+        glm::uvec2 m_displayHdrSize{0};
+        rhi::TextureHandle m_outputHdr;
+        float m_displayHeadroom = 0.0f;
+        // The headroom tone mapping expands to: only while the HDR display pass will keep it, so an SDR frame (or
+        // one rendered before that pipeline compiles) is never brighter than paper white.
+        [[nodiscard]] float DisplayHeadroomForPass() const
+        {
+            return m_displayHeadroom > 1.0f && m_displayHdrPipeline && m_device &&
+                           m_device->IsPipelineReady(m_displayHdrPipeline.Get())
+                       ? m_displayHeadroom
+                       : 0.0f;
+        }
         std::unique_ptr<OutlinePass> m_outlines;
         std::span<const BasicOutlineLayer> m_outlineLayers;
         std::array<rhi::GraphicsPipeline, static_cast<std::size_t>(BasicPostProcessEffectType::Count)> m_postProcessPipelines;
@@ -2108,10 +2300,14 @@ namespace PlutoGE::render
         // once per caster, then referenced by every intersecting cascade.
         std::vector<rhi::Buffer> m_shadowObjectBuffers;
         std::vector<rhi::Buffer> m_shadowInstanceBuffers;
-        rhi::GraphicsPipeline m_opaqueShadowPipeline;
+        rhi::GraphicsPipeline m_opaqueShadowPipeline, m_opaqueShadowPositionPipeline;
         std::unique_ptr<OpaqueShadowBatches> m_opaqueShadowBatches;
         std::vector<rhi::Buffer> m_opaqueShadowInstanceBuffers;
         bool m_opaqueShadowBatchingEnabled = true;
+        bool m_shadowFaceCullingEnabled = true;
+        bool m_positionStreamEnabled = true;
+        bool m_postPassFusionEnabled = true;
+        bool m_computeTaaEnabled = true;
         bool m_parallelRecording = true;
         std::unique_ptr<GeometryArena> m_geometryArena;
         bool m_geometryArenaEnabled = true;
@@ -2207,11 +2403,13 @@ namespace PlutoGE::render
         rhi::TextureHandle m_outputCoverage;
         std::array<rhi::GraphicsPipeline, 4> m_bloomPipelines;
         std::array<rhi::GraphicsPipeline, 2> m_autoExposurePipelines;
+        // Histogram metering: clear and build pipelines and the bins (AutoExposureConfig.h).
+        std::array<rhi::GraphicsPipeline, 2> m_autoExposureHistogramPipelines;
+        rhi::GraphicsPipeline m_taaComputePipeline;
+        rhi::Buffer m_autoExposureHistogram;
         std::array<rhi::Texture, 2> m_exposureHistoryTargets;
-        rhi::GraphicsPipeline m_vctProbePipeline;
-        rhi::Texture m_vctProbeRadiance, m_vctProbeVisibility;
-        glm::vec4 m_vctCacheOriginSize{0.0f}, m_vctCacheConfiguration{0.0f};
-        VctProbeSchedule m_vctProbeSchedule;
+        // The voxel scene's volume size and cascades when its cascades were allocated.
+        glm::vec4 m_vctSceneConfiguration{0.0f};
         std::uint32_t m_vctNextCascade = 0;
         const void *m_vctHistoryOwner = nullptr;
         rhi::GraphicsPipeline m_vctRelightPipeline;
@@ -2230,7 +2428,6 @@ namespace PlutoGE::render
         rhi::GraphicsPipeline m_vctBouncePipeline;
         rhi::GraphicsPipeline m_vctDirectionalMipPipeline;
         rhi::GraphicsPipeline m_vctVoxelizationPipeline;
-        std::array<rhi::GraphicsPipeline, 2> m_vctPostProcessPipelines;
         struct VctCascade
         {
             std::array<rhi::Texture, 4> accumulation;
@@ -2282,26 +2479,14 @@ namespace PlutoGE::render
         rhi::Texture m_vctSecondaryScratch;
         std::uint32_t m_vctBounceCascade = 3, m_vctNextBounceCascade = 0;
         std::uint64_t m_vctBounceLightingSignature = 0;
-        std::array<rhi::Texture, 2> m_vctTraceTargets; // Checkerboard halves of the trace grid, half width each.
-        std::uint32_t m_vctTraceWidth = 0, m_vctTraceHeight = 0;
-        rhi::Texture m_vctCompositeTarget;
-        std::array<rhi::Texture, 2> m_vctHistoryTargets;
-        std::array<rhi::Texture, 2> m_vctMetadataTargets;
         std::vector<rhi::Buffer> m_vctBuffers;
         std::size_t m_vctBufferCursor = 0;
         std::uint32_t m_vctResolution = 0;
         std::uint32_t m_vctCascadeCount = 0;
-        std::uint8_t m_vctHistoryIndex = 0;
-        bool m_vctHistoryValid = false;
-        std::uint32_t m_vctTraceParity = 0;
-        // Settings of the last trace; the untraced checkerboard half is only reusable while they hold.
-        std::array<glm::vec4, PLUTO_POST_PROCESS_LANES> m_vctTraceSettings{};
-        std::uint32_t m_vctTraceQuality = 0;
-        std::uint32_t m_vctReactiveFrames = 0;
-        glm::mat4 m_vctPreviousView{1.0f};
         std::unique_ptr<PostProcessResourcePool> m_postProcessResourcePool;
         std::size_t m_postProcessBufferCursor = 0;
         std::uint8_t m_taaHistoryIndex = 0;
+        rhi::Extent2D m_taaHistorySize{};
         bool m_taaHistoryValid = false;
         bool m_hadCameraComposition = false;
         rhi::TextureHandle m_temporalMetadata;
@@ -2316,7 +2501,12 @@ namespace PlutoGE::render
         rhi::GraphicsPipeline m_particlePipeline;
         rhi::GraphicsPipeline m_particleBoundaryPipeline, m_particleBoundaryTwoSidedPipeline;
         std::array<rhi::Texture, 2> m_particleTransparencyDepth;
-        rhi::GraphicsPipeline m_decalPipeline, m_decalSnapshotPipeline;
+        rhi::GraphicsPipeline m_decalPipeline, m_decalSnapshotPipeline, m_decalBufferPipeline;
+        // The decal buffer's albedo, normal and surface targets (DecalBufferConfig.h), at the render size; made on first use.
+        std::array<rhi::Texture, 3> m_decalBufferTargets;
+        rhi::Extent2D m_decalBufferSize;
+        bool m_decalBufferActive = false;
+        glm::mat4 m_decalViewProjection{1.0f};
         std::vector<rhi::Buffer> m_decalParameters;
         rhi::Texture m_decalColorSnapshot, m_decalAlbedoSnapshot;
         rhi::Extent2D m_decalSnapshotSize;
@@ -2334,9 +2524,16 @@ namespace PlutoGE::render
         bool m_pointShadowCacheValid = false;
         rhi::Texture m_pointShadowColor;
         rhi::Texture m_pointShadowDepth;
-        std::array<rhi::Buffer, 24> m_pointShadowCameras;
-        std::array<ShadowFaceCache, 24> m_pointShadowFaces;
-        std::array<std::vector<std::size_t>, 24> m_pointShadowFaceDraws;
+        // Face slots of the local light shadow atlas (LocalShadowConfig.h): each shadowed point's six faces, then one per
+        // atlas-shadowed spot. Placed per frame by PlanLocalShadowTiles; inactive slots draw nothing.
+        std::array<rhi::Buffer, PLUTO_LOCAL_SHADOW_FACES> m_pointShadowCameras;
+        std::array<ShadowFaceCache, PLUTO_LOCAL_SHADOW_FACES> m_pointShadowFaces;
+        std::array<std::vector<std::size_t>, PLUTO_LOCAL_SHADOW_FACES> m_pointShadowFaceDraws;
+        std::array<glm::mat4, PLUTO_LOCAL_SHADOW_FACES> m_localShadowMatrices{};
+        std::array<rhi::Scissor, PLUTO_LOCAL_SHADOW_FACES> m_localShadowRegions{};
+        std::array<bool, PLUTO_LOCAL_SHADOW_FACES> m_localShadowActive{};
+        std::size_t m_localShadowFaceCount = 0;
+        std::vector<std::uint32_t> m_localShadowRequestIds;
         // Stationary casters of each face, kept in a static copy of the atlas
         // and seeded in when a moving caster changes the face (PointShadowLayers).
         std::unique_ptr<PointShadowLayers> m_pointShadowLayers;

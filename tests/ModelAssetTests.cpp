@@ -126,10 +126,15 @@ int main()
     project.GetManifest().rendering.textureStreaming = true;
     project.GetManifest().rendering.textureStreamingBudgetMB = 3072;
     project.GetManifest().loadingScreen = "project://UI/loading.plutoloading";
+    project.GetManifest().displayOutput = PlutoGE::render::rhi::DisplayOutputMode::Hdr10;
+    project.GetManifest().displayLuminance = {250.0f, 800.0f};
     assert(project.Save(&error));
     auto reloadedProject = Project::Load(projectPath, &error);
     assert(reloadedProject);
     assert(reloadedProject->GetManifest().loadingScreen == "project://UI/loading.plutoloading");
+    // HDR output (docs/HDR_OUTPUT.md) round-trips.
+    assert(reloadedProject->GetManifest().displayOutput == PlutoGE::render::rhi::DisplayOutputMode::Hdr10);
+    assert((reloadedProject->GetManifest().displayLuminance == PlutoGE::render::rhi::DisplayOutputLuminance{250.0f, 800.0f}));
     assert(Project::GetAssetTypeForReference("project://UI/loading.plutoloading") == ProjectAssetType::LoadingScreen);
     assert(Project::GetAssetTypeForReference("project://UI/Themes/Main.plutotheme") == ProjectAssetType::UITheme);
     assert(reloadedProject->GetManifest().runtimeUpscaler == RuntimeUpscalerMode::Fsr2);
@@ -154,6 +159,8 @@ int main()
     auto reloadedLegacyProject = Project::Load(legacyProjectPath, &error);
     assert(reloadedLegacyProject);
     assert(reloadedLegacyProject->GetManifest().loadingScreen.empty());
+    // Projects saved before HDR output present in SDR.
+    assert(reloadedLegacyProject->GetManifest().displayOutput == PlutoGE::render::rhi::DisplayOutputMode::Sdr);
     // Texture streaming is opt-in: projects saved before it existed keep every level resident.
     assert(!reloadedLegacyProject->GetManifest().rendering.textureStreaming);
     // Vulkan is the only backend: manifests without (or with a legacy OpenGL) GRAPHICS_API load as Vulkan.

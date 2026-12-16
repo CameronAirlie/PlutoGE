@@ -10,6 +10,8 @@
 #include <string>
 #include <glm/glm.hpp>
 
+namespace PlutoGE::render { class Texture; }
+
 namespace PlutoGE::scene
 {
 
@@ -113,6 +115,14 @@ namespace PlutoGE::scene
         {
             return EffectiveIntensity() * (profile ? profile->table.meanScale : 1.0f);
         }
+        // Spot lights: a cookie (docs/LIGHT_COOKIES.md), an image projected over the cone that tints and masks the
+        // light (window frames, foliage, gobos), its asset reference, and the loaded texture. Image +x follows the
+        // light's transform x axis (`right`). Set through LightComponent::SetCookie, which loads it.
+        std::string cookieReference;
+        const render::Texture *cookie = nullptr;
+        // Point, spot and rect lights: the light channels the light reaches (docs/LIGHT_CHANNELS.md); bit i is channel
+        // i + 1. A mesh is lit when its Light Channels share a bit. Directional lights light every channel.
+        std::uint8_t lightChannels = 1;
         DirectionalShadowSettings directionalShadowSettings{};
         bool castsShadows = false;   // Whether the light casts shadows
         // How the light takes part in baked lighting (render/BakedLighting.h). Saved as "Mode"; older scenes' "Static"
@@ -146,6 +156,13 @@ namespace PlutoGE::scene
         // Sets a loaded profile directly (tools and tests).
         void SetProfile(std::string reference, render::LightProfileHandle profile);
         void SetUseProfileIntensity(bool useProfileIntensity);
+        // Loads the cookie texture `reference` names through the engine's asset manager; empty clears it. A reference
+        // that fails to load is kept, so the scene saves it, and the spot shines uncookied.
+        void SetCookie(const std::string &reference);
+        // Sets a loaded cookie directly (tools and tests).
+        void SetCookie(std::string reference, const render::Texture *cookie);
+        // Bit i lights channel i + 1; zero is kept as channel 1 so a light never silently lights nothing.
+        void SetLightChannels(std::uint8_t channels);
         void SetDirectionalShadowSettings(const DirectionalShadowSettings &settings);
         void MarkDirty();
         void ClearDirty();

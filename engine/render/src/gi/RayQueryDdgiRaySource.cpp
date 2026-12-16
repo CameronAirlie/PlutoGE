@@ -18,7 +18,8 @@ namespace PlutoGE::render
                                            const ScreenSpaceShaderCode &visibility, const ScreenSpaceShaderCode &texturedTrace)
     {
         m_textured = false;
-        if (trace.spirv.empty() || visibility.spirv.empty() || !device.GetRayTracingSupport().supported)
+        if (trace.spirv.empty() || visibility.spirv.empty() || !device.GetRayTracingSupport().supported ||
+            !m_emptyCache.Initialize(device, "DDGI ray query empty surface cache"))
             return false;
         const auto describe = [](const ScreenSpaceShaderCode &shader, const char *name)
         {
@@ -44,6 +45,7 @@ namespace PlutoGE::render
                                              std::pair{DistanceSlot, rhi::ResourceBindingType::SampledTexture},
                                              std::pair{CloudShadowSlot, rhi::ResourceBindingType::SampledTexture}})
                 descriptor.resourceBindings.push_back({slot, 0, slot, type, rhi::ShaderStageMask::Compute});
+            SurfaceCacheBinding::Describe(descriptor.resourceBindings, rhi::ShaderStageMask::Compute);
             return descriptor;
         };
         // The textured trace where the device can run it; the plain one when it cannot, or its pipeline fails.
@@ -95,6 +97,10 @@ namespace PlutoGE::render
         commands.BindTexture(DistanceSlot, inputs.distance, inputs.linearSampler);
         commands.BindTexture(CloudShadowSlot, m_cloudShadowAtlas, m_cloudShadowSampler);
         commands.BindStorageBuffer(OcclusionSlot, inputs.occlusion);
+        if (m_bindSurfaceCache)
+            m_bindSurfaceCache(commands);
+        else
+            m_emptyCache.Bind(commands);
         commands.Dispatch((inputs.tracedRays + PLUTO_DDGI_TRACE_GROUP - 1) / PLUTO_DDGI_TRACE_GROUP, inputs.probes, 1);
     }
 

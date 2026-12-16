@@ -5,6 +5,7 @@
 #include "../NormalMipmaps.h"
 #include "../TextureUpdates.h"
 #include "VulkanPipelines.h"
+#include "SurfaceFormatSelection.h"
 #include "PlutoGE/render/rhi/FormatInfo.h"
 
 #include <volk.h>
@@ -96,6 +97,8 @@ namespace PlutoGE::render::rhi::vulkan
                 return VK_FORMAT_R32_UINT;
             case Format::R32G32Float:
                 return VK_FORMAT_R32G32_SFLOAT;
+            case Format::R16G16Float:
+                return VK_FORMAT_R16G16_SFLOAT;
             case Format::R32G32B32Float:
                 return VK_FORMAT_R32G32B32_SFLOAT;
             case Format::R32G32B32A32Float:
@@ -129,6 +132,7 @@ namespace PlutoGE::render::rhi::vulkan
             case Format::R8G8B8A8Srgb:
             case Format::R32Float:
             case Format::R32Uint:
+            case Format::R16G16Float:
                 return 4;
             case Format::R32G32Float:
                 return 8;
@@ -155,7 +159,8 @@ namespace PlutoGE::render::rhi::vulkan
                 return static_cast<std::byte>(static_cast<std::uint8_t>(
                     std::lround(std::clamp(value, 0.0f, 1.0f) * 255.0f)));
             };
-            const std::size_t channelCount = format == Format::R32Float || format == Format::R32Uint ? 1 : format == Format::R32G32Float  ? 2
+            const std::size_t channelCount = format == Format::R32Float || format == Format::R32Uint ? 1
+                                             : format == Format::R32G32Float || format == Format::R16G16Float ? 2
                                                                                                        : format == Format::R32G32B32Float ? 3
                                                                                                                                           : 4;
             for (std::size_t pixel = 0; pixel < pixelCount; ++pixel)
@@ -165,10 +170,10 @@ namespace PlutoGE::render::rhi::vulkan
                     const auto value = reinterpret_cast<const std::uint32_t *>(source)[pixel];
                     result[pixel * 4] = static_cast<std::byte>(static_cast<std::uint8_t>(std::min(value, 255u)));
                 }
-                else if (format == Format::R16G16B16A16Float)
+                else if (format == Format::R16G16B16A16Float || format == Format::R16G16Float)
                 {
-                    const auto *values = reinterpret_cast<const std::uint16_t *>(source) + pixel * 4;
-                    for (std::size_t channel = 0; channel < 4; ++channel)
+                    const auto *values = reinterpret_cast<const std::uint16_t *>(source) + pixel * channelCount;
+                    for (std::size_t channel = 0; channel < channelCount; ++channel)
                         result[pixel * 4 + channel] = encode(glm::unpackHalf1x16(values[channel]));
                 }
                 else
@@ -1335,6 +1340,8 @@ namespace PlutoGE::render::rhi::vulkan
         // VkPhysicalDeviceFeatures::textureCompressionBC, enabled when the device has it.
         bool textureCompressionBC = false;
         std::uint32_t maxIndexedIndirectBatchSize = 0;
+        // VkPhysicalDeviceVulkan12Features::drawIndirectCount, enabled with multi-draw indirect.
+        bool indirectCount = false;
         // Preserve the original transient capacity. Immutable records occupy a
         // bounded tail, shared by offsets across all buffered arena copies.
         static constexpr VkDeviceSize TransientUniformSize = 32ull * 1024ull * 1024ull;
@@ -2223,6 +2230,9 @@ namespace PlutoGE::render::rhi::vulkan
             VkRect2D scissor{{s.x, s.y}, {s.width, s.height}};
             vkCmdSetScissor(CommandBuffer(), 0, 1, &scissor);
         }
+        // Vulkan 1.3 makes vkCmdSetCullMode core. Applied at the draw, after the deferred pipeline bind.
+        void SetCullMode(CullMode mode) override { m_requestedCull = mode; }
+        bool SupportsDynamicCullMode() const noexcept override { return true; }
         bool SupportsDepthRegionClear() const noexcept override { return true; }
         void ClearDepthRegion(const Scissor &region, float depth) override
         {
@@ -2251,6 +2261,7 @@ namespace PlutoGE::render::rhi::vulkan
             auto *pipeline = m_impl.pipelines.Get(handle);
             if (!pipeline)
                 throw std::invalid_argument("Invalid or stale Vulkan pipeline");
+            m_requestedCull.reset();
             if (m_pipeline != pipeline)
             {
                 if (!m_pipeline || m_pipeline->layout != pipeline->layout || m_pipeline->compute != pipeline->compute)
@@ -2542,6 +2553,25 @@ namespace PlutoGE::render::rhi::vulkan
             ++m_stats.indexedDrawCalls;
         }
 
+        bool SupportsIndirectCount() const noexcept override { return m_impl.indirectCount; }
+
+        void DrawIndexedIndirectCount(BufferHandle handle, std::size_t offset, BufferHandle countHandle,
+                                      std::size_t countOffset, std::uint32_t maxCount) override
+        {
+            auto *buffer = m_impl.buffers.Get(handle);
+            auto *counts = m_impl.buffers.Get(countHandle);
+            if (!m_impl.indirectCount || !maxCount || maxCount > MaxIndexedIndirectBatchSize() || !buffer || !counts ||
+                buffer->usage != BufferUsage::Storage || counts->usage != BufferUsage::Storage || offset % 4 ||
+                countOffset % 4 || offset > buffer->size ||
+                maxCount > (buffer->size - offset) / sizeof(VkDrawIndexedIndirectCommand) ||
+                countOffset > counts->size || counts->size - countOffset < sizeof(std::uint32_t))
+                throw std::invalid_argument("Invalid Vulkan indexed indirect-count draw");
+            PrepareDraw();
+            vkCmdDrawIndexedIndirectCount(CommandBuffer(), buffer->buffer, offset, counts->buffer, countOffset, maxCount,
+                                          sizeof(VkDrawIndexedIndirectCommand));
+            ++m_stats.indexedDrawCalls;
+        }
+
         [[nodiscard]] bool CanRecordUploads() const noexcept { return m_recording && !m_rendering; }
 
         // Queues a buffer update recorded outside rendering. Consecutive updates record together, between one
@@ -2764,7 +2794,7 @@ namespace PlutoGE::render::rhi::vulkan
         static constexpr std::size_t MaxDescriptorBindings = 64;
         // Slots 0..31 cover existing lighting; slot 32 is glass's opaque SSR snapshot; 33 onwards the lit
         // pipelines' optional surface textures (BasicRenderer::SurfaceTextureSlot) and area-light tables.
-        static constexpr std::size_t MaxResourceSlots = 48;
+        static constexpr std::size_t MaxResourceSlots = 64;
         static constexpr std::size_t MaxCachedDescriptorSetsPerFrame = 8192;
         static constexpr std::uint32_t MaxTimestampQueries = 256;
         static constexpr std::size_t MaxInlineUploadBytes = 65536; // vkCmdUpdateBuffer's limit
@@ -2864,6 +2894,18 @@ namespace PlutoGE::render::rhi::vulkan
                                                                        : VK_PIPELINE_BIND_POINT_GRAPHICS,
                                   ResolvePipeline(*m_pipeline));
                 m_pipelineBindPending = false;
+                m_appliedCull.reset(); // a bound pipeline's dynamic cull mode is unset until set
+            }
+            if (!m_pipeline->compute && m_pipeline->descriptor.dynamicCullMode)
+            {
+                const auto cull = m_requestedCull.value_or(m_pipeline->descriptor.cullMode);
+                if (m_appliedCull != cull)
+                {
+                    vkCmdSetCullMode(CommandBuffer(), cull == CullMode::None    ? VK_CULL_MODE_NONE
+                                                      : cull == CullMode::Front ? VK_CULL_MODE_FRONT_BIT
+                                                                                : VK_CULL_MODE_BACK_BIT);
+                    m_appliedCull = cull;
+                }
             }
             const auto setCount = m_pipeline->descriptorSetCount;
             if (setCount > MaxDescriptorSets || m_pipeline->resourceBindings.size() > MaxDescriptorBindings)
@@ -3142,6 +3184,7 @@ namespace PlutoGE::render::rhi::vulkan
         PipelineResource *m_pipeline = nullptr;
         // m_pipeline's driver pipeline is not bound to the command buffer yet (BindPipeline, PrepareDraw).
         bool m_pipelineBindPending = false;
+        std::optional<CullMode> m_requestedCull, m_appliedCull;
         VkPipelineLayout m_boundBindlessLayout = VK_NULL_HANDLE;
         std::uint64_t m_descriptorBindGeneration = 0, m_boundBindlessSetsGeneration = 0;
         std::vector<TextureResource *> m_colors;
@@ -4126,7 +4169,8 @@ namespace PlutoGE::render::rhi::vulkan
     {
     public:
         VulkanSwapchain(VulkanDevice::Impl &impl, const SwapchainDescriptor &descriptor)
-            : m_impl(impl), m_width(descriptor.width), m_height(descriptor.height), m_vSync(descriptor.vSync)
+            : m_impl(impl), m_width(descriptor.width), m_height(descriptor.height), m_vSync(descriptor.vSync),
+              m_requestedMode(descriptor.outputMode), m_luminance(descriptor.luminance)
         {
             if (!m_impl.surface)
                 throw std::logic_error("Vulkan device was not created for presentation");
@@ -4197,6 +4241,44 @@ namespace PlutoGE::render::rhi::vulkan
         {
             m_overlayRecorder = std::move(recorder);
         }
+
+        [[nodiscard]] DisplayOutputMode GetOutputMode() const noexcept override { return m_activeMode; }
+        [[nodiscard]] bool SupportsOutputMode(DisplayOutputMode mode) const override
+        {
+            if (mode == DisplayOutputMode::Sdr)
+                return true;
+            std::uint32_t count = 0;
+            if (vkGetPhysicalDeviceSurfaceFormatsKHR(m_impl.physicalDevice, m_impl.surface, &count, nullptr) != VK_SUCCESS)
+                return false;
+            std::vector<VkSurfaceFormatKHR> formats(count);
+            if (vkGetPhysicalDeviceSurfaceFormatsKHR(m_impl.physicalDevice, m_impl.surface, &count, formats.data()) != VK_SUCCESS)
+                return false;
+            return vulkan::FindSurfaceFormat(formats, mode).has_value();
+        }
+        bool SetOutputMode(DisplayOutputMode mode) override
+        {
+            if (mode == m_requestedMode)
+                return m_activeMode == mode;
+            const auto previous = m_requestedMode;
+            m_requestedMode = mode;
+            m_reportedModeFallback = false;
+            try
+            {
+                if (!Recreate())
+                {
+                    m_requestedMode = previous;
+                    return false;
+                }
+            }
+            catch (...)
+            {
+                m_requestedMode = previous;
+                throw;
+            }
+            return m_activeMode == mode;
+        }
+        [[nodiscard]] DisplayOutputLuminance GetOutputLuminance() const noexcept override { return m_luminance; }
+        void SetOutputLuminance(const DisplayOutputLuminance &luminance) override { m_luminance = luminance; }
 
         void SetOverlayPreparation(OverlayRecorder recorder) override
         {
@@ -4485,21 +4567,20 @@ namespace PlutoGE::render::rhi::vulkan
                 throw std::runtime_error("Vulkan surface images do not support transfer destinations");
             if (!(capabilities.supportedUsageFlags & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT))
                 throw std::runtime_error("Vulkan surface images do not support color attachments");
-            auto selected = formats.front();
-            for (const auto &candidate : formats)
-                if (candidate.format == VK_FORMAT_R8G8B8A8_UNORM || candidate.format == VK_FORMAT_B8G8R8A8_UNORM)
-                {
-                    selected = candidate;
-                    break;
-                }
-            if (selected.format != VK_FORMAT_R8G8B8A8_UNORM && selected.format != VK_FORMAT_B8G8R8A8_UNORM)
-                for (const auto &candidate : formats)
-                    if (candidate.format == VK_FORMAT_R8G8B8A8_SRGB || candidate.format == VK_FORMAT_B8G8R8A8_SRGB)
-                    {
-                        selected = candidate;
-                        break;
-                    }
-            m_format = selected.format == VK_FORMAT_R8G8B8A8_SRGB || selected.format == VK_FORMAT_B8G8R8A8_SRGB
+            const auto choice = vulkan::SelectSurfaceFormat(formats, m_requestedMode);
+            const auto selected = choice.format;
+            // Say once why an HDR request presents in SDR: the display, driver or OS does not offer it.
+            if (choice.mode != m_requestedMode && !m_reportedModeFallback)
+            {
+                std::cerr << "HDR output: the display does not offer "
+                          << (m_requestedMode == DisplayOutputMode::Hdr10 ? "HDR10" : "scRGB")
+                          << " (on Windows, turn on Use HDR in Display settings); presenting in SDR." << std::endl;
+                m_reportedModeFallback = true;
+            }
+            m_activeMode = choice.mode;
+            // HDR frames arrive encoded in 16-bit float (DisplayOutputEncoder.h) and blit into the surface format.
+            m_format = choice.mode != DisplayOutputMode::Sdr ? Format::R16G16B16A16Float
+                       : selected.format == VK_FORMAT_R8G8B8A8_SRGB || selected.format == VK_FORMAT_B8G8R8A8_SRGB
                            ? Format::R8G8B8A8Srgb
                            : Format::R8G8B8A8Unorm;
 
@@ -4641,6 +4722,11 @@ namespace PlutoGE::render::rhi::vulkan
         std::uint32_t m_width = 0;
         std::uint32_t m_height = 0;
         bool m_vSync = true;
+        // Display output (docs/HDR_OUTPUT.md): what the application asked for and what the surface gave.
+        DisplayOutputMode m_requestedMode = DisplayOutputMode::Sdr;
+        DisplayOutputMode m_activeMode = DisplayOutputMode::Sdr;
+        DisplayOutputLuminance m_luminance;
+        bool m_reportedModeFallback = false;
         bool m_recreateFailureReported = false;
         bool m_interruptedPresent = false;
     };
@@ -4676,6 +4762,16 @@ namespace PlutoGE::render::rhi::vulkan
                 throw std::runtime_error("GLFW did not provide Vulkan surface extensions");
             enabledInstanceExtensions.assign(instanceExtensions, instanceExtensions + instanceExtensionCount);
             m_impl->presentation = true;
+            // HDR10 and scRGB surface color spaces (rhi::DisplayOutputMode), where the loader offers them.
+            std::uint32_t available = 0;
+            if (vkEnumerateInstanceExtensionProperties(nullptr, &available, nullptr) == VK_SUCCESS)
+            {
+                std::vector<VkExtensionProperties> properties(available);
+                if (vkEnumerateInstanceExtensionProperties(nullptr, &available, properties.data()) == VK_SUCCESS &&
+                    std::ranges::any_of(properties, [](const VkExtensionProperties &extension)
+                                        { return std::strcmp(extension.extensionName, VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME) == 0; }))
+                    enabledInstanceExtensions.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
+            }
         }
 #if PLUTO_HAS_STREAMLINE
         for (const auto *extension : m_impl->streamline->InstanceExtensions())
@@ -4940,6 +5036,10 @@ namespace PlutoGE::render::rhi::vulkan
         }
         if (asyncFamily)
             requested12.timelineSemaphore = VK_TRUE;
+        // Count-buffer multi-draws (GpuDrivenOpaque's compacted commands).
+        m_impl->indirectCount = m_impl->maxIndexedIndirectBatchSize != 0 && supported12.drawIndirectCount;
+        if (m_impl->indirectCount)
+            requested12.drawIndirectCount = VK_TRUE;
         if (bindlessSupported)
         {
             requested12.runtimeDescriptorArray = VK_TRUE;
@@ -5523,7 +5623,7 @@ namespace PlutoGE::render::rhi::vulkan
             const bool sampled = descriptor.usage == TextureUsage::Sampled || descriptor.sampled;
             const bool uncompressed = descriptor.format == Format::R8G8B8A8Unorm || descriptor.format == Format::R8G8B8A8Srgb ||
                 descriptor.format == Format::R32Float || descriptor.format == Format::R32G32Float ||
-                descriptor.format == Format::R16G16B16A16Float || descriptor.format == Format::R32G32B32A32Float;
+                descriptor.format == Format::R16G16Float || descriptor.format == Format::R16G16B16A16Float || descriptor.format == Format::R32G32B32A32Float;
             return sampled && uncompressed && texture.mipLevels == 1 && descriptor.depth == 1 && texture.arrayLayers <= 1 &&
                    !descriptor.storage && rowCount > 0 && firstRow < descriptor.height && rowCount <= descriptor.height - firstRow &&
                    rows.size() == std::size_t(descriptor.width) * rowCount * BytesPerPixel(descriptor.format);
@@ -5744,7 +5844,7 @@ namespace PlutoGE::render::rhi::vulkan
             VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
             std::vector<VkPipelineColorBlendAttachmentState> blendAttachments;
             VkPipelineColorBlendStateCreateInfo blending{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
-            std::array<VkDynamicState, 2> dynamicStates{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+            std::vector<VkDynamicState> dynamicStates{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
             VkPipelineDynamicStateCreateInfo dynamicState{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
             std::vector<VkFormat> colorFormats;
             VkPipelineRenderingCreateInfo rendering{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
@@ -5827,6 +5927,8 @@ namespace PlutoGE::render::rhi::vulkan
         }
         build->blending.attachmentCount = static_cast<std::uint32_t>(build->blendAttachments.size());
         build->blending.pAttachments = build->blendAttachments.data();
+        if (descriptor.dynamicCullMode)
+            build->dynamicStates.push_back(VK_DYNAMIC_STATE_CULL_MODE);
         build->dynamicState.dynamicStateCount = static_cast<std::uint32_t>(build->dynamicStates.size());
         build->dynamicState.pDynamicStates = build->dynamicStates.data();
         if (descriptor.colorFormats.empty() && descriptor.colorFormat != Format::Undefined)
@@ -6606,7 +6708,8 @@ namespace PlutoGE::render::rhi::vulkan
     {
         auto *texture = m_impl->textures.Get(handle);
         if (!texture || (texture->descriptor.format != Format::R16G16B16A16Float && texture->descriptor.format != Format::R32G32B32A32Float &&
-                         texture->descriptor.format != Format::R32G32Float))
+                         texture->descriptor.format != Format::R32G32Float && texture->descriptor.format != Format::R16G16Float &&
+                         texture->descriptor.format != Format::R32Float))
             throw std::invalid_argument("Invalid Vulkan color texture readback");
         const std::size_t pixelCount = static_cast<std::size_t>(texture->descriptor.width) * texture->descriptor.height;
         const std::size_t byteCount = pixelCount * BytesPerPixel(texture->descriptor.format);
@@ -6634,6 +6737,27 @@ namespace PlutoGE::render::rhi::vulkan
         {
             const auto *halves = static_cast<const std::uint16_t *>(mapped);
             for (std::size_t i = 0; i < pixels.size(); ++i) pixels[i] = glm::unpackHalf1x16(halves[i]);
+        }
+        else if (texture->descriptor.format == Format::R32Float)
+        {
+            // One-channel targets (shadow depth) expand to (r, 0, 0, 1).
+            const auto *values = static_cast<const float *>(mapped);
+            for (std::size_t i = 0; i < pixelCount; ++i)
+            {
+                pixels[i * 4] = values[i];
+                pixels[i * 4 + 3] = 1.0f;
+            }
+        }
+        else if (texture->descriptor.format == Format::R16G16Float)
+        {
+            // Two-channel half targets (motion) expand like R32G32Float below.
+            const auto *pairs = static_cast<const std::uint16_t *>(mapped);
+            for (std::size_t i = 0; i < pixelCount; ++i)
+            {
+                pixels[i * 4] = glm::unpackHalf1x16(pairs[i * 2]);
+                pixels[i * 4 + 1] = glm::unpackHalf1x16(pairs[i * 2 + 1]);
+                pixels[i * 4 + 3] = 1.0f;
+            }
         }
         else if (texture->descriptor.format == Format::R32G32Float)
         {

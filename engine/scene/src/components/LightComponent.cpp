@@ -1,6 +1,8 @@
 #include "PlutoGE/scene/components/LightComponent.h"
 #include "PlutoGE/scene/Entity.h"
 #include "PlutoGE/scene/LightProfileFile.h"
+#include "PlutoGE/assets/AssetManager.h"
+#include "PlutoGE/core/Engine.h"
 
 #include <algorithm>
 #include <cmath>
@@ -167,6 +169,35 @@ namespace PlutoGE::scene
         MarkDirty();
     }
 
+    void LightComponent::SetCookie(const std::string &reference)
+    {
+        if (reference == m_config.cookieReference && (m_config.cookie || reference.empty()))
+            return;
+        const render::Texture *cookie = nullptr;
+        if (!reference.empty())
+        {
+            auto &assets = core::Engine::GetInstance().GetAssetManager();
+            const auto path = assets.ResolveAssetPath(reference);
+            cookie = assets.LoadTexture(path.c_str(), render::TextureColorSpace::SRGB);
+            if (!cookie)
+                std::fprintf(stderr, "Light cookie: could not load '%s'\n", reference.c_str());
+        }
+        SetCookie(reference, cookie);
+    }
+
+    void LightComponent::SetCookie(std::string reference, const render::Texture *cookie)
+    {
+        m_config.cookieReference = std::move(reference);
+        m_config.cookie = cookie;
+        MarkDirty();
+    }
+
+    void LightComponent::SetLightChannels(std::uint8_t channels)
+    {
+        m_config.lightChannels = channels == 0 ? std::uint8_t(1) : channels;
+        MarkDirty();
+    }
+
     void LightComponent::SetUseProfileIntensity(bool useProfileIntensity)
     {
         m_config.useProfileIntensity = useProfileIntensity;
@@ -217,6 +248,8 @@ namespace PlutoGE::scene
             properties.push_back({"IES Profile", PropertyType::String, m_config.profileReference});
             properties.push_back({"Use Profile Intensity", PropertyType::Bool, m_config.useProfileIntensity ? "true" : "false"});
         }
+        if (m_config.type == LightType::Spot)
+            properties.push_back({"Cookie", PropertyType::String, m_config.cookieReference});
         if (m_config.type == LightType::Rect)
         {
             properties.push_back({"Source Width", PropertyType::Float, std::to_string(m_config.sourceWidth)});
@@ -227,6 +260,7 @@ namespace PlutoGE::scene
             properties.push_back({"Contact Shadow Length (0 = Off)", PropertyType::Float, std::to_string(m_config.contactShadowLength)});
             properties.push_back({"Traced Shadows", PropertyType::Bool, m_config.tracedShadows ? "true" : "false"});
             properties.push_back({"Volumetric Scattering", PropertyType::Float, std::to_string(m_config.volumetricScattering)});
+            properties.push_back({"Light Channels", PropertyType::Int, std::to_string(m_config.lightChannels)});
         }
         if (m_config.type == LightType::Point)
             properties.push_back({"Source Length", PropertyType::Float, std::to_string(m_config.sourceLength)});
@@ -317,6 +351,13 @@ namespace PlutoGE::scene
             }
             else if (property.name == "IES Profile")
                 SetProfile(property.value);
+            else if (property.name == "Cookie")
+                SetCookie(property.value);
+            else if (property.name == "Light Channels")
+            {
+                try { SetLightChannels(std::uint8_t(std::clamp(std::stoi(property.value), 0, 255))); }
+                catch (const std::exception &) {}
+            }
             else if (property.name == "Use Profile Intensity")
                 m_config.useProfileIntensity = ParseBool(property.value);
             else if (property.name == "Volumetric Scattering")

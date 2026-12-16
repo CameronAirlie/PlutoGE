@@ -34,7 +34,7 @@ reading `GraphicsQuality` everywhere:
 | Entry point | Applied by | Settings |
 | --- | --- | --- |
 | `Apply(BasicLighting &)` | `RhiSceneRenderer`, per view | shadows, spot and point light shadows, foliage detail, draw distance (instanced), contact shadows, water reflections, foliage sway, anti-tiling |
-| `Apply(BasicPostProcessEffect &)` | `RhiSceneRenderer`, per effect packet | AO samples, reflection steps, GI rays, SSGI steps and rays, VCT cones and resolution, cloud steps and resolution, fog steps and resolution, bloom passes, DOF and motion blur levels |
+| `Apply(BasicPostProcessEffect &)` | `RhiSceneRenderer`, per effect packet | AO samples, reflection steps, GI rays, SSGI steps and rays, cloud steps and resolution, fog steps and resolution, bloom passes, DOF and motion blur levels |
 | `Allows(effect type)` | `RhiSceneRenderer` | the effect switches |
 | `Apply(DetailGrassLayer &)` | detail grass preparation | grass density and distance |
 | `GetViewDetail()` → `ViewDetail` | the host's `RenderSceneFrontend::PrepareVisibleRenderCommands` | mesh detail, draw distance |
@@ -42,6 +42,7 @@ reading `GraphicsQuality` everywhere:
 | `GetTextureResolution()` → `TextureResolutionPolicy` | `RhiSceneRenderer`, on the device's shared texture cache | texture detail |
 | `GetSimulationDetail()` → `SimulationDetail` | the host's `scene::Scene::SetSimulationDetail`, each frame | particle density |
 | `FogFroxelDetail()`, `DecalDistance()` | `RhiSceneRenderer` | fog froxels, decals |
+| `RenderScale()` | `RhiSceneRenderer`, sizing the render of views with native TAA | render scale |
 
 `ViewDetail`, `MaterialSampling` and `SimulationDetail` (`QualityDetail.h`) and `TextureResolutionPolicy`
 (`TextureResolution.h`) keep the frontend, `BasicRenderer`, the texture uploads and the scene independent of
@@ -71,17 +72,19 @@ scripts that lack the new id get its tier value or "no cap".
 | Shadows | Force cascaded shadows (`cascadedShadows`) | | Forced | Forced | Authored | Authored |
 | Shadows | Spot light shadows (`spotShadowResolution`) | 512–2048 | 512 | 1024 | 2048 | 2048 |
 | Shadows | Point light shadows (`pointShadowResolution`) | 128–512 | 256 | 512 | 512 | 512 |
+| Shadows | Shadowed local lights (`localShadowMaps`) | 0–32 | 4 | 8 | 16 | 32 |
 | Shadows | Contact / traced shadows, foliage shadow sway | | Off | On | On | On |
 | Shadows | Contact-hardening shadows (`contactHardeningShadows`) | | Off | Off | On | On |
 | Shadows | Distant shadows (`distantShadows`) | | On | On | On | On |
 | Lighting | Ambient occlusion / samples (`ambientOcclusionSamples`) | 4–32 | Off / 8 | On / 16 | On / 32 | On / 32 |
 | Lighting | Global illumination / GI rays per probe (`giRays`) | 32–256 | Off / 64 | Off / 96 | On / 256 | On / 256 |
+| Lighting | GI reflection trace (`giReflectionTrace`) | | Off | Off | On | On |
 | Lighting | Screen-space GI steps / rays (`ssgiSteps`, `ssgiRays`) | 4–32 / 1–4 | 8 / 1 | 12 / 1 | 32 / 4 | 32 / 4 |
-| Lighting | Voxel GI cones / resolution (`vctCones`, `vctTraceResolution`) | 1–6 / 25–100% | 3 / 25% | 4 / 25% | 6 / 100% | 6 / 100% |
 | Lighting | Screen-space reflections / steps (`reflectionSteps`) | 8–128 | Off / 16 | Off / 32 | On / 128 | On / 128 |
 | Lighting | Volumetric clouds / steps (`cloudSteps`) / resolution (`cloudResolution`) | 8–128 / 25–100% | Off / 16 / 25% | Off / 24 / 50% | On / 128 / 100% | On / 128 / 100% |
 | Fog | March steps / trace resolution / froxel detail | 4–64 / 25–100% / 25–100% | 8 / 25% / 50% | 12 / 50% / 50% | as authored | as authored |
 | Effects | Particle density (`particleDensity`) | 10–100% | 50% | 75% | 100% | 100% |
+| Post-processing | Render scale (`renderScale`): views with native TAA render at this share and TAA upsamples; DLSS/FSR2 keep their own modes | 50–100% | 75% | 100% | 100% | 100% |
 | Post-processing | Bloom and lens flare / depth of field / motion blur | | Off / Off / Off | On / Off / Off | On / Off / Off | On |
 | Post-processing | Bloom passes (`bloomPasses`) | 1–8 | 3 | 4 | 8 | 8 |
 | Post-processing | Depth of field / motion blur quality (`depthOfFieldQuality`, `motionBlurQuality`) | Balanced–Cinematic | Balanced | Balanced | High | Cinematic |
@@ -120,18 +123,21 @@ the renderer's CPU binning and GPU culling of binned instances (`BasicLighting::
 skips decals whose projector box lies wholly farther away; decals have no authored draw distance, so this is the only
 limit.
 
-**Spot light shadows** caps `BasicLighting::virtualShadowSpotResolution`. **Point light shadows** caps
-`BasicLighting::pointShadowResolution`, each cube face's size in the point shadow atlas (6 × 4 faces: 3072 × 2048 at
+**Spot light shadows** caps `BasicLighting::virtualShadowSpotResolution`. **Shadowed local lights** caps
+`BasicLighting::localShadowMapLimit`, how many point and spot lights get a shadow map in the local shadow atlas
+(docs/LOCAL_LIGHT_SHADOWS.md); more lights share it at half resolution. **Point light shadows** caps
+`BasicLighting::pointShadowResolution`, each full-size face's size in the local shadow atlas (6 × 4 faces: 3072 × 2048 at
 512, 1536 × 1024 at 256, a quarter of the memory and fill). A change rebuilds the atlases and their face caches
 (`BasicRenderer::ApplyPointShadowResolution`); the shaders read the face size from the frame parameters.
 
-**Ambient occlusion samples**, **reflection steps**, **GI rays per probe**, **screen-space GI steps**, **voxel GI
-cones**, **cloud steps** and **bloom passes** cap each effect packet's sample count (`quality`). For clouds only the
-primary steps are capped; the light steps packed above them are kept. **Screen-space GI rays** caps the rays per pixel
-(lane 1.x). **Cloud resolution** and **voxel GI resolution** raise their trace's resolution divisor, as the fog's does.
-**Depth of field** and **motion blur quality** cap the effects' quality levels (Balanced, High, Cinematic). A change in
-GI rays rebuilds the DDGI probe volume, which then converges afresh; a change in voxel GI cones or resolution restarts its
-trace history.
+**Ambient occlusion samples**, **reflection steps**, **GI rays per probe**, **screen-space GI steps**, **cloud steps**
+and **bloom passes** cap each effect packet's sample count (`quality`). For clouds only the primary steps are capped;
+the light steps packed above them are kept. **Screen-space GI rays** caps the rays per pixel (lane 1.x). **Cloud
+resolution** raises its trace's resolution divisor, as the fog's does. **Depth of field** and **motion blur quality** cap
+the effects' quality levels (Balanced, High, Cinematic). A change in GI rays rebuilds the DDGI probe volume, which then
+converges afresh. The voxel GI cones and resolution rows went with Voxel Cone Traced GI (renderer parity step 17); saved
+values for them are ignored. **GI reflection trace** clears DDGI's Reflection Trace switch (packet lane 2.y): glossy
+surfaces then reflect the probes' blurred radiance where SSR misses.
 
 **Particle density** scales every particle system's emission, over time and in bursts (a burst keeps at least one
 particle), so fewer particles are both simulated and drawn. Lifetimes, motion and particle limits stay as authored. It

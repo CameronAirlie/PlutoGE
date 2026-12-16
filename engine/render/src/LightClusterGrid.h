@@ -7,7 +7,9 @@
 
 #include <array>
 #include <cstdint>
+#include <cstddef>
 #include <span>
+#include <vector>
 
 namespace PlutoGE::render
 {
@@ -35,11 +37,20 @@ namespace PlutoGE::render
     public:
         // The storage-buffer slot every lit pipeline declares for the masks (LightClusters.slang).
         static constexpr std::uint32_t MasksSlot = 4;
+        // The storage-buffer slot every lit pipeline declares for the local light records (LocalLightRecords.slang).
+        static constexpr std::uint32_t RecordsSlot = PLUTO_LOCAL_LIGHT_RECORD_SLOT;
+        // Bytes of one record (LocalLightRecord).
+        static constexpr std::size_t RecordSize = 128;
 
         // Without the shader or compute support the grid stays unavailable, but Masks() is always bindable.
         void Initialize(rhi::IRenderDevice &device, const rhi::ComputePipelineDescriptor::ShaderCode &culling);
         [[nodiscard]] bool Available() const noexcept { return static_cast<bool>(m_pipeline); }
         [[nodiscard]] rhi::BufferHandle Masks() const noexcept { return m_masks.Get(); }
+        // The view's local light records, always bindable (PLUTO_MAX_LOCAL_LIGHTS of them).
+        [[nodiscard]] rhi::BufferHandle Records() const noexcept { return m_records.Get(); }
+        // Replaces the first records with `records` (whole LocalLightRecords; skipped when unchanged since the last call).
+        // Call while the context that later passes follow is recording. Returns whether it queued an upload.
+        bool UploadRecords(rhi::IRenderDevice &device, std::span<const std::byte> records);
 
         // Fits the grid for this view and uploads its culling parameters when they changed. `projection` maps `view` space to clip
         // space. Returns disabled shading when the grid is unavailable, no light has reach, or `view` is not rigid
@@ -77,7 +88,8 @@ namespace PlutoGE::render
         static_assert(sizeof(CullingParameters) == 96 + 16 * PLUTO_MAX_LOCAL_LIGHTS);
 
         rhi::GraphicsPipeline m_pipeline;
-        rhi::Buffer m_parameters, m_masks;
+        rhi::Buffer m_parameters, m_masks, m_records;
+        std::vector<std::byte> m_uploadedRecords;
         CullingParameters m_preparedParameters, m_recordedParameters;
         bool m_pending = false;
         bool m_recorded = false; // m_masks holds the culling of m_recordedParameters

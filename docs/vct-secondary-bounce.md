@@ -1,5 +1,9 @@
 # VCT secondary diffuse bounce
 
+> Voxel Cone Traced GI was retired in renderer parity step 17. The voxel scene and this bounce volume remain: DDGI's
+> rays march them, and DDGI's **Secondary Bounce** setting turns the bounce on. References below to cones and the
+> stationary probe cache describe the retired effect.
+
 ## Implementation
 
 1. Voxelize the direct-light and emissive field once. Alongside the original integer radiance/coverage sums, capture a packed surface normal and diffuse reflectance per occupied voxel.

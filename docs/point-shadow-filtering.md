@@ -1,7 +1,7 @@
 # Point-light shadow acne
 
-Point lights use six 512x512 perspective faces in the existing point-shadow
-atlas. Directional VSM is a separate path. On a horizontal plane the downward
+Point lights use six perspective faces in the local shadow atlas
+(docs/LOCAL_LIGHT_SHADOWS.md), at full or, when lights compete, half resolution. Directional VSM is a separate path. On a horizontal plane the downward
 face covers a square beneath the light; outside it, side faces see the receiver
 at an oblique angle. Comparing all nine filter taps against the fragment's
 single depth produces self-shadowing that changes abruptly at that square.

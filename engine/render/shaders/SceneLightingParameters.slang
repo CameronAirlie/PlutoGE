@@ -44,7 +44,6 @@ cbuffer CameraParameters : register(b0, space0)
     float4 pointSettings[32];
     // xyz: spot or rectangle direction; w: local light type (localLightType).
     float4 pointDirectionSpot[32];
-    column_major float4x4 pointShadowMatrices[24];
     float4 pointParameters;
     float4 iblOriginIntensity[4];
     float4 iblSizeBlend[4];
@@ -53,7 +52,9 @@ cbuffer CameraParameters : register(b0, space0)
     float4 probeOrigin, probeSize, probeResolution;
     float4 probeAtlasParameters;
     AmbientProbeVolumeParameters probeVolumes[PLUTO_AMBIENT_PROBE_VOLUMES];
-    float4 geometryParameters; // x geometry diagnostics on; y lightmap debug view (1 Lightmap, 2 Lightmap Coverage)
+    // x geometry diagnostics on; y lightmap debug view (1 Lightmap, 2 Lightmap Coverage); z decal buffer present
+    // (DecalBufferConfig.h)
+    float4 geometryParameters;
     // Clustered local lights (LightClusters.slang): the culling projection, and first-slice depth, slices per
     // log-depth unit, farthest light reach, enabled.
     column_major float4x4 lightClusterProjection;
@@ -100,7 +101,11 @@ cbuffer CameraParameters : register(b0, space0)
 };
 
 // Local light types, as BasicRenderer packs them into pointDirectionSpot.w: points, then spots, then rectangles.
+#ifndef PLUTO_LOCAL_LIGHT_TYPES
+#define PLUTO_LOCAL_LIGHT_TYPES
 static const uint LocalLightPoint = 0;
 static const uint LocalLightSpot = 1;
 static const uint LocalLightRect = 2;
-uint localLightType(uint light) { return uint(pointDirectionSpot[light].w + 0.5); }
+#endif
+// The type of frame light `light` (the PLUTO_FRAME_LOCAL_LIGHTS subset; LocalLightRecords.slang has every light).
+uint frameLocalLightType(uint light) { return uint(pointDirectionSpot[light].w + 0.5); }

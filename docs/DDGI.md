@@ -2,8 +2,8 @@
 
 **Dynamic Diffuse GI (Probes)** lights opaque surfaces with a grid of irradiance probes that follows the camera and
 updates continuously from the scene. Unlike [ambient probe grids](ambient-probe-grids.md) nothing is baked: moving
-lights, opening doors and changing emissive materials change the bounce light within a few frames. Unlike voxel cone
-traced GI, the sky is occluded too, so interiors darken without manual volumes. The probes also occlude the sky in
+lights, opening doors and changing emissive materials change the bounce light within a few frames. The sky is occluded
+too, so interiors darken without manual volumes. The probes also occlude the sky in
 reflections: where SSR finds no hit, glossy surfaces indoors reflect the probes' light instead of a sky they cannot
 see.
 
@@ -95,6 +95,16 @@ Other controls:
   glossy floor in a room reflects the room's colours by direction where SSR misses, and less sky leaks back in. It
   adds the radiance atlas (about 42 MiB at Medium, the inspector's figure includes it) and one blend dispatch per
   update. Turning it on or off restarts every probe.
+- **Reflection Trace** (off by default) and **Reflection Trace Roughness** (0.5): pixels no rougher than that march the
+  voxel scene along their reflection and reflect what they meet where the sky is blocked, instead of the radiance
+  atlas' 23-degree lobe. A floor then shows the shape of the room beside it, not a blur of its colours. Needs the voxel
+  ray source and Reflection Occlusion above 0. Quality tiers below High turn it off (`giReflectionTrace`). See
+  [Reflection trace](#reflection-trace).
+- **Surface Cache** (off by default), **Surface Cache Distance** (0: as far as the voxel scene reaches) and **Surface
+  Cache Minimum Radius** (0.2): cards of the static traced geometry, lit per texel
+  ([plan](dev/surface-cache-plan.md)). The voxel scene's direct light comes from them where they hold a voxel's
+  surface, so walls stop local light. Hardware rays and the reflection trace shade their hits from them too. Debug
+  View's **Surface Cache Atlas**, **Coverage** and **Radiance** show what it holds.
 - **Fallback Probe Stride** (default 4, 0 off): probes on a lattice every this many cells per axis stay active where
   classification would switch them off for having no surface within reach. Lookups no cascade covers (an object in
   open air, far from every surface, that is not itself in the ray source) read that lattice instead of keeping the
@@ -104,8 +114,8 @@ Other controls:
   as opaque surfaces receive them in screen space. See [Transparent surfaces](#transparent-surfaces).
 - **Voxel** settings (**Resolution**, **Cascades**, **Volume Size**, **Update Speed**, **Inject Local Lights**,
   **Local Light Bounce**, **Secondary Bounce**, **Voxelization Budget**) configure the voxel scene the rays march.
-  They mean what they do for [voxel cone traced GI](vct-world-cache.md). When the camera also has **Voxel Cone
-  Traced GI**, its voxel settings apply to both.
+  Voxel Cone Traced GI was retired (renderer parity step 17); a saved stack that still lists it loads DDGI in its
+  place, keeping its voxel settings, and logs one line saying so.
 - **Debug View**: **Irradiance** shows the probe lighting alone. **Indirect Lighting** shows the diffuse light the
   surfaces receive. **Probes** draws each probe as a sphere shaded with its irradiance, depth-tested against the scene;
   inactive probes are dark red and probes waiting for their first update purple; fallback probes show their light like
@@ -113,7 +123,7 @@ Other controls:
   spheres. **Sky Visibility** shows how much sky the probes see along each pixel's reflection (white: open sky,
   black: fully occluded). **Reflections** shows the environment reflection after occlusion, which SSR falls back to.
 
-Use DDGI *or* voxel cone traced GI for diffuse bounce, not both: both add bounce light. [SSGI](SSGI.md) combines
+[SSGI](SSGI.md) combines
 well with DDGI, adding contact-scale bounce on top of it. Project Settings > Quality > Global illumination turns DDGI
 off with the other GI effects.
 
@@ -345,6 +355,40 @@ same sky were full strength; reflections looked far too strong wherever ambient 
 measures 0.96 of the flat-ambient brightness on open ground, the difference being ambient Fresnel, which the geometry
 pass omits.
 
+### Reflection trace
+
+With **Reflection Trace**, `DdgiVolume::Apply` first runs `DDGIReflectionTrace.slang` at half resolution. Each texel
+traces for the top-left pixel of its 2x2 block. When that pixel is no rougher than **Reflection Trace Roughness**:
+
+1. It marches the voxel scene from a voxel and a half above the surface along the reflection. The march is a cone as
+   wide as GGX's lobe at that roughness, never under 3% of the distance, for at most 64 steps.
+2. It records how much the scene blocks the reflection, and the radiance of what blocks it:
+   - the voxels' radiance, plus the probes' light reflected at the hit (as DDGI's voxel rays with **Multiple
+     Bounces**);
+   - where the surface cache holds the hit's surface, the cache's lit radiance instead, with the same probe light.
+3. Pixels it skips (sky, too rough, outside the voxel scene) are marked untraced.
+
+`DDGIApply.slang` reads the four traces around each pixel, weighted like its probe gathers (same plane within 2% of the
+view distance, normals within about 20 degrees). Where they ran, `Reflection Occlusion x sky share x blocked` of the
+reflection is replaced by the traced radiance times the split-sum response, in place of the probes' estimate. The
+replacement fades out over the last quarter of the roughness range. SSR still replaces both wherever it finds its hit
+on screen.
+
+- **Not with hardware rays**: the trace marches voxels, and with the Hardware ray source there is no voxel scene that
+  frame. Ray Traced Reflections is the hardware answer. The Profiler names why a requested trace was skipped
+  ("DDGI reflection trace: skipped, ...").
+- **Detail** is the voxel scene's, sharpened to card texels where the surface cache answers. A mirror's reflection of
+  a small object is still SSR's job.
+- **Cost** (Vega 8, Basin, 640 x 360, DDGI preset with the surface cache, 2026-12-16): 0.15 ms for the trace, and
+  0.10 ms more in Apply. Few Basin surfaces are glossy enough to trace, and the image differs from the untraced one by
+  no more than two untraced runs differ from each other.
+
+`PlutoGEVulkanDdgiReflectionTraceTests` (`PlutoGEVulkanRhiTests --ddgi-reflection-trace`) checks a metal floor under a
+red emissive wall that hangs above the screen. With the trace, the floor's middle reflects the wall red (76, 0, 0),
+while its near edge, whose reflection passes over the wall, keeps the sky. The reflected edge's steepest step is 22
+levels traced against 5 from the probes. A floor rougher than the limit renders within DDGI's run-to-run noise of the
+untraced image (3 levels).
+
 ### Replacing the ray source
 
 `DdgiVolume` depends only on `IDdgiRaySource`; `BasicRenderer::RenderDdgi` picks the source each frame. A source
@@ -402,6 +446,11 @@ probe visibility for leak reduction is an exact segment test. `SurfaceTolerance`
   cosine emitter at its centre) and, with **Multiple Bounces**, the volume's own irradiance. Normals come from the hit
   triangle's positions. A probe whose ray first meets a back face is inside geometry (negative distance), so meshes
   need consistent winding for relocation and classification to see that.
+- **Surface cache at hits**: with DDGI's **Surface Cache** on, the cache runs with hardware rays too, and a solid hit
+  the cache holds takes its lit radiance by coverage, in place of the direct light and emission above. The cache
+  shadows local lights per texel, so walls stop them, which unshadowed hit lighting cannot. The depth tolerance
+  follows the ray's footprint, at least 5 cm. Without the cache the trace binds an empty lookup and shades hits as
+  before. Not yet run on ray tracing hardware.
 - **Misses** see the physical sky, or report the distance travelled below the horizon, exactly as the voxel source.
 - **Textured hits** (`DDGIRayQueryTraceTextured`, the trace built with `PLUTO_RT_TEXTURED_HITS`). Each traced draw's
   record (`RayTracedInstance`, `raytracing/RayTracedSurface.h`, 128 bytes) also holds its vertex and index buffers'
@@ -430,7 +479,7 @@ profiler shows **RHI DDGI / Acceleration structures** and an **RHI ray-traced GI
 
 Memory is listed in the inspector: about 68 MiB for Medium's four cascades (atlases, probe states, ray buffer; 52 MiB
 with three), the probe occlusion volume (256 bytes per probe, about 7 MiB at Medium), plus
-the voxel scene when VCT GI does not already allocate it. Screen-sized targets come on top: Apply's three outputs and,
+the voxel scene. Screen-sized targets come on top: Apply's three outputs and,
 when SSR does not already request it, the geometry pass's environment specular target (8 bytes per pixel each, about
 16 MiB at 1920 x 1080). The [profiler](PROFILER.md) shows the GPU stages as **RHI DDGI / Probe
 update** (reset, trace, relocate and classify, probe visibility, blend), **RHI DDGI / Apply** and **RHI Voxel
@@ -539,7 +588,7 @@ SSR, TAA and auto exposure), the mean second temporal difference of the final im
 Occlusion at 0 and 0.24 at 1: occlusion removes the sky sheen indoors without adding visible flicker.
 
 The voxel scene costs nothing measurable here because nothing in the room changes. Moving geometry or lights adds
-VCT's progressive voxelization and relighting work (see [VCT world cache](vct-world-cache.md)). Tracing dominates, so
+the voxel scene's progressive voxelization and relighting work. Tracing dominates, so
 **Probes Per Frame** and **Rays Per Probe** are the main cost controls; Apply depends only on resolution.
 
 ## Validation

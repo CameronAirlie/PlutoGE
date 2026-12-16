@@ -33,6 +33,9 @@
 [[vk::binding(12, 0)]] StructuredBuffer<uint> ddgiOcclusion : register(t12, space0);
 // Hit radiance for glossy reflections (DDGICommon.slang ddgiProbeReflectionRadiance), read while ddgiSampling.z is set.
 [[vk::binding(16, 0)]] Sampler2D radianceAtlas : register(t16, space0);
+// The reflection trace's half-resolution result (DDGIReflectionTrace.slang), read while ddgiSky.z is set: rgb what the
+// reflection meets, a how much it blocks the reflection, -1 where not traced.
+[[vk::binding(17, 0)]] Sampler2D tracedReflectionTexture : register(t17, space0);
 
 #define PLUTO_DDGI_SAMPLING
 #define PLUTO_DDGI_RADIANCE_ATLAS
@@ -92,6 +95,66 @@ DdgiSurfaceLight gatherSurfaceLight(int2 pixel, float depth, uint view)
     return light;
 }
 
+// The reflection trace at `pixel`, from the four half-resolution traces around it on the same surface (as the probe
+// gathers are interpolated). `valid` is the share of those traces that ran (0 without the trace, or for pixels too
+// rough for it); `blocked` how much of the reflection they found blocked; `radiance` what blocks it.
+struct TracedReflection
+{
+    float3 radiance;
+    float blocked;
+    float valid;
+};
+
+TracedReflection tracedReflection(int2 pixel, float depth, float3 normal)
+{
+    TracedReflection traced;
+    traced.radiance = 0.0;
+    traced.blocked = 0.0;
+    traced.valid = 0.0;
+    if (ddgiSky.z <= 0.0)
+        return traced;
+    const int2 fullResolution = int2(round(1.0 / pass.inverseResolution));
+    const int2 traceResolution = (fullResolution + 1) / 2;
+    const float3 position = worldAt(pixel, depth);
+    const float viewDistance = max(length(pass.cameraPosition.xyz - position), 0.001);
+    const float2 at = float2(pixel) * 0.5;
+    const int2 base = int2(floor(at));
+    const float2 fraction = at - float2(base);
+    float3 radiance = 0.0;
+    float blocked = 0.0, valid = 0.0, weightSum = 0.0;
+    [ForceUnroll] for (int tap = 0; tap < 4; ++tap)
+    {
+        const int2 offset = int2(tap & 1, tap >> 1);
+        const int2 trace = clamp(base + offset, int2(0), traceResolution - 1);
+        const int2 source = min(trace * 2, fullResolution - 1);
+        const float sourceDepth = depthTexture.Load(int3(source, 0)).r;
+        if (sourceDepth <= 0.000001)
+            continue;
+        const float3 sourceNormal = decodeNormal(normalTexture.Load(int3(source, 0)).xyz);
+        // The same surface: within 2% of the view distance along the normal, facing within about 20 degrees (the
+        // reflection turns twice as fast as the normal).
+        const float planeDistance = abs(dot(normal, worldAt(source, sourceDepth) - position)) / viewDistance;
+        const float bilinear = (offset.x != 0 ? fraction.x : 1.0 - fraction.x) * (offset.y != 0 ? fraction.y : 1.0 - fraction.y);
+        const float weight = (bilinear + 1.e-3) * saturate(1.0 - planeDistance * 50.0) *
+                             pow(saturate(dot(normal, sourceNormal)), 32.0);
+        if (weight <= 0.0)
+            continue;
+        weightSum += weight;
+        const float4 sample = tracedReflectionTexture.Load(int3(trace, 0));
+        if (sample.a < 0.0)
+            continue;
+        radiance += sample.rgb * sample.a * weight;
+        blocked += sample.a * weight;
+        valid += weight;
+    }
+    if (valid <= 1.e-6)
+        return traced;
+    traced.radiance = radiance / max(blocked, 1.e-6);
+    traced.blocked = blocked / valid;
+    traced.valid = valid / weightSum;
+    return traced;
+}
+
 // Replaces the pixel's diffuse ambient light (and occludes its sky reflection) with `light`'s.
 ApplyOutput composeApply(int2 pixel, float depth, uint view, DdgiSurfaceLight light)
 {
@@ -130,6 +193,19 @@ ApplyOutput composeApply(int2 pixel, float depth, uint view, DdgiSurfaceLight li
         const float3 specularResponse = lobes.total * specularOcclusion(material.a, ndotv, metallicRoughness.y);
         specular = ddgiOccludeEnvironmentSpecular(output.environmentSpecular, probes, coverage, specularResponse,
                                                   occlusion);
+        // The reflection trace, where it ran, replaces the probes' estimate: what blocks the reflection and how much,
+        // found along the reflection itself. It fades out over the last quarter of its roughness range.
+        const TracedReflection traced = tracedReflection(pixel, depth, normal);
+        if (traced.valid > 0.0)
+        {
+            const float roughness = reflectionTraceRoughness(material, encodedNormal.a);
+            const float share = traced.valid * saturate((ddgiSky.z - roughness) / max(ddgiSky.z * 0.25, 0.001));
+            const float tracedOcclusion = saturate(ddgiReflection.x * saturate(output.environmentSpecular.a) * traced.blocked);
+            const float3 tracedSpecular = lerp(output.environmentSpecular.rgb,
+                                               traced.radiance * ddgiApply.x * specularResponse, tracedOcclusion);
+            specular = lerp(specular, tracedSpecular, share);
+            occlusion = lerp(occlusion, tracedOcclusion, share);
+        }
     }
     if (view == PLUTO_DDGI_VIEW_IRRADIANCE)
         output.color = float4(probes.irradiance * coverage, 1.0);

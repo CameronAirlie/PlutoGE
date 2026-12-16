@@ -61,10 +61,48 @@ public static partial class GraphicsSettings
         if (!float.IsFinite(framesPerSecond) || framesPerSecond < 0) throw new ArgumentOutOfRangeException(nameof(framesPerSecond));
         return Native.ScriptBridge.SetFrameRateLimit(framesPerSecond);
     }
+    /// <summary>The mode the game presents in: Off unless the display offers the requested HDR mode. Starts at the
+    /// project's HDR output setting. The editor always presents in SDR.</summary>
+    public static HdrOutputMode HdrOutput => (HdrOutputMode)Native.ScriptBridge.GetHdrOutput();
+    /// <summary>Whether the display currently offers <paramref name="mode"/> (on Windows, Use HDR must be on). Use it
+    /// to grey out an HDR option in a settings menu.</summary>
+    public static bool IsHdrOutputSupported(HdrOutputMode mode)
+    {
+        if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
+        return Native.ScriptBridge.IsHdrOutputSupported((int)mode);
+    }
+    /// <summary>Switches HDR output. False when the display does not offer the mode; the game then presents in SDR.</summary>
+    public static bool TrySetHdrOutput(HdrOutputMode mode)
+    {
+        if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
+        return Native.ScriptBridge.SetHdrOutput((int)mode);
+    }
+    /// <summary>Brightness of white UI and the SDR range in HDR, in nits (80-500).</summary>
+    public static float HdrPaperWhiteNits => Native.ScriptBridge.TryGetHdrLuminance(out var paperWhite, out _) ? paperWhite : 200f;
+    /// <summary>The brightest highlight tone mapping reaches in HDR, in nits (80-10000; at least paper white).</summary>
+    public static float HdrPeakNits => Native.ScriptBridge.TryGetHdrLuminance(out _, out var peak) ? peak : 1000f;
+    /// <summary>Sets the HDR brightness; values are clamped to the ranges above. For a brightness calibration screen.</summary>
+    public static bool TrySetHdrBrightness(float paperWhiteNits, float peakNits)
+    {
+        if (!float.IsFinite(paperWhiteNits) || paperWhiteNits <= 0) throw new ArgumentOutOfRangeException(nameof(paperWhiteNits));
+        if (!float.IsFinite(peakNits) || peakNits <= 0) throw new ArgumentOutOfRangeException(nameof(peakNits));
+        return Native.ScriptBridge.SetHdrLuminance(paperWhiteNits, peakNits);
+    }
     /// <summary>Sets the base directional shadow-map resolution for active lights in the current scene.</summary>
     public static bool TrySetDirectionalShadowResolution(int resolution)
     {
         if (resolution is < 256 or > 8192) throw new ArgumentOutOfRangeException(nameof(resolution));
         return Native.ScriptBridge.SetSceneShadowResolution(resolution);
     }
+}
+
+/// <summary>How the game presents on the display (GraphicsSettings.HdrOutput).</summary>
+public enum HdrOutputMode
+{
+    /// <summary>Standard dynamic range.</summary>
+    Off = 0,
+    /// <summary>10-bit PQ Rec. 2020, the usual HDR format.</summary>
+    Hdr10 = 1,
+    /// <summary>16-bit linear scRGB.</summary>
+    ScRgb = 2,
 }

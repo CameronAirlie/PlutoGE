@@ -12,6 +12,9 @@ struct ShaderGraphState
 {
     float4 registers[64];
     ShaderGraphInputs inputs;
+    // The optional layer outputs (ShaderGraphProgramData::outputs2), as the generated variant keeps them.
+    float4 layerOutputs;
+    float2 anisotropyOutput;
 };
 
 // Executes instructions [first, last) into state.registers.
@@ -40,9 +43,19 @@ void evaluateShaderGraph(ShaderGraphData graph, float3 worldPosition, float3 wor
 {
     state.inputs=shaderGraphInputs(worldPosition,worldNormal,viewDirection,time,uv,
         color,normal,metallicValue,roughnessValue,emissionValue);
+    state.layerOutputs=float4(0.0);
+    state.anisotropyOutput=float2(0.0);
     int count=shaderGraphSurfaceCount(graph);
     if(count==0) return;
     executeShaderGraph(graph,0,count,state);
+    if(graph.outputs2.x!=0) state.layerOutputs.x=state.registers[(graph.outputs2.x&255)-1].x;
+    if(graph.outputs2.y!=0) state.layerOutputs.y=state.registers[(graph.outputs2.y&255)-1].x;
+    if(graph.outputs2.z!=0) state.layerOutputs.z=state.registers[(graph.outputs2.z&255)-1].x;
+    if(graph.outputs2.w!=0)
+    {
+        const float4 anisotropy=state.registers[(graph.outputs2.w&255)-1];
+        state.anisotropyOutput=(graph.outputs2.w>>8)==2 ? anisotropy.xy : float2(anisotropy.x,0.0);
+    }
     shaderGraphApplySurfaceOutputs(state.registers[graph.outputs0.x],state.registers[graph.outputs0.y],
         state.registers[graph.outputs0.z],state.registers[graph.outputs0.w],
         state.registers[graph.outputs1.x],state.registers[graph.outputs1.y],

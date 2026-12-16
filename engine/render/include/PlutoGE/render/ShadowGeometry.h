@@ -58,26 +58,68 @@ namespace PlutoGE::render
         return (indexCount + ShadowClusterIndexCount - 1) / ShadowClusterIndexCount;
     }
 
-    // The cluster'th cluster of BuildShadowGeometryClusters. Clusters are independent, so callers may build them in
-    // parallel.
+    // Draw clusters: the GPU-driven colour pass culls index ranges of this many triangles (renderer parity step 16).
+    inline constexpr std::uint32_t DrawClusterTriangleCount = 256;
+    inline constexpr std::uint32_t DrawClusterIndexCount = DrawClusterTriangleCount * 3;
+    static_assert(ShadowClusterIndexCount % DrawClusterIndexCount == 0, "Shadow clusters merge whole draw clusters");
+
+    // An index range's corners, before they become a cluster's centre and extents.
+    struct GeometryClusterBox
+    {
+        std::uint32_t firstIndex = 0, indexCount = 0;
+        glm::vec3 lo{std::numeric_limits<float>::max()}, hi{-std::numeric_limits<float>::max()};
+        bool valid = true;
+
+        [[nodiscard]] ShadowGeometryCluster Cluster() const noexcept
+        {
+            return {firstIndex, indexCount, valid ? (lo + hi) * 0.5f : glm::vec3(0), valid ? (hi - lo) * 0.5f : glm::vec3(-1)};
+        }
+        // The box of this range followed by `next`: exactly the box of reading both ranges' indices.
+        void Append(const GeometryClusterBox &next) noexcept
+        {
+            indexCount = next.firstIndex + next.indexCount - firstIndex;
+            valid = valid && next.valid;
+            lo = glm::min(lo, next.lo); hi = glm::max(hi, next.hi);
+        }
+    };
+
+    template<class Vertex>
+    GeometryClusterBox BuildGeometryClusterBox(
+        std::span<const Vertex> vertices, std::span<const std::uint32_t> indices, std::size_t cluster,
+        std::uint32_t clusterIndexCount)
+    {
+        GeometryClusterBox box;
+        const std::size_t first = cluster * clusterIndexCount;
+        const auto count = std::min<std::size_t>(clusterIndexCount, indices.size() - first);
+        box.firstIndex = static_cast<std::uint32_t>(first);
+        box.indexCount = static_cast<std::uint32_t>(count);
+        for (std::size_t i = first; i < first + count; ++i)
+        {
+            if (indices[i] >= vertices.size()) { box.valid = false; break; }
+            const auto &position = vertices[indices[i]].position;
+            const glm::vec3 p(position[0], position[1], position[2]);
+            if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) { box.valid = false; break; }
+            box.lo = glm::min(box.lo, p); box.hi = glm::max(box.hi, p);
+        }
+        return box;
+    }
+
+    // The cluster'th range of `clusterIndexCount` indices with its bounds. Clusters are independent, so callers may
+    // build them in parallel.
+    template<class Vertex>
+    ShadowGeometryCluster BuildGeometryCluster(
+        std::span<const Vertex> vertices, std::span<const std::uint32_t> indices, std::size_t cluster,
+        std::uint32_t clusterIndexCount)
+    {
+        return BuildGeometryClusterBox(vertices, indices, cluster, clusterIndexCount).Cluster();
+    }
+
+    // The cluster'th cluster of BuildShadowGeometryClusters.
     template<class Vertex>
     ShadowGeometryCluster BuildShadowGeometryCluster(
         std::span<const Vertex> vertices, std::span<const std::uint32_t> indices, std::size_t cluster)
     {
-        const std::size_t first = cluster * ShadowClusterIndexCount;
-        const auto count = std::min<std::size_t>(ShadowClusterIndexCount, indices.size() - first);
-        glm::vec3 lo(std::numeric_limits<float>::max()), hi(-std::numeric_limits<float>::max());
-        bool valid = true;
-        for (std::size_t i = first; i < first + count; ++i)
-        {
-            if (indices[i] >= vertices.size()) { valid = false; break; }
-            const auto &position = vertices[indices[i]].position;
-            const glm::vec3 p(position[0], position[1], position[2]);
-            if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) { valid = false; break; }
-            lo = glm::min(lo, p); hi = glm::max(hi, p);
-        }
-        return {static_cast<std::uint32_t>(first), static_cast<std::uint32_t>(count),
-            valid ? (lo + hi) * 0.5f : glm::vec3(0), valid ? (hi - lo) * 0.5f : glm::vec3(-1)};
+        return BuildGeometryCluster(vertices, indices, cluster, ShadowClusterIndexCount);
     }
 
     template<class Vertex>

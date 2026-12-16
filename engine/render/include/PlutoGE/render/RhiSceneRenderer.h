@@ -169,6 +169,9 @@ namespace PlutoGE::render
         std::size_t gpuDrivenDrawCount = 0, gpuDrivenBatchCount = 0, gpuDrivenCountBatchCount = 0;
         std::size_t gpuDrivenCompactedCommands = 0, gpuDrivenVisibleCommands = 0;
         bool gpuDrivenCompactionValid = false;
+        // Indirect commands (draw clusters of split draws count one each) and draws split into clusters.
+        std::size_t gpuDrivenCommandCount = 0, gpuDrivenClusteredDrawCount = 0;
+        bool gpuDrivenClustersTested = false;
         // Full-screen post passes (bloom composite, exposure apply) folded into the fused tone and color pass.
         std::size_t fusedPostPassCount = 0;
         // TAA this frame: resolves run as the compute pass, and resolves that upsampled the render to the output.

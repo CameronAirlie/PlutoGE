@@ -546,6 +546,9 @@ namespace PlutoGE::render
         [[nodiscard]] std::uint32_t GetIndexCount() const noexcept { return m_indexCount; }
         [[nodiscard]] std::uint64_t GetRevision() const noexcept { return m_revision; }
         [[nodiscard]] std::span<const ShadowGeometryCluster> GetShadowClusters() const noexcept { return m_shadowClusters; }
+        // DrawClusterTriangleCount-triangle index ranges with object-space bounds, for GPU cluster culling. Empty for
+        // meshes of one cluster, skinned meshes and meshes whose vertices were rewritten.
+        [[nodiscard]] std::span<const ShadowGeometryCluster> GetDrawClusters() const noexcept { return m_drawClusters; }
         // Where the geometry lives: buffers of the mesh's own, or a range of a geometry arena page shared with other
         // meshes. Either way indices are stored rebased by the mesh's first vertex, so draws use a vertex offset of
         // zero, and the mesh's indices start at BaseIndex in IndexBuffer: bind the index buffer at that offset to draw
@@ -580,6 +583,7 @@ namespace PlutoGE::render
         std::shared_ptr<RhiGpuSkinningState> m_gpuSkinningState;
         std::vector<std::uint32_t> m_shadowIndices;
         std::vector<ShadowGeometryCluster> m_shadowClusters;
+        std::vector<ShadowGeometryCluster> m_drawClusters;
     };
 
     // A terrain draw's layers on the GPU (RhiSceneRenderer builds them from a TerrainLayerSet): two weight maps
@@ -1490,6 +1494,10 @@ namespace PlutoGE::render
         std::size_t gpuDrivenCountBatches = 0;
         std::size_t gpuDrivenCompactedCommands = 0, gpuDrivenVisibleCommands = 0;
         bool gpuDrivenCompactionValid = false;
+        // GPU-driven indirect commands (one per draw, or per draw cluster of a split draw), draws split into draw
+        // clusters (SetClusterCullingEnabled), and whether this frame's depth hierarchy tested the clusters.
+        std::size_t gpuDrivenCommands = 0, gpuDrivenClusteredDraws = 0;
+        bool gpuDrivenClustersTested = false;
         // Instanced draws binned by GpuInstanceCulling (their triangles and instances are not counted), and the
         // multi-draw batches they were binned in (equal to the draws without batching).
         std::size_t gpuBinnedDraws = 0, gpuBinnedBatches = 0;
@@ -1751,6 +1759,11 @@ namespace PlutoGE::render
         // compute pass, with the draw count from a buffer (step 15 of docs/dev/renderer-parity-plan.md; needs
         // drawIndirectCount). On by default; the image is the same either way.
         void SetIndirectCountCompactionEnabled(bool enabled) noexcept { m_indirectCountCompaction = enabled; }
+        // With GPU occlusion culling (Cull), GPU-driven draws of meshes with several draw clusters
+        // (BasicMesh::GetDrawClusters, 256 triangles) draw one command per cluster; each cluster's box is tested
+        // against the view and this frame's depth hierarchy (step 16 of docs/dev/renderer-parity-plan.md). On by
+        // default; the image is the same either way.
+        void SetClusterCullingEnabled(bool enabled) noexcept { m_clusterCulling = enabled; }
         // True when the device can draw with count buffers.
         [[nodiscard]] bool IndirectCountCompactionAvailable() const noexcept;
         // Rigid meshes created afterwards share geometry arena buffers (Vulkan), so shadow-page draws of different
@@ -1958,6 +1971,7 @@ namespace PlutoGE::render
         std::unique_ptr<GpuDrivenOpaque> m_gpuDriven;
         bool m_gpuDrivenOpaqueEnabled = true;
         bool m_indirectCountCompaction = true;
+        bool m_clusterCulling = true;
         std::unique_ptr<GpuInstanceCulling> m_gpuInstanceCulling;
         std::unique_ptr<DetailGrassRenderer> m_detailGrass;
         std::span<const BasicDetailGrassField> m_detailGrassFields;

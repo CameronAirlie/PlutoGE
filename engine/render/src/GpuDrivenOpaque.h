@@ -2,6 +2,7 @@
 
 #include "BasicSurfaceParameters.h"
 #include "ChangedBufferRecords.h"
+#include "PlutoGE/render/OcclusionCulling.h"
 #include "PlutoGE/render/rhi/Resource.h"
 
 #include <glm/glm.hpp>
@@ -138,6 +139,10 @@ namespace PlutoGE::render
             std::uint64_t triangles = 0;
             // Multi-draw calls whose draw count came from compaction this frame (included in `batches`).
             std::size_t countBatches = 0;
+            // Indirect commands (one per draw, or per draw cluster of draws split into them), draws split into
+            // clusters, and whether this frame's depth hierarchy tested the clusters.
+            std::size_t commands = 0, clusteredDraws = 0;
+            bool clusterTested = false;
         };
         // Commands that survived occlusion culling and compaction, read back from an earlier frame.
         struct VisibleStats
@@ -163,15 +168,20 @@ namespace PlutoGE::render
 
         // Builds this frame's tables and buckets from `sources` (drawIndex ascending); draws whose textures cannot
         // be bindless stay with the bound path.
-        void Prepare(rhi::IRenderDevice &device, std::span<const Source> sources, std::size_t drawCount);
+        // With `clusterCulling`, draws of meshes with several draw clusters (BasicMesh::GetDrawClusters) become one
+        // command per cluster, for RecordVisibility to test.
+        void Prepare(rhi::IRenderDevice &device, std::span<const Source> sources, std::size_t drawCount,
+                     bool clusterCulling = false);
         [[nodiscard]] bool Handles(std::size_t drawIndex) const noexcept
         {
             return drawIndex < m_handled.size() && m_handled[drawIndex];
         }
         // Outside rendering, after GPU occlusion testing: sets each command's instance count from
-        // `occlusionCommands` (OcclusionCulling's per-draw commands), or to one without them.
+        // `occlusionCommands` (OcclusionCulling's per-draw commands), or to one without them. With `hierarchy` (this
+        // frame's depth, the one occlusion tested), cluster commands whose boxes are outside its view or behind its
+        // depth get none.
         void RecordVisibility(rhi::IRenderDevice &device, rhi::ICommandContext &commands,
-                              rhi::BufferHandle occlusionCommands);
+                              rhi::BufferHandle occlusionCommands, const OcclusionDepthHierarchy *hierarchy = nullptr);
         // Inside the geometry pass, with its frame and pass resources bound. Returns the multi-draw calls recorded.
         std::size_t Draw(rhi::ICommandContext &commands);
         [[nodiscard]] const Stats &FrameStats() const noexcept { return m_stats; }
@@ -182,6 +192,14 @@ namespace PlutoGE::render
         void SetCompactionEnabled(bool enabled) noexcept { m_compactionEnabled = enabled; }
 
     private:
+        // Matches GpuDrivenVisibility.slang's VisibilityParameters.
+        struct VisibilityParameters
+        {
+            glm::uvec4 counts{0u}; // commands, occlusion results present, compaction on, cluster tests on
+            glm::mat4 hierarchyViewProjection{1.0f};
+            glm::uvec4 hierarchySource{0u}; // depth width, height, level count, flags
+            std::array<glm::uvec4, 16> hierarchyLevels{};
+        };
         struct Bucket
         {
             rhi::PipelineHandle pipeline;
@@ -197,6 +215,9 @@ namespace PlutoGE::render
         std::size_t m_compactedCapacity = 0, m_bucketCountCapacity = 0;
         GpuRecordTable m_commandBuckets{"GPU-driven command buckets"};
         std::vector<glm::uvec2> m_commandBucketWords;
+        // Per command: object-space box centre (w 1 when testable) and extents.
+        GpuRecordTable m_clusterBounds{"GPU-driven cluster bounds"};
+        std::vector<glm::vec4> m_clusterBoundWords;
         std::vector<std::uint32_t> m_zeroCounts;
         std::shared_ptr<VisibleStats> m_visible = std::make_shared<VisibleStats>();
         std::uint64_t m_frame = 0;

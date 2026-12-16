@@ -1010,6 +1010,7 @@ int main(int argc, char **argv)
         if (argc > 1 && std::string_view(argv[1]) == "--ray-tracing")
             return 0;
         CheckGpuDrivenOpaque(renderer, device, [&](auto texture) { return device.ReadTextureRgba8(texture); });
+        CheckGpuClusterCulling(renderer, device, [&](auto texture) { return device.ReadTextureRgba8(texture); });
         if (argc > 1 && std::string_view(argv[1]) == "--gpu-driven")
             return 0;
         if (argc > 1 && std::string_view(argv[1]) == "--shadows-only")

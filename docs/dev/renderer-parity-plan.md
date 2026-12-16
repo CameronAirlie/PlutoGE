@@ -36,7 +36,7 @@ each step has to meet the editor rules below before it counts as done.
 | 13 | Compute TAA with LDS tile + Low tier; Low renders at 0.75 scale with TAA upsampling | Temporal | Done |
 | 14 | Merged SSAO/SSGI visibility-bitmask pass (AO, bent normals, short-range bounce) | GI | Partly done (bitmask AO with Thickness; merged SSGI bounce and bent normals deferred) |
 | 15 | Indirect-count draws with compacted commands | Geometry | Done (GPU-driven opaque; shadows, grass and instance culling keep their own paths) |
-| 16 | Compute cluster culling (import-time clusters, two-phase HiZ, shadows) | Geometry | Planned |
+| 16 | Compute cluster culling (import-time clusters, two-phase HiZ, shadows) | Geometry | Partly done (colour-pass clusters against the prepass hierarchy; prepass, cascades and meshlet import deferred) |
 | 17 | Retire standalone VCT GI (voxel scene stays as DDGI's ray source) | GI | Planned |
 | 18 | Surface cache steps 3-6 (shadowed hit lighting, software reflection trace) | GI | Planned |
 
@@ -555,3 +555,57 @@ Tests: `CheckGpuDrivenOpaque` (`PlutoGEVulkanRhiTests --gpu-driven`) renders the
 and on. The images are byte-identical, and all three multi-draws use count buffers. The read-back count is 34 of 50
 commands visible, and the 16 occlusion rejected make up the total. The existing bound-path comparisons, which now run
 compacted under occlusion, still match.
+
+## Step 16: compute cluster culling
+
+Before, GPU occlusion culling tested whole draws. A large mesh with one visible corner shaded every vertex.
+
+**Draw clusters** (`ShadowGeometry.h`, `BasicMesh::GetDrawClusters`). Meshes of more than 256 triangles get clusters
+when they are created: ranges of 256 triangles (`DrawClusterTriangleCount`) with object-space boxes.
+- Shadow clusters (1024 triangles) are runs of four draw clusters. When the caller supplies none, they are merged
+  from the draw clusters' corners. The result is bit-identical, and the indices are read once (`GeometryClusterBox`).
+- Skinned meshes have none. A vertex rewrite clears them, so deforming meshes draw whole.
+
+**Culling** (`GpuDrivenOpaque`, `GpuDrivenVisibility.slang`). With occlusion culling on Cull, a GPU-driven draw over
+several clusters becomes one command per cluster, clipped to the draw's index range. The visibility pass:
+1. reads the draw's occlusion result;
+2. transforms the cluster box by the instance's model (from the bindless instance records);
+3. rejects the box when all eight corners lie beyond one side plane, or when its nearest depth lies behind the
+   farthest depth of this frame's hierarchy over its rectangle (the same test as `InstanceCulling.slang`);
+4. compacts the survivors (step 15).
+
+Boxes crossing the near plane or not finite stay visible.
+
+**Two phases.** The hierarchy is this frame's: OcclusionCulling builds it from the depth prepass before the colour
+pass. The prepass is the first phase and the cluster test the second, so nothing seen this frame is missed. Without
+a prepass it is the simplified occluder depth, which is just as conservative.
+
+**Editor.**
+- The Profiler adds "Cluster culling: N draws split into C commands, tested against this frame's depth", with a
+  tooltip naming what draws whole.
+- The report line counts commands and split draws.
+- `BasicRenderer::SetClusterCullingEnabled` turns it off for comparisons.
+
+There is no quality row, because the image does not change.
+
+**Deferred.**
+- *Import-time meshlets.* Clusters are fixed index ranges of the imported order. MeshImporter's
+  `meshopt_optimizeVertexCache` and `meshopt_optimizeOverdraw` keep that order spatially local, but no meshlet
+  builder runs. Reordering at import would change every cooked mesh, which is a content migration.
+- *Culling the prepass.* The prepass still draws whole meshes through the bound path. Culling it would need bindless
+  depth-only pipelines with a previous-frame first phase (as GpuInstanceCulling does for instances).
+- *Shadows.* Virtual shadow maps already cull 1024-triangle shadow clusters (`virtualShadowClusterCulling`). Cascades
+  do not; their batched casters (steps 10-11) would need a per-cascade cluster pass.
+- *Cone culling.* Back-facing clusters are not rejected.
+
+**Not measured:** the saving on a real scene. More commands cost the GPU, and hidden vertex work is saved. On the Vega
+8 that balance needs a scene with large, partly hidden meshes.
+
+Tests: `CheckGpuClusterCulling` (`PlutoGEVulkanRhiTests --gpu-driven`). The scene is a wall of 24 column clusters,
+its ends outside the view and its middle behind a box. The image is byte-identical across:
+- the bound path;
+- whole GPU-driven draws;
+- clusters with compaction;
+- clusters without compaction.
+
+25 commands (24 clusters and the box) leave 11 visible. `VirtualShadowClipmapTests` covers the shadow cluster ranges.

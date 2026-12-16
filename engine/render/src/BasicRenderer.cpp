@@ -2427,9 +2427,37 @@ namespace PlutoGE::render
         }
         mesh.m_indexCount = static_cast<std::uint32_t>(data.indices.size());
         mesh.m_vertexCount = data.vertices.size();
-        if (shadowClusters.size() == ShadowGeometryClusterCount(indices.size()))
+        // Draw clusters for GPU cluster culling; a mesh of one cluster draws whole. Each shadow cluster is a run of
+        // whole draw clusters, so their boxes merge into it exactly, without reading the indices again.
+        const bool buildShadowClusters = shadowClusters.size() != ShadowGeometryClusterCount(indices.size());
+        if (data.indices.size() > DrawClusterIndexCount)
+        {
+            constexpr std::size_t perShadow = ShadowClusterIndexCount / DrawClusterIndexCount;
+            mesh.m_drawClusters.resize((data.indices.size() + DrawClusterIndexCount - 1) / DrawClusterIndexCount);
+            if (buildShadowClusters)
+                mesh.m_shadowClusters.resize(ShadowGeometryClusterCount(data.indices.size()));
+            core::TaskPool::Shared().RunRanges(ShadowGeometryClusterCount(data.indices.size()), 64,
+                [&](std::size_t, std::size_t begin, std::size_t end)
+                {
+                    for (std::size_t shadow = begin; shadow < end; ++shadow)
+                    {
+                        GeometryClusterBox merged;
+                        const auto last = std::min(mesh.m_drawClusters.size(), (shadow + 1) * perShadow);
+                        for (std::size_t cluster = shadow * perShadow; cluster < last; ++cluster)
+                        {
+                            const auto box = BuildGeometryClusterBox(data.vertices, data.indices, cluster, DrawClusterIndexCount);
+                            mesh.m_drawClusters[cluster] = box.Cluster();
+                            if (cluster == shadow * perShadow) merged = box;
+                            else merged.Append(box);
+                        }
+                        if (buildShadowClusters)
+                            mesh.m_shadowClusters[shadow] = merged.Cluster();
+                    }
+                });
+        }
+        if (!buildShadowClusters)
             mesh.m_shadowClusters = std::move(shadowClusters);
-        else
+        else if (mesh.m_drawClusters.empty())
         {
             // A streamed terrain tile has around a thousand clusters: built serially they cost the frame several
             // milliseconds. Each cluster is independent.
@@ -2515,6 +2543,8 @@ namespace PlutoGE::render
             throw std::invalid_argument("Dynamic mesh update must preserve vertex count");
         // Updates rewrite only the full vertices: the packed position stream would go stale, so stop using it.
         mesh.m_positionBuffer = {};
+        // Their bounds would go stale too: deforming meshes draw whole.
+        mesh.m_drawClusters.clear();
         if (!shadowClusters.empty())
         {
             if (shadowClusters.size() != mesh.m_shadowClusters.size())
@@ -5324,7 +5354,9 @@ namespace PlutoGE::render
                                        draw.lightmap.Packed()});
                 }
             }
-            m_gpuDriven->Prepare(*m_device, sources, draws.size());
+            // Clusters are tested against GPU occlusion's hierarchy, so they split only when it culls.
+            m_gpuDriven->Prepare(*m_device, sources, draws.size(),
+                                 m_clusterCulling && m_occlusion && lighting.occlusionMode == OcclusionMode::Cull);
         }
         std::vector<BasicDraw> transparentDraws;
         if (coverageDepthJob)
@@ -5462,7 +5494,8 @@ namespace PlutoGE::render
             if (m_gpuDriven)
                 m_gpuDriven->SetCompactionEnabled(m_indirectCountCompaction);
             if (m_gpuDriven)
-                m_gpuDriven->RecordVisibility(*m_device, commands, occlusionActive ? m_occlusion->Indirect() : rhi::BufferHandle{});
+                m_gpuDriven->RecordVisibility(*m_device, commands, occlusionActive ? m_occlusion->Indirect() : rhi::BufferHandle{},
+                                              occlusionActive ? &m_occlusion->Hierarchy() : nullptr);
             // Compute/coverage passes invalidate all cached graphics bindings.
             boundDrawPipeline = {};
             boundDrawMesh = nullptr;
@@ -5493,6 +5526,9 @@ namespace PlutoGE::render
                 m_frameStats.gpuDrivenBatches = gpuDriven.batches;
                 m_frameStats.gpuDrivenMaterials = gpuDriven.materials;
                 m_frameStats.gpuDrivenCountBatches = gpuDriven.countBatches;
+                m_frameStats.gpuDrivenCommands = gpuDriven.commands;
+                m_frameStats.gpuDrivenClusteredDraws = gpuDriven.clusteredDraws;
+                m_frameStats.gpuDrivenClustersTested = gpuDriven.clusterTested;
                 if (const auto visible = m_gpuDriven->LatestVisibleStats(); visible.valid)
                 {
                     m_frameStats.gpuDrivenCompactedCommands = visible.commands;

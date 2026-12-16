@@ -272,6 +272,16 @@ namespace PlutoGE::ui
                                   "(Occlusion culling: Cull), a compute pass packs the commands that survived it and each call\n"
                                   "reads its draw count from the GPU, so hidden objects cost no command processing. Without\n"
                                   "occlusion culling, or on GPUs without drawIndirectCount, hidden commands draw no instances.");
+            ImGui::Text("  Cluster culling: %llu draws split into %llu commands%s",
+                        static_cast<unsigned long long>(rhiScene.gpuDrivenClusteredDrawCount),
+                        static_cast<unsigned long long>(rhiScene.gpuDrivenCommandCount),
+                        rhiScene.gpuDrivenClusteredDrawCount == 0 ? "" :
+                        rhiScene.gpuDrivenClustersTested ? ", tested against this frame's depth" : ", untested (no depth hierarchy)");
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("With occlusion culling on Cull, meshes of more than 256 triangles draw as 256-triangle\n"
+                                  "clusters. Each cluster's box is tested against the view and the depth drawn so far, so the\n"
+                                  "hidden parts of a partly visible mesh skip vertex shading. Same image. Skinned and deforming\n"
+                                  "meshes and non-standard materials draw whole.");
         }
         ImGui::Text("  Mode: %s", render::GeometryDiagnosticName(rhiScene.geometryDiagnosticMode));
         ImGui::Text("  Triangles: %llu opaque, %llu masked, %llu transparent, %llu outline",

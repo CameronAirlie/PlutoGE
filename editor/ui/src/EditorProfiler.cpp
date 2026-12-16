@@ -505,7 +505,9 @@ namespace PlutoGE::ui
                << rhiScene.shadowObjectUploadCount << " object uploads)\n";
         report << "RHI shadow closed-mesh casters (faces toward the light only): " << rhiScene.shadowFaceCulledDrawCount << " draws\n";
         report << "RHI shadow position-stream casters (12-byte vertex fetch): " << rhiScene.positionStreamShadowDrawCount << " draws\n";
-        report << "RHI GPU-driven opaque: " << rhiScene.gpuDrivenDrawCount << " draws in " << rhiScene.gpuDrivenBatchCount
+        report << "RHI GPU-driven opaque: " << rhiScene.gpuDrivenDrawCount << " draws as " << rhiScene.gpuDrivenCommandCount
+               << " commands (" << rhiScene.gpuDrivenClusteredDrawCount << " split into clusters"
+               << (rhiScene.gpuDrivenClustersTested ? ", tested" : "") << ") in " << rhiScene.gpuDrivenBatchCount
                << " multi-draw calls, " << rhiScene.gpuDrivenCountBatchCount << " with compacted counts";
         if (rhiScene.gpuDrivenCompactionValid)
             report << " (delayed: " << rhiScene.gpuDrivenVisibleCommands << " of " << rhiScene.gpuDrivenCompactedCommands

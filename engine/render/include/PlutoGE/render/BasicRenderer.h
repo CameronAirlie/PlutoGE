@@ -20,6 +20,7 @@
 #include "PlutoGE/render/LightCookieConfig.h"
 #include "PlutoGE/render/LocalShadowConfig.h"
 #include "PlutoGE/render/DecalBufferConfig.h"
+#include "PlutoGE/render/AutoExposureConfig.h"
 #include "PlutoGE/render/LocalLight.h"
 #include "PlutoGE/render/LodDistanceScale.h"
 #include "PlutoGE/render/Outline.h"
@@ -448,6 +449,8 @@ namespace PlutoGE::render
             postProcess;
         std::array<BasicPostProcessShaderPackage, 4> bloom;
         std::array<BasicPostProcessShaderPackage, 2> autoExposure;
+        // Histogram metering (AutoExposureHistogram.slang): clear, build. Without them Histogram meters as Average.
+        std::array<rhi::ComputePipelineDescriptor::ShaderCode, 2> autoExposureHistogram;
         // Raw AO (spiral), denoise + temporal resolve, raw AO (horizons); then the extra denoise passes and the
         // full-resolution upsample and composite.
         std::array<BasicPostProcessShaderPackage, 3> ssao;
@@ -1444,6 +1447,8 @@ namespace PlutoGE::render
         std::uint32_t overflowedLightCookies = 0;
         // Decals drawn into the decal buffer before lighting (zero when they composite after lighting instead).
         std::uint32_t decalBufferDraws = 0;
+        // Auto exposure frames metered by histogram (AutoExposureHistogram.slang).
+        std::uint32_t exposureHistograms = 0;
         // Local lights with a shadow map in the local light shadow atlas, and shadow-casting lights left without one
         // (past BasicLighting::localShadowMapLimit or the atlas's room).
         std::size_t localShadowMaps = 0;
@@ -2263,6 +2268,9 @@ namespace PlutoGE::render
         rhi::TextureHandle m_outputCoverage;
         std::array<rhi::GraphicsPipeline, 4> m_bloomPipelines;
         std::array<rhi::GraphicsPipeline, 2> m_autoExposurePipelines;
+        // Histogram metering: clear and build pipelines and the bins (AutoExposureConfig.h).
+        std::array<rhi::GraphicsPipeline, 2> m_autoExposureHistogramPipelines;
+        rhi::Buffer m_autoExposureHistogram;
         std::array<rhi::Texture, 2> m_exposureHistoryTargets;
         rhi::GraphicsPipeline m_vctProbePipeline;
         rhi::Texture m_vctProbeRadiance, m_vctProbeVisibility;

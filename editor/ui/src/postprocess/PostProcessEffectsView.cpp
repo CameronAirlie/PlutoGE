@@ -408,12 +408,28 @@ namespace PlutoGE::ui::postprocess
         // One table per heading the effect groups its parameters under (IPostProcessEffect::GetParameterInfo).
         void DrawParameters(const assets::PostProcessEffectAsset &effect, int effectIndex, std::vector<Edit> &edits)
         {
+            // A preset saved before the effect gained a setting lacks it: show the effect's full list, as the effect
+            // reads the stored one, so the new setting can be found and changed. Edits address settings by name.
+            const auto *defaults = render::GetPostProcessEffectDefaults(effect.typeName);
+            const auto shown = defaults && effect.parameters.size() < defaults->parameters.size()
+                ? assets::ResolvePostProcessParameters(effect.typeName, nullptr, effect.parameters) : effect.parameters;
+            const auto setValue = [effectIndex, typeName = effect.typeName](std::string name, std::string value)
+            {
+                return [effectIndex, typeName, name = std::move(name), value = std::move(value)](assets::PostProcessPresetAsset &preset)
+                {
+                    auto &parameters = preset.effects[effectIndex].parameters;
+                    if (std::ranges::find(parameters, name, &render::PostProcessParameter::name) == parameters.end())
+                        parameters = assets::ResolvePostProcessParameters(typeName, nullptr, parameters);
+                    if (const auto found = std::ranges::find(parameters, name, &render::PostProcessParameter::name); found != parameters.end())
+                        found->value = value;
+                };
+            };
             std::string currentGroup;
             int groupCount = 0;
             bool tableOpen = false;
-            for (int index = 0; index < static_cast<int>(effect.parameters.size()); ++index)
+            for (int index = 0; index < static_cast<int>(shown.size()); ++index)
             {
-                const auto &parameter = effect.parameters[index];
+                const auto &parameter = shown[index];
                 const auto *info = FindInfo(effect.typeName, parameter.name);
                 const std::string group = info ? info->group : std::string{};
                 if (index == 0 || group != currentGroup)
@@ -446,16 +462,14 @@ namespace PlutoGE::ui::postprocess
                 ImGui::SetNextItemWidth(-FLT_MIN);
                 render::PostProcessParameter edited = parameter;
                 if (ParameterControl(edited))
-                    edits.push_back([effectIndex, index, value = edited.value](assets::PostProcessPresetAsset &preset)
-                                    { preset.effects[effectIndex].parameters[index].value = value; });
+                    edits.push_back(setValue(parameter.name, edited.value));
 
                 ImGui::TableSetColumnIndex(2);
                 if (modified)
                 {
                     const std::string tooltip = "Reset to " + DisplayValue(*defaultParameter);
                     if (widgets::IconButton("##Reset", icons::Revert, tooltip.c_str()))
-                        edits.push_back([effectIndex, index, value = defaultParameter->value](assets::PostProcessPresetAsset &preset)
-                                        { preset.effects[effectIndex].parameters[index].value = value; });
+                        edits.push_back(setValue(parameter.name, defaultParameter->value));
                 }
                 ImGui::PopID();
             }

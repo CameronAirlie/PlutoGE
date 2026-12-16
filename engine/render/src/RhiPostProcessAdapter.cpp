@@ -179,6 +179,10 @@ namespace PlutoGE::render
                 result.parameters[1] = {settings.adaptationSpeedDown,
                                         AutoExposureEffect::Ev100ToLuminance(settings.lowLightEv),
                                         settings.lowLightDarkening, 0.0f};
+                // Metering (AutoExposure.slang): mode, the ignored dark and bright shares, centre weight.
+                result.parameters[2] = {settings.metering == AutoExposureMetering::Histogram ? 1.0f : 0.0f,
+                                        settings.ignoreDarkPercent * 0.01f, settings.ignoreBrightPercent * 0.01f,
+                                        settings.centreWeight};
                 return result;
             });
         }

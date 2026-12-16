@@ -1629,6 +1629,9 @@ namespace PlutoGE::render
                     {1, 0, 1, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment},
                     {6, 0, 6, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment},
                 };
+                if (index == 0)
+                    exposureDescriptor.resourceBindings.push_back(
+                        {7, 0, 7, rhi::ResourceBindingType::StorageBuffer, rhi::ShaderStageMask::Fragment});
                 exposureDescriptor.cullMode = rhi::CullMode::None;
                 exposureDescriptor.depthTest = false;
                 exposureDescriptor.depthWrite = false;
@@ -1637,6 +1640,28 @@ namespace PlutoGE::render
                 exposureDescriptor.debugName = exposureNames[index];
                 m_autoExposurePipelines[index] = rhi::GraphicsPipeline(
                     device, device.CreateGraphicsPipeline(exposureDescriptor));
+            }
+            // Histogram metering: the meter reads the bins at binding 7, so they exist whenever it does.
+            if (m_autoExposurePipelines[0])
+            {
+                m_autoExposureHistogram = rhi::Buffer(device, device.CreateBuffer(
+                    {PLUTO_EXPOSURE_BINS * sizeof(std::uint32_t), rhi::BufferUsage::Storage, "Auto exposure histogram"}));
+                constexpr std::array<const char *, 2> histogramNames{"Auto exposure histogram clear", "Auto exposure histogram"};
+                for (std::size_t index = 0; index < m_autoExposureHistogramPipelines.size(); ++index)
+                {
+                    if (shaders.autoExposureHistogram[index].spirv.empty())
+                        continue;
+                    rhi::ComputePipelineDescriptor compute;
+                    compute.computeShader = shaders.autoExposureHistogram[index];
+                    compute.resourceBindings = {
+                        {0, 0, 0, rhi::ResourceBindingType::UniformBuffer, rhi::ShaderStageMask::Compute},
+                        {1, 0, 1, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Compute},
+                        {2, 0, 2, rhi::ResourceBindingType::StorageBuffer, rhi::ShaderStageMask::Compute}};
+                    if (index == 0) // The clear only writes the bins.
+                        compute.resourceBindings.erase(compute.resourceBindings.begin(), compute.resourceBindings.begin() + 2);
+                    compute.debugName = histogramNames[index];
+                    m_autoExposureHistogramPipelines[index] = rhi::GraphicsPipeline(device, device.CreateComputePipeline(compute));
+                }
             }
             constexpr std::array<const char *, 4> bloomNames{
                 "Bloom prefilter", "Bloom downsample", "Bloom upsample", "Bloom composite"};
@@ -2201,6 +2226,9 @@ namespace PlutoGE::render
         m_postProcessResourcePool.reset();
         for (auto &pipeline : m_bloomPipelines)
             pipeline.Reset();
+        for (auto &pipeline : m_autoExposureHistogramPipelines)
+            pipeline.Reset();
+        m_autoExposureHistogram.Reset();
         for (auto &pipeline : m_autoExposurePipelines)
             pipeline.Reset();
         m_vctProbePipeline.Reset();
@@ -6854,6 +6882,12 @@ namespace PlutoGE::render
 
         auto parameters = effect.parameters;
         parameters[5].w = m_exposureHistoryValid ? 1.0f : 0.0f;
+        // Histogram metering (AutoExposureHistogram.slang) needs its compute pipelines; without them the meter
+        // averages.
+        const bool histogram = parameters[2].x > 0.5f && m_autoExposureHistogramPipelines[0] &&
+                               m_autoExposureHistogramPipelines[1] && m_autoExposureHistogram;
+        if (!histogram)
+            parameters[2].x = 0.0f;
         const BasicPostProcessParameters block{
             effect.exposure, std::max(effect.gamma, 0.001f),
             1u, effect.quality,
@@ -6865,6 +6899,26 @@ namespace PlutoGE::render
             m_postProcessCameraPosition, effect.worldToLocal};
         auto &meterBuffer = AcquirePostProcessBuffer(m_postProcessBufferCursor++);
         m_device->UpdateBuffer(meterBuffer.Get(), 0, Bytes(block));
+
+        // Clear the bins, add the image's taps, then the meter reads them.
+        if (histogram)
+        {
+            const ScopedGpuTiming histogramTiming(commands, "RHI Auto Exposure Histogram");
+            commands.PipelineBarrier(rhi::BarrierAccess::FragmentShaderRead, rhi::BarrierAccess::ComputeShaderWrite);
+            commands.BindPipeline(m_autoExposureHistogramPipelines[0].Get());
+            commands.BindStorageBuffer(2, m_autoExposureHistogram.Get());
+            commands.Dispatch(1, 1, 1);
+            commands.PipelineBarrier(rhi::BarrierAccess::ComputeShaderWrite,
+                                     rhi::BarrierAccess::ComputeShaderRead | rhi::BarrierAccess::ComputeShaderWrite);
+            commands.BindPipeline(m_autoExposureHistogramPipelines[1].Get());
+            commands.BindUniformBuffer(0, meterBuffer.Get());
+            commands.BindTexture(1, source, m_screenSampler.Get());
+            commands.BindStorageBuffer(2, m_autoExposureHistogram.Get());
+            commands.Dispatch((PLUTO_EXPOSURE_GRID_X + PLUTO_EXPOSURE_GROUP_X - 1) / PLUTO_EXPOSURE_GROUP_X,
+                              (PLUTO_EXPOSURE_GRID_Y + PLUTO_EXPOSURE_GROUP_Y - 1) / PLUTO_EXPOSURE_GROUP_Y, 1);
+            commands.PipelineBarrier(rhi::BarrierAccess::ComputeShaderWrite, rhi::BarrierAccess::FragmentShaderRead);
+            ++m_frameStats.exposureHistograms;
+        }
 
         auto &writeExposure = m_exposureHistoryTargets[1u - m_exposureHistoryIndex];
         rhi::RenderingInfo meterInfo;
@@ -6878,6 +6932,8 @@ namespace PlutoGE::render
         commands.BindTexture(1, source, m_screenSampler.Get());
         commands.BindTexture(6, m_exposureHistoryValid ? m_exposureHistoryTargets[m_exposureHistoryIndex].Get() : source,
                              m_screenSampler.Get());
+        if (m_autoExposureHistogram)
+            commands.BindStorageBuffer(7, m_autoExposureHistogram.Get());
         commands.Draw(3);
         commands.EndRendering();
 

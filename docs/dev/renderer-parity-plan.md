@@ -26,7 +26,7 @@ each step has to meet the editor rules below before it counts as done.
 | 3 | Shared local-light shadow atlas (more shadowed spots/points, non-VSM spots) | Lights | Done |
 | 4 | Decals before lighting (albedo/normal/roughness/metallic/emissive channels, batched) | Materials | Done (emissive deferred) |
 | 5 | Anisotropic GGX; shader-graph AO / clear coat / anisotropy outputs | Materials | Done (no anisotropy texture/glTF import) |
-| 6 | Histogram auto exposure (percentile clip, centre weighting) | Post | Planned |
+| 6 | Histogram auto exposure (percentile clip, centre weighting) | Post | Done |
 | 7 | Hillaire LUT sky (transmittance, multi-scatter, sky-view, aerial perspective) | Sky | Planned |
 | 8 | HDR10 / scRGB display output | Output | Planned |
 | 9 | RG16F motion vectors | Bandwidth | Planned |
@@ -173,4 +173,27 @@ Tests: `PlutoGEVulkanRhiTests --anisotropy`:
 
 Not done: anisotropy textures and glTF `KHR_materials_anisotropy` import. Not measured: the cost of anisotropic
 materials on the Vega 8 (one extra branch in the distribution and two tangent normalisations per pixel).
+
+## Step 6: histogram auto exposure
+
+Before: the meter took the geometric mean of 256 points, so a bright strip of sky or a lamp pulled the whole image
+dark, and the editor gave no explanation of any exposure setting.
+
+- **Histogram metering** (`docs/AUTO_EXPOSURE.md`): two compute passes build a 128-bin log-luminance histogram from a
+  fixed 128 x 72 grid; the one-pixel meter averages between **Ignore Darkest %** and **Ignore Brightest %**, with
+  **Centre Weight**. New effects default to it; a full parameter list saved without "Metering" keeps **Average**, so
+  old scenes and presets meter as before.
+- **Editor.** Tooltips and Target / Adaptation / Low Light / Metering headings for every exposure setting (the first
+  effect to use `GetParameterInfo`). The post-process stack now shows settings that an old preset lacks, and edits
+  address settings by name.
+- The Vulkan test package gained the auto exposure shaders; `RenderScaleChecks` now uses the effect's own defaults.
+
+Tests: `PlutoGEVulkanAutoExposureTests` covers a grey scene with an emissive strip on a fifth of the image:
+- the average meter drops the grey from 102 to 36;
+- the histogram ignoring the brightest quarter keeps it at 94, as without the strip;
+- with no clipping, Centre Weight 1 gives 43 against 32 for weight 0;
+- the frame stats count the histogram pass.
+
+Not measured: the histogram passes' cost on the Vega 8 (36,864 taps and one 128-bin walk). Not changed: per-frame
+adaptation rates are still frame-rate dependent.
 

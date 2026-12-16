@@ -49,6 +49,7 @@
 #include "ParticleScatteringRenderingChecks.h"
 #include "DecalRenderingChecks.h"
 #include "AnisotropyRenderingChecks.h"
+#include "AutoExposureChecks.h"
 #include "SeeThroughRenderingChecks.h"
 #include "PlutoGE/render/BasicRenderer.h"
 #include "PlutoGE/render/rhi/vulkan/VulkanDevice.h"
@@ -313,6 +314,10 @@ int main(int argc, char **argv)
         shaders.decals = { { .spirv = ReadSpirv("Decals.vertex.spv") }, { .spirv = ReadSpirv("Decals.fragment.spv") } };
         shaders.decalSnapshot = { { .spirv = ReadSpirv("DecalSnapshot.vertex.spv") }, { .spirv = ReadSpirv("DecalSnapshot.fragment.spv") } };
         shaders.lightCookieCopy = { { .spirv = ReadSpirv("LightCookieCopy.vertex.spv") }, { .spirv = ReadSpirv("LightCookieCopy.fragment.spv") } };
+        shaders.autoExposure[0] = {{.spirv = ReadSpirv("AutoExposureMeter.vertex.spv")}, {.spirv = ReadSpirv("AutoExposureMeter.fragment.spv")}};
+        shaders.autoExposure[1] = {{.spirv = ReadSpirv("AutoExposureApply.vertex.spv")}, {.spirv = ReadSpirv("AutoExposureApply.fragment.spv")}};
+        shaders.autoExposureHistogram[0].spirv = ReadSpirv("AutoExposureHistogramClear.compute.spv");
+        shaders.autoExposureHistogram[1].spirv = ReadSpirv("AutoExposureHistogramBuild.compute.spv");
         shaders.decalBuffer = { { .spirv = ReadSpirv("DecalBuffer.vertex.spv") }, { .spirv = ReadSpirv("DecalBuffer.fragment.spv") } };
         shaders.particles.fragmentShader.spirv = ReadSpirv("Particles.fragment.spv");
         LoadRenderOptimizationShaders(shaders);
@@ -647,6 +652,11 @@ int main(int argc, char **argv)
         if (argc > 1 && std::string_view(argv[1]) == "--see-through-only")
         {
             CheckSeeThroughRendering(renderer, [&](auto texture) { return device.ReadTextureRgba8(texture); });
+            return 0;
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "--auto-exposure")
+        {
+            CheckAutoExposureHistogram(renderer, [&](auto texture) { return device.ReadTextureRgba8(texture); });
             return 0;
         }
         if (argc > 1 && std::string_view(argv[1]) == "--decals-only")

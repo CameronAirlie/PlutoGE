@@ -2366,6 +2366,11 @@ namespace PlutoGE::render
         m_exposureHistoryValid = false;
     }
 
+    bool BasicRenderer::IndirectCountCompactionAvailable() const noexcept
+    {
+        return m_gpuDriven && m_gpuDriven->CompactionAvailable();
+    }
+
     void BasicRenderer::SetGeometryArenaEnabled(bool enabled)
     {
         m_geometryArenaEnabled = enabled;
@@ -5455,6 +5460,8 @@ namespace PlutoGE::render
                 m_occlusionHierarchyCamera = lighting.cameraPosition;
             }
             if (m_gpuDriven)
+                m_gpuDriven->SetCompactionEnabled(m_indirectCountCompaction);
+            if (m_gpuDriven)
                 m_gpuDriven->RecordVisibility(*m_device, commands, occlusionActive ? m_occlusion->Indirect() : rhi::BufferHandle{});
             // Compute/coverage passes invalidate all cached graphics bindings.
             boundDrawPipeline = {};
@@ -5485,6 +5492,13 @@ namespace PlutoGE::render
                 m_frameStats.gpuDrivenDraws = gpuDriven.draws;
                 m_frameStats.gpuDrivenBatches = gpuDriven.batches;
                 m_frameStats.gpuDrivenMaterials = gpuDriven.materials;
+                m_frameStats.gpuDrivenCountBatches = gpuDriven.countBatches;
+                if (const auto visible = m_gpuDriven->LatestVisibleStats(); visible.valid)
+                {
+                    m_frameStats.gpuDrivenCompactedCommands = visible.commands;
+                    m_frameStats.gpuDrivenVisibleCommands = visible.visible;
+                    m_frameStats.gpuDrivenCompactionValid = true;
+                }
                 m_frameStats.geometryDraws += gpuDriven.draws;
                 m_frameStats.geometryInstances += gpuDriven.draws;
                 m_frameStats.geometryTriangles[0] += gpuDriven.triangles;

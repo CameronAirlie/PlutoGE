@@ -9,6 +9,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <unordered_map>
 #include <vector>
@@ -135,6 +136,15 @@ namespace PlutoGE::render
         {
             std::size_t draws = 0, batches = 0, materials = 0;
             std::uint64_t triangles = 0;
+            // Multi-draw calls whose draw count came from compaction this frame (included in `batches`).
+            std::size_t countBatches = 0;
+        };
+        // Commands that survived occlusion culling and compaction, read back from an earlier frame.
+        struct VisibleStats
+        {
+            std::uint64_t frame = 0;
+            std::size_t commands = 0, visible = 0;
+            bool valid = false;
         };
 
         // Requires bindless textures, multi-draw indirect and the visibility shader; otherwise unavailable.
@@ -165,6 +175,11 @@ namespace PlutoGE::render
         // Inside the geometry pass, with its frame and pass resources bound. Returns the multi-draw calls recorded.
         std::size_t Draw(rhi::ICommandContext &commands);
         [[nodiscard]] const Stats &FrameStats() const noexcept { return m_stats; }
+        [[nodiscard]] VisibleStats LatestVisibleStats() const noexcept { return m_visible ? *m_visible : VisibleStats{}; }
+        // Count-buffer draws need Vulkan 1.2 drawIndirectCount. Without compaction, culled commands stay in the
+        // multi-draws with no instances; with it, they are left out. The image is identical.
+        [[nodiscard]] bool CompactionAvailable() const noexcept { return m_indirectCount; }
+        void SetCompactionEnabled(bool enabled) noexcept { m_compactionEnabled = enabled; }
 
     private:
         struct Bucket
@@ -177,6 +192,15 @@ namespace PlutoGE::render
         BindlessMaterialTable m_materials;
         rhi::GraphicsPipeline m_visibilityPipeline;
         rhi::Buffer m_visibilityParameters, m_noOcclusion;
+        // Compaction: visible commands packed per bucket, the per-bucket counts, and each command's bucket.
+        rhi::Buffer m_compacted, m_bucketCounts;
+        std::size_t m_compactedCapacity = 0, m_bucketCountCapacity = 0;
+        GpuRecordTable m_commandBuckets{"GPU-driven command buckets"};
+        std::vector<glm::uvec2> m_commandBucketWords;
+        std::vector<std::uint32_t> m_zeroCounts;
+        std::shared_ptr<VisibleStats> m_visible = std::make_shared<VisibleStats>();
+        std::uint64_t m_frame = 0;
+        bool m_indirectCount = false, m_compactionEnabled = true, m_compactThisFrame = false;
         GpuRecordTable m_instances{"GPU-driven instances"};
         GpuRecordTable m_commands{"GPU-driven indirect commands"};
         GpuRecordTable m_occlusionDraws{"GPU-driven occlusion draws"};

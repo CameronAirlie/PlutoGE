@@ -164,6 +164,11 @@ namespace PlutoGE::render
         std::size_t shadowFaceCulledDrawCount = 0;
         // Batched cascade caster draws that read only the packed position stream (12 bytes a vertex, not 72).
         std::size_t positionStreamShadowDrawCount = 0;
+        // GPU-driven opaque: draws and multi-draw calls, calls drawn from compacted visible commands, and the
+        // latest read-back totals of compacted and visible commands (valid once read back).
+        std::size_t gpuDrivenDrawCount = 0, gpuDrivenBatchCount = 0, gpuDrivenCountBatchCount = 0;
+        std::size_t gpuDrivenCompactedCommands = 0, gpuDrivenVisibleCommands = 0;
+        bool gpuDrivenCompactionValid = false;
         // Full-screen post passes (bloom composite, exposure apply) folded into the fused tone and color pass.
         std::size_t fusedPostPassCount = 0;
         // TAA this frame: resolves run as the compute pass, and resolves that upsampled the render to the output.

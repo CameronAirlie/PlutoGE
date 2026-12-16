@@ -3048,6 +3048,12 @@ namespace PlutoGE::render
         m_timingStats.shadowCascadeUpdateCount = frameStats.shadowCascadeUpdates;
         m_timingStats.shadowFaceCulledDrawCount = frameStats.shadowFaceCulledDraws;
         m_timingStats.positionStreamShadowDrawCount = frameStats.positionStreamShadowDraws;
+        m_timingStats.gpuDrivenDrawCount = frameStats.gpuDrivenDraws;
+        m_timingStats.gpuDrivenBatchCount = frameStats.gpuDrivenBatches;
+        m_timingStats.gpuDrivenCountBatchCount = frameStats.gpuDrivenCountBatches;
+        m_timingStats.gpuDrivenCompactedCommands = frameStats.gpuDrivenCompactedCommands;
+        m_timingStats.gpuDrivenVisibleCommands = frameStats.gpuDrivenVisibleCommands;
+        m_timingStats.gpuDrivenCompactionValid = frameStats.gpuDrivenCompactionValid;
         m_timingStats.fusedPostPassCount = frameStats.fusedPostPasses;
         m_timingStats.computeTaaResolveCount = frameStats.computeTaaResolves;
         m_timingStats.taaUpsampledResolveCount = frameStats.taaUpsampledResolves;

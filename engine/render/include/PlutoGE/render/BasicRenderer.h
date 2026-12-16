@@ -1485,6 +1485,11 @@ namespace PlutoGE::render
         std::uint32_t lightClusterUpdates = 0;
         // Opaque draws submitted through GPU-driven multi-draw indirect calls, those calls, and live bindless materials.
         std::size_t gpuDrivenDraws = 0, gpuDrivenBatches = 0, gpuDrivenMaterials = 0;
+        // GPU-driven multi-draws that took their draw count from the compacted visible commands this frame
+        // (SetIndirectCountCompactionEnabled), and the latest read-back command totals (an earlier frame's).
+        std::size_t gpuDrivenCountBatches = 0;
+        std::size_t gpuDrivenCompactedCommands = 0, gpuDrivenVisibleCommands = 0;
+        bool gpuDrivenCompactionValid = false;
         // Instanced draws binned by GpuInstanceCulling (their triangles and instances are not counted), and the
         // multi-draw batches they were binned in (equal to the draws without batching).
         std::size_t gpuBinnedDraws = 0, gpuBinnedBatches = 0;
@@ -1742,6 +1747,12 @@ namespace PlutoGE::render
         // Standard opaque draws read bindless materials and draw through multi-draw indirect calls (Vulkan with
         // bindless textures). The image is identical; switching it off binds each draw's material, for comparisons.
         void SetGpuDrivenOpaqueEnabled(bool enabled) noexcept { m_gpuDrivenOpaqueEnabled = enabled; }
+        // With GPU occlusion culling, GPU-driven multi-draws read only the commands that survived it, packed by a
+        // compute pass, with the draw count from a buffer (step 15 of docs/dev/renderer-parity-plan.md; needs
+        // drawIndirectCount). On by default; the image is the same either way.
+        void SetIndirectCountCompactionEnabled(bool enabled) noexcept { m_indirectCountCompaction = enabled; }
+        // True when the device can draw with count buffers.
+        [[nodiscard]] bool IndirectCountCompactionAvailable() const noexcept;
         // Rigid meshes created afterwards share geometry arena buffers (Vulkan), so shadow-page draws of different
         // meshes batch into one indirect draw. The output is identical; switching it off is for comparisons.
         void SetGeometryArenaEnabled(bool enabled);
@@ -1946,6 +1957,7 @@ namespace PlutoGE::render
         PipelineStandIns<std::uint64_t> m_bindlessStandIns;
         std::unique_ptr<GpuDrivenOpaque> m_gpuDriven;
         bool m_gpuDrivenOpaqueEnabled = true;
+        bool m_indirectCountCompaction = true;
         std::unique_ptr<GpuInstanceCulling> m_gpuInstanceCulling;
         std::unique_ptr<DetailGrassRenderer> m_detailGrass;
         std::span<const BasicDetailGrassField> m_detailGrassFields;

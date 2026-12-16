@@ -133,6 +133,13 @@ namespace PlutoGE::render::rhi
             for (std::uint32_t index = 0; index < count; ++index)
                 DrawIndexedIndirect(buffer, offset + index * 20);
         }
+        // True when the draw count of a multi-draw can come from a buffer (Vulkan 1.2 drawIndirectCount). Implies a
+        // nonzero MaxIndexedIndirectBatchSize.
+        [[nodiscard]] virtual bool SupportsIndirectCount() const noexcept { return false; }
+        // Draws min(the 32-bit count at `countOffset` in `countBuffer`, maxCount) consecutive five-word commands
+        // from `offset`. maxCount is at most MaxIndexedIndirectBatchSize; both offsets are four-byte aligned.
+        virtual void DrawIndexedIndirectCount(BufferHandle, std::size_t, BufferHandle, std::size_t, std::uint32_t)
+        { throw std::logic_error("Indirect-count drawing is unsupported"); }
         // Diagnostic snapshots only. Delivery occurs at a later completed frame;
         // this must never add a fence wait or participate in rendering decisions.
         using BufferReadbackCallback = std::function<void(std::span<const std::byte>)>;

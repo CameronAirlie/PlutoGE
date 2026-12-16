@@ -255,6 +255,24 @@ namespace PlutoGE::ui
             ImGui::Text("  Tight bounds: %u; refined: %u; recovered: %u; budget limits: %u",
                         occlusion.tightBounds, occlusion.refined, occlusion.refinementRejected, occlusion.budgetExceeded);
         }
+        if (rhiScene.gpuDrivenDrawCount != 0)
+        {
+            if (rhiScene.gpuDrivenCountBatchCount != 0 && rhiScene.gpuDrivenCompactionValid)
+                ImGui::Text("GPU-driven opaque: %llu draws in %llu calls; %llu of %llu commands visible after compaction (delayed)",
+                            static_cast<unsigned long long>(rhiScene.gpuDrivenDrawCount),
+                            static_cast<unsigned long long>(rhiScene.gpuDrivenBatchCount),
+                            static_cast<unsigned long long>(rhiScene.gpuDrivenVisibleCommands),
+                            static_cast<unsigned long long>(rhiScene.gpuDrivenCompactedCommands));
+            else
+                ImGui::Text("GPU-driven opaque: %llu draws in %llu calls; not compacted",
+                            static_cast<unsigned long long>(rhiScene.gpuDrivenDrawCount),
+                            static_cast<unsigned long long>(rhiScene.gpuDrivenBatchCount));
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Standard opaque materials draw through a few multi-draw calls. With GPU occlusion culling on\n"
+                                  "(Occlusion culling: Cull), a compute pass packs the commands that survived it and each call\n"
+                                  "reads its draw count from the GPU, so hidden objects cost no command processing. Without\n"
+                                  "occlusion culling, or on GPUs without drawIndirectCount, hidden commands draw no instances.");
+        }
         ImGui::Text("  Mode: %s", render::GeometryDiagnosticName(rhiScene.geometryDiagnosticMode));
         ImGui::Text("  Triangles: %llu opaque, %llu masked, %llu transparent, %llu outline",
                     static_cast<unsigned long long>(rhiScene.geometryTriangles[0]),

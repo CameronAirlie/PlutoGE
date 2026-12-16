@@ -1340,6 +1340,8 @@ namespace PlutoGE::render::rhi::vulkan
         // VkPhysicalDeviceFeatures::textureCompressionBC, enabled when the device has it.
         bool textureCompressionBC = false;
         std::uint32_t maxIndexedIndirectBatchSize = 0;
+        // VkPhysicalDeviceVulkan12Features::drawIndirectCount, enabled with multi-draw indirect.
+        bool indirectCount = false;
         // Preserve the original transient capacity. Immutable records occupy a
         // bounded tail, shared by offsets across all buffered arena copies.
         static constexpr VkDeviceSize TransientUniformSize = 32ull * 1024ull * 1024ull;
@@ -2548,6 +2550,25 @@ namespace PlutoGE::render::rhi::vulkan
                 throw std::invalid_argument("Invalid Vulkan indexed indirect batch");
             PrepareDraw();
             vkCmdDrawIndexedIndirect(CommandBuffer(), buffer->buffer, offset, count, sizeof(VkDrawIndexedIndirectCommand));
+            ++m_stats.indexedDrawCalls;
+        }
+
+        bool SupportsIndirectCount() const noexcept override { return m_impl.indirectCount; }
+
+        void DrawIndexedIndirectCount(BufferHandle handle, std::size_t offset, BufferHandle countHandle,
+                                      std::size_t countOffset, std::uint32_t maxCount) override
+        {
+            auto *buffer = m_impl.buffers.Get(handle);
+            auto *counts = m_impl.buffers.Get(countHandle);
+            if (!m_impl.indirectCount || !maxCount || maxCount > MaxIndexedIndirectBatchSize() || !buffer || !counts ||
+                buffer->usage != BufferUsage::Storage || counts->usage != BufferUsage::Storage || offset % 4 ||
+                countOffset % 4 || offset > buffer->size ||
+                maxCount > (buffer->size - offset) / sizeof(VkDrawIndexedIndirectCommand) ||
+                countOffset > counts->size || counts->size - countOffset < sizeof(std::uint32_t))
+                throw std::invalid_argument("Invalid Vulkan indexed indirect-count draw");
+            PrepareDraw();
+            vkCmdDrawIndexedIndirectCount(CommandBuffer(), buffer->buffer, offset, counts->buffer, countOffset, maxCount,
+                                          sizeof(VkDrawIndexedIndirectCommand));
             ++m_stats.indexedDrawCalls;
         }
 
@@ -5015,6 +5036,10 @@ namespace PlutoGE::render::rhi::vulkan
         }
         if (asyncFamily)
             requested12.timelineSemaphore = VK_TRUE;
+        // Count-buffer multi-draws (GpuDrivenOpaque's compacted commands).
+        m_impl->indirectCount = m_impl->maxIndexedIndirectBatchSize != 0 && supported12.drawIndirectCount;
+        if (m_impl->indirectCount)
+            requested12.drawIndirectCount = VK_TRUE;
         if (bindlessSupported)
         {
             requested12.runtimeDescriptorArray = VK_TRUE;

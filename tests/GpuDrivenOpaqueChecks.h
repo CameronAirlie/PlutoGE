@@ -144,4 +144,42 @@ void CheckGpuDrivenOpaque(PlutoGE::render::BasicRenderer &renderer, PlutoGE::ren
                                     BasicPostProcessEffect{BasicPostProcessEffectType::ToneMapping}};
     compare(surfaceEffects, OcclusionMode::Cull, "GPU-driven surface outputs");
     renderer.SetGpuDrivenOpaqueEnabled(true);
+
+    // Indirect-count compaction: the multi-draws read only the commands occlusion kept, with the same image.
+    if (!renderer.IndirectCountCompactionAvailable())
+    {
+        std::cout << "GPU-driven compaction: unavailable (no drawIndirectCount); skipped\n";
+        return;
+    }
+    lighting.occlusionMode = OcclusionMode::Cull;
+    const auto renderCompaction = [&](bool compaction)
+    {
+        renderer.SetIndirectCountCompactionEnabled(compaction);
+        // Readbacks arrive frames later.
+        for (int frame = 0; frame < 6; ++frame)
+            renderer.Render(projection * lighting.view, lighting, draws, {});
+        return readPixels(renderer.GetColorTexture());
+    };
+    const auto uncompacted = renderCompaction(false);
+    require(renderer.GetFrameStats().gpuDrivenCountBatches == 0, "Compaction off still drew with count buffers");
+    const auto compacted = renderCompaction(true);
+    const auto &stats = renderer.GetFrameStats();
+    require(stats.gpuDrivenCountBatches == stats.gpuDrivenBatches && stats.gpuDrivenCountBatches != 0,
+            "Compaction drew " + std::to_string(stats.gpuDrivenCountBatches) + " of " +
+            std::to_string(stats.gpuDrivenBatches) + " multi-draws with count buffers");
+    require(stats.gpuDrivenCompactionValid, "Compaction counts were never read back");
+    require(stats.gpuDrivenCompactedCommands == draws.size(), "Compaction read back " +
+            std::to_string(stats.gpuDrivenCompactedCommands) + " commands, not " + std::to_string(draws.size()));
+    require(stats.gpuDrivenVisibleCommands > 0 && stats.gpuDrivenVisibleCommands < stats.gpuDrivenCompactedCommands,
+            "Compaction kept " + std::to_string(stats.gpuDrivenVisibleCommands) + " of " +
+            std::to_string(stats.gpuDrivenCompactedCommands) + " commands behind the wall");
+    require(stats.occlusionActive && stats.gpuDrivenVisibleCommands + stats.occlusion.rejected == draws.size(),
+            "Compaction kept " + std::to_string(stats.gpuDrivenVisibleCommands) + " commands but occlusion rejected " +
+            std::to_string(stats.occlusion.rejected) + " of " + std::to_string(draws.size()));
+    require(compacted.size() == uncompacted.size() && !compacted.empty(), "Compaction readback size mismatch");
+    for (std::size_t index = 0; index < compacted.size(); ++index)
+        if (compacted[index] != uncompacted[index])
+            throw std::runtime_error("GPU-driven compaction changed the image at byte " + std::to_string(index));
+    std::cout << "GPU-driven compaction: " << stats.gpuDrivenVisibleCommands << " of " << stats.gpuDrivenCompactedCommands
+              << " commands drawn through " << stats.gpuDrivenCountBatches << " count-buffer multi-draws; image unchanged\n";
 }

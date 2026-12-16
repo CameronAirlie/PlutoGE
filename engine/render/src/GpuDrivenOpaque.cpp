@@ -224,19 +224,26 @@ namespace PlutoGE::render
              {{0, 0, 0, ResourceBindingType::UniformBuffer, ShaderStageMask::Compute},
               {1, 0, 1, ResourceBindingType::StorageBuffer, ShaderStageMask::Compute},
               {2, 0, 2, ResourceBindingType::StorageBuffer, ShaderStageMask::Compute},
-              {3, 0, 3, ResourceBindingType::StorageBuffer, ShaderStageMask::Compute}},
+              {3, 0, 3, ResourceBindingType::StorageBuffer, ShaderStageMask::Compute},
+              {4, 0, 4, ResourceBindingType::StorageBuffer, ShaderStageMask::Compute},
+              {5, 0, 5, ResourceBindingType::StorageBuffer, ShaderStageMask::Compute},
+              {6, 0, 6, ResourceBindingType::StorageBuffer, ShaderStageMask::Compute}},
              "GPU-driven visibility"}));
         if (!m_visibilityPipeline)
             return;
         m_visibilityParameters = Buffer(device, device.CreateBuffer({sizeof(glm::uvec4), BufferUsage::Uniform, "GPU-driven visibility parameters"}));
         m_noOcclusion = Buffer(device, device.CreateBuffer({CommandWords * sizeof(std::uint32_t), BufferUsage::Storage,
                                                             "GPU-driven visibility without occlusion"}));
+        m_indirectCount = device.GetImmediateContext().SupportsIndirectCount();
         m_materials.Reset(device, fallbacks);
     }
 
     void GpuDrivenOpaque::Shutdown(rhi::IRenderDevice &device)
     {
         m_materials.Release(device);
+        m_compacted.Reset();
+        m_bucketCounts.Reset();
+        m_compactedCapacity = m_bucketCountCapacity = 0;
         m_visibilityPipeline.Reset();
     }
 
@@ -254,10 +261,12 @@ namespace PlutoGE::render
     void GpuDrivenOpaque::Prepare(rhi::IRenderDevice &device, std::span<const Source> sources, std::size_t drawCount)
     {
         m_stats = {};
+        m_compactThisFrame = false;
         m_handled.assign(drawCount, false);
         m_instanceRecords.clear();
         m_commandWords.clear();
         m_occlusionIndices.clear();
+        m_commandBucketWords.clear();
         m_buckets.clear();
         if (!Available())
             return;
@@ -295,6 +304,7 @@ namespace PlutoGE::render
                 m_buckets.back().vertices != draw.mesh->VertexBuffer() || m_buckets.back().indices != draw.mesh->IndexBuffer())
                 m_buckets.push_back({entry.source->pipeline, draw.mesh->VertexBuffer(), draw.mesh->IndexBuffer(), command, 0});
             ++m_buckets.back().commandCount;
+            m_commandBucketWords.push_back({static_cast<std::uint32_t>(m_buckets.size() - 1), m_buckets.back().firstCommand});
             m_instanceRecords.push_back({entry.source->model, entry.source->previousModel, entry.source->debugParameters,
                                          glm::uvec4(entry.material, 0u, 0u, 0u), entry.source->lightmapScaleOffset});
             // The instance count comes from RecordVisibility.
@@ -310,6 +320,7 @@ namespace PlutoGE::render
         m_instances.Upload(device, Bytes(std::span<const BindlessInstanceRecord>(m_instanceRecords)), sizeof(BindlessInstanceRecord));
         m_commands.Upload(device, Bytes(std::span<const std::uint32_t>(m_commandWords)), CommandWords * sizeof(std::uint32_t));
         m_occlusionDraws.Upload(device, Bytes(std::span<const std::uint32_t>(m_occlusionIndices)), sizeof(std::uint32_t));
+        m_commandBuckets.Upload(device, Bytes(std::span<const glm::uvec2>(m_commandBucketWords)), sizeof(glm::uvec2));
     }
 
     void GpuDrivenOpaque::RecordVisibility(rhi::IRenderDevice &device, rhi::ICommandContext &commands,
@@ -319,18 +330,64 @@ namespace PlutoGE::render
         if (m_instanceRecords.empty())
             return;
         const auto count = static_cast<std::uint32_t>(m_instanceRecords.size());
-        const glm::uvec4 parameters{count, occlusionCommands ? 1u : 0u, 0u, 0u};
+        // Compaction only removes commands occlusion culled.
+        m_compactThisFrame = m_indirectCount && m_compactionEnabled && occlusionCommands;
+        if (m_compactThisFrame)
+        {
+            const auto commandBytes = m_commandWords.size() * sizeof(std::uint32_t);
+            if (m_compactedCapacity < commandBytes)
+            {
+                m_compactedCapacity = commandBytes * 2;
+                m_compacted = rhi::Buffer(device, device.CreateBuffer({m_compactedCapacity, rhi::BufferUsage::Storage,
+                                                                       "GPU-driven compacted commands"}));
+            }
+            const auto countBytes = m_buckets.size() * sizeof(std::uint32_t);
+            if (m_bucketCountCapacity < countBytes)
+            {
+                m_bucketCountCapacity = countBytes * 2;
+                m_bucketCounts = rhi::Buffer(device, device.CreateBuffer({m_bucketCountCapacity, rhi::BufferUsage::Storage,
+                                                                          "GPU-driven bucket counts"}));
+            }
+            m_zeroCounts.assign(m_buckets.size(), 0u);
+            device.UpdateBuffer(m_bucketCounts.Get(), 0, std::as_bytes(std::span(m_zeroCounts)));
+        }
+        const glm::uvec4 parameters{count, occlusionCommands ? 1u : 0u, m_compactThisFrame ? 1u : 0u, 0u};
         device.UpdateBuffer(m_visibilityParameters.Get(), 0, std::as_bytes(std::span(&parameters, 1)));
         commands.BindPipeline(m_visibilityPipeline.Get());
         commands.BindUniformBuffer(0, m_visibilityParameters.Get());
         commands.BindStorageBuffer(1, m_occlusionDraws.Get());
         commands.BindStorageBuffer(2, occlusionCommands ? occlusionCommands : m_noOcclusion.Get());
         commands.BindStorageBuffer(3, m_commands.Get());
+        // Unused without compaction, but the layout declares them.
+        commands.BindStorageBuffer(4, m_compactThisFrame ? m_compacted.Get() : m_commands.Get());
+        commands.BindStorageBuffer(5, m_compactThisFrame ? m_bucketCounts.Get() : m_noOcclusion.Get());
+        commands.BindStorageBuffer(6, m_commandBuckets.Get());
         // Earlier multi-draws read these commands; occlusion testing wrote its results for indirect reads only.
         commands.PipelineBarrier(BarrierAccess::IndirectCommandRead | BarrierAccess::ComputeShaderWrite,
                                  BarrierAccess::Compute);
         commands.Dispatch((count + 63) / 64, 1, 1);
-        commands.PipelineBarrier(BarrierAccess::ComputeShaderWrite, BarrierAccess::IndirectCommandRead);
+        commands.PipelineBarrier(BarrierAccess::ComputeShaderWrite,
+                                 BarrierAccess::IndirectCommandRead | BarrierAccess::TransferRead);
+        if (!m_compactThisFrame)
+            return;
+        const auto frame = ++m_frame;
+        const std::weak_ptr<VisibleStats> visible = m_visible;
+        const auto bucketCount = m_buckets.size();
+        commands.QueueBufferReadback(m_bucketCounts.Get(), bucketCount * sizeof(std::uint32_t),
+                                     [visible, frame, bucketCount, total = std::size_t(count)](std::span<const std::byte> bytes)
+        {
+            const auto target = visible.lock();
+            if (!target || frame <= target->frame || bytes.size() != bucketCount * sizeof(std::uint32_t))
+                return;
+            std::size_t sum = 0;
+            for (std::size_t bucket = 0; bucket < bucketCount; ++bucket)
+            {
+                std::uint32_t value = 0;
+                std::memcpy(&value, bytes.data() + bucket * sizeof(std::uint32_t), sizeof(value));
+                sum += value;
+            }
+            *target = {frame, total, sum, true};
+        });
     }
 
     std::size_t GpuDrivenOpaque::Draw(rhi::ICommandContext &commands)
@@ -350,6 +407,16 @@ namespace PlutoGE::render
             }
             commands.BindVertexBuffer(bucket.vertices);
             commands.BindIndexBuffer(bucket.indices);
+            if (m_compactThisFrame && bucket.commandCount <= m_maxBatch)
+            {
+                // Draws only the commands compaction kept; the count is read on the GPU.
+                const auto bucketIndex = static_cast<std::size_t>(&bucket - m_buckets.data());
+                commands.DrawIndexedIndirectCount(m_compacted.Get(), bucket.firstCommand * CommandWords * sizeof(std::uint32_t),
+                                                  m_bucketCounts.Get(), bucketIndex * sizeof(std::uint32_t), bucket.commandCount);
+                ++calls;
+                ++m_stats.countBatches;
+                continue;
+            }
             for (std::uint32_t first = 0; first < bucket.commandCount; first += m_maxBatch)
             {
                 const auto count = std::min(m_maxBatch, bucket.commandCount - first);

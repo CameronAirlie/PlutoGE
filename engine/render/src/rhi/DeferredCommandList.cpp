@@ -140,6 +140,15 @@ namespace PlutoGE::render::rhi
     {
         Record([buffer, offset, count](ICommandContext &target) { target.DrawIndexedIndirectBatch(buffer, offset, count); });
     }
+    bool DeferredCommandList::SupportsIndirectCount() const noexcept
+    {
+        return m_replayTarget && m_replayTarget->SupportsIndirectCount();
+    }
+    void DeferredCommandList::DrawIndexedIndirectCount(BufferHandle buffer, std::size_t offset, BufferHandle countBuffer,
+                                                       std::size_t countOffset, std::uint32_t maxCount)
+    {
+        Record([=](ICommandContext &target) { target.DrawIndexedIndirectCount(buffer, offset, countBuffer, countOffset, maxCount); });
+    }
     void DeferredCommandList::Draw(std::uint32_t vertexCount, std::uint32_t firstVertex)
     {
         Record([vertexCount, firstVertex](ICommandContext &target) { target.Draw(vertexCount, firstVertex); });

@@ -35,7 +35,7 @@ each step has to meet the editor rules below before it counts as done.
 | 12 | Fused post passes (exposure apply, bloom composite, CA, vignette/grain, sharpen) | Bandwidth | Done (bloom composite, exposure apply; CA, FXAA and sharpen stay separate) |
 | 13 | Compute TAA with LDS tile + Low tier; Low renders at 0.75 scale with TAA upsampling | Temporal | Done |
 | 14 | Merged SSAO/SSGI visibility-bitmask pass (AO, bent normals, short-range bounce) | GI | Partly done (bitmask AO with Thickness; merged SSGI bounce and bent normals deferred) |
-| 15 | Indirect-count draws with compacted commands | Geometry | Planned |
+| 15 | Indirect-count draws with compacted commands | Geometry | Done (GPU-driven opaque; shadows, grass and instance culling keep their own paths) |
 | 16 | Compute cluster culling (import-time clusters, two-phase HiZ, shadows) | Geometry | Planned |
 | 17 | Retire standalone VCT GI (voxel scene stays as DDGI's ray source) | GI | Planned |
 | 18 | Surface cache steps 3-6 (shadowed hit lighting, software reflection trace) | GI | Planned |
@@ -517,3 +517,41 @@ and floor corner:
 `PlutoGERhiPostProcessAdapterTests` checks the defaults (0.5, LSAO 1.5), the legacy load (0), the round trip and the
 clamp. The existing SSAO estimator, motion and resolution checks pass. So do SSGI, post-process, render optimization and
 shader size budgets. `PlutoGEVulkanDdgiTests` fails with its known pre-existing "leaked light into a sealed room".
+
+## Step 15: indirect-count draws with compacted commands
+
+Before, GPU occlusion culling set a culled GPU-driven command's instance count to zero. The command stayed in its
+multi-draw, so the GPU's command processor still fetched and skipped it.
+
+**Compaction** (`GpuDrivenVisibility.slang`, `GpuDrivenOpaque`). The visibility pass already wrote each command's
+instance count. With compaction on, it also appends each visible command to its bucket's range of a second buffer. The
+slot comes from an atomic per-bucket counter, cleared by a buffer update each frame. Each bucket then draws with
+`DrawIndexedIndirectCount`: the commands from the compacted range, the count from the GPU.
+
+Order within a bucket is no longer the draw order. Opaque depth-tested draws give the same image in any order.
+
+**RHI.** `ICommandContext::SupportsIndirectCount` and `DrawIndexedIndirectCount`. Vulkan enables `drawIndirectCount`
+(core 1.2) with multi-draw indirect. The deferred command list forwards both.
+
+**When it runs.** Only with GPU occlusion culling (Occlusion culling: Cull), since without it nothing is culled. A
+bucket larger than `MaxIndexedIndirectBatchSize` keeps the uncompacted path. A device without the feature keeps it too.
+
+**Editor.**
+- The Profiler shows "GPU-driven opaque: N draws in M calls; V of C commands visible after compaction (delayed)", or
+  "not compacted", with a tooltip saying when compaction applies.
+- The profiler report has the same line.
+- `BasicRenderer::SetIndirectCountCompactionEnabled` turns it off for comparisons.
+
+There is no quality row, because it does not change the image and removes work.
+
+**Not covered.**
+- Shadow submissions, detail grass and GPU instance culling have their own indirect paths and keep them.
+- Cluster culling (step 16) is the larger geometry change.
+
+**Not measured:** the saving. The test scene has 50 draws. The cost of a zero-instance command is a few hundred
+nanoseconds of command-processor time, so the saving only shows in scenes with thousands of culled draws.
+
+Tests: `CheckGpuDrivenOpaque` (`PlutoGEVulkanRhiTests --gpu-driven`) renders the occlusion scene with compaction off
+and on. The images are byte-identical, and all three multi-draws use count buffers. The read-back count is 34 of 50
+commands visible, and the 16 occlusion rejected make up the total. The existing bound-path comparisons, which now run
+compacted under occlusion, still match.

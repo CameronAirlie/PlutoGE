@@ -44,7 +44,6 @@ cbuffer CameraParameters : register(b0, space0)
     float4 pointSettings[32];
     // xyz: spot or rectangle direction; w: local light type (localLightType).
     float4 pointDirectionSpot[32];
-    column_major float4x4 pointShadowMatrices[24];
     float4 pointParameters;
     float4 iblOriginIntensity[4];
     float4 iblSizeBlend[4];

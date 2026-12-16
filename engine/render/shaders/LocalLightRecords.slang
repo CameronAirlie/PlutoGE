@@ -9,8 +9,9 @@ struct LocalLightRecord
 {
     float4 positionRange;   // world position, range
     float4 colorIntensity;  // linear colour, candela
-    // x point shadow cube row (-1 none); y spot VSM level (-1 none), or for points the cube depth scale; zw spot cone
-    // cosines (outer, inner), or for points the cube depth offset.
+    // x local shadow atlas tile code (LocalShadowConfig.h; -1 none): a point's cube or a spot's face; y spot VSM level
+    // (-1 none), or for points the cube depth scale; zw spot cone cosines (outer, inner), or for points the cube depth
+    // offset.
     float4 settings;
     float4 directionSpot;   // xyz spot or rectangle forward; w type (LocalLightPoint, LocalLightSpot, LocalLightRect)
     float4 shape;           // x source radius (rectangles: half height); yzw tube axis times length (rectangles: right

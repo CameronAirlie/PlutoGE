@@ -1865,6 +1865,23 @@ namespace PlutoGE::ui
                                       "Lower their Range, turn off distant ones, or bake them (Light Mode: Baked).",
                                       PLUTO_MAX_LOCAL_LIGHTS, dropped);
             }
+            // Shadow casters past the local shadow budget shine through walls: name them.
+            if (const auto shadows = m_rhiRenderService->GetTimingStats().droppedLocalShadows; shadows > 0)
+            {
+                const std::string warning = std::to_string(shadows) + (shadows == 1 ? " shadow" : " shadows") + " over budget";
+                const ImVec2 warningSize = ImGui::CalcTextSize(warning.c_str());
+                const ImVec2 warningMin(warningX, statusMin.y);
+                warningX += warningSize.x + 16.0f;
+                const ImVec2 warningMax(warningMin.x + warningSize.x + 5, warningMin.y + warningSize.y + 3);
+                draw->AddRectFilled(ImVec2(warningMin.x - 5, warningMin.y - 3), warningMax, IM_COL32(74, 52, 20, 225), 3.0f);
+                draw->AddText(warningMin, IM_COL32(255, 196, 92, 255), warning.c_str());
+                if (ImGui::IsMouseHoveringRect(ImVec2(warningMin.x - 5, warningMin.y - 3), warningMax))
+                    ImGui::SetTooltip("%zu shadow-casting point or spot lights have no shadow map this frame: the\n"
+                                      "most important %zu share the local shadow atlas (Graphics Quality: Shadowed\n"
+                                      "local lights caps it). Turn off Casts Shadows on lights that do not need it,\n"
+                                      "or lower their Range so less important ones stop competing.",
+                                      shadows, m_rhiRenderService->GetTimingStats().localShadowMaps);
+            }
             // Spots whose cookie found no atlas layer shine uncookied: say so rather than drop it quietly.
             if (const auto cookies = m_rhiRenderService->GetTimingStats().overflowedLightCookies; cookies > 0)
             {

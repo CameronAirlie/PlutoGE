@@ -40,6 +40,7 @@ namespace PlutoGE::render
         static constexpr std::uint32_t MinCloudSteps = 8, MaxCloudSteps = 128;
         static constexpr float MinCloudResolution = 0.25f, MinParticleDensity = 0.1f;
         static constexpr std::uint32_t MinPointShadowResolution = 128, MaxPointShadowResolution = 512;
+        static constexpr std::uint32_t MinLocalShadowMaps = 0, MaxLocalShadowMaps = 32;
         static constexpr std::uint32_t MinBloomPasses = 1, MaxBloomPasses = 8;
         // DepthOfFieldQuality and MotionBlurQuality: Balanced, High, Cinematic.
         static constexpr std::uint32_t MaxEffectQualityLevel = 2;
@@ -70,6 +71,8 @@ namespace PlutoGE::render
         std::uint32_t spotShadowResolution = MaxSpotShadowResolution;
         // Point lights' cube-face resolution in the point shadow atlas (BasicLighting::pointShadowResolution).
         std::uint32_t pointShadowResolution = MaxPointShadowResolution;
+        // Local lights given shadow maps in the local light shadow atlas (BasicLighting::localShadowMapLimit).
+        std::uint32_t localShadowMaps = MaxLocalShadowMaps;
         // Screen-space contact shadows from the sun and local lights.
         bool contactShadows = true;
         // Distant shadows past the shadow distance: terrain and forest canopies (BasicLighting::distantShadows).
@@ -152,6 +155,7 @@ namespace PlutoGE::render
             if (cascadedShadows) lighting.shadowMethod = ShadowMethod::Cascaded;
             lighting.virtualShadowSpotResolution = std::min(lighting.virtualShadowSpotResolution, spotShadowResolution);
             lighting.pointShadowResolution = std::min(lighting.pointShadowResolution, pointShadowResolution);
+            lighting.localShadowMapLimit = std::min<std::size_t>(lighting.localShadowMapLimit, localShadowMaps);
             lighting.foliageDetail = std::min(lighting.foliageDetail, foliageDetail);
             lighting.drawDistanceScale = std::min(lighting.drawDistanceScale, drawDistance);
             if (!contactShadows) lighting.contactShadowLength = 0.0f;

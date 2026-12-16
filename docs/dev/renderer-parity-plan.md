@@ -23,7 +23,7 @@ each step has to meet the editor rules below before it counts as done.
 | --- | --- | --- | --- |
 | 1 | Local light cap lifted to 256 (storage-buffer lights, clustered index words) + "lights dropped" warnings | Lights | Done |
 | 2 | Light channels and spot light cookies | Lights | Done |
-| 3 | Shared local-light shadow atlas (more shadowed spots/points, non-VSM spots) | Lights | Planned |
+| 3 | Shared local-light shadow atlas (more shadowed spots/points, non-VSM spots) | Lights | Done |
 | 4 | Decals before lighting (albedo/normal/roughness/metallic/emissive channels, batched) | Materials | Planned |
 | 5 | Anisotropic GGX; shader-graph AO / clear coat / anisotropy outputs | Materials | Planned |
 | 6 | Histogram auto exposure (percentile clip, centre weighting) | Post | Planned |
@@ -93,3 +93,30 @@ channel-1 spot and is lit once the spot also reaches channel 2.
 
 Not verified by hand: the editor rows, and cookies in a real scene on the Vega 8 (the atlas redraws only when a cookie
 takes a new layer, so its steady cost is one texture sample per cookied spot per pixel).
+
+## Step 3: shared local light shadow atlas
+
+Before: at most 4 shadowed point lights, in fixed rows of the point atlas, and 4 shadowed spots, the ones with virtual
+shadow maps. Any further caster, and every spot when virtual shadows were unavailable, had no shadow at all, and
+nothing said so.
+
+- **One atlas, tiles** (`docs/LOCAL_LIGHT_SHADOWS.md`). The point atlas (6 x 4 faces, same memory) is now a grid of
+  half-face cells. `PlanLocalShadowTiles` places point cubes (six faces in a row) and spot faces, most important at full
+  size; when lights compete the least important go to half size, then without. Up to 16 points and 16 atlas spots.
+- **Spots past the virtual shadow maps' four** take one atlas face: a perspective over the outer cone, 3 x 3 PCF with
+  a texel-scaled normal offset (`evaluateSpotAtlasShadow`). Fog samples it too.
+- **Analytic cube depth.** The shaders compute a face's projected depth from the light's range, so the 24 cube matrices
+  (1.5 KB) left the frame constants. The fog prefix shrank with them.
+- **Editor and quality.** A "Shadowed local lights" quality row (4 / 8 / 16 / 32). The viewport shows
+  "N shadows over budget" when casters go without; the profiler report lists atlas and dropped counts.
+
+Tests: `PlutoGELightVisibilityTests` covers the layout: no overlaps, 4 full cubes as before, 8 as 2 full + 6 half, 20
+keeping 16 and counting 4, and the tile code. `PlutoGEVulkanRhiTests` covers:
+- a fifth shadowed spot shadows from the atlas, with no acne on six tilted self-casting receivers;
+- an off-centre caster's atlas shadow matches the same spot's virtual shadow map exactly (0 of 2,819 shadowed pixels
+  differ);
+- eight shadowed points include a half-size cube that still shadows;
+- a light past the quality limit goes unshadowed and is counted.
+
+Not measured: the cost of many atlas lights on the Vega 8. Each face redraws its casters when invalidated, so eight
+moving shadowed point lights cost far more than four did.

@@ -3026,6 +3026,8 @@ namespace PlutoGE::render
         m_timingStats.shadedLocalLights = frameStats.shadedLocalLights;
         m_timingStats.droppedLocalLights = frameStats.droppedLocalLights;
         m_timingStats.overflowedLightCookies = frameStats.overflowedLightCookies;
+        m_timingStats.localShadowMaps = frameStats.localShadowMaps;
+        m_timingStats.droppedLocalShadows = frameStats.droppedLocalShadows;
         m_timingStats.rayTracedMovingInstances = frameStats.rayTracedMovingInstances;
         m_timingStats.lightOcclusionSource = frameStats.lightOcclusionSource ? frameStats.lightOcclusionSource : "";
         m_timingStats.occlusion = frameStats.occlusion;

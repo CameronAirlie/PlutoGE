@@ -11,8 +11,9 @@ BasicLitColorMotion.fragment.spv 585728
 BasicLitCoverage.fragment.spv 573440
 BasicLitStandard.fragment.spv 512000
 BasicLitStandardIndirect.fragment.spv 507904
-BasicLitTerrain.fragment.spv 659456
-BasicLitTerrainIndirect.fragment.spv 655360
+# 2026-12-16 (renderer-parity step 3): the local shadow atlas's spot faces (evaluateSpotAtlasShadow) add 3 KB.
+BasicLitTerrain.fragment.spv 667648
+BasicLitTerrainIndirect.fragment.spv 663552
 BasicLitBindless.fragment.spv 512000
 BasicLitGrass.fragment.spv 512000
 BasicLitImpostor.fragment.spv 512000

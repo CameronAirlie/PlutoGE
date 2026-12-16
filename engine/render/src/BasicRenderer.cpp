@@ -59,6 +59,7 @@ static_assert(PLUTO_SKY_HORIZON_SUN_X >= 14 && PLUTO_SKY_MEAN_RADIANCE_X >= 14 &
 #include "lighting/LightProfileAtlas.h"
 #include "lighting/LightCookieAtlas.h"
 #include "lighting/LocalLightPacking.h"
+#include "lighting/LocalShadowAtlasLayout.h"
 #include "lighting/WorldLightOcclusionSources.h"
 #include "PlutoGE/render/DdgiPacket.h"
 #include "CloudNoiseVolume.h"
@@ -297,7 +298,6 @@ namespace PlutoGE::render
             std::array<glm::vec4, 32> pointColorIntensity{};
             std::array<glm::vec4, 32> pointSettings{};
             std::array<glm::vec4, 32> pointDirectionSpot{};
-            std::array<glm::mat4, 24> pointShadowMatrices{};
             glm::vec4 pointParameters{0.0f};
             std::array<glm::vec4, 4> iblOriginIntensity{}, iblSizeBlend{}, iblSettings{};
             std::array<glm::vec4, 36> iblIrradiance{};
@@ -339,7 +339,7 @@ namespace PlutoGE::render
             std::array<glm::vec4, 32> pointProfileRight{};
         };
         static_assert(sizeof(BasicFrameParameters) ==
-                      7936 + 16 * PLUTO_LIGHT_VISIBILITY_ID_ROWS + 16 * PLUTO_SKY_LANE_COUNT + sizeof(CloudOcclusionParameters));
+                      6400 + 16 * PLUTO_LIGHT_VISIBILITY_ID_ROWS + 16 * PLUTO_SKY_LANE_COUNT + sizeof(CloudOcclusionParameters));
         static_assert(PLUTO_FRAME_LOCAL_LIGHTS == 32, "Frame parameters carry 32 local lights");
 
         // The SurfaceFeature bits whose BasicLit paths this frame's parameters can reach (SurfaceFeatures.slang states
@@ -3298,7 +3298,11 @@ namespace PlutoGE::render
             record.profileAxis = {basis.first, float(layer)};
             record.profileRight = {basis.second, 0.0f};
         };
-        std::size_t pointShadowCount = 0;
+        // Shadow maps in the local light shadow atlas (LocalShadowConfig.h): shadowed points, then spots without a
+        // virtual shadow map, in importance order, placed once both loops have run.
+        std::vector<std::uint32_t> &localShadowIds = m_localShadowRequestIds;
+        std::vector<std::uint8_t> localShadowPoints;
+        localShadowIds.clear();
         constexpr glm::vec3 directions[] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
         constexpr glm::vec3 ups[] = {{0, -1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}, {0, -1, 0}};
         for (std::size_t index = 0; index < pointCount; ++index)
@@ -3314,14 +3318,11 @@ namespace PlutoGE::render
             // clip depth would map it to [.5, 1].
             record.settings = {-1.0f, m_device->UsesZeroToOneClipDepth() ? 1.0f : 0.5f,
                 m_device->UsesZeroToOneClipDepth() ? 0.0f : 0.5f, 0.0f};
-            if (!light.castsShadows || light.range <= 0.02f || pointShadowCount == 4)
-                continue;
-            record.settings.x = static_cast<float>(pointShadowCount);
-            for (std::size_t face = 0; face < 6; ++face)
-                frameParameters.pointShadowMatrices[pointShadowCount * 6 + face] =
-                    glm::perspectiveRH_ZO(glm::radians(90.0f), 1.0f, 0.01f, light.range) *
-                    glm::lookAt(light.position, light.position + directions[face], ups[face]);
-            ++pointShadowCount;
+            if (light.castsShadows && light.range > 0.02f)
+            {
+                localShadowIds.push_back(std::uint32_t(index));
+                localShadowPoints.push_back(true);
+            }
         }
         std::size_t spotShadowCount = 0;
         for (std::size_t spotIndex = 0; spotIndex < spotCount; ++spotIndex)
@@ -3351,6 +3352,11 @@ namespace PlutoGE::render
             record.settings = {-1, -1, cone.x, cone.y};
             if (virtualShadowsActive && spot.light.castsShadows && spot.light.range > 0.02f && spotShadowCount < PLUTO_VSM_SPOT_COUNT)
                 record.settings.y = static_cast<float>(PLUTO_VSM_DIRECTIONAL_LEVELS + spotShadowCount++);
+            else if (spot.light.castsShadows && spot.light.range > 0.02f)
+            {
+                localShadowIds.push_back(std::uint32_t(pointCount + spotIndex));
+                localShadowPoints.push_back(false);
+            }
         }
         // Rectangles take the ids after points and spots: forward and type 2 in directionSpot, half-height and the
         // right axis times half-width in shape (LocalLightRecords.slang).
@@ -3366,6 +3372,55 @@ namespace PlutoGE::render
             record.settings = {-1.0f, -1.0f, 0.0f, 0.0f};
             record.extra = {0.0f, float(rect.light.lightChannels), 0.0f, 0.0f};
         }
+        // Place the atlas shadow maps. Past BasicLighting::localShadowMapLimit (the quality tier's cap) and past the
+        // atlas's room the least important lights go without, and the view reports them.
+        {
+            const std::size_t limit = std::min(localShadowIds.size(), lighting.localShadowMapLimit);
+            const auto layout = PlanLocalShadowTiles(std::span(localShadowPoints).first(limit));
+            m_frameStats.droppedLocalShadows = localShadowIds.size() - limit + layout.dropped;
+            m_localShadowActive.fill(false);
+            m_localShadowFaceCount = 0;
+            const std::uint32_t cell = m_pointShadowFaceSize / 2;
+            std::size_t pointSlot = 0, spotSlot = 0;
+            for (std::size_t request = 0; request < limit; ++request)
+            {
+                const auto &tile = layout.tiles[request];
+                if (!tile.Valid())
+                    continue;
+                auto &record = records[localShadowIds[request]];
+                record.settings.x = tile.Code();
+                const glm::vec3 position = record.positionRange;
+                const float range = record.positionRange.w;
+                const auto face = [&](std::size_t slot, std::uint32_t index, const glm::mat4 &matrix)
+                {
+                    m_localShadowMatrices[slot] = matrix;
+                    m_localShadowRegions[slot] = {std::int32_t(tile.FaceX(index, cell)), std::int32_t(tile.FaceY(cell)),
+                                                  tile.FaceSize(cell), tile.FaceSize(cell)};
+                    m_localShadowActive[slot] = true;
+                    ++m_localShadowFaceCount;
+                };
+                if (localShadowPoints[request])
+                {
+                    for (std::uint32_t index = 0; index < 6; ++index)
+                        face(pointSlot * 6 + index, index,
+                             glm::perspectiveRH_ZO(glm::radians(90.0f), 1.0f, float(PLUTO_LOCAL_SHADOW_NEAR), range) *
+                             glm::lookAt(position, position + directions[index], ups[index]));
+                    ++pointSlot;
+                }
+                else
+                {
+                    // BasicLit.slang evaluateSpotAtlasShadow rebuilds this basis and projection.
+                    const glm::vec3 forward = record.directionSpot;
+                    const glm::vec3 up = std::abs(forward.y) < 0.99f ? glm::vec3(0, 1, 0) : glm::vec3(1, 0, 0);
+                    const float outer = std::acos(std::clamp(record.settings.z, 0.01f, 0.9999f));
+                    face(6 * PLUTO_LOCAL_SHADOW_POINTS + spotSlot++, 0,
+                         glm::perspectiveRH_ZO(2.0f * outer, 1.0f, float(PLUTO_LOCAL_SHADOW_NEAR), range) *
+                         glm::lookAt(position, position + forward, up));
+                }
+            }
+            m_frameStats.localShadowMaps = pointSlot + spotSlot;
+        }
+        const std::size_t pointShadowCount = m_localShadowFaceCount;
         profileSlots.EndFrame();
         m_lightProfiles->Upload(*m_device);
         cookieSlots.EndFrame();
@@ -3408,7 +3463,7 @@ namespace PlutoGE::render
         {
             const auto &settings = records[id].settings;
             localShadowMaps[id] = type == PackedLocalLightType::Point ? settings.x >= 0.0f
-                                                                      : type == PackedLocalLightType::Spot && settings.y >= 0.0f;
+                                                                      : type == PackedLocalLightType::Spot && (settings.x >= 0.0f || settings.y >= 0.0f);
         });
         const bool lightVisibilityActive = depthPrepassActive && !geometryDebug &&
             PrepareLightVisibility(lighting, localShadowMaps);
@@ -4096,8 +4151,8 @@ namespace PlutoGE::render
             // A global key skips face culling for fully unchanged scenes. On a
             // miss, independently validate only the casters intersecting each face.
             std::uint64_t pointSignature = 14695981039346656037ull;
-            std::array<ShadowFaceKey, 24> pointFaceKeys{};
-            std::array<bool, 24> pointFaceUpdates{};
+            std::array<ShadowFaceKey, PLUTO_LOCAL_SHADOW_FACES> pointFaceKeys{};
+            std::array<bool, PLUTO_LOCAL_SHADOW_FACES> pointFaceUpdates{};
             std::vector<std::uint64_t> pointCasterSignatures(shadowDraws.size());
             const bool regionalPointClear = commands.SupportsDepthRegionClear() && commands.SupportsColorRegionClear();
             if (pointShadowCount > 0)
@@ -4115,16 +4170,24 @@ namespace PlutoGE::render
                 if (!m_pointShadowLayers)
                     m_pointShadowLayers = std::make_unique<PointShadowLayers>();
                 m_pointShadowLayers->Observe(pointCasterSignatures);
-                for (std::size_t face = 0; face < pointShadowCount * 6; ++face)
-                    HashVctValue(pointSignature, frameParameters.pointShadowMatrices[face]);
+                for (std::size_t face = 0; face < PLUTO_LOCAL_SHADOW_FACES; ++face)
+                    if (m_localShadowActive[face])
+                    {
+                        HashVctValue(pointSignature, face);
+                        HashVctValue(pointSignature, m_localShadowMatrices[face]);
+                        HashVctValue(pointSignature, m_localShadowRegions[face]);
+                    }
                 if (!m_pointShadowCacheValid || m_pointShadowSignature != pointSignature)
                 {
-                    for (std::size_t face = 0; face < pointShadowCount * 6; ++face)
+                    for (std::size_t face = 0; face < PLUTO_LOCAL_SHADOW_FACES; ++face)
                     {
+                        if (!m_localShadowActive[face]) continue;
                         auto &key = pointFaceKeys[face];
                         key = {14695981039346656037ull, 14695981039346656037ull, 14695981039346656037ull};
-                        HashVctValue(key.projection, frameParameters.pointShadowMatrices[face]);
-                        const ClipFrustum frustum(frameParameters.pointShadowMatrices[face]);
+                        HashVctValue(key.projection, m_localShadowMatrices[face]);
+                        // A face that moves in the atlas must redraw at its new place.
+                        HashVctValue(key.projection, m_localShadowRegions[face]);
+                        const ClipFrustum frustum(m_localShadowMatrices[face]);
                         auto &indices = m_pointShadowFaceDraws[face];
                         indices.clear();
                         for (std::size_t index = 0; index < shadowDraws.size(); ++index)
@@ -4147,10 +4210,10 @@ namespace PlutoGE::render
                             if (reasons & (1u << reason)) ++m_frameStats.pointShadowInvalidations[reason];
                     }
                     if (!regionalPointClear && std::any_of(pointFaceUpdates.begin(), pointFaceUpdates.end(), [](bool dirty) { return dirty; }))
-                        std::fill_n(pointFaceUpdates.begin(), pointShadowCount * 6, true);
+                        pointFaceUpdates = m_localShadowActive;
                 }
                 m_frameStats.pointShadowFaceUpdates = std::count(pointFaceUpdates.begin(), pointFaceUpdates.end(), true);
-                m_frameStats.pointShadowFaceHits = pointShadowCount * 6 - m_frameStats.pointShadowFaceUpdates;
+                m_frameStats.pointShadowFaceHits = pointShadowCount - m_frameStats.pointShadowFaceUpdates;
                 if (m_frameStats.pointShadowFaceUpdates == 0) ++m_frameStats.pointShadowAtlasCacheHits;
             }
             if (m_frameStats.pointShadowFaceUpdates > 0)
@@ -4161,18 +4224,13 @@ namespace PlutoGE::render
                 EnsurePointShadowAtlas();
                 m_pointShadowResources.resize(shadowDraws.size());
                 std::vector<bool> prepared(shadowDraws.size(), false);
-                const auto faceSize = m_pointShadowFaceSize;
-                const auto faceRegion = [faceSize](std::size_t face)
-                {
-                    return rhi::Scissor{static_cast<std::int32_t>((face % 6) * faceSize),
-                                        static_cast<std::int32_t>((face / 6) * faceSize), faceSize, faceSize};
-                };
+                const auto faceRegion = [&](std::size_t face) { return m_localShadowRegions[face]; };
                 const auto setFaceViewport = [&](std::size_t face)
                 {
-                    commands.SetViewport({static_cast<float>((face % 6) * faceSize),
-                                          static_cast<float>((face / 6) * faceSize), static_cast<float>(faceSize),
-                                          static_cast<float>(faceSize)});
-                    commands.SetScissor(faceRegion(face));
+                    const auto region = faceRegion(face);
+                    commands.SetViewport({static_cast<float>(region.x), static_cast<float>(region.y),
+                                          static_cast<float>(region.width), static_cast<float>(region.height)});
+                    commands.SetScissor(region);
                 };
                 const auto recordPointCasters = [&](std::size_t face, std::span<const std::size_t> drawIndices)
                 {
@@ -4312,18 +4370,17 @@ namespace PlutoGE::render
                 // atlas, redrawn only when they change, and redraws just its moving
                 // casters over an exact copy. Needs per-face clears of both atlases.
                 const bool canSplit = regionalPointClear && m_shadowDepthSeedPipeline && m_pointShadowLayers;
-                std::array<bool, 24> splitFaces{}, staticRebuilds{};
-                std::array<ShadowFaceKey, 24> staticKeys{};
-                static thread_local std::array<std::vector<std::size_t>, 24> stationaryCasters, movingCasters;
-                for (std::size_t face = 0; face < pointShadowCount * 6; ++face)
+                std::array<bool, PLUTO_LOCAL_SHADOW_FACES> splitFaces{}, staticRebuilds{};
+                std::array<ShadowFaceKey, PLUTO_LOCAL_SHADOW_FACES> staticKeys{};
+                static thread_local std::array<std::vector<std::size_t>, PLUTO_LOCAL_SHADOW_FACES> stationaryCasters, movingCasters;
+                for (std::size_t face = 0; face < PLUTO_LOCAL_SHADOW_FACES; ++face)
                 {
                     if (!pointFaceUpdates[face]) continue;
                     if (!m_pointShadowCameras[face])
                         m_pointShadowCameras[face] = rhi::Buffer(
                             *m_device,
                             m_device->CreateBuffer({sizeof(glm::mat4), rhi::BufferUsage::Uniform, "Point shadow camera"}));
-                    m_device->UpdateBuffer(m_pointShadowCameras[face].Get(), 0,
-                                           Bytes(frameParameters.pointShadowMatrices[face]));
+                    m_device->UpdateBuffer(m_pointShadowCameras[face].Get(), 0, Bytes(m_localShadowMatrices[face]));
                     if (!canSplit ||
                         !m_pointShadowLayers->Partition(m_pointShadowFaceDraws[face], stationaryCasters[face], movingCasters[face]))
                         continue;
@@ -4362,7 +4419,7 @@ namespace PlutoGE::render
                     staticInfo.height = PointShadowAtlasHeight();
                     staticInfo.clearColor = staticInfo.clearDepth = false;
                     commands.BeginRendering(staticInfo);
-                    for (std::size_t face = 0; face < pointShadowCount * 6; ++face)
+                    for (std::size_t face = 0; face < PLUTO_LOCAL_SHADOW_FACES; ++face)
                     {
                         if (!staticRebuilds[face]) continue;
                         commands.ClearDepthRegion(faceRegion(face), 1.0f);
@@ -4384,10 +4441,10 @@ namespace PlutoGE::render
                 info.clearDepthValue = 1;
                 info.clearColor = info.clearDepth = !regionalPointClear;
                 if (!regionalPointClear)
-                    for (std::size_t face = pointShadowCount * 6; face < m_pointShadowFaces.size(); ++face)
-                        m_pointShadowFaces[face].Reset();
+                    for (std::size_t face = 0; face < m_pointShadowFaces.size(); ++face)
+                        if (!m_localShadowActive[face]) m_pointShadowFaces[face].Reset();
                 commands.BeginRendering(info);
-                for (std::size_t face = 0; face < pointShadowCount * 6; ++face)
+                for (std::size_t face = 0; face < PLUTO_LOCAL_SHADOW_FACES; ++face)
                 {
                     if (!pointFaceUpdates[face]) continue;
                     if (regionalPointClear)

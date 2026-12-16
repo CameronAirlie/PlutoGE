@@ -31,6 +31,7 @@ cbuffer VirtualShadowData : register(b1, space0) { VirtualShadowParameters vsm; 
 
 #include "SceneLightingParameters.slang"
 #include "LocalLightRecords.slang"
+#include "../include/PlutoGE/render/LocalShadowConfig.h"
 #include "LightClusters.slang"
 #include "SurfaceSunOcclusion.slang"
 #include "LightProfileSampling.slang"
@@ -739,21 +740,43 @@ float2 pointShadowUv(uint face, float3 ray)
 // the actual sampled texel, not the fragment's depth, remains valid across
 // perspective cube faces and avoids slope-dependent self-shadowing on side
 // faces. Returns false where the plane is edge-on or behind the light (lit).
-bool pointShadowPlaneDepth(uint row, uint face, float2 uv, float3 lightPosition, float3 receiverNormal,
+// The projected depth a shadow face (a perspective from PLUTO_LOCAL_SHADOW_NEAR to `range`, zero-to-one clip depth)
+// stores for a point `distance` along its axis.
+float localShadowDepth(float distance, float range)
+{
+    const float nearPlane = PLUTO_LOCAL_SHADOW_NEAR;
+    return range / (range - nearPlane) * (1.0 - nearPlane / max(distance, nearPlane));
+}
+// A local shadow atlas tile (LocalShadowConfig.h): xy its first texel, z a face's size in texels.
+float3 localShadowTile(uint code)
+{
+    const float cell = pointParameters.z * 0.5;
+    const uint index = code & (PLUTO_LOCAL_SHADOW_FULL_TILE - 1u);
+    return float3(float2(index % PLUTO_LOCAL_SHADOW_GRID_X, index / PLUTO_LOCAL_SHADOW_GRID_X) * cell,
+                  code >= PLUTO_LOCAL_SHADOW_FULL_TILE ? 2.0 * cell : cell);
+}
+float2 localShadowAtlasSize() { return float2(PLUTO_LOCAL_SHADOW_GRID_X, PLUTO_LOCAL_SHADOW_GRID_Y) * pointParameters.z * 0.5; }
+// The atlas texel `texel` (fractional, within face `face`'s square) of `tile`, as a texture coordinate.
+float2 localShadowAtlasUv(float3 tile, uint face, float2 texel)
+{
+    return (tile.xy + float2(face * tile.z, 0.0) + texel) / localShadowAtlasSize();
+}
+
+bool pointShadowPlaneDepth(float range, uint face, float2 uv, float3 lightPosition, float3 receiverNormal,
                            float planeDistance, float2 depthTransform, out float depth)
 {
     depth = 0.0;
     const float3 ray = pointShadowRay(face, uv);
     const float denominator = dot(receiverNormal, ray);
     if (abs(denominator) < 1.e-6 || planeDistance / denominator <= 0) return false;
-    const float4 clip = mul(pointShadowMatrices[row * 6 + face], float4(lightPosition + ray * (planeDistance / denominator), 1));
-    depth = (clip.z / clip.w) * depthTransform.x + depthTransform.y;
+    // The ray's component along the face axis is 1, so the plane point lies this far along it.
+    depth = localShadowDepth(planeDistance / denominator, range) * depthTransform.x + depthTransform.y;
     return true;
 }
 
 // One tap of the general filter. Texels past the face edge re-project onto
 // the cube face that owns their ray.
-float pointShadowReprojectedTap(uint row, uint face, float2 texel, float resolution, float3 lightPosition,
+float pointShadowReprojectedTap(float3 tile, float range, uint face, float2 texel, float resolution, float3 lightPosition,
                                 float3 receiverNormal, float planeDistance, float2 depthTransform)
 {
     const float3 tapRay = pointShadowRay(face, texel / resolution);
@@ -761,19 +784,22 @@ float pointShadowReprojectedTap(uint row, uint face, float2 texel, float resolut
     float2 tapUv = pointShadowUv(tapFace, tapRay);
     tapUv = (clamp(floor(tapUv * resolution), 0.0, resolution - 1.0) + 0.5) / resolution;
     float planeDepth;
-    if (!pointShadowPlaneDepth(row, tapFace, tapUv, lightPosition, receiverNormal, planeDistance, depthTransform, planeDepth))
+    if (!pointShadowPlaneDepth(range, tapFace, tapUv, lightPosition, receiverNormal, planeDistance, depthTransform, planeDepth))
         return 1.0;
-    const float depth = pointShadowAtlas.SampleLevel((tapUv + float2(tapFace, row)) / float2(6, 4), 0).r;
+    const float depth = pointShadowAtlas.SampleLevel(localShadowAtlasUv(tile, tapFace, tapUv * resolution), 0).r;
     // Only floating-point/raster precision bias remains necessary.
     return planeDepth - 0.000001 <= depth ? 1.0 : 0.0;
 }
 
-float evaluatePointShadow(uint row, float3 lightPosition, float3 world, float3 receiverNormal, float2 depthTransform)
+float evaluatePointShadow(uint code, float4 lightPositionRange, float3 world, float3 receiverNormal, float2 depthTransform)
 {
+    const float3 lightPosition = lightPositionRange.xyz;
+    const float range = lightPositionRange.w;
     float3 ray = world - lightPosition;
     if (dot(ray, ray) < 1.e-12) return 1.0;
     const uint face = pointShadowFace(ray);
-    const float resolution = pointParameters.z;
+    const float3 tile = localShadowTile(code);
+    const float resolution = tile.z;
     const float2 center = floor(pointShadowUv(face, ray) * resolution) + 0.5;
     const float planeDistance = dot(receiverNormal, ray);
     // Within one face, the cube projection is a perspective projection from
@@ -784,9 +810,9 @@ float evaluatePointShadow(uint row, float3 lightPosition, float3 world, float3 r
     // multiply-add. The nine atlas reads are then independent and branch-free.
     float depth0, depthX, depthY;
     if (all(center > 1.0) && all(center < resolution - 1.0) &&
-        pointShadowPlaneDepth(row, face, center / resolution, lightPosition, receiverNormal, planeDistance, depthTransform, depth0) &&
-        pointShadowPlaneDepth(row, face, (center + float2(1.0, 0.0)) / resolution, lightPosition, receiverNormal, planeDistance, depthTransform, depthX) &&
-        pointShadowPlaneDepth(row, face, (center + float2(0.0, 1.0)) / resolution, lightPosition, receiverNormal, planeDistance, depthTransform, depthY))
+        pointShadowPlaneDepth(range, face, center / resolution, lightPosition, receiverNormal, planeDistance, depthTransform, depth0) &&
+        pointShadowPlaneDepth(range, face, (center + float2(1.0, 0.0)) / resolution, lightPosition, receiverNormal, planeDistance, depthTransform, depthX) &&
+        pointShadowPlaneDepth(range, face, (center + float2(0.0, 1.0)) / resolution, lightPosition, receiverNormal, planeDistance, depthTransform, depthY))
     {
         const float3 centerRay = pointShadowRay(face, center / resolution);
         const float3 denominators = float3(dot(receiverNormal, centerRay),
@@ -797,7 +823,7 @@ float evaluatePointShadow(uint row, float3 lightPosition, float3 world, float3 r
         [unroll] for (int y = -1; y <= 1; ++y)
             [unroll] for (int x = -1; x <= 1; ++x)
             {
-                const float depth = pointShadowAtlas.SampleLevel(((center + float2(x, y)) / resolution + float2(face, row)) / float2(6, 4), 0).r;
+                const float depth = pointShadowAtlas.SampleLevel(localShadowAtlasUv(tile, face, center + float2(x, y)), 0).r;
                 // The plane can still turn edge-on between the solved texels.
                 const float denominator = denominators.x + x * denominators.y + y * denominators.z;
                 const bool facing = abs(denominator) >= 1.e-6 && planeDistance / denominator > 0;
@@ -808,8 +834,46 @@ float evaluatePointShadow(uint row, float3 lightPosition, float3 world, float3 r
     float visibility = 0;
     for (int y = -1; y <= 1; ++y)
         for (int x = -1; x <= 1; ++x)
-            visibility += pointShadowReprojectedTap(row, face, center + float2(x, y), resolution, lightPosition,
+            visibility += pointShadowReprojectedTap(tile, range, face, center + float2(x, y), resolution, lightPosition,
                                                     receiverNormal, planeDistance, depthTransform) / 9.0;
+    return visibility;
+}
+
+// A spot light's shadow face in the local shadow atlas (spots without a virtual shadow map): a perspective over the outer
+// cone from the light along its axis, with the basis BasicRenderer builds (forward, and up the world's y unless the
+// spot points nearly along it). 3 x 3 comparisons, the receiver pushed off its surface by about a texel.
+float evaluateSpotAtlasShadow(uint light, float3 world, float3 normal, float3 toLight)
+{
+    const float3 position = localLightRecords[light].positionRange.xyz;
+    const float range = localLightRecords[light].positionRange.w;
+    const float3 forward = localLightRecords[light].directionSpot.xyz;
+    const float3 worldUp = abs(forward.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0);
+    const float3 side = normalize(cross(forward, worldUp));
+    const float3 up = cross(side, forward);
+    const float outerCos = clamp(localLightRecords[light].settings.z, 0.01, 0.9999);
+    const float tanHalf = sqrt(1.0 - outerCos * outerCos) / outerCos;
+    const float3 tile = localShadowTile(uint(localLightRecords[light].settings.x));
+    if (dot(normal, toLight) < 0.0) normal = -normal;
+    const float along = dot(world - position, forward);
+    if (along <= PLUTO_LOCAL_SHADOW_NEAR) return 1.0;
+    // A texel spans this much world at the receiver; offset along the normal by that, more at grazing angles.
+    const float texelWorld = 2.0 * along * tanHalf / tile.z;
+    const float slope = 1.0 - saturate(dot(normal, toLight));
+    const float3 receiver = world + normal * texelWorld * (1.0 + 2.0 * slope);
+    const float3 offset = receiver - position;
+    const float distance = max(dot(offset, forward), PLUTO_LOCAL_SHADOW_NEAR);
+    float2 uv = float2(dot(offset, side), dot(offset, up)) / (distance * tanHalf) * 0.5 + 0.5;
+    if (pointParameters.y > 0.5) uv.y = 1.0 - uv.y;
+    if (any(uv <= 0.0) || any(uv >= 1.0)) return 1.0;
+    const float depth = localShadowDepth(distance, range) - 0.00001;
+    const float2 center = floor(uv * tile.z) + 0.5;
+    float visibility = 0.0;
+    [unroll] for (int y = -1; y <= 1; ++y)
+        [unroll] for (int x = -1; x <= 1; ++x)
+        {
+            const float2 texel = clamp(center + float2(x, y), 0.5, tile.z - 0.5);
+            visibility += depth <= pointShadowAtlas.SampleLevel(localShadowAtlasUv(tile, 0, texel), 0).r ? 1.0 / 9.0 : 0.0;
+        }
     return visibility;
 }
 
@@ -1884,11 +1948,10 @@ void accumulateLocalLights(LocalLightReceiver receiver, BrdfSurface brdf, Surfac
         const float3 shadowReceiver = farNdotL > 0.0 && dot(receiver.planeNormal, l) < 0.0 ? -receiver.planeNormal : receiver.planeNormal;
         // Standard lighting scales by nl, so surfaces facing away from the
         // light need no shadow lookup. Custom graph lighting receives visibility.
-        if (localLightRecords[light].settings.x >= 0.0 && (customLighting || nl > 0.0 || farNdotL > 0.0))
-        {
-            const uint row = uint(localLightRecords[light].settings.x);
-            visibility = evaluatePointShadow(row, localLightRecords[light].positionRange.xyz, shadowPosition, shadowReceiver, localLightRecords[light].settings.yz);
-        }
+        if (localLightType(light) == LocalLightPoint && localLightRecords[light].settings.x >= 0.0 &&
+            (customLighting || nl > 0.0 || farNdotL > 0.0))
+            visibility = evaluatePointShadow(uint(localLightRecords[light].settings.x), localLightRecords[light].positionRange,
+                                             shadowPosition, shadowReceiver, localLightRecords[light].settings.yz);
         float attenuation = (1.0 - smoothstep(range * 0.9, range, distance)) / max(distance * distance, 0.0001);
         // Its photometric profile towards the receiver, from the emitter's centre (points and spots; rectangles have none).
         attenuation *= localLightProfile(light, -offset / max(distance, 0.0001));
@@ -1900,6 +1963,8 @@ void accumulateLocalLights(LocalLightReceiver receiver, BrdfSurface brdf, Surfac
             if (attenuation > 0 && localLightRecords[light].settings.y >= 0)
                 visibility = evaluateSpotVirtualShadow(uint(localLightRecords[light].settings.y), shadowPosition,
                     shadowReceiver, l, receiver.worldDx, receiver.worldDy);
+            else if (attenuation > 0 && localLightRecords[light].settings.x >= 0)
+                visibility = evaluateSpotAtlasShadow(light, shadowPosition, shadowReceiver, l);
         }
         if (farNdotL > 0.0)
             lighting += receiver.diffuseTransmittance / PI * farNdotL * lightColor * attenuation * visibility;

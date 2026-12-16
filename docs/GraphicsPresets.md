@@ -71,6 +71,7 @@ scripts that lack the new id get its tier value or "no cap".
 | Shadows | Force cascaded shadows (`cascadedShadows`) | | Forced | Forced | Authored | Authored |
 | Shadows | Spot light shadows (`spotShadowResolution`) | 512–2048 | 512 | 1024 | 2048 | 2048 |
 | Shadows | Point light shadows (`pointShadowResolution`) | 128–512 | 256 | 512 | 512 | 512 |
+| Shadows | Shadowed local lights (`localShadowMaps`) | 0–32 | 4 | 8 | 16 | 32 |
 | Shadows | Contact / traced shadows, foliage shadow sway | | Off | On | On | On |
 | Shadows | Contact-hardening shadows (`contactHardeningShadows`) | | Off | Off | On | On |
 | Shadows | Distant shadows (`distantShadows`) | | On | On | On | On |
@@ -120,8 +121,10 @@ the renderer's CPU binning and GPU culling of binned instances (`BasicLighting::
 skips decals whose projector box lies wholly farther away; decals have no authored draw distance, so this is the only
 limit.
 
-**Spot light shadows** caps `BasicLighting::virtualShadowSpotResolution`. **Point light shadows** caps
-`BasicLighting::pointShadowResolution`, each cube face's size in the point shadow atlas (6 × 4 faces: 3072 × 2048 at
+**Spot light shadows** caps `BasicLighting::virtualShadowSpotResolution`. **Shadowed local lights** caps
+`BasicLighting::localShadowMapLimit`, how many point and spot lights get a shadow map in the local shadow atlas
+(docs/LOCAL_LIGHT_SHADOWS.md); more lights share it at half resolution. **Point light shadows** caps
+`BasicLighting::pointShadowResolution`, each full-size face's size in the local shadow atlas (6 × 4 faces: 3072 × 2048 at
 512, 1536 × 1024 at 256, a quarter of the memory and fill). A change rebuilds the atlases and their face caches
 (`BasicRenderer::ApplyPointShadowResolution`); the shaders read the face size from the frame parameters.
 

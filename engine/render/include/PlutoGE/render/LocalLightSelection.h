@@ -25,11 +25,12 @@ namespace PlutoGE::render
     };
 
     // How many lights of each type the renderer shades and gives shadow maps (BasicRenderer shades PLUTO_MAX_LOCAL_LIGHTS
-    // of any type; points have 4 shadow cubes, spots PLUTO_VSM_SPOT_COUNT pages).
+    // of any type; points get cubes in the local shadow atlas, spots PLUTO_VSM_SPOT_COUNT virtual shadow maps and then
+    // atlas faces; LocalShadowConfig.h).
     struct LocalLightSelectionBudget
     {
         std::size_t points = 256, spots = 256, total = 256;
-        std::size_t pointShadows = 4, spotShadows = 4;
+        std::size_t pointShadows = 16, spotShadows = 20;
     };
 
     // Chooses which local lights a view shades and which get its few shadow maps, by importance rather than scene

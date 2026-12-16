@@ -3,11 +3,13 @@
 // maps (LocalLightSelector).
 #include "lighting/LightVisibilitySlots.h"
 #include "lighting/LocalLightPacking.h"
+#include "lighting/LocalShadowAtlasLayout.h"
 #include "PlutoGE/render/LocalLightSelection.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <array>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -241,6 +243,57 @@ namespace
         });
         Check(visited == PLUTO_FRAME_LOCAL_LIGHTS, "Not every frame light was visited");
     }
+
+    // The local shadow atlas plan: tiles never overlap, the most important keep full-size faces, and nothing is
+    // silently lost.
+    void CheckLocalShadowLayout()
+    {
+        using namespace PlutoGE::render;
+        const auto overlapFree = [](const std::vector<std::uint8_t> &points, const LocalShadowLayout &layout)
+        {
+            std::array<int, PLUTO_LOCAL_SHADOW_GRID_X * PLUTO_LOCAL_SHADOW_GRID_Y> owner;
+            owner.fill(-1);
+            for (std::size_t index = 0; index < layout.tiles.size(); ++index)
+            {
+                const auto &tile = layout.tiles[index];
+                if (!tile.Valid()) continue;
+                const int face = tile.full ? 2 : 1, width = points[index] ? 6 * face : face;
+                for (int y = tile.cellY; y < tile.cellY + face; ++y)
+                    for (int x = tile.cellX; x < tile.cellX + width; ++x)
+                    {
+                        if (x >= PLUTO_LOCAL_SHADOW_GRID_X || y >= PLUTO_LOCAL_SHADOW_GRID_Y) return false;
+                        auto &cell = owner[std::size_t(y * PLUTO_LOCAL_SHADOW_GRID_X + x)];
+                        if (cell >= 0) return false;
+                        cell = int(index);
+                    }
+            }
+            return true;
+        };
+        // Four points: the whole atlas at full size, as the old fixed layout had it.
+        std::vector<std::uint8_t> four(4, 1);
+        auto layout = PlanLocalShadowTiles(four);
+        Check(layout.full == 4 && layout.half == 0 && layout.dropped == 0, "Four point lights keep full-size cubes");
+        Check(overlapFree(four, layout), "Four point cubes overlap");
+        // Eight points: the most important stay full, the rest go half size.
+        std::vector<std::uint8_t> eight(8, 1);
+        layout = PlanLocalShadowTiles(eight);
+        Check(layout.dropped == 0 && layout.full == 2 && layout.half == 6, "Eight point lights share the atlas 2 full + 6 half");
+        Check(layout.tiles[0].full && !layout.tiles[7].full, "The most important point light lost its full-size cube first");
+        Check(overlapFree(eight, layout), "Eight point cubes overlap");
+        // Mixed points and spots, then more than the atlas holds: the least important go without and are counted.
+        std::vector<std::uint8_t> mixed{1, 0, 1, 0, 0, 1, 0, 1, 0, 0};
+        layout = PlanLocalShadowTiles(mixed);
+        Check(layout.dropped == 0 && overlapFree(mixed, layout), "Mixed point and spot shadows did not pack");
+        std::vector<std::uint8_t> crowded(20, 1);
+        layout = PlanLocalShadowTiles(crowded);
+        Check(layout.dropped == 4 && layout.full + layout.half == 16, "Twenty point lights did not keep 16 and drop 4");
+        Check(!layout.tiles[19].Valid() && layout.tiles[0].Valid(), "The least important point light kept its shadow");
+        Check(overlapFree(crowded, layout), "Sixteen half-size point cubes overlap");
+        // The tile code BasicLit.slang decodes.
+        LocalShadowTile tile{3, 2, true};
+        Check(tile.Code() == float(2 * PLUTO_LOCAL_SHADOW_GRID_X + 3 + PLUTO_LOCAL_SHADOW_FULL_TILE), "Tile code layout changed");
+        Check(tile.FaceX(1, 256) == 3 * 256 + 512 && tile.FaceY(256) == 512 && tile.FaceSize(256) == 512, "Tile face placement");
+    }
 }
 
 int main()
@@ -250,6 +303,7 @@ int main()
         CheckSlots();
         CheckSelection();
         CheckPacking();
+        CheckLocalShadowLayout();
         std::cout << "PASS: light visibility slots, id table and local light selection\n";
         return 0;
     }

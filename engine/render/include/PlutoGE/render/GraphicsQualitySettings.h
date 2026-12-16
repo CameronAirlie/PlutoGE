@@ -262,6 +262,12 @@ namespace PlutoGE::render
                     "stores less; a change rebuilds the point shadow atlas.",
                     Shadows, Resolution, &Q::pointShadowResolution, double(Q::MinPointShadowResolution),
                     double(Q::MaxPointShadowResolution), {256, 512, 512, 512}},
+                GraphicsQualitySetting{"localShadowMaps", "Shadowed local lights",
+                    "Caps how many point and spot lights get a shadow map in the shared local shadow atlas, most "
+                    "important first (spots with a virtual shadow map do not count). Lights past it shine through "
+                    "walls unless traced shadows stop them. More lights share the atlas at lower resolution.",
+                    Shadows, Count, &Q::localShadowMaps, double(Q::MinLocalShadowMaps), double(Q::MaxLocalShadowMaps),
+                    {4, 8, 16, 32}},
                 Allow("contactShadows", "Contact shadows",
                     "Allows screen-space contact shadows from the sun and local lights.", Shadows, &Q::contactShadows,
                     {0, 1, 1, 1}),

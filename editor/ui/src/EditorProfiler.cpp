@@ -456,6 +456,8 @@ namespace PlutoGE::ui
                << rhiScene.materialPreparationHits << " reused\n";
         report << "RHI shader graph draws: " << rhiScene.graphSpecializedDraws << " specialised / "
                << rhiScene.graphInterpretedDraws << " interpreted (pending, unsupported backend or no Slang runtime)\n";
+        report << "RHI local shadows: " << rhiScene.localShadowMaps << " in the atlas, " << rhiScene.droppedLocalShadows
+               << " casters without one\n";
         report << "RHI local lights: " << rhiScene.shadedLocalLights << " shaded, " << rhiScene.droppedLocalLights
                << " over the budget (unlit)\n";
         report << "RHI occlusion mode: " << render::OcclusionModeName(rhiScene.occlusionMode)

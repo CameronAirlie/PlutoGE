@@ -18,6 +18,7 @@
 #include "PlutoGE/render/ImpostorLayout.h"
 #include "PlutoGE/render/LightProfile.h"
 #include "PlutoGE/render/LightCookieConfig.h"
+#include "PlutoGE/render/LocalShadowConfig.h"
 #include "PlutoGE/render/LocalLight.h"
 #include "PlutoGE/render/LodDistanceScale.h"
 #include "PlutoGE/render/Outline.h"
@@ -1143,6 +1144,9 @@ namespace PlutoGE::render
         // Each shadowed point light's cube-face size in texels (the point shadow atlas is 6 x 4 faces), a power of two
         // in [MinPointShadowResolution, MaxPointShadowResolution]. A change rebuilds the atlas. GraphicsQuality caps it.
         std::uint32_t pointShadowResolution = 512;
+        // Most local lights given a shadow map in the local light shadow atlas (shadowed points, and spots without a
+        // virtual shadow map), most important first; the rest are reported in FrameStats::droppedLocalShadows.
+        std::size_t localShadowMapLimit = PLUTO_LOCAL_SHADOW_POINTS + PLUTO_LOCAL_SHADOW_SPOTS;
         // The scene's wind (WindComponent, SceneEnvironment.cpp). Calm by default: draws with a foliage wind response
         // then render exactly as rigid geometry.
         SceneWindSettings wind{};
@@ -1422,6 +1426,10 @@ namespace PlutoGE::render
         std::size_t droppedLocalLights = 0;
         // Spot lights this frame whose cookie found no atlas layer (PLUTO_LIGHT_COOKIE_CAPACITY): shone uncookied.
         std::uint32_t overflowedLightCookies = 0;
+        // Local lights with a shadow map in the local light shadow atlas, and shadow-casting lights left without one
+        // (past BasicLighting::localShadowMapLimit or the atlas's room).
+        std::size_t localShadowMaps = 0;
+        std::size_t droppedLocalShadows = 0;
         // Light-cluster culling dispatches; unchanged views and lights reuse the previous masks.
         std::uint32_t lightClusterUpdates = 0;
         // Opaque draws submitted through GPU-driven multi-draw indirect calls, those calls, and live bindless materials.
@@ -2362,9 +2370,16 @@ namespace PlutoGE::render
         bool m_pointShadowCacheValid = false;
         rhi::Texture m_pointShadowColor;
         rhi::Texture m_pointShadowDepth;
-        std::array<rhi::Buffer, 24> m_pointShadowCameras;
-        std::array<ShadowFaceCache, 24> m_pointShadowFaces;
-        std::array<std::vector<std::size_t>, 24> m_pointShadowFaceDraws;
+        // Face slots of the local light shadow atlas (LocalShadowConfig.h): each shadowed point's six faces, then one per
+        // atlas-shadowed spot. Placed per frame by PlanLocalShadowTiles; inactive slots draw nothing.
+        std::array<rhi::Buffer, PLUTO_LOCAL_SHADOW_FACES> m_pointShadowCameras;
+        std::array<ShadowFaceCache, PLUTO_LOCAL_SHADOW_FACES> m_pointShadowFaces;
+        std::array<std::vector<std::size_t>, PLUTO_LOCAL_SHADOW_FACES> m_pointShadowFaceDraws;
+        std::array<glm::mat4, PLUTO_LOCAL_SHADOW_FACES> m_localShadowMatrices{};
+        std::array<rhi::Scissor, PLUTO_LOCAL_SHADOW_FACES> m_localShadowRegions{};
+        std::array<bool, PLUTO_LOCAL_SHADOW_FACES> m_localShadowActive{};
+        std::size_t m_localShadowFaceCount = 0;
+        std::vector<std::uint32_t> m_localShadowRequestIds;
         // Stationary casters of each face, kept in a static copy of the atlas
         // and seeded in when a moving caster changes the face (PointShadowLayers).
         std::unique_ptr<PointShadowLayers> m_pointShadowLayers;

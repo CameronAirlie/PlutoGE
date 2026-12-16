@@ -179,6 +179,19 @@ struct VertexOutput
 #endif
 };
 
+// Motion vectors (UV units) are stored in half precision (BasicRenderer::MotionVectorFormat): clamp so a vertex near
+// the camera plane cannot overflow to infinity. 32 screens of motion is already "no history".
+float2 clampMotion(float2 motion)
+{
+    return clamp(motion, -32.0, 32.0);
+}
+
+float4 clipMotion(float4 currentClip, float4 previousClip)
+{
+    return float4(clampMotion((currentClip.xy / max(abs(currentClip.w), 0.00001) -
+                               previousClip.xy / max(abs(previousClip.w), 0.00001)) * 0.5), 0.0, 1.0);
+}
+
 struct FragmentOutput
 {
     float4 color : SV_Target0;
@@ -2191,8 +2204,7 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
         output.color = float4(sampledColor.rgb + surfaceEmission, sampledColor.a);
         output.normal = float4(normal * 0.5 + 0.5, 1.0);
         output.material = float4(materialMetallic, materialRoughness, length(surfaceEmission), 1.0);
-        output.motion = float4((input.currentClip.xy / max(abs(input.currentClip.w), 0.00001) -
-                               input.previousClip.xy / max(abs(input.previousClip.w), 0.00001)) * 0.5, 0.0, 1.0);
+        output.motion = clipMotion(input.currentClip, input.previousClip);
         output.albedo = float4(sampledColor.rgb, 1.0);
         output.debug = float4(saturate(input.objectDebug), 0.0, 1.0, 1.0);
         return output;
@@ -2205,8 +2217,7 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
         output.color = float4(sampledColor.rgb + surfaceEmission, sampledColor.a);
         output.normal = float4(normal * 0.5 + 0.5, 1);
         output.material = float4(materialMetallic, materialRoughness, length(surfaceEmission), 1.0);
-        output.motion = float4((input.currentClip.xy / max(abs(input.currentClip.w), 0.00001) -
-                               input.previousClip.xy / max(abs(input.previousClip.w), 0.00001)) * 0.5, 0, 1);
+        output.motion = clipMotion(input.currentClip, input.previousClip);
         output.albedo = float4(sampledColor.rgb, 1.0);
         output.debug = float4(saturate(input.objectDebug), 0, 1, 1);
         return output;
@@ -2697,7 +2708,7 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
     // Signed current-minus-previous displacement in normalized Y-up units.
     // Temporal upscaler adapters convert direction and texture orientation.
     // Keeping the buffer unbiased preserves sub-pixel precision around zero.
-    output.motion = float4((currentNdc - previousNdc) * 0.5, 0.0, 1.0);
+    output.motion = float4(clampMotion((currentNdc - previousNdc) * 0.5), 0.0, 1.0);
     // Alpha carries the far side's response for the passes rebuilding ambient light (DiffuseResponse.slang).
     output.albedo = float4(sampledColor.rgb, encodeFoliageTransmittance(diffuseTransmittance, sampledColor.rgb));
     output.debug = float4(saturate(input.objectDebug), normalizedCascade,
@@ -2727,7 +2738,7 @@ FragmentOutput shadeFragment(VertexOutput input, bool frontFacing, SurfaceDeriva
         output.color = float4(color,1);
         output.normal = float4(n*0.5+0.5,1);
         output.material = float4(0,1,0,1);
-        output.motion = float4((input.currentClip.xy/max(abs(input.currentClip.w),0.00001)-input.previousClip.xy/max(abs(input.previousClip.w),0.00001))*0.5,0,1);
+        output.motion = clipMotion(input.currentClip, input.previousClip);
         output.albedo = float4(0,0,0,1);
         output.debug = float4(0,0,1,1);
         return output;
@@ -2741,8 +2752,7 @@ FragmentOutput shadeFragment(VertexOutput input, bool frontFacing, SurfaceDeriva
         output.color = float4(baseColor.rgb, 1.0);
         output.normal = float4(normalize(input.worldNormal) * 0.5 + 0.5, 1.0);
         output.material = float4(0.0, 1.0, length(baseColor.rgb), 1.0);
-        output.motion = float4((input.currentClip.xy / max(abs(input.currentClip.w), 0.00001) -
-                               input.previousClip.xy / max(abs(input.previousClip.w), 0.00001)) * 0.5, 0.0, 1.0);
+        output.motion = clipMotion(input.currentClip, input.previousClip);
         output.albedo = float4(0.0, 0.0, 0.0, 1.0);
         output.debug = float4(0.0, 0.0, 1.0, 1.0);
         return output;
@@ -2753,8 +2763,7 @@ FragmentOutput shadeFragment(VertexOutput input, bool frontFacing, SurfaceDeriva
         output.color = float4(0.5, 0.5, 0.5, 1);
         output.normal = float4(normalize(input.worldNormal) * 0.5 + 0.5, 1);
         output.material = float4(0, 1, 0, 1);
-        output.motion = float4((input.currentClip.xy / max(abs(input.currentClip.w), 0.00001) -
-                               input.previousClip.xy / max(abs(input.previousClip.w), 0.00001)) * 0.5, 0, 1);
+        output.motion = clipMotion(input.currentClip, input.previousClip);
         output.albedo = float4(0.5, 0.5, 0.5, 1);
         output.debug = float4(saturate(input.objectDebug), 0, 1, 1);
         return output;

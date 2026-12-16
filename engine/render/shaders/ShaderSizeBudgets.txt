@@ -20,7 +20,8 @@ BasicLitStandardIndirect.fragment.spv 516096
 # 2026-12-16 (renderer-parity step 3): the local shadow atlas's spot faces (evaluateSpotAtlasShadow) add 3 KB.
 BasicLitTerrain.fragment.spv 671744
 BasicLitTerrainIndirect.fragment.spv 667648
-BasicLitBindless.fragment.spv 520192
+# 2026-12-16 (renderer-parity step 9): motion writes clamp before the half-precision motion target (clipMotion): +92 bytes.
+BasicLitBindless.fragment.spv 524288
 BasicLitGrass.fragment.spv 520192
 BasicLitImpostor.fragment.spv 520192
 # Glass grew 11% on 2026-12-01 (fog volumes and light glow on the camera-to-pane fog, FogMedia.slang's analytic

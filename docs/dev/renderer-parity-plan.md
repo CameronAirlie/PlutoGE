@@ -29,7 +29,7 @@ each step has to meet the editor rules below before it counts as done.
 | 6 | Histogram auto exposure (percentile clip, centre weighting) | Post | Done |
 | 7 | Hillaire LUT sky (transmittance, multi-scatter, sky-view, aerial perspective) | Sky | Done (bakes, DDGI, ocean stay analytic) |
 | 8 | HDR10 / scRGB display output | Output | Done |
-| 9 | RG16F motion vectors | Bandwidth | Planned |
+| 9 | RG16F motion vectors | Bandwidth | Done |
 | 10 | Back-face culled shadow casters for closed meshes (auto-detected at import) | Bandwidth | Planned |
 | 11 | Quantised vertex format + position-only stream | Bandwidth | Planned |
 | 12 | Fused post passes (exposure apply, bloom composite, CA, vignette/grain, sharpen) | Bandwidth | Planned |
@@ -268,3 +268,31 @@ Tests: `PlutoGEVulkanHdrOutputTests` (`--hdr-output`):
 `PlutoGEModelAssetTests` covers the manifest round trip.
 
 Not verified: output on a real HDR display (none on the test machine), and the cost of the encoder pass.
+
+## Step 9: RG16F motion vectors
+
+Before, the motion target was RG32F: 8 bytes a pixel, written by every opaque draw and read by TAA, FSR 2/DLSS,
+SSAO/SSGI reprojection, VCT history, motion blur and the camera stack.
+
+- **Format.** A new RHI format, `rhi::Format::R16G16Float`, has Vulkan mapping and readback.
+  `BasicRenderer::MotionVectorFormat` names it, and every pass that writes or reads the motion target declares it:
+  - the G-buffer layouts (`GeometryRendering.cpp`);
+  - background motion (`TemporalReconstructionPasses.cpp`);
+  - the camera stack's temporal composite.
+
+  The camera stack's own reprojection metadata stays RG32F.
+- **Precision.** Motion is in UV units. Half precision's relative error is 2^-11, so at 1920 pixels wide a motion of
+  100 pixels is off by under 0.05 pixels.
+- **Clamping.** Writes go through `BasicLit.slang clipMotion` / `clampMotion`, which clamp motion to 32 screens. A
+  vertex at the camera plane (w clamped to 1e-5) therefore cannot overflow to infinity.
+- **Bandwidth.** At 1280 x 720 the target drops from 7.4 MB to 3.7 MB, which halves its write and each reader's
+  fetches.
+- **Editor.** Nothing to set: the change is internal and has no quality row.
+
+Tests:
+- the existing motion suites pass unchanged: TemporalMotion, Fsr2, RenderScale, CameraStack, (GPU) Skinning, SSAO,
+  SSGI, DdgiMovingCamera, OrthographicUpscaler and UpscalerSmoke;
+- `PlutoGEVulkanTemporalMotionTests` now also requires every motion value to be finite;
+- `BasicLitBindless` grew 92 bytes (budget raised).
+
+Not measured: the time saved. Expected below 0.1 ms on the Vega 8, under the benchmark's noise.

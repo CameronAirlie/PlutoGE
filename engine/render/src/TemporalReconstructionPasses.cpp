@@ -1,5 +1,6 @@
 #include "TemporalReconstructionPasses.h"
 #include "PostProcessParameterBlock.h"
+#include "PlutoGE/render/BasicRenderer.h"
 
 #include <algorithm>
 #include <cmath>
@@ -10,7 +11,7 @@ namespace PlutoGE::render
     namespace
     {
         // Must match the geometry pass's motion target and the upscaler output.
-        constexpr rhi::Format MotionFormat = rhi::Format::R32G32Float;
+        constexpr rhi::Format MotionFormat = BasicRenderer::MotionVectorFormat;
         constexpr rhi::Format ColorFormat = rhi::Format::R16G16B16A16Float;
         // Bindings declared by BackgroundMotion.slang and UpscalerSharpening.slang.
         constexpr std::uint32_t ParametersSlot = 0, SourceSlot = 1, DepthSlot = 2;

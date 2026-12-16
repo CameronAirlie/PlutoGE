@@ -64,6 +64,7 @@ namespace PlutoGE::render::rhi
         case Format::R32Float:
         case Format::R32Uint:
         case Format::D32Float:
+        case Format::R16G16Float:
             return 4;
         case Format::R16G16B16A16Float:
         case Format::R32G32Float:

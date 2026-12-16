@@ -69,7 +69,7 @@ namespace PlutoGE::render
             if (layout < GeometryOutputLayout::Surface)
             {
                 descriptor.colorFormats = {rhi::Format::R16G16B16A16Float};
-                if (layout == GeometryOutputLayout::ColorMotion) descriptor.colorFormats.push_back(rhi::Format::R32G32Float);
+                if (layout == GeometryOutputLayout::ColorMotion) descriptor.colorFormats.push_back(BasicRenderer::MotionVectorFormat);
                 return;
             }
             const auto outputs = layout == GeometryOutputLayout::Surface || layout == GeometryOutputLayout::SurfaceIndirect ? 5u
@@ -94,7 +94,7 @@ namespace PlutoGE::render
             if (!target) target = rhi::Texture(*m_device, m_device->CreateTexture(
                 {m_width, m_height, format, rhi::TextureUsage::ColorAttachment, name, true}));
         };
-        if (layout != GeometryOutputLayout::Color) ensure(m_motionTarget, rhi::Format::R32G32Float, "G-buffer motion");
+        if (layout != GeometryOutputLayout::Color) ensure(m_motionTarget, MotionVectorFormat, "G-buffer motion");
         if (layout >= GeometryOutputLayout::Surface)
         {
             ensure(m_normalTarget, rhi::Format::R8G8B8A8Unorm, "G-buffer normals");

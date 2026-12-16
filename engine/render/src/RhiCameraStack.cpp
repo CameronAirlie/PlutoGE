@@ -125,8 +125,9 @@ namespace PlutoGE::render
         rhi::GraphicsPipelineDescriptor descriptor;
         descriptor.vertexShader = shaders.Load("CameraStackTemporalComposite", "vertex");
         descriptor.fragmentShader = shaders.Load("CameraStackTemporalComposite", "fragment");
+        // The base renderer's colour, normals, motion (BasicRenderer::MotionVectorFormat) and this stack's metadata.
         descriptor.colorFormats = {rhi::Format::R16G16B16A16Float, rhi::Format::R8G8B8A8Unorm,
-                                   rhi::Format::R32G32Float, rhi::Format::R32G32Float};
+                                   BasicRenderer::MotionVectorFormat, rhi::Format::R32G32Float};
         descriptor.depthFormat = rhi::Format::D32Float;
         descriptor.depthTest = descriptor.depthWrite = true;
         descriptor.depthCompare = rhi::CompareOperation::Always;

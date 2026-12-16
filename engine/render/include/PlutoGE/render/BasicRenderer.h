@@ -1771,6 +1771,9 @@ namespace PlutoGE::render
         void ReuseDirectionalShadowsForFrame(VirtualShadowReceivers receivers) noexcept { m_reusedShadowReceivers = receivers; }
 
         [[nodiscard]] rhi::TextureHandle GetColorTexture() const noexcept { return m_outputColor; }
+        // Screen motion in UV units, half precision (4 bytes a pixel; RG32F before 2026-12). Every pass writing or
+        // reading the motion target declares this; BasicLit.slang clampMotion keeps writes finite.
+        static constexpr rhi::Format MotionVectorFormat = rhi::Format::R16G16Float;
         // HDR output (docs/HDR_OUTPUT.md). The headroom is the display's peak over paper white; above 1 tone mapping
         // spreads highlights up to it and the frame keeps them in GetDisplayHdrTexture, the display target's twin
         // before UI and outlines, for DisplayOutputEncoder. 0 or 1 is SDR.

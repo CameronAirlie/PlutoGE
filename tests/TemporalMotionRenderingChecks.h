@@ -207,6 +207,9 @@ void CheckBackgroundMotion(PlutoGE::render::BasicRenderer &renderer, ReadColor r
     const auto motion = readFloat(renderer.GetMotionTexture());
     if (color.size() != size * size * 4 || motion.size() != size * size * 4)
         throw std::runtime_error("Background motion readback failed");
+    // The motion target is half precision (BasicRenderer::MotionVectorFormat): every value must stay finite.
+    for (const float value : motion)
+        if (!std::isfinite(value)) throw std::runtime_error("Half-precision motion holds a non-finite value");
     const unsigned row = size / 2;
     unsigned edge = 0;
     for (unsigned x = 1; x < size && !edge; ++x)

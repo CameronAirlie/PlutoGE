@@ -936,7 +936,7 @@ namespace PlutoGE::render
             descriptor.vertexShader = shaders.vertex;
             descriptor.fragmentShader = shaders.fragment;
             descriptor.colorFormats = {rhi::Format::R16G16B16A16Float, rhi::Format::R8G8B8A8Unorm,
-                                       rhi::Format::R8G8B8A8Unorm, rhi::Format::R32G32Float,
+                                       rhi::Format::R8G8B8A8Unorm, MotionVectorFormat,
                                        rhi::Format::R8G8B8A8Unorm, rhi::Format::R16G16B16A16Float, rhi::Format::R16G16B16A16Float, rhi::Format::R16G16B16A16Float};
             descriptor.resourceBindings = {
                 {27,0,27,rhi::ResourceBindingType::SampledTexture,rhi::ShaderStageMask::Fragment},

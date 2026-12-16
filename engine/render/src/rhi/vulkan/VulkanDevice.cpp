@@ -97,6 +97,8 @@ namespace PlutoGE::render::rhi::vulkan
                 return VK_FORMAT_R32_UINT;
             case Format::R32G32Float:
                 return VK_FORMAT_R32G32_SFLOAT;
+            case Format::R16G16Float:
+                return VK_FORMAT_R16G16_SFLOAT;
             case Format::R32G32B32Float:
                 return VK_FORMAT_R32G32B32_SFLOAT;
             case Format::R32G32B32A32Float:
@@ -130,6 +132,7 @@ namespace PlutoGE::render::rhi::vulkan
             case Format::R8G8B8A8Srgb:
             case Format::R32Float:
             case Format::R32Uint:
+            case Format::R16G16Float:
                 return 4;
             case Format::R32G32Float:
                 return 8;
@@ -156,7 +159,8 @@ namespace PlutoGE::render::rhi::vulkan
                 return static_cast<std::byte>(static_cast<std::uint8_t>(
                     std::lround(std::clamp(value, 0.0f, 1.0f) * 255.0f)));
             };
-            const std::size_t channelCount = format == Format::R32Float || format == Format::R32Uint ? 1 : format == Format::R32G32Float  ? 2
+            const std::size_t channelCount = format == Format::R32Float || format == Format::R32Uint ? 1
+                                             : format == Format::R32G32Float || format == Format::R16G16Float ? 2
                                                                                                        : format == Format::R32G32B32Float ? 3
                                                                                                                                           : 4;
             for (std::size_t pixel = 0; pixel < pixelCount; ++pixel)
@@ -166,10 +170,10 @@ namespace PlutoGE::render::rhi::vulkan
                     const auto value = reinterpret_cast<const std::uint32_t *>(source)[pixel];
                     result[pixel * 4] = static_cast<std::byte>(static_cast<std::uint8_t>(std::min(value, 255u)));
                 }
-                else if (format == Format::R16G16B16A16Float)
+                else if (format == Format::R16G16B16A16Float || format == Format::R16G16Float)
                 {
-                    const auto *values = reinterpret_cast<const std::uint16_t *>(source) + pixel * 4;
-                    for (std::size_t channel = 0; channel < 4; ++channel)
+                    const auto *values = reinterpret_cast<const std::uint16_t *>(source) + pixel * channelCount;
+                    for (std::size_t channel = 0; channel < channelCount; ++channel)
                         result[pixel * 4 + channel] = encode(glm::unpackHalf1x16(values[channel]));
                 }
                 else
@@ -5577,7 +5581,7 @@ namespace PlutoGE::render::rhi::vulkan
             const bool sampled = descriptor.usage == TextureUsage::Sampled || descriptor.sampled;
             const bool uncompressed = descriptor.format == Format::R8G8B8A8Unorm || descriptor.format == Format::R8G8B8A8Srgb ||
                 descriptor.format == Format::R32Float || descriptor.format == Format::R32G32Float ||
-                descriptor.format == Format::R16G16B16A16Float || descriptor.format == Format::R32G32B32A32Float;
+                descriptor.format == Format::R16G16Float || descriptor.format == Format::R16G16B16A16Float || descriptor.format == Format::R32G32B32A32Float;
             return sampled && uncompressed && texture.mipLevels == 1 && descriptor.depth == 1 && texture.arrayLayers <= 1 &&
                    !descriptor.storage && rowCount > 0 && firstRow < descriptor.height && rowCount <= descriptor.height - firstRow &&
                    rows.size() == std::size_t(descriptor.width) * rowCount * BytesPerPixel(descriptor.format);
@@ -6660,7 +6664,7 @@ namespace PlutoGE::render::rhi::vulkan
     {
         auto *texture = m_impl->textures.Get(handle);
         if (!texture || (texture->descriptor.format != Format::R16G16B16A16Float && texture->descriptor.format != Format::R32G32B32A32Float &&
-                         texture->descriptor.format != Format::R32G32Float))
+                         texture->descriptor.format != Format::R32G32Float && texture->descriptor.format != Format::R16G16Float))
             throw std::invalid_argument("Invalid Vulkan color texture readback");
         const std::size_t pixelCount = static_cast<std::size_t>(texture->descriptor.width) * texture->descriptor.height;
         const std::size_t byteCount = pixelCount * BytesPerPixel(texture->descriptor.format);
@@ -6688,6 +6692,17 @@ namespace PlutoGE::render::rhi::vulkan
         {
             const auto *halves = static_cast<const std::uint16_t *>(mapped);
             for (std::size_t i = 0; i < pixels.size(); ++i) pixels[i] = glm::unpackHalf1x16(halves[i]);
+        }
+        else if (texture->descriptor.format == Format::R16G16Float)
+        {
+            // Two-channel half targets (motion) expand like R32G32Float below.
+            const auto *pairs = static_cast<const std::uint16_t *>(mapped);
+            for (std::size_t i = 0; i < pixelCount; ++i)
+            {
+                pixels[i * 4] = glm::unpackHalf1x16(pairs[i * 2]);
+                pixels[i * 4 + 1] = glm::unpackHalf1x16(pairs[i * 2 + 1]);
+                pixels[i * 4 + 3] = 1.0f;
+            }
         }
         else if (texture->descriptor.format == Format::R32G32Float)
         {

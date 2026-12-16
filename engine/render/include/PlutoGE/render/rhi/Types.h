@@ -36,7 +36,9 @@ namespace PlutoGE::render::rhi
         BC4RUnorm,
         BC5RgUnorm,
         BC7RgbaUnorm,
-        BC7RgbaSrgb
+        BC7RgbaSrgb,
+        // Two-channel half float (motion vectors, BasicRenderer::MotionVectorFormat). Appended to keep values stable.
+        R16G16Float
     };
     enum class BufferUsage : std::uint8_t
     {

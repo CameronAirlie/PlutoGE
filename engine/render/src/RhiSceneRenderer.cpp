@@ -546,9 +546,15 @@ namespace PlutoGE::render
         const bool orthographic = std::abs(cameraData.projection[3][3]) > 0.5f;
         const bool useTemporalUpscaler = temporalUpscalerRequested && upscalerSupport.supported;
         // The size before dynamic resolution; the scale only ever lowers it.
+        // Views resolved by native TAA render at the quality tier's Render Scale, which TAA upsamples to the output.
+        const bool nativeTaa = !useTemporalUpscaler && std::ranges::any_of(postProcessEffects, [](const auto *effect)
+            { return effect && effect->IsEnabled() && effect->GetTypeName() == "TAA"; });
+        const float renderScale = nativeTaa && !linearOutput ? m_graphicsQuality.RenderScale() : 1.0f;
         const rhi::Extent2D maximumRenderSize = useTemporalUpscaler
             ? m_device->GetOptimalRenderSize(m_upscalerOptions, outputSize)
-            : outputSize;
+            : renderScale < 1.0f ? rhi::Extent2D{ScaledRenderExtent(outputSize.width, renderScale, 2),
+                                                 ScaledRenderExtent(outputSize.height, renderScale, 2)}
+                                 : outputSize;
         if (maximumRenderSize.width == 0 || maximumRenderSize.height == 0)
             return std::nullopt;
         const float dynamicScale = UpdateDynamicResolution();
@@ -557,6 +563,8 @@ namespace PlutoGE::render
         m_timingStats.dynamicResolutionScale = dynamicScale;
         m_timingStats.renderWidth = renderSize.width;
         m_timingStats.renderHeight = renderSize.height;
+        m_timingStats.outputWidth = outputSize.width;
+        m_timingStats.outputHeight = outputSize.height;
         m_upscalerStatus = {
             .options = m_upscalerOptions,
             .renderSize = renderSize,
@@ -3041,6 +3049,8 @@ namespace PlutoGE::render
         m_timingStats.shadowFaceCulledDrawCount = frameStats.shadowFaceCulledDraws;
         m_timingStats.positionStreamShadowDrawCount = frameStats.positionStreamShadowDraws;
         m_timingStats.fusedPostPassCount = frameStats.fusedPostPasses;
+        m_timingStats.computeTaaResolveCount = frameStats.computeTaaResolves;
+        m_timingStats.taaUpsampledResolveCount = frameStats.taaUpsampledResolves;
         m_timingStats.shadowCascadeCacheHitCount = frameStats.shadowCascadeCacheHits;
         m_timingStats.shadowCascadeTargetCount = frameStats.shadowCascadeTargets;
         m_timingStats.shadowCastersBelowTexelSize = frameStats.shadowCastersBelowTexelSize;

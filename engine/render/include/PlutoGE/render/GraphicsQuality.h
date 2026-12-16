@@ -47,6 +47,7 @@ namespace PlutoGE::render
         static constexpr std::uint32_t MinSsgiSteps = 4, MaxSsgiSteps = 32, MinSsgiRays = 1, MaxSsgiRays = 4;
         static constexpr std::uint32_t MinVctCones = 1, MaxVctCones = 6;
         static constexpr float MinVctTraceResolution = 0.25f;
+        static constexpr float MinRenderScale = 0.5f;
 
         bool enabled = false;
 
@@ -121,8 +122,10 @@ namespace PlutoGE::render
         // simulated and drawn.
         float particleDensity = 1.0f;
 
-        // Post-processing: switches, bloom's downsample passes, and depth of field's and motion blur's quality levels
-        // (0 Balanced, 1 High, 2 Cinematic).
+        // Post-processing: the share of the output resolution views with TAA render at (TAA upsamples to the output),
+        // switches, bloom's downsample passes, and depth of field's and motion blur's quality levels (0 Balanced,
+        // 1 High, 2 Cinematic).
+        float renderScale = 1.0f;
         bool bloom = true;
         std::uint32_t bloomPasses = MaxBloomPasses;
         bool depthOfField = true;
@@ -269,6 +272,9 @@ namespace PlutoGE::render
         [[nodiscard]] bool AllowsTracedShadows() const noexcept { return !enabled || tracedShadows; }
         // A Physically Based sky's atmosphere (BasicPostProcessEffect::atmosphere); clear it unless this allows it.
         [[nodiscard]] bool AllowsPhysicallyBasedSky() const noexcept { return !enabled || physicallyBasedSky; }
+        // The share of the output resolution a view with native TAA renders at (step 13 of
+        // docs/dev/renderer-parity-plan.md). SDK upscalers keep their own quality modes.
+        [[nodiscard]] float RenderScale() const noexcept { return enabled ? std::clamp(renderScale, MinRenderScale, 1.0f) : 1.0f; }
 
         // Caps a detail grass layer's density and distances; the renderer sanitizes the result.
         void Apply(DetailGrassLayer &layer) const noexcept

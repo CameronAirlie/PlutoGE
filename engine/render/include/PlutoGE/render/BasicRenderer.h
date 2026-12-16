@@ -460,6 +460,8 @@ namespace PlutoGE::render
         std::array<BasicPostProcessShaderPackage, 2> autoExposure;
         // Histogram metering (AutoExposureHistogram.slang): clear, build. Without them Histogram meters as Average.
         std::array<rhi::ComputePipelineDescriptor::ShaderCode, 2> autoExposureHistogram;
+        // The TAA resolve as a compute pass over shared 8x8 tiles (TAA.slang computeMain). Without it TAA draws.
+        rhi::ComputePipelineDescriptor::ShaderCode taaCompute;
         // Raw AO (spiral), denoise + temporal resolve, raw AO (horizons); then the extra denoise passes and the
         // full-resolution upsample and composite.
         std::array<BasicPostProcessShaderPackage, 3> ssao;
@@ -1469,6 +1471,10 @@ namespace PlutoGE::render
         std::uint32_t decalBufferDraws = 0;
         // Auto exposure frames metered by histogram (AutoExposureHistogram.slang).
         std::uint32_t exposureHistograms = 0;
+        // TAA resolves this frame that ran as the compute pass (SetComputeTaaEnabled).
+        std::uint32_t computeTaaResolves = 0;
+        // TAA resolves this frame that upsampled a render smaller than the output (native TAA upsampling).
+        std::uint32_t taaUpsampledResolves = 0;
         // Full-screen passes folded into the fused tone and color pass this frame (bloom composite, exposure apply).
         std::uint32_t fusedPostPasses = 0;
         // Local lights with a shadow map in the local light shadow atlas, and shadow-casting lights left without one
@@ -1815,6 +1821,9 @@ namespace PlutoGE::render
         // fused tone and color pass, saving a full-screen read and write each (step 12 of
         // docs/dev/renderer-parity-plan.md). On by default; switching it off is for comparisons.
         void SetPostPassFusionEnabled(bool enabled) noexcept { m_postPassFusionEnabled = enabled; }
+        // TAA resolves in a compute pass whose 8x8 groups load their 3x3 neighbourhoods into shared memory once
+        // (step 13 of docs/dev/renderer-parity-plan.md). On by default; the image is the same either way.
+        void SetComputeTaaEnabled(bool enabled) noexcept { m_computeTaaEnabled = enabled; }
         [[nodiscard]] float GetDisplayHeadroom() const noexcept { return m_displayHeadroom; }
         // Empty unless the last frame was rendered for an HDR display.
         [[nodiscard]] rhi::TextureHandle GetDisplayHdrTexture() const noexcept { return m_outputHdr; }
@@ -2278,6 +2287,7 @@ namespace PlutoGE::render
         bool m_shadowFaceCullingEnabled = true;
         bool m_positionStreamEnabled = true;
         bool m_postPassFusionEnabled = true;
+        bool m_computeTaaEnabled = true;
         bool m_parallelRecording = true;
         std::unique_ptr<GeometryArena> m_geometryArena;
         bool m_geometryArenaEnabled = true;
@@ -2375,6 +2385,7 @@ namespace PlutoGE::render
         std::array<rhi::GraphicsPipeline, 2> m_autoExposurePipelines;
         // Histogram metering: clear and build pipelines and the bins (AutoExposureConfig.h).
         std::array<rhi::GraphicsPipeline, 2> m_autoExposureHistogramPipelines;
+        rhi::GraphicsPipeline m_taaComputePipeline;
         rhi::Buffer m_autoExposureHistogram;
         std::array<rhi::Texture, 2> m_exposureHistoryTargets;
         rhi::GraphicsPipeline m_vctProbePipeline;
@@ -2471,6 +2482,7 @@ namespace PlutoGE::render
         std::unique_ptr<PostProcessResourcePool> m_postProcessResourcePool;
         std::size_t m_postProcessBufferCursor = 0;
         std::uint8_t m_taaHistoryIndex = 0;
+        rhi::Extent2D m_taaHistorySize{};
         bool m_taaHistoryValid = false;
         bool m_hadCameraComposition = false;
         rhi::TextureHandle m_temporalMetadata;

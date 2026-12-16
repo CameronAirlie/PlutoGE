@@ -346,6 +346,16 @@ namespace PlutoGE::ui
             ImGui::SetTooltip("A Bloom composite and an Auto Exposure application placed directly ahead of Tone\n"
                               "Mapping, Gamma or Color Grading run inside the fused tone and color pass, saving a\n"
                               "full-screen read and write each. Another effect between them keeps the passes separate.");
+        if (rhiScene.taaUpsampledResolveCount > 0)
+            ImGui::Text("  TAA: upsampling %u x %u to %u x %u", rhiScene.renderWidth, rhiScene.renderHeight,
+                        rhiScene.outputWidth, rhiScene.outputHeight);
+        else if (rhiScene.computeTaaResolveCount > 0)
+            ImGui::Text("  TAA: compute resolve at %u x %u", rhiScene.renderWidth, rhiScene.renderHeight);
+        if (ImGui::IsItemHovered() && (rhiScene.taaUpsampledResolveCount > 0 || rhiScene.computeTaaResolveCount > 0))
+            ImGui::SetTooltip("Upsampling: the quality tier's Render Scale (Quality Settings panel) renders\n"
+                              "below the output and TAA reconstructs it over several frames, drawing its resolve.\n"
+                              "Otherwise TAA resolves in a compute pass that reads each pixel's neighbourhood once\n"
+                              "per 8x8 tile.");
         ImGui::Text("  Camera stack composition: %.2f ms", rhiScene.cameraCompositionMs);
         for (const auto &scope : rhi.gpuScopes)
             ImGui::Text("%s: %.2f ms GPU, %.2f ms CPU recording", scope.name.c_str(),

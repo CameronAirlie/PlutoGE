@@ -1693,6 +1693,18 @@ namespace PlutoGE::render
                     m_autoExposureHistogramPipelines[index] = rhi::GraphicsPipeline(device, device.CreateComputePipeline(compute));
                 }
             }
+            if (!shaders.taaCompute.spirv.empty())
+            {
+                rhi::ComputePipelineDescriptor taa;
+                taa.computeShader = shaders.taaCompute;
+                taa.resourceBindings = {{0, 0, 0, rhi::ResourceBindingType::UniformBuffer, rhi::ShaderStageMask::Compute}};
+                for (const std::uint32_t slot : {1u, 2u, 3u, 5u, 6u, 8u, 9u, 10u})
+                    taa.resourceBindings.push_back({slot, 0, slot, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Compute});
+                for (const std::uint32_t slot : {11u, 12u, 13u})
+                    taa.resourceBindings.push_back({slot, 0, slot, rhi::ResourceBindingType::StorageImage, rhi::ShaderStageMask::Compute});
+                taa.debugName = "TAA resolve (compute)";
+                m_taaComputePipeline = rhi::GraphicsPipeline(device, device.CreateComputePipeline(taa));
+            }
             constexpr std::array<const char *, 4> bloomNames{
                 "Bloom prefilter", "Bloom downsample", "Bloom upsample", "Bloom composite"};
             for (std::size_t index = 0; index < m_bloomPipelines.size(); ++index)
@@ -2595,17 +2607,23 @@ namespace PlutoGE::render
         m_debugTarget.Reset();
         m_postProcessPassTargets.clear();
         m_postProcessPassTargetDescriptions.clear();
+        // Without an SDK upscaler TAA resolves at the output size, upsampling a smaller render (native TAA
+        // upsampling); an SDK upscaler replaces TAA, whose history then stays at the render size.
+        const rhi::Extent2D taaHistorySize = needsTemporalOutput ? rhi::Extent2D{width, height}
+                                                                 : rhi::Extent2D{outputWidth, outputHeight};
+        m_taaHistorySize = taaHistorySize;
         for (std::size_t index = 0; index < m_taaHistoryTargets.size(); ++index)
         {
             m_taaHistoryTargets[index] = rhi::Texture(*m_device, m_device->CreateTexture(
-                                                                     {width, height, rhi::Format::R16G16B16A16Float, rhi::TextureUsage::ColorAttachment,
-                                                                      index == 0 ? "TAA history A" : "TAA history B", true}));
+                                                                     {taaHistorySize.width, taaHistorySize.height, rhi::Format::R16G16B16A16Float, rhi::TextureUsage::ColorAttachment,
+                                                                      index == 0 ? "TAA history A" : "TAA history B", true, 1, true}));
+            // Storage too: the compute resolve writes them (TAA.slang computeMain).
             m_taaDepthHistoryTargets[index] = rhi::Texture(*m_device, m_device->CreateTexture(
-                {width, height, rhi::Format::R32Float, rhi::TextureUsage::ColorAttachment,
-                 index == 0 ? "TAA depth A" : "TAA depth B", true}));
+                {taaHistorySize.width, taaHistorySize.height, rhi::Format::R32Float, rhi::TextureUsage::ColorAttachment,
+                 index == 0 ? "TAA depth A" : "TAA depth B", true, 1, true}));
             m_taaCoverageHistoryTargets[index] = rhi::Texture(*m_device, m_device->CreateTexture(
-                {width, height, rhi::Format::R32Float, rhi::TextureUsage::ColorAttachment,
-                 index == 0 ? "TAA coverage A" : "TAA coverage B", true}));
+                {taaHistorySize.width, taaHistorySize.height, rhi::Format::R32Float, rhi::TextureUsage::ColorAttachment,
+                 index == 0 ? "TAA coverage A" : "TAA coverage B", true, 1, true}));
         }
         m_taaHistoryIndex = 0;
         m_taaHistoryValid = false;
@@ -6534,7 +6552,16 @@ namespace PlutoGE::render
                     m_frameFogMediaBuffer = fogMediaBuffer;
             }
             // Clouds with a temporal filter trace as it plans: interleaved, a quarter of the pixels, while it reprojects.
+            // Native TAA upsampling: without an SDK upscaler, a render size below the output (Render Scale, dynamic
+            // resolution) resolves into an output-sized history, and every later pass runs at the output size.
+            const bool taaUpsample = effect.type == BasicPostProcessEffectType::TAA &&
+                                     m_upscalerOptions.technology == rhi::TemporalUpscaler::None &&
+                                     (m_outputWidth != m_postProcessWidth || m_outputHeight != m_postProcessHeight) &&
+                                     m_taaHistoryTargets[0] && m_taaHistoryTargets[0].Get() &&
+                                     m_taaHistorySize == rhi::Extent2D{m_outputWidth, m_outputHeight};
             CloudTemporalFilter::TracePlan cloudTrace{passWidth, passHeight};
+            if (taaUpsample)
+                cloudTrace = {m_outputWidth, m_outputHeight};
             if (effect.type == BasicPostProcessEffectType::VolumetricCloud && reducedVolume && cloudTemporal)
             {
                 // Lane 1's xyz is the noise's wind drift, which reprojection follows; the rest is the cloud's look.
@@ -6586,6 +6613,9 @@ namespace PlutoGE::render
                 const glm::vec2 jitterPixels = glm::vec2(effect.parameters[2]) *
                     glm::vec2(static_cast<float>(m_postProcessWidth), static_cast<float>(m_postProcessHeight));
                 effectParameters[3].y = TaaCurrentSampleWeight(jitterPixels, effect.parameters[1].w);
+                // Lane 3.zw: the output's texel size when upsampling (TAA.slang historyInverse), zero otherwise.
+                effectParameters[3].z = taaUpsample ? 1.0f / static_cast<float>(m_outputWidth) : 0.0f;
+                effectParameters[3].w = taaUpsample ? 1.0f / static_cast<float>(m_outputHeight) : 0.0f;
             }
             BasicPostProcessParameters parameters{
                 effect.exposure,
@@ -6754,7 +6784,33 @@ namespace PlutoGE::render
                 ? AcquirePostProcessTarget(targetIndex++, passWidth, passHeight, rhi::Format::R32Float).Get() : rhi::TextureHandle{};
             // The ocean first writes its camera state (drawPass -1), which both of its passes read.
             const bool oceanCamera = effect.type == BasicPostProcessEffectType::Ocean;
-            for (int drawPass = oceanCamera ? -1 : 0; drawPass < (writeOceanDepth ? 2 : 1); ++drawPass)
+            // TAA as a compute pass (TAA.slang computeMain): the same resolve, its neighbourhoods loaded per 8x8 group.
+            const bool computeTaa = effect.type == BasicPostProcessEffectType::TAA && m_computeTaaEnabled &&
+                                    m_taaComputePipeline && !taaUpsample; // the shared tile maps texels 1:1
+            if (computeTaa)
+            {
+                const auto coverageDestination = m_taaCoverageHistoryTargets[1u - m_taaHistoryIndex].Get();
+                const auto depthHistoryDestination = m_taaDepthHistoryTargets[1u - m_taaHistoryIndex].Get();
+                commands.BindPipeline(m_taaComputePipeline.Get());
+                commands.BindUniformBuffer(0, parameterBuffer.Get());
+                commands.BindTexture(1, m_outputColor, m_screenSampler.Get());
+                commands.BindTexture(2, volumeDepth ? volumeDepth : m_depthTarget.Get(), m_screenSampler.Get());
+                commands.BindTexture(3, m_normalTarget ? m_normalTarget.Get() : m_fallbackDataTexture.Get(), m_screenSampler.Get());
+                commands.BindTexture(5, m_motionTarget ? m_motionTarget.Get() : m_fallbackDataTexture.Get(), m_screenSampler.Get());
+                commands.BindTexture(6, m_taaHistoryValid ? m_taaHistoryTargets[m_taaHistoryIndex].Get() : m_outputColor,
+                                     m_screenSampler.Get());
+                commands.BindTexture(8, m_temporalMetadata ? m_temporalMetadata : m_fallbackDataTexture.Get(), m_screenSampler.Get());
+                commands.BindTexture(9, m_taaCoverageHistoryTargets[m_taaHistoryIndex].Get(), m_screenSampler.Get());
+                commands.BindTexture(10, m_taaDepthHistoryTargets[m_taaHistoryIndex].Get(), m_screenSampler.Get());
+                commands.BindStorageImage(11, colorDestination);
+                commands.BindStorageImage(12, coverageDestination);
+                commands.BindStorageImage(13, depthHistoryDestination);
+                commands.Dispatch((passWidth + 7) / 8, (passHeight + 7) / 8, 1);
+                const std::array<rhi::TextureHandle, 3> written{colorDestination, coverageDestination, depthHistoryDestination};
+                commands.ComputeImageBarrier(written);
+                ++m_frameStats.computeTaaResolves;
+            }
+            for (int drawPass = oceanCamera ? -1 : 0; !computeTaa && drawPass < (writeOceanDepth ? 2 : 1); ++drawPass)
             {
                 if (drawPass == 1)
                 {
@@ -6855,14 +6911,20 @@ namespace PlutoGE::render
                 m_taaHistoryIndex = 1u - m_taaHistoryIndex;
                 m_taaHistoryValid = true;
                 m_outputCoverage = m_taaCoverageHistoryTargets[m_taaHistoryIndex].Get();
+                if (taaUpsample)
+                {
+                    m_postProcessWidth = m_outputWidth;
+                    m_postProcessHeight = m_outputHeight;
+                    ++m_frameStats.taaUpsampledResolves;
+                }
                 // Sharpen the resolve's output, never its history: sharpened
                 // history would feed back and compound every frame. Native TAA
                 // and SDK upscalers never resolve in the same frame, so they
                 // share one sharpening pass and target.
                 if (m_upscalerSharpening)
                     if (const auto sharpened = m_upscalerSharpening->Record({
-                            .source = colorDestination, .sampler = m_screenSampler.Get(), .width = passWidth,
-                            .height = passHeight, .sharpness = effect.parameters[0].w}))
+                            .source = colorDestination, .sampler = m_screenSampler.Get(), .width = cloudTrace.width,
+                            .height = cloudTrace.height, .sharpness = effect.parameters[0].w}))
                         m_outputColor = sharpened;
             }
         }

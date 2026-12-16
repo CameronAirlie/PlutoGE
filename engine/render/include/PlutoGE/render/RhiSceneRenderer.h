@@ -166,6 +166,10 @@ namespace PlutoGE::render
         std::size_t positionStreamShadowDrawCount = 0;
         // Full-screen post passes (bloom composite, exposure apply) folded into the fused tone and color pass.
         std::size_t fusedPostPassCount = 0;
+        // TAA this frame: resolves run as the compute pass, and resolves that upsampled the render to the output.
+        std::size_t computeTaaResolveCount = 0;
+        std::size_t taaUpsampledResolveCount = 0;
+        std::uint32_t outputWidth = 0, outputHeight = 0;
         std::size_t shadowCascadeCacheHitCount = 0;
         std::size_t shadowCascadeTargetCount = 0;
         VirtualShadowStats virtualShadows;

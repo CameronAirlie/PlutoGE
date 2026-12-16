@@ -353,6 +353,11 @@ namespace PlutoGE::render
                     "burst): fewer particles to simulate and to fill. Lifetimes and motion stay as authored.",
                     Effects, Scale, &Q::particleDensity, Q::MinParticleDensity, 1.0, {0.5, 0.75, 1.0, 1.0}},
                 // Post-processing
+                GraphicsQualitySetting{"renderScale", "Render scale",
+                    "Share of the output resolution that views with TAA render at; TAA upsamples each frame to the "
+                    "output, gathering detail over several frames. 75% shades about half the pixels. Views without TAA, "
+                    "and views using DLSS or FSR2 (which have their own quality modes), render at full resolution.",
+                    PostProcessing, Scale, &Q::renderScale, Q::MinRenderScale, 1.0, {0.75, 1.0, 1.0, 1.0}},
                 Allow("bloom", "Bloom and lens flare", "Allows bloom and lens flare.", PostProcessing, &Q::bloom,
                     {0, 1, 1, 1}),
                 GraphicsQualitySetting{"bloomPasses", "Bloom passes",

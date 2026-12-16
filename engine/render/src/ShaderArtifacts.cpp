@@ -166,6 +166,7 @@ namespace PlutoGE::render
                                   .fragment = Load("AutoExposureApply", "fragment")};
         result.autoExposureHistogram = {Load("AutoExposureHistogramClear", "compute"),
                                         Load("AutoExposureHistogramBuild", "compute")};
+        result.taaCompute = Load("TAACompute", "compute");
         constexpr std::array<std::string_view, 4> bloomModules{
             "BloomPrefilter", "BloomDownsample", "BloomUpsample", "BloomComposite"};
         for (std::size_t index = 0; index < bloomModules.size(); ++index)

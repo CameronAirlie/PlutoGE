@@ -23,6 +23,44 @@ Sampler2D historyTexture : register(t6, space0);
 // Layered depth (NDC depth + 2 * camera layer) needs full float precision, so
 // it lives beside the half-precision colour history. Read with exact loads.
 [[vk::binding(10, 0)]] Sampler2D historyDepthTexture : register(t10, space0);
+// Compute resolve (computeMain) outputs, matching the fragment targets.
+[[vk::binding(11, 0)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> resolvedColor : register(u11, space0);
+[[vk::binding(12, 0)]] [[vk::image_format("r32f")]] RWTexture2D<float> resolvedCoverage : register(u12, space0);
+[[vk::binding(13, 0)]] [[vk::image_format("r32f")]] RWTexture2D<float> resolvedDepth : register(u13, space0);
+
+// This frame's colour, depth and normal around the resolved pixel, at whole-pixel offsets clamped to the image. The
+// fragment resolve samples the textures; the compute resolve reads a tile its group loaded once (step 13 of
+// docs/dev/renderer-parity-plan.md).
+interface ITaaNeighbourhood
+{
+    float3 color(int2 offset);
+    float depth(int2 offset);
+    float3 normal(int2 offset);
+}
+
+struct SampledNeighbourhood : ITaaNeighbourhood
+{
+    float2 uv;
+    float2 at(int2 offset) { return saturate(uv + float2(offset) * pass.inverseResolution); }
+    float3 color(int2 offset) { return sceneTexture.Sample(at(offset)).rgb; }
+    float depth(int2 offset) { return depthTexture.Sample(at(offset)).r; }
+    float3 normal(int2 offset) { return normalize(normalTexture.Sample(at(offset)).rgb * 2.0 - 1.0); }
+}
+
+static const uint TaaGroupSize = 8;
+static const uint TaaTileSize = TaaGroupSize + 2;
+groupshared float3 taaTileColor[TaaTileSize * TaaTileSize];
+groupshared float taaTileDepth[TaaTileSize * TaaTileSize];
+groupshared float3 taaTileNormal[TaaTileSize * TaaTileSize];
+
+struct SharedNeighbourhood : ITaaNeighbourhood
+{
+    int2 local; // the pixel's place in its group
+    uint at(int2 offset) { return uint(local.y + 1 + offset.y) * TaaTileSize + uint(local.x + 1 + offset.x); }
+    float3 color(int2 offset) { return taaTileColor[at(offset)]; }
+    float depth(int2 offset) { return taaTileDepth[at(offset)]; }
+    float3 normal(int2 offset) { return taaTileNormal[at(offset)]; }
+}
 
 struct TemporalOutput
 {
@@ -83,6 +121,11 @@ float3 clipHistoryToNeighborhood(float3 historyColor, float3 minColor, float3 ma
 // little sharpness for five taps instead of nine.
 float4 sampleCatmullRom(Sampler2D source, float2 uv, bool corners)
 {
+    return sampleCatmullRomLevel(source, uv, corners);
+}
+
+float4 sampleCatmullRomLevel(Sampler2D source, float2 uv, bool corners)
+{
     uint width = 0;
     uint height = 0;
     source.GetDimensions(width, height);
@@ -105,37 +148,37 @@ float4 sampleCatmullRom(Sampler2D source, float2 uv, bool corners)
 
     float4 result = 0.0;
     float weight = 0.0;
-    result += source.Sample(float2(uv12.x, uv0.y)) * (w12.x * w0.y);
-    result += source.Sample(float2(uv0.x, uv12.y)) * (w0.x * w12.y);
-    result += source.Sample(float2(uv12.x, uv12.y)) * (w12.x * w12.y);
-    result += source.Sample(float2(uv3.x, uv12.y)) * (w3.x * w12.y);
-    result += source.Sample(float2(uv12.x, uv3.y)) * (w12.x * w3.y);
+    result += source.SampleLevel(float2(uv12.x, uv0.y), 0) * (w12.x * w0.y);
+    result += source.SampleLevel(float2(uv0.x, uv12.y), 0) * (w0.x * w12.y);
+    result += source.SampleLevel(float2(uv12.x, uv12.y), 0) * (w12.x * w12.y);
+    result += source.SampleLevel(float2(uv3.x, uv12.y), 0) * (w3.x * w12.y);
+    result += source.SampleLevel(float2(uv12.x, uv3.y), 0) * (w12.x * w3.y);
     weight += w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
     if (corners)
     {
-        result += source.Sample(float2(uv0.x, uv0.y)) * (w0.x * w0.y);
-        result += source.Sample(float2(uv3.x, uv0.y)) * (w3.x * w0.y);
-        result += source.Sample(float2(uv0.x, uv3.y)) * (w0.x * w3.y);
-        result += source.Sample(float2(uv3.x, uv3.y)) * (w3.x * w3.y);
+        result += source.SampleLevel(float2(uv0.x, uv0.y), 0) * (w0.x * w0.y);
+        result += source.SampleLevel(float2(uv3.x, uv0.y), 0) * (w3.x * w0.y);
+        result += source.SampleLevel(float2(uv0.x, uv3.y), 0) * (w0.x * w3.y);
+        result += source.SampleLevel(float2(uv3.x, uv3.y), 0) * (w3.x * w3.y);
         weight += w0.x * w0.y + w3.x * w0.y + w0.x * w3.y + w3.x * w3.y;
     }
     // Negative lobes can ring below zero next to bright HDR edges.
     return max(result / max(weight, 0.0001), 0.0);
 }
 
-float2 responsiveMotion(float2 uv)
+float2 responsiveMotion<N : ITaaNeighbourhood>(float2 uv, N neighbourhood)
 {
-    float closestDepth = depthTexture.Sample(uv).r;
+    float closestDepth = neighbourhood.depth(int2(0));
     float closestLayer = cameraLayer(uv);
-    float2 bestMotion = motionTexture.Sample(uv).xy;
-    const float2 offsets[4] = {
-        float2(-1.0, 0.0), float2(1.0, 0.0),
-        float2(0.0, -1.0), float2(0.0, 1.0)
+    float2 bestMotion = motionTexture.SampleLevel(uv, 0).xy;
+    const int2 offsets[4] = {
+        int2(-1, 0), int2(1, 0),
+        int2(0, -1), int2(0, 1)
     };
     for (uint index = 0; index < 4; ++index)
     {
-        const float2 sampleUv = saturate(uv + offsets[index] * pass.inverseResolution);
-        const float sampleDepth = depthTexture.Sample(sampleUv).r;
+        const float2 sampleUv = saturate(uv + float2(offsets[index]) * pass.inverseResolution);
+        const float sampleDepth = neighbourhood.depth(offsets[index]);
         const float sampleLayer = cameraLayer(sampleUv);
         // Reverse-Z: the largest depth belongs to the nearest surface. Dilate
         // its velocity by one pixel so rasterized silhouette gaps do not pick
@@ -144,25 +187,23 @@ float2 responsiveMotion(float2 uv)
         {
             closestDepth = sampleDepth;
             closestLayer = sampleLayer;
-            bestMotion = motionTexture.Sample(sampleUv).xy;
+            bestMotion = motionTexture.SampleLevel(sampleUv, 0).xy;
         }
     }
     return bestMotion;
 }
 
-[shader("fragment")]
-TemporalOutput fragmentMain(FullscreenVertexOutput input)
+TemporalOutput resolveTemporal<N : ITaaNeighbourhood>(float2 uv, N neighbourhood)
 {
-    const float2 uv = orientFullscreenUv(input.uv, pass.flipY);
     const float layer = cameraLayer(uv);
     // Separate camera depth ranges in history without losing depth precision.
-    const float encodedDepth = depthTexture.Sample(uv).r + layer * 2.0;
-    const float coverage = depthTexture.Sample(uv).r > 0.000001 ? 1.0 : 0.0;
+    const float encodedDepth = neighbourhood.depth(int2(0)) + layer * 2.0;
+    const float coverage = neighbourhood.depth(int2(0)) > 0.000001 ? 1.0 : 0.0;
     if (pass.parameters[3].x > 0.5)
     {
         // Show the raw raster result. RhiSceneRenderer exaggerates projection
         // jitter to four pixels while this diagnostic is active.
-        float3 raw = sceneTexture.Sample(uv).rgb;
+        float3 raw = neighbourhood.color(int2(0));
         // A magenta top/left marker makes it impossible to confuse this with
         // an ordinary history-free TAA frame.
         if (uv.x < 0.012 || uv.y < 0.018)
@@ -177,12 +218,12 @@ TemporalOutput fragmentMain(FullscreenVertexOutput input)
     // the color buffer back here bilinearly filters every pixel on every frame
     // and produces the characteristic stationary whole-frame blur.
     const float2 currentUv = uv;
-    const float4 current = sceneTexture.Sample(currentUv);
-    const float currentDepth = depthTexture.Sample(currentUv).r;
+    const float4 current = float4(neighbourhood.color(int2(0)), 1.0);
+    const float currentDepth = neighbourhood.depth(int2(0));
     if (pass.parameters[5].w < 0.5)
         return temporalOutput(current.rgb, encodedDepth, coverage);
 
-    const float2 encodedMotion = responsiveMotion(currentUv) * textureOrientation;
+    const float2 encodedMotion = responsiveMotion(currentUv, neighbourhood) * textureOrientation;
     // Motion vectors are generated from unjittered matrices and history is
     // stored on the stable output grid, so only geometric motion belongs in
     // history reprojection. Different jitter phases accumulate at the same
@@ -205,7 +246,7 @@ TemporalOutput fragmentMain(FullscreenVertexOutput input)
     float maxLuma = -1.0e20;
     float minDepth = currentDepth;
     float maxDepth = currentDepth;
-    const float3 centerNormal = normalize(normalTexture.Sample(currentUv).rgb * 2.0 - 1.0);
+    const float3 centerNormal = neighbourhood.normal(int2(0));
     float minNormalAgreement = 1.0;
     // This frame's colour at the pixel centre rather than at its jittered sample: each neighbour's sample lies its
     // offset plus the jitter from the centre (as reconstructWorldPosition below assumes), weighted by a Blackman-Harris
@@ -217,8 +258,7 @@ TemporalOutput fragmentMain(FullscreenVertexOutput input)
     {
         for (int x = -1; x <= 1; ++x)
         {
-            const float2 sampleUv = saturate(currentUv + float2(x, y) * pass.inverseResolution);
-            const float3 sampleColor = sceneTexture.Sample(sampleUv).rgb;
+            const float3 sampleColor = neighbourhood.color(int2(x, y));
             const float3 mapped = tonemap(sampleColor);
             minColor = min(minColor, mapped);
             maxColor = max(maxColor, mapped);
@@ -238,16 +278,16 @@ TemporalOutput fragmentMain(FullscreenVertexOutput input)
             const float centreWeight = exp(-2.29 * dot(sampleOffset, sampleOffset));
             reconstructed += sampleColor * centreWeight;
             reconstructedWeight += centreWeight;
-            const float sampleDepth = depthTexture.Sample(sampleUv).r;
+            const float sampleDepth = neighbourhood.depth(int2(x, y));
             minDepth = min(minDepth, sampleDepth);
             maxDepth = max(maxDepth, sampleDepth);
-            const float3 sampleNormal = normalize(normalTexture.Sample(sampleUv).rgb * 2.0 - 1.0);
+            const float3 sampleNormal = neighbourhood.normal(int2(x, y));
             minNormalAgreement = min(minNormalAgreement, dot(centerNormal, sampleNormal));
         }
     }
 
     // Quality: Balanced 5-tap, High 9-tap Catmull-Rom.
-    const float4 historySample = sampleCatmullRom(historyTexture, historyUv, pass.quality > 0);
+    const float4 historySample = sampleCatmullRomLevel(historyTexture, historyUv, pass.quality > 0);
     moment1 /= 9.0;
     moment2 /= 9.0;
     const float3 sigma = sqrt(max(moment2 - moment1 * moment1, 0.0));
@@ -255,7 +295,8 @@ TemporalOutput fragmentMain(FullscreenVertexOutput input)
     // silhouettes back toward the current jagged sample. A modest production-
     // style variance expansion retains those samples while the depth, normal,
     // velocity and HDR bounds below still reject stale history.
-    const float varianceGamma = 1.25;
+    // Upsampling's neighbourhood is bilinear between render samples, which narrows it: widen the clip.
+    const float varianceGamma = pass.parameters[3].z > 0.0 ? 2.0 : 1.25;
     minColor = max(minColor, moment1 - sigma * varianceGamma);
     maxColor = min(maxColor, moment1 + sigma * varianceGamma);
     const float3 clippedHistoryMapped = clipHistoryToNeighborhood(
@@ -274,7 +315,9 @@ TemporalOutput fragmentMain(FullscreenVertexOutput input)
     // A bilinear alpha sample invents intermediate depths at silhouettes.
     // Test the contributing history texels' depth interval instead, preserving
     // legitimate fractional edge coverage while rejecting uncovered surfaces.
-    const float2 historyBase = floor(historyUv / pass.inverseResolution - 0.5);
+    // The history's texel size: the output's when TAA upsamples (lane 3.zw), else this frame's.
+    const float2 historyInverse = pass.parameters[3].z > 0.0 ? pass.parameters[3].zw : pass.inverseResolution;
+    const float2 historyBase = floor(historyUv / historyInverse - 0.5);
     float historyMinDepth = 1.0, historyMaxDepth = 0.0;
     bool hasMatchingLayer = false;
     bool historyLayersSupported = true;
@@ -282,17 +325,17 @@ TemporalOutput fragmentMain(FullscreenVertexOutput input)
     historyDepthTexture.GetDimensions(historyWidth, historyHeight);
     // Encoded depths of the 2x2 history footprint, indexed y * 2 + x.
     float4 historyDepths;
-    if (all(abs(float2(historyWidth, historyHeight) * pass.inverseResolution - 1.0) < 0.0001))
+    if (all(abs(float2(historyWidth, historyHeight) * historyInverse - 1.0) < 0.0001))
     {
         // History at the output resolution: one raw gather returns the same
         // four texels; clamp addressing matches the clamped loads below.
-        historyDepths = historyDepthTexture.GatherRed((historyBase + 1.0) * pass.inverseResolution).wzxy;
+        historyDepths = historyDepthTexture.GatherRed((historyBase + 1.0) * historyInverse).wzxy;
     }
     else
     {
         for (int tap = 0; tap < 4; ++tap)
         {
-            const float2 tapUv = (historyBase + float2(tap & 1, tap >> 1) + 0.5) * pass.inverseResolution;
+            const float2 tapUv = (historyBase + float2(tap & 1, tap >> 1) + 0.5) * historyInverse;
             const int2 historyTexel = clamp(int2(floor(saturate(tapUv) * float2(historyWidth, historyHeight))),
                                             int2(0), int2(historyWidth, historyHeight) - 1);
             historyDepths[tap] = historyDepthTexture.Load(int3(historyTexel, 0)).r;
@@ -382,17 +425,81 @@ TemporalOutput fragmentMain(FullscreenVertexOutput input)
     // jitter into the output and the whole moving image would wobble by a fraction of a pixel each frame; it takes
     // the centred reconstruction instead.
     const float3 centred = reconstructed / max(reconstructedWeight, 0.0001);
-    const float3 currentColor = lerp(current.rgb, centred, saturate(motionPixels * 0.5));
+    float3 currentColor = lerp(current.rgb, centred, saturate(motionPixels * 0.5));
+    float blendHistory = historyWeight;
+    if (pass.parameters[3].z > 0.0)
+    {
+        // Upsampling (lane 3.zw): this output pixel lies between the render's jittered samples. Weight the nearest
+        // 3x3 samples by their distance to the pixel's centre in render pixels, and lean on history by how far the
+        // closest one fell, so the output gathers each frame's samples where they land.
+        const float2 renderSize = 1.0 / max(pass.inverseResolution, float2(1.0e-6));
+        const float2 centre = currentUv * renderSize;
+        const int2 nearest = int2(floor(centre));
+        float3 upsampled = 0.0;
+        float upsampledWeight = 0.0, closest = 0.0;
+        for (int y = -1; y <= 1; ++y)
+        for (int x = -1; x <= 1; ++x)
+        {
+            const int2 texel = clamp(nearest + int2(x, y), int2(0), int2(renderSize) - 1);
+            const float2 offset = float2(nearest + int2(x, y)) + 0.5 + jitterPixels - centre;
+            const float weight = exp(-2.29 * dot(offset, offset));
+            upsampled += sceneTexture.Load(int3(texel, 0)).rgb * weight;
+            upsampledWeight += weight;
+            closest = max(closest, weight);
+        }
+        currentColor = upsampled / max(upsampledWeight, 0.0001);
+        // closest is 1 for a sample on the centre and about 0.56 half a render pixel away.
+        const float confidence = saturate((closest - 0.25) / 0.75);
+        blendHistory = validity > 0.0 ? lerp(max(historyWeight, 0.96), historyWeight, confidence) : historyWeight;
+    }
     // Sharpening runs after the resolve on the output only (UpscalerSharpening),
     // so this history never accumulates it.
-    float3 resolved = lerp(currentColor, history, historyWeight);
+    float3 resolved = lerp(currentColor, history, blendHistory);
     const float3 hdrExtent = max(maxHdrColor - minHdrColor, 0.001);
     resolved = clamp(resolved, minHdrColor - hdrExtent * 0.35,
                      maxHdrColor + hdrExtent * 0.35);
-    const float historyCoverage = historyCoverageTexture.Sample(historyUv).r;
+    const float historyCoverage = historyCoverageTexture.SampleLevel(historyUv, 0).r;
     // Resolve the cutout mask with the same reprojection and history weight as
     // color. Reject removed geometry outside the current coverage neighborhood.
     const float resolvedCoverage = clamp(lerp(coverage, historyCoverage, historyWeight),
         minDepth > 0.000001 ? 1.0 : 0.0, maxDepth > 0.000001 ? 1.0 : 0.0);
     return temporalOutput(max(resolved, 0.0), encodedDepth, resolvedCoverage);
+}
+
+[shader("fragment")]
+TemporalOutput fragmentMain(FullscreenVertexOutput input)
+{
+    SampledNeighbourhood neighbourhood;
+    neighbourhood.uv = orientFullscreenUv(input.uv, pass.flipY);
+    return resolveTemporal(neighbourhood.uv, neighbourhood);
+}
+
+// The same resolve, one thread per texel: each 8x8 group loads its texels and a one-texel border of colour, depth and
+// normal into a tile once, instead of every pixel sampling its 3x3 neighbourhood (27 fetches) from the textures.
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void computeMain(uint3 groupId : SV_GroupID, uint3 threadId : SV_GroupThreadID, uint groupIndex : SV_GroupIndex)
+{
+    const int2 size = int2(round(1.0 / max(pass.inverseResolution, float2(1.0e-6))));
+    const int2 origin = int2(groupId.xy) * int(TaaGroupSize) - 1;
+    for (uint index = groupIndex; index < TaaTileSize * TaaTileSize; index += TaaGroupSize * TaaGroupSize)
+    {
+        const int2 texel = clamp(origin + int2(index % TaaTileSize, index / TaaTileSize), int2(0), size - 1);
+        taaTileColor[index] = sceneTexture.Load(int3(texel, 0)).rgb;
+        taaTileDepth[index] = depthTexture.Load(int3(texel, 0)).r;
+        taaTileNormal[index] = normalize(normalTexture.Load(int3(texel, 0)).rgb * 2.0 - 1.0);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    const int2 texel = int2(groupId.xy * TaaGroupSize + threadId.xy);
+    if (any(texel >= size))
+        return;
+    SharedNeighbourhood neighbourhood;
+    neighbourhood.local = int2(threadId.xy);
+    // Texel rows run with uv (orientFullscreenUv); the output pixel is the fragment resolve's for this uv.
+    const float2 uv = (float2(texel) + 0.5) * pass.inverseResolution;
+    const TemporalOutput output = resolveTemporal(uv, neighbourhood);
+    const int2 pixel = int2(texel.x, pass.flipY != 0 ? texel.y : size.y - 1 - texel.y);
+    resolvedColor[pixel] = output.color;
+    resolvedCoverage[pixel] = output.coverage;
+    resolvedDepth[pixel] = output.encodedDepth;
 }

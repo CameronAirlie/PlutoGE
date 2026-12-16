@@ -42,6 +42,7 @@ reading `GraphicsQuality` everywhere:
 | `GetTextureResolution()` → `TextureResolutionPolicy` | `RhiSceneRenderer`, on the device's shared texture cache | texture detail |
 | `GetSimulationDetail()` → `SimulationDetail` | the host's `scene::Scene::SetSimulationDetail`, each frame | particle density |
 | `FogFroxelDetail()`, `DecalDistance()` | `RhiSceneRenderer` | fog froxels, decals |
+| `RenderScale()` | `RhiSceneRenderer`, sizing the render of views with native TAA | render scale |
 
 `ViewDetail`, `MaterialSampling` and `SimulationDetail` (`QualityDetail.h`) and `TextureResolutionPolicy`
 (`TextureResolution.h`) keep the frontend, `BasicRenderer`, the texture uploads and the scene independent of
@@ -83,6 +84,7 @@ scripts that lack the new id get its tier value or "no cap".
 | Lighting | Volumetric clouds / steps (`cloudSteps`) / resolution (`cloudResolution`) | 8–128 / 25–100% | Off / 16 / 25% | Off / 24 / 50% | On / 128 / 100% | On / 128 / 100% |
 | Fog | March steps / trace resolution / froxel detail | 4–64 / 25–100% / 25–100% | 8 / 25% / 50% | 12 / 50% / 50% | as authored | as authored |
 | Effects | Particle density (`particleDensity`) | 10–100% | 50% | 75% | 100% | 100% |
+| Post-processing | Render scale (`renderScale`): views with native TAA render at this share and TAA upsamples; DLSS/FSR2 keep their own modes | 50–100% | 75% | 100% | 100% | 100% |
 | Post-processing | Bloom and lens flare / depth of field / motion blur | | Off / Off / Off | On / Off / Off | On / Off / Off | On |
 | Post-processing | Bloom passes (`bloomPasses`) | 1–8 | 3 | 4 | 8 | 8 |
 | Post-processing | Depth of field / motion blur quality (`depthOfFieldQuality`, `motionBlurQuality`) | Balanced–Cinematic | Balanced | Balanced | High | Cinematic |

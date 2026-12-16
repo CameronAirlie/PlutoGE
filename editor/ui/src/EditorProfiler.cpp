@@ -570,6 +570,9 @@ namespace PlutoGE::ui
         report << "RHI geometry recording CPU: " << rhiScene.geometryRecordingMs << " ms\n";
         report << "RHI post-process recording CPU: " << rhiScene.postProcessRecordingMs << " ms\n";
         report << "RHI fused post passes (bloom composite, exposure apply): " << rhiScene.fusedPostPassCount << "\n";
+        report << "RHI TAA: " << rhiScene.computeTaaResolveCount << " compute resolves, "
+               << rhiScene.taaUpsampledResolveCount << " upsampled (" << rhiScene.renderWidth << "x" << rhiScene.renderHeight
+               << " to " << rhiScene.outputWidth << "x" << rhiScene.outputHeight << ")\n";
         report << "RHI camera stack composition CPU: " << rhiScene.cameraCompositionMs << " ms\n";
         report << "RHI temporal upscaler CPU: " << rhiScene.temporalUpscalerMs << " ms\n";
         report << "RHI submit CPU: " << rhiScene.submitMs << " ms\n";

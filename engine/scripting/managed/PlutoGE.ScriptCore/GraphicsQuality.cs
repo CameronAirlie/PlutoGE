@@ -100,6 +100,9 @@ public sealed record GraphicsQuality
     [QualitySetting("particleDensity")] public float ParticleDensity { get; init; } = 1;
 
     // Post-processing
+    /// <summary>Share of the output resolution views with TAA render at (0.5-1); TAA upsamples to the output. Views
+    /// without TAA, or using DLSS or FSR2, render at full resolution.</summary>
+    [QualitySetting("renderScale")] public float RenderScale { get; init; } = 1;
     [QualitySetting("bloom")] public bool Bloom { get; init; } = true;
     /// <summary>Bloom downsample passes ceiling, 1-8.</summary>
     [QualitySetting("bloomPasses")] public int BloomPasses { get; init; } = 8;

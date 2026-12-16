@@ -74,6 +74,7 @@
 #include "HdrOutputChecks.h"
 #include "ShadowFaceCullingChecks.h"
 #include "PostPassFusionChecks.h"
+#include "ComputeTaaChecks.h"
 #include "SsrRenderingChecks.h"
 #include "TemporalMotionRenderingChecks.h"
 #include "TextureMipRenderingChecks.h"
@@ -328,6 +329,7 @@ int main(int argc, char **argv)
         shaders.autoExposure[0] = {{.spirv = ReadSpirv("AutoExposureMeter.vertex.spv")}, {.spirv = ReadSpirv("AutoExposureMeter.fragment.spv")}};
         shaders.autoExposure[1] = {{.spirv = ReadSpirv("AutoExposureApply.vertex.spv")}, {.spirv = ReadSpirv("AutoExposureApply.fragment.spv")}};
         shaders.autoExposureHistogram[0].spirv = ReadSpirv("AutoExposureHistogramClear.compute.spv");
+        shaders.taaCompute.spirv = ReadSpirv("TAACompute.compute.spv");
         shaders.autoExposureHistogram[1].spirv = ReadSpirv("AutoExposureHistogramBuild.compute.spv");
         shaders.decalBuffer = { { .spirv = ReadSpirv("DecalBuffer.vertex.spv") }, { .spirv = ReadSpirv("DecalBuffer.fragment.spv") } };
         shaders.particles.fragmentShader.spirv = ReadSpirv("Particles.fragment.spv");
@@ -906,6 +908,12 @@ int main(int argc, char **argv)
         {
             CheckClosedSurfaceDetection();
             CheckShadowFaceCulling(renderer, [&](auto texture) { return device.ReadTextureRgbaFloat(texture); });
+            return 0;
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "--compute-taa")
+        {
+            CheckComputeTaa(renderer, [&](auto texture) { return device.ReadTextureRgba8(texture); });
+            CheckTaaUpsampling(renderer, [&](auto texture) { return device.ReadTextureRgba8(texture); });
             return 0;
         }
         if (argc > 1 && std::string_view(argv[1]) == "--post-pass-fusion")

@@ -33,7 +33,7 @@ each step has to meet the editor rules below before it counts as done.
 | 10 | Back-face culled shadow casters for closed meshes (auto-detected at import) | Bandwidth | Done (cascades; VSM, local lights, skinned stay unculled) |
 | 11 | Quantised vertex format + position-only stream | Bandwidth | Partly done (position stream for batched cascade casters; quantised vertices deferred) |
 | 12 | Fused post passes (exposure apply, bloom composite, CA, vignette/grain, sharpen) | Bandwidth | Done (bloom composite, exposure apply; CA, FXAA and sharpen stay separate) |
-| 13 | Compute TAA with LDS tile + Low tier; Low renders at 0.75 scale with TAA upsampling | Temporal | Planned |
+| 13 | Compute TAA with LDS tile + Low tier; Low renders at 0.75 scale with TAA upsampling | Temporal | Done |
 | 14 | Merged SSAO/SSGI visibility-bitmask pass (AO, bent normals, short-range bounce) | GI | Planned |
 | 15 | Indirect-count draws with compacted commands | Geometry | Planned |
 | 16 | Compute cluster culling (import-time clusters, two-phase HiZ, shadows) | Geometry | Planned |
@@ -428,3 +428,54 @@ suites pass. `PlutoGECameraStackTests` was not run, because antivirus locked its
 
 Not measured: the saving. At 1080p each folded pass reads and writes a 16.6 MB RGBA16F image, so both together
 save about 66 MB of traffic a frame.
+
+## Step 13: compute TAA and native TAA upsampling
+
+**Compute resolve** (`TAA.slang computeMain`, `m_taaComputePipeline`):
+- The resolve is now one function, `resolveTemporal`, generic over where the 3x3 neighbourhood comes from
+  (`ITaaNeighbourhood`). The fragment entry samples the textures, as before. The compute entry's 8x8 groups load a
+  10x10 tile of colour, depth and decoded normal into shared memory once, instead of each pixel fetching 27 texels.
+- The TAA history targets are now storage images too, written by the compute pass and followed by a compute image
+  barrier.
+- `BasicRenderer::SetComputeTaaEnabled` is on by default. Upsampling uses the fragment resolve, because the tile maps
+  texels 1:1.
+
+**Native TAA upsampling.** Without an SDK upscaler, a render smaller than the output now resolves into
+output-sized history:
+- TAA histories are sized to the output whenever no SDK upscaler is active;
+- the TAA draw covers the output;
+- lane 3.zw carries the output texel size;
+- later passes run at the output size, as after an SDK upscale.
+
+Each output pixel weights the nearest 3x3 render samples by their jittered distance to its centre. It leans on
+history by how far the closest sample fell, and widens the history clip (variance gamma 2 instead of 1.25), because
+its neighbourhood is bilinear between render samples. Dynamic resolution without an SDK upscaler upsamples this way
+too, instead of stretching.
+
+**Render Scale quality row** (`renderScale`, Post-processing):
+- views with native TAA render at this share of the output: Low 75%, the other tiers 100%, range 50–100%;
+- views without TAA, linear-output (camera stack) views and views using DLSS or FSR2 render at full resolution, as
+  the row's tooltip says;
+- `GraphicsQuality::RenderScale()` is applied in `RhiSceneRenderer` when it sizes the render;
+- the C# `GraphicsQuality.RenderScale` property mirrors it, and ScriptCore was rebuilt with the hosts;
+- `docs/GraphicsPresets.md` lists the row.
+
+**Editor.** The Profiler's RHI section shows "TAA: upsampling W x H to W x H" or "TAA: compute resolve at W x H",
+with a tooltip pointing to the Quality Settings panel. The text profile report has a TAA line.
+
+Tests: `PlutoGEVulkanComputeTaaTests` (`--compute-taa`), at 125x93 (not a multiple of the group), over moving
+geometry and a moving camera:
+- after one history step, compute and fragment resolves are bit-identical;
+- after 24 frames, 1 of 11625 pixels differs by more than 2 levels (a saturated emissive edge where sub-ulp sampling
+  differences tip a rejection threshold), mean 0.003;
+- upsampling 96x72 to 128x96 over 32 still, jittered frames: the mean error against TAA at 128x96 falls from 13.6
+  (the first frame, a stretched render) to 9.5.
+
+The temporal, upscaler, render scale, camera-stack render texture, graphics quality (native and managed) and shader
+size budget suites pass.
+
+Not measured:
+- the compute resolve's saving;
+- ghosting while upsampling moving content (the wider clip may hold history longer).
+
+Upsampled TAA is a simple TAAU, not FSR2-grade reconstruction: no reactive mask and no lock of thin features.

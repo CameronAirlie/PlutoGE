@@ -550,6 +550,9 @@ namespace PlutoGE::render
         // with mesh-relative first indices, or at zero and add BaseIndex to batch draws of several meshes.
         [[nodiscard]] rhi::BufferHandle VertexBuffer() const noexcept { return m_vertexBuffer; }
         [[nodiscard]] rhi::BufferHandle IndexBuffer() const noexcept { return m_indexBuffer; }
+        // Packed float3 positions at the same vertex indices as VertexBuffer (geometry arena meshes), for depth-only
+        // passes; null for meshes without one and once a mesh's vertices have been rewritten.
+        [[nodiscard]] rhi::BufferHandle PositionBuffer() const noexcept { return m_positionBuffer; }
         [[nodiscard]] std::uint32_t BaseIndex() const noexcept { return m_baseIndex; }
         // The mesh's first vertex in VertexBuffer, and how many it has.
         [[nodiscard]] std::uint32_t BaseVertex() const noexcept { return m_baseVertex; }
@@ -565,7 +568,7 @@ namespace PlutoGE::render
         // Owned buffers, or the arena range (kept alive here) for meshes in a geometry arena.
         rhi::Buffer m_ownedVertexBuffer, m_ownedIndexBuffer;
         std::shared_ptr<const void> m_arenaRange;
-        rhi::BufferHandle m_vertexBuffer, m_indexBuffer;
+        rhi::BufferHandle m_vertexBuffer, m_indexBuffer, m_positionBuffer;
         std::uint32_t m_baseVertex = 0, m_baseIndex = 0;
         std::uint32_t m_indexCount = 0;
         std::size_t m_vertexCount = 0;
@@ -1513,6 +1516,8 @@ namespace PlutoGE::render
         std::size_t shadowInstances = 0;
         // Cascade caster draws that culled the faces turned from the light (closed meshes; SetShadowFaceCullingEnabled).
         std::size_t shadowFaceCulledDraws = 0;
+        // Batched cascade caster draws that fetched only the packed position stream (SetPositionStreamEnabled).
+        std::size_t positionStreamShadowDraws = 0;
         std::size_t shadowCascadeUpdates = 0;
         std::size_t shadowCascadeCacheHits = 0;
         // Casters the redrawn cascades skipped as narrower than BasicLighting::shadowCasterMinimumTexels.
@@ -1734,6 +1739,17 @@ namespace PlutoGE::render
         void SetGeometryArenaEnabled(bool enabled);
         // Binds a mesh's vertex and index buffers for draws with mesh-relative first indices.
         static void BindMeshBuffers(rhi::ICommandContext &commands, const BasicMesh &mesh);
+        // Batched cascade casters of meshes that have a packed position stream (BasicMesh::PositionBuffer) fetch 12
+        // bytes a vertex instead of the whole 72-byte vertex (step 11 of docs/dev/renderer-parity-plan.md). On by
+        // default; the shadow maps are the same either way.
+        void SetPositionStreamEnabled(bool enabled) noexcept
+        {
+            if (m_positionStreamEnabled != enabled)
+            {
+                m_positionStreamEnabled = enabled;
+                m_shadowCacheValid.fill(false);
+            }
+        }
         void SetOpaqueShadowBatchingEnabled(bool enabled) noexcept
         {
             if (m_opaqueShadowBatchingEnabled != enabled)
@@ -2235,11 +2251,12 @@ namespace PlutoGE::render
         // once per caster, then referenced by every intersecting cascade.
         std::vector<rhi::Buffer> m_shadowObjectBuffers;
         std::vector<rhi::Buffer> m_shadowInstanceBuffers;
-        rhi::GraphicsPipeline m_opaqueShadowPipeline;
+        rhi::GraphicsPipeline m_opaqueShadowPipeline, m_opaqueShadowPositionPipeline;
         std::unique_ptr<OpaqueShadowBatches> m_opaqueShadowBatches;
         std::vector<rhi::Buffer> m_opaqueShadowInstanceBuffers;
         bool m_opaqueShadowBatchingEnabled = true;
         bool m_shadowFaceCullingEnabled = true;
+        bool m_positionStreamEnabled = true;
         bool m_parallelRecording = true;
         std::unique_ptr<GeometryArena> m_geometryArena;
         bool m_geometryArenaEnabled = true;

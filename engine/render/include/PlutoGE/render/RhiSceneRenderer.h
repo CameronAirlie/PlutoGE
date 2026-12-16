@@ -162,6 +162,8 @@ namespace PlutoGE::render
         std::size_t shadowCascadeUpdateCount = 0;
         // Cascade caster draws of closed meshes that drew only their faces toward the light.
         std::size_t shadowFaceCulledDrawCount = 0;
+        // Batched cascade caster draws that read only the packed position stream (12 bytes a vertex, not 72).
+        std::size_t positionStreamShadowDrawCount = 0;
         std::size_t shadowCascadeCacheHitCount = 0;
         std::size_t shadowCascadeTargetCount = 0;
         VirtualShadowStats virtualShadows;

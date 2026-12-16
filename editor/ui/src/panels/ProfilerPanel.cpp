@@ -276,6 +276,12 @@ namespace PlutoGE::ui
             ImGui::SetTooltip("Watertight, one-sided, opaque meshes skip their faces turned from the light in shadow\n"
                               "cascades (same shadows, about half the triangles). Open meshes, two-sided or masked\n"
                               "materials and skinned meshes draw every face. Virtual shadow maps do not cull yet.");
+        ImGui::Text("  Position-only casters: %llu draws read 12 bytes a vertex",
+                    static_cast<unsigned long long>(rhiScene.positionStreamShadowDrawCount));
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Batched opaque cascade casters read a packed copy of each mesh's positions instead of\n"
+                              "the full 72-byte vertex (same shadows, a sixth of the vertex fetch). Masked, skinned or\n"
+                              "CPU-deformed meshes and meshes created with the geometry arena off read full vertices.");
         ImGui::Text("  Shadow cache: %llu hits, %llu updates, %llu allocated cascade targets",
                     static_cast<unsigned long long>(rhiScene.shadowCascadeCacheHitCount),
                     static_cast<unsigned long long>(rhiScene.shadowCascadeUpdateCount),

@@ -211,3 +211,86 @@ void CheckShadowFaceCulling(PlutoGE::render::BasicRenderer &renderer, ReadFloat 
     renderer.SetOpaqueShadowBatchingEnabled(true);
     renderer.SetStaticShadowCachingEnabled(true);
 }
+
+// Batched opaque cascade casters of geometry arena meshes read the packed position stream (12 bytes a vertex). The
+// cascade must be bit-identical to reading the full vertices, and a mesh whose vertices are rewritten on the CPU must
+// stop using its (now stale) position stream.
+template<class ReadFloat>
+void CheckShadowPositionStream(PlutoGE::render::BasicRenderer &renderer, ReadFloat readFloat)
+{
+    using namespace PlutoGE::render;
+    const auto require = [](bool value, const char *message) { if (!value) throw std::runtime_error(message); };
+    require(renderer.Resize(128, 96), "Shadow position stream fixture resize failed");
+    renderer.SetGeometryArenaEnabled(true);
+    std::vector<BasicVertex> vertices;
+    std::vector<std::uint32_t> indices;
+    ShadowFaceCullingDetail::BuildCube(vertices, indices);
+    auto cube = renderer.CreateMesh({vertices, indices});
+    auto deformed = renderer.CreateMesh({vertices, indices});
+    require(cube.PositionBuffer() && deformed.PositionBuffer(), "Arena meshes have no position stream");
+
+    std::vector<BasicDraw> casters(6);
+    for (std::size_t i = 0; i < casters.size(); ++i)
+    {
+        auto &draw = casters[i];
+        draw.mesh = i == 5 ? &deformed : &cube;
+        draw.model = glm::translate(glm::mat4(1), glm::vec3(float(i % 3) * 3.0f - 3.0f, i < 3 ? -2.0f : 2.0f, 0.5f)) *
+                     glm::rotate(glm::mat4(1), 0.5f * float(i), glm::normalize(glm::vec3(1, 2, 0.5f))) *
+                     glm::scale(glm::mat4(1), glm::vec3(2.0f, 1.4f, 0.4f));
+    }
+    BasicDraw receiver;
+    receiver.mesh = &cube;
+    receiver.castsShadow = false;
+    receiver.model = glm::translate(glm::mat4(1), glm::vec3(0, 0, 0.95f)) * glm::scale(glm::mat4(1), glm::vec3(60, 60, 0.01f));
+    BasicLighting lighting;
+    lighting.shadowsEnabled = true;
+    lighting.shadowMethod = ShadowMethod::Cascaded;
+    lighting.shadowCascadeCount = 1;
+    lighting.shadowResolution = 512;
+    lighting.directionalDirection = {0, 0, -1};
+    lighting.view = glm::scale(glm::mat4(1), glm::vec3(1, 1, -1));
+    lighting.shadowCascadeSplits = {1, 2, 3, 10};
+    for (unsigned cascade = 0; cascade < 4; ++cascade)
+        lighting.shadowMatrices[cascade] = glm::translate(glm::mat4(1), glm::vec3(0, 0, 0.5f)) *
+                                           glm::scale(glm::mat4(1), glm::vec3(0.08f, 0.08f, 0.05f));
+    const auto projection = glm::scale(glm::mat4(1), glm::vec3(0.08f, 0.08f, 1));
+    renderer.SetStaticShadowCachingEnabled(false);
+    renderer.SetOpaqueShadowBatchingEnabled(true);
+
+    const auto depth = [&](bool positionStream)
+    {
+        renderer.SetPositionStreamEnabled(positionStream);
+        renderer.Render(projection, lighting, std::span(&receiver, 1), {}, casters);
+        auto values = readFloat(renderer.GetShadowCascadeTexture(0));
+        require(values.size() == 512u * 512u * 4u, "Shadow cascade readback failed");
+        return std::pair{std::move(values), renderer.GetFrameStats().positionStreamShadowDraws};
+    };
+    const auto covered = [](const std::vector<float> &values)
+    {
+        std::size_t count = 0;
+        for (std::size_t i = 0; i < values.size(); i += 4) count += values[i] < 0.999f ? 1u : 0u;
+        return count;
+    };
+    const auto [full, fullDraws] = depth(false);
+    const auto [packed, packedDraws] = depth(true);
+    std::cout << "Shadow position stream: " << packedDraws << " position-only batches, " << covered(full)
+              << " caster texels, identical " << (full == packed) << '\n';
+    require(fullDraws == 0, "Disabled position stream still drew from it");
+    require(packedDraws > 0, "No batched caster read the position stream");
+    require(covered(full) > 1000, "The casters cover too little of the cascade");
+    require(full == packed, "Reading the position stream changed the shadow depth");
+
+    // Rewritten vertices: the mesh falls back to its full vertices, and the cascade shows the new shape.
+    auto moved = vertices;
+    for (auto &vertex : moved) vertex.position[0] += 0.75f;
+    renderer.UpdateMeshVertices(deformed, moved, true);
+    require(!deformed.PositionBuffer(), "A rewritten mesh kept its stale position stream");
+    const auto [rewrittenFull, unusedFull] = depth(false);
+    const auto [rewrittenPacked, rewrittenDraws] = depth(true);
+    require(rewrittenPacked == rewrittenFull, "A rewritten mesh drew its stale position stream");
+    require(rewrittenFull != full, "The rewritten mesh did not move its shadow");
+    require(rewrittenDraws + 1 == packedDraws,
+            "The rewritten mesh still counted as a position-only batch");
+    renderer.SetPositionStreamEnabled(true);
+    renderer.SetStaticShadowCachingEnabled(true);
+}

@@ -1,6 +1,7 @@
 #include "GeometryArena.h"
 
 #include <algorithm>
+#include <cstring>
 #include <stdexcept>
 
 namespace PlutoGE::render
@@ -13,7 +14,7 @@ namespace PlutoGE::render
         };
         struct Page
         {
-            rhi::Buffer vertices, indices;
+            rhi::Buffer vertices, indices, positions;
             std::uint32_t vertexCapacity = 0, indexCapacity = 0;
             // Free ranges, sorted by first element and coalesced.
             std::vector<Range> freeVertices, freeIndices;
@@ -27,6 +28,7 @@ namespace PlutoGE::render
 
         rhi::IRenderDevice *device = nullptr;
         std::uint32_t stride = 0;
+        bool positionStream = false;
         mutable std::mutex mutex;
         std::vector<Page> pages;
         std::vector<Release> pending;
@@ -88,13 +90,16 @@ namespace PlutoGE::render
         --m_state->allocations;
     }
 
-    GeometryArena::GeometryArena(rhi::IRenderDevice &device, std::uint32_t vertexStride)
+    GeometryArena::GeometryArena(rhi::IRenderDevice &device, std::uint32_t vertexStride, bool positionStream)
         : m_state(std::make_shared<GeometryArenaState>())
     {
         if (vertexStride == 0 || vertexStride % 4 != 0)
             throw std::invalid_argument("Geometry arena vertex stride must be a non-zero multiple of four bytes");
+        if (positionStream && vertexStride < PositionStride)
+            throw std::invalid_argument("Geometry arena position streams need vertices that start with a float3 position");
         m_state->device = &device;
         m_state->stride = vertexStride;
+        m_state->positionStream = positionStream;
     }
 
     GeometryArena::~GeometryArena() = default;
@@ -130,6 +135,9 @@ namespace PlutoGE::render
                 {std::size_t(created.vertexCapacity) * state.stride, rhi::BufferUsage::Vertex, "Geometry arena vertices"}));
             created.indices = rhi::Buffer(*state.device, state.device->CreateBuffer(
                 {std::size_t(created.indexCapacity) * sizeof(std::uint32_t), rhi::BufferUsage::Index, "Geometry arena indices"}));
+            if (state.positionStream)
+                created.positions = rhi::Buffer(*state.device, state.device->CreateBuffer(
+                    {std::size_t(created.vertexCapacity) * PositionStride, rhi::BufferUsage::Vertex, "Geometry arena positions"}));
             created.freeVertices = {{vertexCount, created.vertexCapacity - vertexCount}};
             created.freeIndices = {{indexCount, created.indexCapacity - indexCount}};
             std::erase_if(created.freeVertices, [](const auto &range) { return range.count == 0; });
@@ -145,12 +153,20 @@ namespace PlutoGE::render
         state.device->UpdateBuffer(target.vertices.Get(), std::size_t(baseVertex) * state.stride, vertices);
         state.device->UpdateBuffer(target.indices.Get(), std::size_t(baseIndex) * sizeof(std::uint32_t),
                                    std::as_bytes(std::span(rebased)));
+        if (state.positionStream)
+        {
+            std::vector<std::byte> positions(std::size_t(vertexCount) * PositionStride);
+            for (std::size_t vertex = 0; vertex < vertexCount; ++vertex)
+                std::memcpy(positions.data() + vertex * PositionStride, vertices.data() + vertex * state.stride, PositionStride);
+            state.device->UpdateBuffer(target.positions.Get(), std::size_t(baseVertex) * PositionStride, positions);
+        }
 
         auto allocation = std::shared_ptr<Allocation>(new Allocation());
         allocation->m_state = m_state;
         allocation->m_page = page;
         allocation->m_vertexBuffer = target.vertices.Get();
         allocation->m_indexBuffer = target.indices.Get();
+        allocation->m_positionBuffer = target.positions.Get();
         allocation->m_baseVertex = baseVertex;
         allocation->m_vertexCount = vertexCount;
         allocation->m_baseIndex = baseIndex;
@@ -171,6 +187,7 @@ namespace PlutoGE::render
         {
             stats.vertexBytes += std::size_t(page.vertexCapacity) * state.stride;
             stats.indexBytes += std::size_t(page.indexCapacity) * sizeof(std::uint32_t);
+            if (page.positions) stats.positionBytes += std::size_t(page.vertexCapacity) * PositionStride;
         }
         return stats;
     }

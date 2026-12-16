@@ -31,7 +31,7 @@ each step has to meet the editor rules below before it counts as done.
 | 8 | HDR10 / scRGB display output | Output | Done |
 | 9 | RG16F motion vectors | Bandwidth | Done |
 | 10 | Back-face culled shadow casters for closed meshes (auto-detected at import) | Bandwidth | Done (cascades; VSM, local lights, skinned stay unculled) |
-| 11 | Quantised vertex format + position-only stream | Bandwidth | Planned |
+| 11 | Quantised vertex format + position-only stream | Bandwidth | Partly done (position stream for batched cascade casters; quantised vertices deferred) |
 | 12 | Fused post passes (exposure apply, bloom composite, CA, vignette/grain, sharpen) | Bandwidth | Planned |
 | 13 | Compute TAA with LDS tile + Low tier; Low renders at 0.75 scale with TAA upsampling | Temporal | Planned |
 | 14 | Merged SSAO/SSGI visibility-bitmask pass (AO, bent normals, short-range bounce) | GI | Planned |
@@ -336,3 +336,43 @@ Tests: `PlutoGEVulkanShadowFaceCullingTests` (`--shadow-face-culling`):
 The shadow, VSM, skinning, foliage and DDGI suites pass.
 
 Not measured: the saving. It is about half the rasterised caster triangles in cascades with closed props.
+
+## Step 11: position-only stream
+
+Before, every depth-only draw fetched the whole 72-byte `BasicVertex`, even though it read only the position.
+
+- **Stream** (`GeometryArena`, `positionStream`): each arena page also holds a packed float3 copy of every vertex's
+  position, at the same vertex index. That is 12 bytes a vertex, about 17% more geometry memory. It is written with
+  the vertices when a mesh is allocated. `BasicMesh::PositionBuffer()` exposes it.
+- **Use.** Batched opaque cascade casters (`m_opaqueShadowPositionPipeline`) bind the position stream, with
+  attribute 0 at stride 12, instead of the full vertices. That is a sixth of the vertex fetch.
+- **Staleness.** `UpdateMeshVertices` rewrites only the full vertices, so it drops the mesh's position stream. A
+  CPU-deformed mesh then reads full vertices again.
+- **Full vertices stay** for:
+  - GPU-skinned meshes and meshes created with the arena off (they never get a stream);
+  - per-draw and masked casters (masked ones need UVs);
+  - virtual shadow pages (they read UVs for masked casters);
+  - the occlusion fallback depth pass.
+- **Toggle.** `BasicRenderer::SetPositionStreamEnabled` is on by default; switching it off is for comparisons.
+- **Editor.** The Profiler's RHI section shows "Position-only casters: N draws read 12 bytes a vertex", with a
+  tooltip naming what still reads full vertices. The text profile report has the same line. Shadows look the same, so
+  there is no quality row.
+- **Deferred: quantised vertices** (oct-encoded normals and tangents, half UVs, packed previous positions). The
+  72-byte layout is shared by:
+  - every lit, shadow, VSM and voxel pipeline's vertex input;
+  - GPU skinning, which writes `BasicVertex` from compute;
+  - the GPU-driven opaque buckets and CPU-deformed uploads.
+
+  Changing it means one coordinated format change across all of them and their shaders, plus a re-baseline of every
+  image test. The position stream takes the depth-pass share of the saving without that risk. The lit pass still
+  fetches 72 bytes.
+
+Tests: `PlutoGEVulkanShadowPositionStreamTests` (`--shadow-position-stream`):
+- a cascade drawn from the position stream is bit-identical to one drawn from full vertices (2 position-only batches,
+  5782 caster texels);
+- a disabled stream draws nothing from it;
+- a mesh with rewritten vertices drops its stream, and its moved shadow matches the full-vertex cascade.
+
+The shadow, VSM, geometry arena, skinning, foliage, terrain, occlusion and DDGI suites pass (24 suites).
+
+Not measured: the saving.

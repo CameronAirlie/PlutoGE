@@ -904,6 +904,11 @@ int main(int argc, char **argv)
             CheckShadowFaceCulling(renderer, [&](auto texture) { return device.ReadTextureRgbaFloat(texture); });
             return 0;
         }
+        if (argc > 1 && std::string_view(argv[1]) == "--shadow-position-stream")
+        {
+            CheckShadowPositionStream(renderer, [&](auto texture) { return device.ReadTextureRgbaFloat(texture); });
+            return 0;
+        }
         if (argc > 1 && std::string_view(argv[1]) == "--opaque-shadow-batching")
         {
             CheckOpaqueShadowBatching(renderer, device, [&](auto texture) { return device.ReadTextureRgba8(texture); });

@@ -1305,6 +1305,10 @@ namespace PlutoGE::render
                     {17, 3, 0, rhi::ResourceBindingType::UniformBuffer, rhi::ShaderStageMask::Vertex}};
                 opaque.debugName = "Batched material-free opaque shadows";
                 m_opaqueShadowPipeline = rhi::GraphicsPipeline(device, device.CreateGraphicsPipeline(opaque));
+                // The same casters fetched from a mesh's packed position stream (BasicMesh::PositionBuffer).
+                opaque.vertexLayout = {GeometryArena::PositionStride, {{0, rhi::Format::R32G32B32Float, 0}}};
+                opaque.debugName = "Batched material-free opaque shadows (position stream)";
+                m_opaqueShadowPositionPipeline = rhi::GraphicsPipeline(device, device.CreateGraphicsPipeline(opaque));
                 m_opaqueShadowBatches = std::make_unique<OpaqueShadowBatches>();
             }
             if (!shaders.maskedShadowFragment.spirv.empty())
@@ -2286,6 +2290,7 @@ namespace PlutoGE::render
         m_shadowPipeline.Reset();
         m_shadowInstancedPipeline.Reset();
         m_opaqueShadowPipeline.Reset();
+        m_opaqueShadowPositionPipeline.Reset();
         m_opaqueShadowBatches.reset();
         m_opaqueShadowInstanceBuffers.clear();
         m_shadowDepthSeedPipeline.Reset();
@@ -2346,7 +2351,10 @@ namespace PlutoGE::render
         m_geometryArenaEnabled = enabled;
         if (enabled && m_device)
         {
-            if (!m_geometryArena) m_geometryArena = std::make_unique<GeometryArena>(*m_device, std::uint32_t{sizeof(BasicVertex)});
+            // Depth-only passes read the packed position stream, which copies each vertex's leading float3.
+            static_assert(offsetof(BasicVertex, position) == 0 && sizeof(BasicVertex::position) == GeometryArena::PositionStride);
+            if (!m_geometryArena)
+                m_geometryArena = std::make_unique<GeometryArena>(*m_device, std::uint32_t{sizeof(BasicVertex)}, true);
         }
         else
             m_geometryArena.reset();   // Meshes already in it keep their ranges alive.
@@ -2378,6 +2386,7 @@ namespace PlutoGE::render
             auto range = m_geometryArena->Allocate(Bytes(data.vertices), data.indices);
             mesh.m_vertexBuffer = range->VertexBuffer();
             mesh.m_indexBuffer = range->IndexBuffer();
+            mesh.m_positionBuffer = range->PositionBuffer();
             mesh.m_baseVertex = range->BaseVertex();
             mesh.m_baseIndex = range->BaseIndex();
             mesh.m_arenaRange = std::move(range);
@@ -2479,6 +2488,8 @@ namespace PlutoGE::render
             throw std::invalid_argument("GPU skinned meshes require palette updates");
         if (!m_device || !mesh.IsValid() || vertices.size() != mesh.m_vertexCount)
             throw std::invalid_argument("Dynamic mesh update must preserve vertex count");
+        // Updates rewrite only the full vertices: the packed position stream would go stale, so stop using it.
+        mesh.m_positionBuffer = {};
         if (!shadowClusters.empty())
         {
             if (shadowClusters.size() != mesh.m_shadowClusters.size())
@@ -4244,7 +4255,10 @@ namespace PlutoGE::render
                                         {sizeof(BasicShadowInstanceParameters), rhi::BufferUsage::Uniform, "Opaque shadow batch models"}));
                                 const auto buffer = m_opaqueShadowInstanceBuffers[opaqueInstanceBufferCursor++].Get();
                                 m_device->UpdateBuffer(buffer, 0, Bytes(batch.models));
-                                commands.BindPipeline(m_opaqueShadowPipeline.Get());
+                                const bool positionStream = m_positionStreamEnabled && m_opaqueShadowPositionPipeline &&
+                                    batch.mesh->m_positionBuffer && batch.mesh->HasStaticGpuVertices();
+                                commands.BindPipeline(positionStream ? m_opaqueShadowPositionPipeline.Get()
+                                                                     : m_opaqueShadowPipeline.Get());
                                 if (m_shadowFaceCullingEnabled && batch.cull != rhi::CullMode::None && batch.bounded &&
                                     ShadowCasterClearOfNearPlane(lighting.shadowMatrices[cascade],
                                                                  0.5f * (batch.boundsMin + batch.boundsMax),
@@ -4255,7 +4269,15 @@ namespace PlutoGE::render
                                 }
                                 commands.BindUniformBuffer(0, m_shadowCameraBuffers[cascade].Get());
                                 commands.BindUniformBuffer(17, buffer);
-                                BindMeshBuffers(commands, *batch.mesh);
+                                if (positionStream)
+                                {
+                                    commands.BindVertexBuffer(batch.mesh->m_positionBuffer);
+                                    commands.BindIndexBuffer(batch.mesh->m_indexBuffer, rhi::Format::R32Uint,
+                                                             std::size_t(batch.mesh->m_baseIndex) * sizeof(std::uint32_t));
+                                    ++m_frameStats.positionStreamShadowDraws;
+                                }
+                                else
+                                    BindMeshBuffers(commands, *batch.mesh);
                                 commands.DrawIndexedInstanced(count, batch.count, batch.firstIndex);
                                 ++m_frameStats.shadowDrawsByCascade[cascade];
                                 m_frameStats.shadowInstances += batch.count;

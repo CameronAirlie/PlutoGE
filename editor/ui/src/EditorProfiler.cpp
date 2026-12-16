@@ -504,6 +504,7 @@ namespace PlutoGE::ui
                << rhiScene.recordedShadowDrawsByCascade[3] << " by cascade; "
                << rhiScene.shadowObjectUploadCount << " object uploads)\n";
         report << "RHI shadow closed-mesh casters (faces toward the light only): " << rhiScene.shadowFaceCulledDrawCount << " draws\n";
+        report << "RHI shadow position-stream casters (12-byte vertex fetch): " << rhiScene.positionStreamShadowDrawCount << " draws\n";
         report << "RHI shadow cascade cache: " << rhiScene.shadowCascadeCacheHitCount << " hits, "
                << rhiScene.shadowCascadeUpdateCount << " updates, " << rhiScene.shadowCascadeTargetCount << " allocated targets; "
                << rhiScene.retainedShadowCascades << " projections retained\n";

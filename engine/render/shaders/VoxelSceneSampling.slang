@@ -3,22 +3,31 @@
 // stacked along z, directional mips). DDGI's voxel ray source and the light visibility mask's voxel occlusion
 // (LightVisibilityVoxel.slang) march it.
 //
-// Bindings: set 0 binding 4 the parameters, 8-13 the atlases (+x, -x, +y, -y, +z, -z).
+// Bindings: set 0 binding 4 the parameters, 8-13 the atlases (+x, -x, +y, -y, +z, -z). A shader whose own bindings
+// take those defines PLUTO_VOXEL_SCENE_PARAMETERS_BINDING and PLUTO_VOXEL_SCENE_ATLAS_BINDING (the first of six) first,
+// and binds them with VoxelSceneBinding's slots overload.
 #ifndef PLUTO_VOXEL_SCENE_SAMPLING
 #define PLUTO_VOXEL_SCENE_SAMPLING
 
-[[vk::binding(4, 0)]] cbuffer VoxelSceneParameters : register(b4, space0)
+#ifndef PLUTO_VOXEL_SCENE_PARAMETERS_BINDING
+#define PLUTO_VOXEL_SCENE_PARAMETERS_BINDING 4
+#endif
+#ifndef PLUTO_VOXEL_SCENE_ATLAS_BINDING
+#define PLUTO_VOXEL_SCENE_ATLAS_BINDING 8
+#endif
+
+[[vk::binding(PLUTO_VOXEL_SCENE_PARAMETERS_BINDING, 0)]] cbuffer VoxelSceneParameters
 {
     float4 voxelCascades[3]; // xyz origin, w size
     uint4 voxelCounts;       // x valid cascades, y cascades in the atlas, z resolution, w maximum mip
     float4 voxelTrace;       // x cone spread (footprint diameter per unit distance), y maximum distance
 };
-[[vk::binding(8, 0)]] Sampler3D voxelPositiveX : register(t8, space0);
-[[vk::binding(9, 0)]] Sampler3D voxelNegativeX : register(t9, space0);
-[[vk::binding(10, 0)]] Sampler3D voxelPositiveY : register(t10, space0);
-[[vk::binding(11, 0)]] Sampler3D voxelNegativeY : register(t11, space0);
-[[vk::binding(12, 0)]] Sampler3D voxelPositiveZ : register(t12, space0);
-[[vk::binding(13, 0)]] Sampler3D voxelNegativeZ : register(t13, space0);
+[[vk::binding(PLUTO_VOXEL_SCENE_ATLAS_BINDING, 0)]] Sampler3D voxelPositiveX;
+[[vk::binding(PLUTO_VOXEL_SCENE_ATLAS_BINDING + 1, 0)]] Sampler3D voxelNegativeX;
+[[vk::binding(PLUTO_VOXEL_SCENE_ATLAS_BINDING + 2, 0)]] Sampler3D voxelPositiveY;
+[[vk::binding(PLUTO_VOXEL_SCENE_ATLAS_BINDING + 3, 0)]] Sampler3D voxelNegativeY;
+[[vk::binding(PLUTO_VOXEL_SCENE_ATLAS_BINDING + 4, 0)]] Sampler3D voxelPositiveZ;
+[[vk::binding(PLUTO_VOXEL_SCENE_ATLAS_BINDING + 5, 0)]] Sampler3D voxelNegativeZ;
 
 bool cascadeCoordinate(uint cascade, float3 position, out float3 coordinate)
 {

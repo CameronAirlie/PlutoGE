@@ -8402,8 +8402,9 @@ namespace PlutoGE::render
                 }
             }
         }
+        // The voxel scene the probes trace (empty with hardware rays) also clears lookups at inside corners.
         const auto lit = m_ddgi->Apply(commands, view, {source, m_lightingIndirect, m_lightingEnvironmentSpecular},
-                                       traceInputs.Valid() ? &traceInputs : nullptr);
+                                       traceInputs.Valid() ? &traceInputs : nullptr, scene.Valid() ? &scene : nullptr);
         m_frameStats.ddgiReflectionTraceTexels = m_ddgi->FrameStats().reflectionTraceTexels;
         m_lightingColor = lit.color;
         m_lightingIndirect = lit.indirect;

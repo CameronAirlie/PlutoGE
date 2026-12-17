@@ -36,6 +36,13 @@
 // The reflection trace's half-resolution result (DDGIReflectionTrace.slang), read while ddgiSky.z is set: rgb what the
 // reflection meets, a how much it blocks the reflection, -1 where not traced.
 [[vk::binding(17, 0)]] Sampler2D tracedReflectionTexture : register(t17, space0);
+// The voxel scene, which lookups read to clear inside corners (DDGICommon.slang ddgiClearOfSurfaces). It holds no
+// cascades when DDGI traces hardware rays, whose surfaces need no clearing.
+#include "../include/PlutoGE/render/DdgiConfig.h"
+#define PLUTO_VOXEL_SCENE_PARAMETERS_BINDING PLUTO_DDGI_APPLY_VOXEL_PARAMETERS_BINDING
+#define PLUTO_VOXEL_SCENE_ATLAS_BINDING PLUTO_DDGI_APPLY_VOXEL_ATLAS_BINDING
+#include "VoxelSceneSampling.slang"
+#define PLUTO_DDGI_VOXEL_CLEARANCE
 
 #define PLUTO_DDGI_SAMPLING
 #define PLUTO_DDGI_RADIANCE_ATLAS

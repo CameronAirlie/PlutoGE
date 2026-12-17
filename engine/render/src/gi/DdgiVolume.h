@@ -172,10 +172,13 @@ namespace PlutoGE::render
         // Replaces the ambient diffuse light in `lighting` with the volume's and occludes the sky share of its
         // environment reflection (when `lighting` has one), outside rendering. Returns the relit colour, indirect term
         // and environment reflection (owned by the volume until the next Apply), or `lighting` before any Update.
-        // `trace` enables the Reflection Trace when the settings ask for it (null skips it).
+        // `trace` enables the Reflection Trace when the settings ask for it (null skips it). `voxels`, the voxel scene
+        // the probes trace, moves lookups at inside corners clear of the adjacent surface's voxels (DDGICommon.slang
+        // ddgiClearOfSurfaces); null (hardware rays, whose surfaces need no clearing) leaves the normal offset alone.
         [[nodiscard]] ScreenSpaceLighting Apply(rhi::ICommandContext &commands, const ScreenSpaceView &view,
                                                 const ScreenSpaceLighting &lighting,
-                                                const DdgiReflectionTraceInputs *trace = nullptr);
+                                                const DdgiReflectionTraceInputs *trace = nullptr,
+                                                const DdgiVoxelScene *voxels = nullptr);
         // Whether the shaders for the Reflection Trace loaded.
         [[nodiscard]] bool ReflectionTraceAvailable() const noexcept { return static_cast<bool>(m_reflectionTrace); }
 
@@ -209,7 +212,10 @@ namespace PlutoGE::render
         rhi::GraphicsPipeline m_gather, m_upsampledApply, m_reflectionTrace;
         rhi::Sampler m_pointSampler, m_linearSampler;
         // One ring per value type (ScreenSpaceUniforms reuses buffers by size): forward parameters are smaller.
-        ScreenSpaceUniforms m_volumeUniforms, m_screenUniforms, m_forwardUniforms, m_traceVoxelUniforms;
+        ScreenSpaceUniforms m_volumeUniforms, m_screenUniforms, m_forwardUniforms, m_traceVoxelUniforms,
+            m_applyVoxelUniforms;
+        // What the screen passes bind as the voxel scene's atlases without one (no cascades: never read).
+        rhi::Texture m_emptyVoxelAtlas;
         // The reflection trace's lookup when no surface cache is given.
         SurfaceCacheEmptyLookup m_traceEmptyCache;
         rhi::Texture m_irradiance, m_distance, m_states, m_rays;

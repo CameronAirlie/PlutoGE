@@ -298,12 +298,67 @@ struct DdgiCell
     int3 base;
 };
 
+#ifdef PLUTO_DDGI_VOXEL_CLEARANCE
+// The voxel scene's opacity at `position` (its +x, +y and +z atlases alike), and the size of its voxels there.
+float ddgiVoxelOpacity(float3 position, out float voxelSize)
+{
+    float covered;
+    return sampleScene(position, float3(0.57735, 0.57735, 0.57735), 0.0, covered, voxelSize).a;
+}
+#endif
+
+// Moves a lookup, already offset along `normal`, clear of the other surfaces beside it. The normal offset clears the
+// surface the lookup is on, but at an inside corner (a wall's foot, where a wall meets a ceiling) the lookup still lies
+// within the adjacent surface's layer of voxels, which are as coarse as the voxel scene places surfaces: its probes see
+// it as behind that surface and the occlusion sub-cells there see few of them, so the corner went dark, in steps of a
+// sub-cell along a wall's foot. The former view offset hid this by moving lookups towards the camera, which made a
+// surface's light depend on where it was seen from. This follows the voxel scene's opacity instead: where the lookup
+// is in voxels, it moves down their slope across the surface (along the normal the offset already holds) by the
+// opacity times a voxel, and only as far as the opacity falls there, so a lookup never climbs over a wall's voxels to
+// its far side. The move shrinks as the lookup leaves the voxels, so neighbouring lookups keep their order: a move that
+// grew faster than the distance it corrects folded them past each other and piled them up, in bands and blobs on curved
+// ceilings. It depends on the surface and the scene alone. Lookups without the voxel scene (forward, hardware rays)
+// keep the normal offset alone.
+float3 ddgiClearOfSurfaces(float3 lookup, float3 normal)
+{
+#ifndef PLUTO_DDGI_VOXEL_CLEARANCE
+    return lookup;
+#else
+    if (voxelCounts.x == 0u)
+        return lookup;
+    float voxel;
+    const float opacity = ddgiVoxelOpacity(lookup, voxel);
+    // Filtered opacity reaches zero a voxel from a layer: below this the lookup is beside one, not in it. Every limit
+    // below fades the move in rather than switching it, so neighbouring pixels never jump between two lookups.
+    if (opacity <= 0.05)
+        return lookup;
+    // The slope across the surface, over one voxel along two directions in its plane.
+    const float3 tangent = normalize(abs(normal.y) < 0.9 ? cross(normal, float3(0.0, 1.0, 0.0))
+                                                          : cross(normal, float3(1.0, 0.0, 0.0)));
+    const float3 bitangent = cross(normal, tangent);
+    const float h = 0.5 * voxel;
+    float unused;
+    const float2 slope = float2(
+        ddgiVoxelOpacity(lookup + tangent * h, unused) - ddgiVoxelOpacity(lookup - tangent * h, unused),
+        ddgiVoxelOpacity(lookup + bitangent * h, unused) - ddgiVoxelOpacity(lookup - bitangent * h, unused));
+    // Opacity change per voxel: on a layer's crest, or beside a flat one, there is no way out to follow.
+    const float steepness = length(slope);
+    if (steepness < 0.0001)
+        return lookup;
+    const float3 down = -(tangent * slope.x + bitangent * slope.y) / steepness;
+    // At most a voxel, less than the one-and-a-half-voxel minimum offset; fading in over the first half of a full slope.
+    const float3 move = down * (voxel * opacity * saturate(steepness * 2.0));
+    // Kept only as far as the opacity falls along it.
+    return lookup + move * saturate((opacity - ddgiVoxelOpacity(lookup + move, unused)) * 4.0);
+#endif
+}
+
 // False when the biased lookup lies outside the cascade.
 bool ddgiCell(uint cascade, float3 position, float3 normal, out DdgiCell cell)
 {
     const float spacing = ddgiSpacing(cascade);
     const float minimumBias = ddgiMinimumBias(position);
-    cell.biasedPosition = position + normal * max(ddgiBias.x * spacing, minimumBias);
+    cell.biasedPosition = ddgiClearOfSurfaces(position + normal * max(ddgiBias.x * spacing, minimumBias), normal);
     cell.local = (cell.biasedPosition - ddgiCascadeOrigins[cascade].xyz) / spacing;
     cell.base = clamp(int3(floor(cell.local)), int3(0), ddgiCounts.xyz - 2);
     return all(cell.local >= 0.0) && all(cell.local <= float3(ddgiCounts.xyz - 1));

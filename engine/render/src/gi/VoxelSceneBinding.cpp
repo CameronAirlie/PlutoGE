@@ -19,11 +19,17 @@ namespace PlutoGE::render
 
     void VoxelSceneBinding::Describe(rhi::ComputePipelineDescriptor &descriptor)
     {
+        Describe(descriptor.resourceBindings, {}, rhi::ShaderStageMask::Compute);
+    }
+
+    void VoxelSceneBinding::Describe(std::vector<rhi::GraphicsPipelineDescriptor::ResourceBinding> &bindings,
+                                     Slots slots, rhi::ShaderStageMask stages)
+    {
         const auto bind = [&](std::uint32_t slot, rhi::ResourceBindingType type)
-        { descriptor.resourceBindings.push_back({slot, 0, slot, type, rhi::ShaderStageMask::Compute}); };
-        bind(ParametersSlot, rhi::ResourceBindingType::UniformBuffer);
+        { bindings.push_back({slot, 0, slot, type, stages}); };
+        bind(slots.parameters, rhi::ResourceBindingType::UniformBuffer);
         for (std::uint32_t direction = 0; direction < 6; ++direction)
-            bind(FirstAtlasSlot + direction, rhi::ResourceBindingType::SampledTexture);
+            bind(slots.firstAtlas + direction, rhi::ResourceBindingType::SampledTexture);
     }
 
     rhi::BufferHandle VoxelSceneBinding::Upload(ScreenSpaceUniforms &uniforms, const DdgiVoxelScene &scene,
@@ -38,10 +44,11 @@ namespace PlutoGE::render
         return uniforms.Push(parameters);
     }
 
-    void VoxelSceneBinding::Bind(rhi::ICommandContext &commands, rhi::BufferHandle parameters, const DdgiVoxelScene &scene)
+    void VoxelSceneBinding::Bind(rhi::ICommandContext &commands, rhi::BufferHandle parameters, const DdgiVoxelScene &scene,
+                                 Slots slots)
     {
-        commands.BindUniformBuffer(ParametersSlot, parameters);
+        commands.BindUniformBuffer(slots.parameters, parameters);
         for (std::uint32_t direction = 0; direction < 6; ++direction)
-            commands.BindTexture(FirstAtlasSlot + direction, scene.atlases[direction], scene.sampler);
+            commands.BindTexture(slots.firstAtlas + direction, scene.atlases[direction], scene.sampler);
     }
 }

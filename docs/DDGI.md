@@ -55,6 +55,20 @@ Other controls:
   that slab and fell to 0.4 of the light hardware rays gave the same ground (now within 2%). The same rule means two
   surfaces closer than one and a half of those voxels (a floor and a roof 1 unit above it, at 0.75-unit voxels) read
   as one slab: the lookup lands above both.
+- **Inside corners** (a wall's foot, where a wall meets a ceiling): the normal offset clears the surface a lookup is
+  on, not the one beside it. A lookup moved off a wall at its foot stays at floor height, inside the floor's layer of
+  voxels, where its probes see it as behind the floor and the occlusion sub-cells see few of them: the bottom of
+  every wall went dark, in steps of an occlusion sub-cell (a saw-tooth along the join), and floors beside walls
+  darkened in sharp-edged wedges. The view offset used to hide this by pulling lookups towards the camera. With the
+  voxel ray source, lookups now leave the other surface's voxels by the slope of the voxel scene's opacity across
+  their own surface (`ddgiClearOfSurfaces`): by the opacity times a voxel (at most one voxel, inside the
+  one-and-a-half-voxel minimum offset), kept only as far as the opacity falls along it, so a lookup never crosses a
+  wall to its far side. The move shrinks as the lookup leaves the voxels, so neighbouring lookups keep their order
+  (a larger move folded them together into bands and blobs on vaulted ceilings). In open space nothing moves. It
+  costs the screen-space gather one voxel read per lookup, and five more beside another surface: about 0.7 ms of an
+  82 ms frame at 1080p on a Radeon Vega 8 in the Sponza-like test scene.
+  Forward-shaded (transparent) surfaces and hardware rays (whose surfaces are placed to 0.01) keep the normal
+  offset alone.
 - **Leak Reduction** (default 0.3, 0 to turn off) stops light leaking into rooms from probes outside them. Each
   lookup weighs its eight surrounding probes by exact visibility from the [probe occlusion volume](#leak-reduction)
   and, when less than this share of their weight can see the surface, fades with that share instead of spreading the

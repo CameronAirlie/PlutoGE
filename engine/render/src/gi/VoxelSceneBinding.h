@@ -8,6 +8,7 @@
 
 #include <array>
 #include <cstdint>
+#include <vector>
 
 namespace PlutoGE::render
 {
@@ -31,19 +32,29 @@ namespace PlutoGE::render
     };
 
     // How passes bind the voxel scene for VoxelSceneSampling.slang: its parameters at set 0 binding 4 and the six
-    // atlases at 8-13 (command slots equal to the bindings).
+    // atlases at 8-13 (command slots equal to the bindings), or wherever a shader moved them (Slots).
     struct VoxelSceneBinding
     {
         static constexpr std::uint32_t ParametersSlot = 4, FirstAtlasSlot = 8;
 
+        // The parameters' slot and the first of the six atlases' (PLUTO_VOXEL_SCENE_*_BINDING).
+        struct Slots
+        {
+            std::uint32_t parameters = ParametersSlot, firstAtlas = FirstAtlasSlot;
+        };
+
         // Adds the scene's bindings to a compute pipeline.
         static void Describe(rhi::ComputePipelineDescriptor &descriptor);
+        // Adds the scene's bindings at `slots` to a pipeline's bindings, for `stages`.
+        static void Describe(std::vector<rhi::GraphicsPipelineDescriptor::ResourceBinding> &bindings, Slots slots,
+                             rhi::ShaderStageMask stages);
         // Pushes `scene`'s parameters through `uniforms` (on the render thread: recording jobs must not allocate).
         // `coneSpread` is the footprint diameter per unit distance cone marches read (VoxelSceneSampling.slang
         // voxelTrace.x); segment tests ignore it.
         [[nodiscard]] static rhi::BufferHandle Upload(ScreenSpaceUniforms &uniforms, const DdgiVoxelScene &scene,
                                                       float coneSpread = 0.0f);
-        // Binds `scene` with the parameters Upload returned.
-        static void Bind(rhi::ICommandContext &commands, rhi::BufferHandle parameters, const DdgiVoxelScene &scene);
+        // Binds `scene` with the parameters Upload returned, at `slots`.
+        static void Bind(rhi::ICommandContext &commands, rhi::BufferHandle parameters, const DdgiVoxelScene &scene,
+                         Slots slots = {});
     };
 }

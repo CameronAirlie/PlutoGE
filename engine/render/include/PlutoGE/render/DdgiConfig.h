@@ -88,6 +88,12 @@
 #define PLUTO_DDGI_FORWARD_DISTANCE_BINDING 48
 #define PLUTO_DDGI_FORWARD_DISTANCE_SLOT 40
 
+// The voxel scene in the screen-space DDGI passes (DDGIApply.slang; DdgiVolume::Apply), which lookups read to clear
+// inside corners (DDGICommon.slang ddgiClearOfSurfaces): its parameters and the first of its six atlases, clear of the
+// passes' own bindings. Slots equal the bindings.
+#define PLUTO_DDGI_APPLY_VOXEL_PARAMETERS_BINDING 18
+#define PLUTO_DDGI_APPLY_VOXEL_ATLAS_BINDING 19
+
 // Probe occlusion volume (DdgiVolume, DDGICommon.slang): each probe cell is divided into this many sub-cells per axis,
 // and each sub-cell holds the visibility of the cell's eight corner probes from its centre, four bits each (R32UI).
 // Visibility group: one thread per sub-cell of one cell.

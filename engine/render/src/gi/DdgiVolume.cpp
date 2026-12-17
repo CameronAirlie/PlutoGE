@@ -23,6 +23,9 @@ namespace PlutoGE::render
                                 DistanceTextureSlot = 10, EnvironmentSpecularSlot = 11, OcclusionSlot = 12,
                                 GatheredIrradianceSlot = 13, GatheredRadianceSlot = 14, GatheredFarSlot = 15,
                                 RadianceTextureSlot = 16, TracedReflectionSlot = 17;
+        // The voxel scene lookups clear inside corners with (DDGICommon.slang ddgiClearOfSurfaces).
+        constexpr VoxelSceneBinding::Slots ApplyVoxelSlots{PLUTO_DDGI_APPLY_VOXEL_PARAMETERS_BINDING,
+                                                           PLUTO_DDGI_APPLY_VOXEL_ATLAS_BINDING};
         // DDGIReflectionTrace.slang bindings (the voxel scene's are VoxelSceneBinding's, 4 and 8-13; the surface cache's
         // SurfaceCacheBinding's).
         constexpr std::uint32_t TraceVolumeSlot = 0, TraceScreenSlot = 1, TraceOutputSlot = 2, TraceStateSlot = 3,
@@ -101,6 +104,7 @@ namespace PlutoGE::render
                     {slot, 0, slot, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::AllGraphics});
             descriptor.resourceBindings.push_back(
                 {OcclusionSlot, 0, OcclusionSlot, rhi::ResourceBindingType::StorageBuffer, rhi::ShaderStageMask::Fragment});
+            VoxelSceneBinding::Describe(descriptor.resourceBindings, ApplyVoxelSlots, rhi::ShaderStageMask::Fragment);
             if (readsGathers)
                 for (const auto slot : {GatheredIrradianceSlot, GatheredRadianceSlot, GatheredFarSlot})
                     descriptor.resourceBindings.push_back(
@@ -163,6 +167,11 @@ namespace PlutoGE::render
         m_screenUniforms.Initialize(device, "DDGI screen parameters");
         m_forwardUniforms.Initialize(device, "DDGI forward parameters");
         m_traceVoxelUniforms.Initialize(device, "DDGI reflection trace voxel parameters");
+        m_applyVoxelUniforms.Initialize(device, "DDGI apply voxel parameters");
+        // A depth above one makes a 3D image, as the voxel atlases are.
+        m_emptyVoxelAtlas = rhi::Texture(device, device.CreateTexture({.width = 2, .height = 2, .format = DataFormat,
+            .usage = rhi::TextureUsage::Sampled, .debugName = "DDGI empty voxel atlas", .sampled = true, .depth = 2,
+            .mipLevels = 1}));
         m_device = &device;
         return Available();
     }
@@ -480,7 +489,8 @@ namespace PlutoGE::render
     }
 
     ScreenSpaceLighting DdgiVolume::Apply(rhi::ICommandContext &commands, const ScreenSpaceView &view,
-                                          const ScreenSpaceLighting &lighting, const DdgiReflectionTraceInputs *trace)
+                                          const ScreenSpaceLighting &lighting, const DdgiReflectionTraceInputs *trace,
+                                          const DdgiVoxelScene *voxels)
     {
         m_stats.reflectionTraceTexels = 0;
         if (!Available() || !m_hasResources || !lighting.color || !lighting.indirect)
@@ -541,9 +551,22 @@ namespace PlutoGE::render
             commands.EndGpuScope();
             m_stats.reflectionTraceTexels = traceTarget.width * traceTarget.height;
         }
+        // The voxel scene lookups clear inside corners with, or one without cascades (which lookups never sample).
+        DdgiVoxelScene clearance;
+        if (voxels && voxels->Valid())
+            clearance = *voxels;
+        else
+        {
+            clearance.atlases.fill(m_emptyVoxelAtlas.Get());
+            clearance.sampler = m_linearSampler.Get();
+        }
+        const auto clearanceParameters = VoxelSceneBinding::Upload(m_applyVoxelUniforms, clearance);
+        // Bound before rendering begins too, so any change of the atlases' layout is recorded outside it.
+        const auto bindClearance = [&] { VoxelSceneBinding::Bind(commands, clearanceParameters, clearance, ApplyVoxelSlots); };
         const auto bindApply = [&](const rhi::GraphicsPipeline &pipeline)
         {
             commands.BindPipeline(pipeline.Get());
+            bindClearance();
             commands.BindUniformBuffer(VolumeSlot, volume);
             commands.BindUniformBuffer(ScreenSlot, screen);
             commands.BindTexture(DepthSlot, view.depth, m_pointSampler.Get());
@@ -586,6 +609,7 @@ namespace PlutoGE::render
             far.debugName = "DDGI gathered far side";
             m_gatheredFar.Ensure(*m_device, far);
             commands.BeginGpuScope("RHI DDGI / Gather");
+            bindClearance();
             rhi::RenderingInfo gatherInfo;
             gatherInfo.colorAttachments = {m_gatheredIrradiance.Get(), m_gatheredRadiance.Get(), m_gatheredFar.Get()};
             gatherInfo.width = gather.width;
@@ -598,6 +622,7 @@ namespace PlutoGE::render
             commands.EndGpuScope();
         }
         commands.BeginGpuScope("RHI DDGI / Apply");
+        bindClearance();
         rhi::RenderingInfo info;
         info.colorAttachments = {m_color.Get(), m_indirect.Get(), m_environmentSpecular.Get()};
         info.width = view.width;

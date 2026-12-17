@@ -218,6 +218,7 @@ add_test(NAME PlutoGEVulkanBootstrapTests COMMAND PlutoGEVulkanBootstrapTests)
 
 add_executable(PlutoGEVulkanRhiTests VulkanRhiTests.cpp)
 pluto_attach_slang_runtime(PlutoGEVulkanRhiTests)
+pluto_attach_fsr3_runtime(PlutoGEVulkanRhiTests)
 # MinGW needs to rescan the render/import cycle for the stb image implementation.
 pluto_link_engine(PlutoGEVulkanRhiTests)
 target_compile_definitions(PlutoGEVulkanRhiTests PRIVATE
@@ -265,6 +266,9 @@ add_test(NAME PlutoGEVulkanSkinningTests COMMAND PlutoGEVulkanRhiTests --skinnin
 if (PLUTO_ENABLE_FSR2)
     add_test(NAME PlutoGEOrthographicUpscalerTests COMMAND PlutoGEVulkanRhiTests --orthographic-upscalers)
     add_test(NAME PlutoGEVulkanFsr2Tests COMMAND PlutoGEVulkanRhiTests --fsr2-only)
+endif()
+if (PLUTO_ENABLE_FSR3)
+    add_test(NAME PlutoGEVulkanFsr3Tests COMMAND PlutoGEVulkanRhiTests --fsr3-only)
 endif()
 add_test(NAME PlutoGEVulkanSsrTests COMMAND PlutoGEVulkanRhiTests --ssr-only)
 add_test(NAME PlutoGEVulkanVsmOnlyTests COMMAND PlutoGEVulkanRhiTests --vsm-only)
@@ -814,6 +818,7 @@ add_executable(PlutoGEBakeMap ../tools/BakeMap.cpp)
 pluto_link_engine(PlutoGEBakeMap)
 add_executable(PlutoGERenderSceneShot EXCLUDE_FROM_ALL ../tools/RenderSceneShot.cpp)
 pluto_link_engine(PlutoGERenderSceneShot)
+pluto_attach_fsr3_runtime(PlutoGERenderSceneShot)
 target_compile_definitions(PlutoGERenderSceneShot PRIVATE PLUTO_LAB_SHADER_DIR="${CMAKE_BINARY_DIR}/engine/render/shaders")
 
 add_executable(PlutoGERhiOceanTests RhiOceanTests.cpp)
@@ -1558,7 +1563,7 @@ set(PLUTO_GPU_TESTS
     PlutoGEVulkanInstanceLodTests PlutoGEVulkanSurfaceWetnessTests PlutoGEVulkanFoliageWindTests
     PlutoGEVulkanDetailGrassTests PlutoGEVulkanImpostorTests PlutoGEVulkanGpuInstanceCullingTests
     PlutoGEVulkanGpuInstanceBatchingTests PlutoGEVulkanNightSkyTests PlutoGEVulkanRenderOptimizationTests
-    PlutoGEVulkanSkinningTests PlutoGEOrthographicUpscalerTests PlutoGEVulkanFsr2Tests PlutoGEVulkanSsrTests
+    PlutoGEVulkanSkinningTests PlutoGEOrthographicUpscalerTests PlutoGEVulkanFsr2Tests PlutoGEVulkanFsr3Tests PlutoGEVulkanSsrTests
     PlutoGEVulkanVsmOnlyTests PlutoGEVulkanContactHardeningShadowTests PlutoGEVulkanLightProfileTests PlutoGEVulkanVsmMembershipTests PlutoGEVulkanVsmReceiverReuseTests
     PlutoGEVulkanVsmStaticLayerTests PlutoGEVulkanDisabledEffectTests PlutoGEVulkanVctPublicationTests PlutoGEVulkanDdgiReflectionTraceTests PlutoGEVulkanDdgiViewIndependenceTests
     PlutoGEVulkanVsmPerformanceTests PlutoGEVctRemovedCharacterTests

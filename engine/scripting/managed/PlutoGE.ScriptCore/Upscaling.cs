@@ -10,6 +10,9 @@ public enum TemporalUpscaler
     Dlss = 1,
     /// <summary>AMD FidelityFX Super Resolution 2 (Vulkan).</summary>
     Fsr2 = 2,
+    /// <summary>AMD FidelityFX Super Resolution 3.1 (Vulkan, Windows; AMD's signed runtime ships beside the game).
+    /// Orthographic cameras render at native resolution with it.</summary>
+    Fsr3 = 3,
 }
 
 /// <summary>How far below the output resolution an upscaler renders. Values match render::rhi::UpscalerQuality.</summary>
@@ -23,7 +26,7 @@ public enum UpscalerQuality
     Quality = 2,
     /// <summary>A third of the output resolution per axis.</summary>
     UltraPerformance = 3,
-    /// <summary>Full resolution: the upscaler only anti-aliases (DLAA with DLSS, native AA with FSR 2).</summary>
+    /// <summary>Full resolution: the upscaler only anti-aliases (DLAA with DLSS, native AA with FSR).</summary>
     NativeAntiAliasing = 4,
 }
 

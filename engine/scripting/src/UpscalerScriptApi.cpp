@@ -24,7 +24,7 @@ namespace PlutoGE::scripting
 
         bool IsTechnology(std::int32_t value)
         {
-            return value >= 0 && value <= static_cast<std::int32_t>(TemporalUpscaler::Fsr2);
+            return value >= 0 && value <= static_cast<std::int32_t>(TemporalUpscaler::Fsr3);
         }
 
         bool IsQuality(std::int32_t value)

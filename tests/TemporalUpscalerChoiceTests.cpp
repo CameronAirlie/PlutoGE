@@ -40,7 +40,9 @@ namespace
         Require(TemporalUpscalerChoice{}.IsValid(), "The default choice (no upscaler) is valid");
         Require(TemporalUpscalerChoice{TemporalUpscaler::Dlss, UpscalerQuality::Dlaa, 1.0f}.IsValid(),
                 "DLAA at full sharpness is valid");
-        Require(!TemporalUpscalerChoice{static_cast<TemporalUpscaler>(3), UpscalerQuality::Quality, 0.25f}.IsValid(),
+        Require(TemporalUpscalerChoice{TemporalUpscaler::Fsr3, UpscalerQuality::Balanced, 0.25f}.IsValid(),
+                "FSR 3.1 is a valid technology");
+        Require(!TemporalUpscalerChoice{static_cast<TemporalUpscaler>(4), UpscalerQuality::Quality, 0.25f}.IsValid(),
                 "An unknown technology is rejected");
         Require(!TemporalUpscalerChoice{TemporalUpscaler::Fsr2, static_cast<UpscalerQuality>(5), 0.25f}.IsValid(),
                 "An unknown quality is rejected");

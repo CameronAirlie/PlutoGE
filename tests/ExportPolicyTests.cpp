@@ -109,6 +109,10 @@ namespace
         Require(!vulkan.ShipsRuntimeLibrary("nvngx_dlss.dll") && !vulkan.ShipsRuntimeLibrary("sl.interposer.dll") &&
                     vulkan.ShipsRuntimeLibrary("OpenAL32.dll"),
                 "DLSS and Streamline ship only when enabled");
+        // A player may pick FSR 3.1 from a settings menu, so AMD's runtime ships with every build (docs/FSR3.md).
+        Require(vulkan.ShipsRuntimeLibrary("amd_fidelityfx_loader_vk.dll") &&
+                    vulkan.ShipsRuntimeLibrary("amd_fidelityfx_upscaler_vk.dll"),
+                "FSR 3.1's loader and upscaler always ship");
         Require(!vulkan.ShipsCookedReference("project://Managed/Game.pdb") &&
                     !vulkan.ShipsCookedReference("project://Managed/PlutoGE.ScriptCore.xml") &&
                     vulkan.ShipsCookedReference("project://Managed/Game.dll") &&

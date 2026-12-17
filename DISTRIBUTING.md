@@ -26,7 +26,9 @@ Packages and `SHA256SUMS.txt` are written to `out/packages`. The ZIP is a portab
 distribution. When NSIS is available, the same command also creates a Windows
 installer.
 
-The default helper build does not enable optional FSR 2 or Streamline/DLSS.
+The default helper build includes FSR 3.1, whose AMD-signed runtime DLLs are
+downloaded at configure time (see [FSR 3.1](docs/FSR3.md)). It does not enable
+optional FSR 2 or Streamline/DLSS.
 Configure those integrations separately when preparing an upscaler-enabled
 distribution; see [FSR 2](docs/FSR2.md) and [DLSS](docs/DLSS.md).
 

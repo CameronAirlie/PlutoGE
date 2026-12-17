@@ -176,7 +176,7 @@ Display > HDR Output) so highlights reach the display's peak brightness; UI stay
 paper white. Without Windows' *Use HDR* the game falls back to SDR and logs why. See
 [HDR output](../HDR_OUTPUT.md).
 
-[FSR 2](../FSR2.md) and [DLSS](../DLSS.md) have dedicated build/runtime requirements.
+[FSR 2](../FSR2.md), [FSR 3.1](../FSR3.md) and [DLSS](../DLSS.md) have dedicated build/runtime requirements.
 Follow those guides before exposing an upscaling option to players; test a fallback
 and several output resolutions on the intended hardware.
 

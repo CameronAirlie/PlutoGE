@@ -540,10 +540,13 @@ namespace PlutoGE::render
             m_renderer->ReuseDirectionalShadowsForFrame(reusedShadowReceivers);
         const rhi::Extent2D outputSize{width, height};
         const bool temporalUpscalerRequested = m_upscalerOptions.technology != rhi::TemporalUpscaler::None;
-        const auto upscalerSupport = temporalUpscalerRequested
-                                         ? m_device->GetTemporalUpscalerSupport(m_upscalerOptions.technology)
-                                         : rhi::TemporalUpscalerSupport{};
         const bool orthographic = std::abs(cameraData.projection[3][3]) > 0.5f;
+        auto upscalerSupport = temporalUpscalerRequested
+                                   ? m_device->GetTemporalUpscalerSupport(m_upscalerOptions.technology)
+                                   : rhi::TemporalUpscalerSupport{};
+        if (upscalerSupport.supported && orthographic &&
+            !rhi::SupportsOrthographicProjection(m_upscalerOptions.technology))
+            upscalerSupport = {false, "FSR 3.1 does not support orthographic cameras; rendering at native resolution"};
         const bool useTemporalUpscaler = temporalUpscalerRequested && upscalerSupport.supported;
         // The size before dynamic resolution; the scale only ever lowers it.
         // Views resolved by native TAA render at the quality tier's Render Scale, which TAA upsamples to the output.

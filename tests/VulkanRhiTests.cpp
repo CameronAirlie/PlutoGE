@@ -611,6 +611,17 @@ int main(int argc, char **argv)
             CheckFsr2Rendering(renderer, device);
             return 0;
         }
+        if (argc > 1 && std::string_view(argv[1]) == "--fsr3-only")
+        {
+            // Accumulation and GI history, moving and reordered edges, translucent reactive masks and the
+            // orthographic fallback, through AMD's FSR 3.1 runtime.
+            const auto readColor = [&](auto texture) { return device.ReadTextureRgba8(texture); };
+            CheckFsr2Rendering(renderer, device, rhi::TemporalUpscaler::Fsr3);
+            CheckTemporalMotionRendering(renderer, device, true, readColor, 48, rhi::TemporalUpscaler::Fsr3);
+            CheckUpscalerTranslucentTrail(renderer, device, readColor, rhi::TemporalUpscaler::Fsr3);
+            CheckFsr3OrthographicFallback(device, shaders);
+            return 0;
+        }
         if (argc > 1 && (std::string_view(argv[1]) == "--skinning" || std::string_view(argv[1]) == "--gpu-skinning"))
         {
             if (std::string_view(argv[1]) == "--gpu-skinning")

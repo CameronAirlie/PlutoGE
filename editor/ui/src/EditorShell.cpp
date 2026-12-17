@@ -5487,9 +5487,10 @@ namespace PlutoGE::ui
                         if (widgets::BeginSettingsTable("##UpscalingTable"))
                         {
                             const bool temporal = projectRuntimeUpscaler == assets::RuntimeUpscalerMode::Dlss ||
-                                                  projectRuntimeUpscaler == assets::RuntimeUpscalerMode::Fsr2;
+                                                  projectRuntimeUpscaler == assets::RuntimeUpscalerMode::Fsr2 ||
+                                                  projectRuntimeUpscaler == assets::RuntimeUpscalerMode::Fsr3;
                             widgets::SettingsRow("Upscaler", "Applies to the viewports and the runtime.");
-                            constexpr std::array<const char *, 4> upscalerLabels = {"None", "Spatial", "DLSS", "FSR 2"};
+                            constexpr std::array<const char *, 5> upscalerLabels = {"None", "Spatial", "DLSS", "FSR 2", "FSR 3.1"};
                             int modeIndex = static_cast<int>(projectRuntimeUpscaler);
                             if (widgets::SegmentedControl("##Upscaler", &modeIndex, upscalerLabels))
                                 projectRuntimeUpscaler = static_cast<assets::RuntimeUpscalerMode>(modeIndex);
@@ -5501,12 +5502,12 @@ namespace PlutoGE::ui
                             ImGui::SliderFloat("##RenderScale", &projectRuntimeRenderScale, 0.5f, 1.0f, "%.2fx");
                             ImGui::EndDisabled();
 
-                            widgets::SettingsRow("Sharpness", "Used by the FSR 2 upscaler.");
-                            ImGui::BeginDisabled(projectRuntimeUpscaler != assets::RuntimeUpscalerMode::Fsr2);
+                            widgets::SettingsRow("Sharpness", "Sharpens the reconstructed image of every temporal upscaler.");
+                            ImGui::BeginDisabled(!temporal);
                             ImGui::SliderFloat("##Sharpness", &projectRuntimeUpscaleSharpness, 0.0f, 1.0f, "%.2f");
                             ImGui::EndDisabled();
 
-                            widgets::SettingsRow("Temporal quality", "Reconstruction ratio for DLSS and FSR 2.");
+                            widgets::SettingsRow("Temporal quality", "Reconstruction ratio for DLSS, FSR 2 and FSR 3.1. DLAA is native-resolution anti-aliasing.");
                             ImGui::BeginDisabled(!temporal);
                             constexpr std::array<const char *, 5> qualityLabels = {
                                 "Performance", "Balanced", "Quality", "Ultra Performance", "DLAA"};

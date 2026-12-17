@@ -6,30 +6,34 @@
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 
+// Runs for FSR 2 and FSR 3.1, which share the quality ratios and frame contract.
 template<class Device>
-void CheckFsr2Rendering(PlutoGE::render::BasicRenderer &renderer, Device &device)
+void CheckFsr2Rendering(PlutoGE::render::BasicRenderer &renderer, Device &device,
+                        PlutoGE::render::rhi::TemporalUpscaler technology = PlutoGE::render::rhi::TemporalUpscaler::Fsr2)
 {
     using namespace PlutoGE::render;
-    if (!device.GetTemporalUpscalerSupport(rhi::TemporalUpscaler::Fsr2).supported)
-        throw std::runtime_error("FSR2 unavailable for accumulation regression");
+    const std::string name = technology == rhi::TemporalUpscaler::Fsr3 ? "FSR 3.1" : "FSR2";
+    if (const auto support = device.GetTemporalUpscalerSupport(technology); !support.supported)
+        throw std::runtime_error(name + " unavailable for accumulation regression: " + support.reason);
     // Small editor viewports must still honor the requested performance mode.
     const auto ultraSize = device.GetOptimalRenderSize(
-        {.technology = rhi::TemporalUpscaler::Fsr2,
+        {.technology = technology,
          .quality = rhi::UpscalerQuality::UltraPerformance}, {566, 355});
     if (ultraSize.width != 189 || ultraSize.height != 118)
-        throw std::runtime_error("FSR2 Ultra Performance ignored small viewport ratio");
+        throw std::runtime_error(name + " Ultra Performance ignored small viewport ratio");
     const auto nativeSize = device.GetOptimalRenderSize(
-        {.technology = rhi::TemporalUpscaler::Fsr2,
+        {.technology = technology,
          .quality = rhi::UpscalerQuality::Dlaa}, {566, 355});
     if (nativeSize.width != 566 || nativeSize.height != 355)
-        throw std::runtime_error("FSR2 native AA changed viewport resolution");
+        throw std::runtime_error(name + " native AA changed viewport resolution");
     const auto halton = [](unsigned index, unsigned base) {
         float value = 0, fraction = 1;
         for (; index; index /= base) { fraction /= base; value += fraction * (index % base); }
         return value - 0.5f;
     };
-    renderer.SetTemporalUpscalerOptions({.technology = rhi::TemporalUpscaler::Fsr2,
+    renderer.SetTemporalUpscalerOptions({.technology = technology,
                                        .autoExposure = false, .sharpness = 0});
     renderer.Resize(128, 128, 192, 192);
     const std::array<BasicVertex,4> vertices{{
@@ -73,7 +77,8 @@ void CheckFsr2Rendering(PlutoGE::render::BasicRenderer &renderer, Device &device
         frame.jitterPixels = {halton(index % 18 + 1, 2), halton(index % 18 + 1, 3)};
         renderer.Render(projection, lighting, std::span(&draw,1), std::span(&effect,withGi), {},
                         PostProcessDebugView::None, &frame, &projection);
-        if (!renderer.WasTemporalUpscalerEvaluated()) throw std::runtime_error("FSR2 dispatch failed");
+        if (!renderer.WasTemporalUpscalerEvaluated())
+            throw std::runtime_error(name + " dispatch failed: " + device.GetTemporalUpscalerFailureReason(technology));
         const auto pixels = device.ReadTextureRgba8(renderer.GetColorTexture());
         double contrast = 0, brightness = 0;
         for (unsigned y = 48; y < 144; ++y)
@@ -87,8 +92,8 @@ void CheckFsr2Rendering(PlutoGE::render::BasicRenderer &renderer, Device &device
     }
     }
     device.ReleaseTemporalUpscalerContext(987654);
-    std::cout << "FSR2 stationary detail retained with GI history: "
+    std::cout << name << " stationary detail retained with GI history: "
               << detail[1] / std::max(detail[0], 1.0) << '\n';
     if (detail[0] <= 0 || detail[1] < detail[0] * .98)
-        throw std::runtime_error("GI history blurred stationary FSR2 material detail");
+        throw std::runtime_error("GI history blurred stationary " + name + " material detail");
 }

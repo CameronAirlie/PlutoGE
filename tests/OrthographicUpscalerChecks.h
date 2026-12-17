@@ -71,3 +71,30 @@ void CheckOrthographicUpscalers(PlutoGE::render::BasicRenderer &renderer, Device
         std::cout << (technology==rhi::TemporalUpscaler::Fsr2 ? "FSR2" : "DLSS") << " orthographic motion, coverage and camera switches passed" << std::endl;
     }
 }
+
+// FSR 3.1's API cannot describe an orthographic camera: the scene renderer must decline it for those views (with a
+// reason the viewport shows) and use it again for perspective ones.
+template<class Device>
+void CheckFsr3OrthographicFallback(Device &device, const PlutoGE::render::BasicRendererShaderPackage &shaders)
+{
+    using namespace PlutoGE::render;
+    static_assert(!rhi::SupportsOrthographicProjection(rhi::TemporalUpscaler::Fsr3) &&
+                  rhi::SupportsOrthographicProjection(rhi::TemporalUpscaler::Fsr2));
+    RhiSceneRenderer scene;
+    if(!scene.Initialize(device,shaders)) throw std::runtime_error("FSR 3.1 scene renderer initialization failed");
+    scene.SetTemporalUpscalerOptions({.technology=rhi::TemporalUpscaler::Fsr3,.autoExposure=false});
+    BasicLighting lighting; lighting.ambientIntensity=lighting.directionalIntensity=0;
+    CameraData camera; camera.view=glm::translate(glm::mat4(1),glm::vec3(0,0,-5));camera.nearPlane=.1f;camera.farPlane=10;
+    for(bool ortho : {true,false,true})
+    {
+        camera.projection=ortho ? glm::orthoRH_NO(-1.f,1.f,-1.f,1.f,10.f,.1f) :
+            glm::perspectiveRH_NO(glm::radians(60.f),1.f,10.f,.1f);
+        if(!scene.Render(192,192,camera,lighting,{},{})) throw std::runtime_error("FSR 3.1 camera projection switch failed");
+        const auto status=scene.GetTemporalUpscalerStatus();
+        if(ortho && (status.active || status.reason.empty() || status.renderSize.width!=192))
+            throw std::runtime_error("FSR 3.1 ran on an orthographic view instead of falling back at native resolution");
+        if(!ortho && !status.active)
+            throw std::runtime_error("FSR 3.1 did not resume for a perspective view: "+status.reason);
+    }
+    std::cout << "FSR 3.1 orthographic fallback and perspective resume passed" << std::endl;
+}

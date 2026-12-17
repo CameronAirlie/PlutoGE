@@ -84,7 +84,7 @@ scripts that lack the new id get its tier value or "no cap".
 | Lighting | Volumetric clouds / steps (`cloudSteps`) / resolution (`cloudResolution`) | 8–128 / 25–100% | Off / 16 / 25% | Off / 24 / 50% | On / 128 / 100% | On / 128 / 100% |
 | Fog | March steps / trace resolution / froxel detail | 4–64 / 25–100% / 25–100% | 8 / 25% / 50% | 12 / 50% / 50% | as authored | as authored |
 | Effects | Particle density (`particleDensity`) | 10–100% | 50% | 75% | 100% | 100% |
-| Post-processing | Render scale (`renderScale`): views with native TAA render at this share and TAA upsamples; DLSS/FSR2 keep their own modes | 50–100% | 75% | 100% | 100% | 100% |
+| Post-processing | Render scale (`renderScale`): views with native TAA render at this share and TAA upsamples; DLSS/FSR 2/FSR 3.1 keep their own modes | 50–100% | 75% | 100% | 100% | 100% |
 | Post-processing | Bloom and lens flare / depth of field / motion blur | | Off / Off / Off | On / Off / Off | On / Off / Off | On |
 | Post-processing | Bloom passes (`bloomPasses`) | 1–8 | 3 | 4 | 8 | 8 |
 | Post-processing | Depth of field / motion blur quality (`depthOfFieldQuality`, `motionBlurQuality`) | Balanced–Cinematic | Balanced | Balanced | High | Cinematic |
@@ -203,7 +203,7 @@ sky reflection occlusion and capture relighting. Low therefore still has ambient
 are never touched.
 
 **Render scale** is deliberately not a tier setting. It is a display control the player sets beside the tier:
-temporal upscaling (`GraphicsSettings.TrySetUpscaler`, DLSS or FSR 2 quality modes) or dynamic resolution
+temporal upscaling (`GraphicsSettings.TrySetUpscaler`, DLSS, FSR 2 or FSR 3.1 quality modes) or dynamic resolution
 (`RhiRenderService::SetDynamicResolution`). Tiers stay independent of resolution, as they are of VSync.
 
 **Not covered:** texture streaming (textures load whole, at the tier's resolution), terrain layer arrays (full

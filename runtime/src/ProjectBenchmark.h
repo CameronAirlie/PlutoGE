@@ -64,7 +64,7 @@ namespace PlutoGE
         bool noInstanceBatching = false;
         // --window=<width>x<height>: the window (and so the output resolution) instead of the project's window size.
         std::optional<std::pair<std::uint32_t, std::uint32_t>> windowSize;
-        // --upscaler=<none|dlss|fsr2>[:<quality|balanced|performance|ultra-performance|dlaa>]: the temporal upscaler
+        // --upscaler=<none|dlss|fsr2|fsr3>[:<quality|balanced|performance|ultra-performance|dlaa>]: the temporal upscaler
         // instead of the project's (quality defaults to Quality).
         std::optional<std::pair<render::rhi::TemporalUpscaler, render::rhi::UpscalerQuality>> upscaler;
         // --dynamic-resolution=<target FPS>: enables automatic render resolution for the run.
@@ -121,7 +121,7 @@ namespace PlutoGE
             // Project, output, two counts and the switches; --quality-setting repeats, so the bound is generous.
             if (args.size() < 2 || args.size() > 64)
                 throw std::invalid_argument("Usage: --benchmark-project <project> <output.csv> [frames=600] [warmup=120] [--frozen-render] "
-                                            "[--geometry-diagnostic=<mode>|--scalar-shadows] [--capture=<frame.png> [--capture-sequence=<count>]] [--serial-render] [--cpu-instance-binning] [--no-instance-batching] [--window=<W>x<H>] [--upscaler=<none|dlss|fsr2>[:<quality>]] "
+                                            "[--geometry-diagnostic=<mode>|--scalar-shadows] [--capture=<frame.png> [--capture-sequence=<count>]] [--serial-render] [--cpu-instance-binning] [--no-instance-batching] [--window=<W>x<H>] [--upscaler=<none|dlss|fsr2|fsr3>[:<quality>]] "
                                             "[--quality=low|medium|high|ultra] [--quality-setting=<id>=<value>]... [--foliage-detail=<0.25..2>] [--camera-pan=<degrees>] [--camera-travel=<metres>] "
                                             "[--disable-effects=<Type>[,<Type>...]|all] [--toggle-components=<Type>[,<Type>...][:<period>]] "
                                             "[--scene=<scene>] [--arg=<name>=<value>]... [--record-audio=<file.wav>]");
@@ -167,7 +167,7 @@ namespace PlutoGE
                     const auto technology = text.substr(0, separator);
                     const auto quality = separator == std::string_view::npos ? std::string_view("quality") : text.substr(separator + 1);
                     constexpr std::array technologies{std::pair{"none", TemporalUpscaler::None}, std::pair{"dlss", TemporalUpscaler::Dlss},
-                                                      std::pair{"fsr2", TemporalUpscaler::Fsr2}};
+                                                      std::pair{"fsr2", TemporalUpscaler::Fsr2}, std::pair{"fsr3", TemporalUpscaler::Fsr3}};
                     constexpr std::array qualities{std::pair{"quality", UpscalerQuality::Quality}, std::pair{"balanced", UpscalerQuality::Balanced},
                                                    std::pair{"performance", UpscalerQuality::Performance},
                                                    std::pair{"ultra-performance", UpscalerQuality::UltraPerformance},

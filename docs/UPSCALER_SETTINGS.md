@@ -1,7 +1,7 @@
 # Upscaler settings in games
 
 A project chooses its temporal upscaler in **Project Settings > Runtime Upscaler** ([DLSS.md](DLSS.md),
-[FSR2.md](FSR2.md)). A game can let the player choose instead, from a settings menu, through `GraphicsSettings`:
+[FSR2.md](FSR2.md), [FSR3.md](FSR3.md)). A game can let the player choose instead, from a settings menu, through `GraphicsSettings`:
 
 ```csharp
 // Offer only what this machine can run (None, native resolution with TAA, always can).
@@ -15,11 +15,12 @@ bool chosen = GraphicsSettings.IsUpscalerOverridden; // a script's choice, not t
 GraphicsSettings.TryResetUpscaler();                // back to the project's upscaler
 ```
 
-- **What a game chooses:** the technology (`None`, `Dlss`, `Fsr2`), the quality mode, and the sharpening applied after
+- **What a game chooses:** the technology (`None`, `Dlss`, `Fsr2`, `Fsr3`), the quality mode, and the sharpening applied after
   reconstruction (0-1; it also sharpens native TAA). `UpscalerQuality.NativeAntiAliasing` renders at full resolution
-  and only anti-aliases: DLAA with DLSS, native AA with FSR 2. The rest of the renderer's upscaler setup (HDR input,
+  and only anti-aliases: DLAA with DLSS, native AA with FSR 2 and FSR 3.1. The rest of the renderer's upscaler setup (HDR input,
   exposure) stays as the host configured it.
-- **Support:** DLSS needs Vulkan, a supported NVIDIA GPU and driver and the Streamline modules; FSR 2 needs Vulkan. A
+- **Support:** DLSS needs Vulkan, a supported NVIDIA GPU and driver and the Streamline modules; FSR 2 needs Vulkan; FSR 3.1 needs
+  Vulkan on Windows and AMD's runtime DLLs beside the executable, and renders orthographic cameras natively. A
   headless server has no render device, so only `None` is supported there. `Reason` is a sentence suitable for a menu.
   An unsupported choice is still accepted: the renderer falls back to native TAA (as it does for a project setting),
   so a settings file copied from another machine never breaks the game.

@@ -47,7 +47,7 @@ graphics driver is still required at runtime.
 | Voxel scene | Voxelized scene DDGI rays march, with an optional [secondary bounce](vct-secondary-bounce.md); Voxel Cone Traced GI was retired and saved stacks load DDGI |
 | Water | [Procedural wave model and water effects](OCEAN_WATER_EFFECTS.md), including foam, ripples and caustics; not a fluid simulation |
 | Stylized materials | [Toon shaders](ToonShaders.md) and [outlines](OutlineShaders.md) |
-| Upscaling | Optional Vulkan [FSR 2](FSR2.md) and [DLSS Super Resolution](DLSS.md), subject to build flags, SDKs and hardware. The Spatial setting scales the Game Viewport's render resolution with a bilinear stretch; the standalone runtime renders at native resolution |
+| Upscaling | Optional Vulkan [FSR 2](FSR2.md), [FSR 3.1](FSR3.md) and [DLSS Super Resolution](DLSS.md), subject to build flags, SDKs and hardware. The Spatial setting scales the Game Viewport's render resolution with a bilinear stretch; the standalone runtime renders at native resolution |
 | UI | Native runtime UI and RmlUi, rendered through the RHI |
 
 ## Environmental lighting and reflection composition

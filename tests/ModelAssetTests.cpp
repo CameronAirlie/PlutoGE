@@ -148,6 +148,13 @@ int main()
     assert(reloadedProject->GetManifest().runtimeUpscaleSharpness == 0.4f);
     assert(reloadedProject->GetManifest().rendering.occlusionCulling == PlutoGE::render::OcclusionMode::Cull);
     assert(reloadedProject->GetManifest().rendering == project.GetManifest().rendering);
+    // FSR 3.1 is stored as its own runtime upscaler (RUNTIME_UPSCALER FSR3).
+    project.GetManifest().runtimeUpscaler = RuntimeUpscalerMode::Fsr3;
+    assert(project.Save(&error));
+    reloadedProject = Project::Load(projectPath, &error);
+    assert(reloadedProject && reloadedProject->GetManifest().runtimeUpscaler == RuntimeUpscalerMode::Fsr3);
+    assert(reloadedProject->GetManifest().GetTemporalUpscalerOptions().technology ==
+           PlutoGE::render::rhi::TemporalUpscaler::Fsr3);
     assert(reloadedProject->GetManifest().rendering.textureStreaming &&
            reloadedProject->GetManifest().rendering.textureStreamingBudgetMB == 3072);
 

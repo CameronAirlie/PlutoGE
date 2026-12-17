@@ -41,6 +41,8 @@ namespace PlutoGE::assets
         render::rhi::TemporalUpscalerOptions options;
         options.technology = runtimeUpscaler == RuntimeUpscalerMode::Fsr2
                                  ? render::rhi::TemporalUpscaler::Fsr2
+                             : runtimeUpscaler == RuntimeUpscalerMode::Fsr3
+                                 ? render::rhi::TemporalUpscaler::Fsr3
                              : runtimeUpscaler == RuntimeUpscalerMode::Dlss
                                  ? render::rhi::TemporalUpscaler::Dlss
                                  : render::rhi::TemporalUpscaler::None;
@@ -996,6 +998,7 @@ namespace PlutoGE::assets
                 manifest.runtimeUpscaler = tokens[1] == "Spatial" ? RuntimeUpscalerMode::Spatial
                                            : tokens[1] == "DLSS" ? RuntimeUpscalerMode::Dlss
                                            : tokens[1] == "FSR2" ? RuntimeUpscalerMode::Fsr2
+                                           : tokens[1] == "FSR3" ? RuntimeUpscalerMode::Fsr3
                                                                   : RuntimeUpscalerMode::None;
                 continue;
             }
@@ -1471,7 +1474,8 @@ namespace PlutoGE::assets
         output << "RUNTIME_UPSCALER\t"
                << (m_manifest.runtimeUpscaler == RuntimeUpscalerMode::Spatial ? "Spatial"
                    : m_manifest.runtimeUpscaler == RuntimeUpscalerMode::Dlss ? "DLSS"
-                   : m_manifest.runtimeUpscaler == RuntimeUpscalerMode::Fsr2 ? "FSR2" : "None") << '\n';
+                   : m_manifest.runtimeUpscaler == RuntimeUpscalerMode::Fsr2 ? "FSR2"
+                   : m_manifest.runtimeUpscaler == RuntimeUpscalerMode::Fsr3 ? "FSR3" : "None") << '\n';
         const auto upscalerQuality = m_manifest.runtimeUpscalerQuality == render::rhi::UpscalerQuality::Performance ? "Performance"
                                      : m_manifest.runtimeUpscalerQuality == render::rhi::UpscalerQuality::Balanced ? "Balanced"
                                      : m_manifest.runtimeUpscalerQuality == render::rhi::UpscalerQuality::UltraPerformance ? "UltraPerformance"

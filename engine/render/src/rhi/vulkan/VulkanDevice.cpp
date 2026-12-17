@@ -20,6 +20,20 @@
 #include <ffx_fsr2_vk.h>
 #endif
 
+#if PLUTO_HAS_FSR3
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <Windows.h>
+#include <SoftPub.h>
+#include <wintrust.h>
+#include <ffx_api.h>
+#include <ffx_upscale.h>
+#include <vk/ffx_api_vk.h>
+#pragma comment(lib, "wintrust.lib")
+#pragma comment(lib, "crypt32.lib")
+#endif
+
 #if PLUTO_HAS_STREAMLINE
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -42,6 +56,7 @@
 #include <cmath>
 #include <chrono>
 #include <cstddef>
+#include <cstdio>
 #include <cstring>
 #include <cstdlib>
 #include <filesystem>
@@ -49,6 +64,7 @@
 #include <iostream>
 #include <limits>
 #include <map>
+#include <optional>
 #include <ranges>
 #include <stdexcept>
 #include <thread>
@@ -914,6 +930,27 @@ namespace PlutoGE::render::rhi::vulkan
         };
 #endif
 
+#if PLUTO_HAS_FSR2 || PLUTO_HAS_FSR3
+        // AMD's per-axis render scale for each quality mode, shared by FSR 2 and FSR 3.1 (Native AA is 1.0).
+        [[nodiscard]] Extent2D AmdQualityRenderSize(const TemporalUpscalerOptions &options, Extent2D output)
+        {
+            float scale = 1.0f;
+            switch (options.quality)
+            {
+            case UpscalerQuality::Performance: scale = 0.5f; break;
+            case UpscalerQuality::Balanced: scale = 1.0f / 1.7f; break;
+            case UpscalerQuality::Quality: scale = 1.0f / 1.5f; break;
+            case UpscalerQuality::UltraPerformance: scale = 1.0f / 3.0f; break;
+            case UpscalerQuality::Dlaa: scale = 1.0f; break;
+            }
+            // Honor the selected quality ratio in docked viewports too.
+            // A preview-size floor silently turns performance modes into
+            // native-resolution reconstruction. Clamp only to a valid extent.
+            return {std::max(1u, static_cast<std::uint32_t>(std::lround(output.width * scale))),
+                    std::max(1u, static_cast<std::uint32_t>(std::lround(output.height * scale)))};
+        }
+#endif
+
 #if PLUTO_HAS_FSR2
         class Fsr2Vulkan
         {
@@ -959,20 +996,7 @@ namespace PlutoGE::render::rhi::vulkan
             [[nodiscard]] static Extent2D OptimalSize(const TemporalUpscalerOptions &options,
                                                       Extent2D output)
             {
-                float scale = 1.0f;
-                switch (options.quality)
-                {
-                case UpscalerQuality::Performance: scale = 0.5f; break;
-                case UpscalerQuality::Balanced: scale = 1.0f / 1.7f; break;
-                case UpscalerQuality::Quality: scale = 1.0f / 1.5f; break;
-                case UpscalerQuality::UltraPerformance: scale = 1.0f / 3.0f; break;
-                case UpscalerQuality::Dlaa: scale = 1.0f; break;
-                }
-                // Honor the selected quality ratio in docked viewports too.
-                // A preview-size floor silently turns performance modes into
-                // native-resolution reconstruction. Clamp only to a valid extent.
-                return {std::max(1u, static_cast<std::uint32_t>(std::lround(output.width * scale))),
-                        std::max(1u, static_cast<std::uint32_t>(std::lround(output.height * scale)))};
+                return AmdQualityRenderSize(options, output);
             }
 
             // reactiveInputs: opaque-only colour and the mask target, both or neither.
@@ -1126,6 +1150,420 @@ namespace PlutoGE::render::rhi::vulkan
             std::uint32_t m_flags = 0;
             std::chrono::steady_clock::time_point m_previousDispatch{};
             bool m_contextCreated = false;
+            bool m_failed = false;
+            std::string m_reason;
+        };
+#endif
+
+#if PLUTO_HAS_FSR3
+        // Whether a file beside the executable carries a valid Authenticode signature from AMD. Revocation is not
+        // checked, so verification never waits on the network.
+        [[nodiscard]] bool HasAmdSignature(const std::filesystem::path &file)
+        {
+            WINTRUST_FILE_INFO fileInfo{sizeof(WINTRUST_FILE_INFO)};
+            fileInfo.pcwszFilePath = file.c_str();
+            GUID action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+            WINTRUST_DATA data{};
+            data.cbStruct = sizeof(data);
+            data.dwUIChoice = WTD_UI_NONE;
+            data.fdwRevocationChecks = WTD_REVOKE_NONE;
+            data.dwUnionChoice = WTD_CHOICE_FILE;
+            data.pFile = &fileInfo;
+            data.dwStateAction = WTD_STATEACTION_VERIFY;
+            data.dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL;
+            bool amd = false;
+            if (WinVerifyTrust(static_cast<HWND>(INVALID_HANDLE_VALUE), &action, &data) == ERROR_SUCCESS)
+            {
+                const auto *provider = WTHelperProvDataFromStateData(data.hWVTStateData);
+                auto *signer = provider ? WTHelperGetProvSignerFromChain(const_cast<CRYPT_PROVIDER_DATA *>(provider), 0,
+                                                                         FALSE, 0)
+                                        : nullptr;
+                const auto *certificate = signer ? WTHelperGetProvCertFromChain(signer, 0) : nullptr;
+                std::array<wchar_t, 256> name{};
+                if (certificate && certificate->pCert &&
+                    CertGetNameStringW(certificate->pCert, CERT_NAME_SIMPLE_DISPLAY_TYPE, 0, nullptr, name.data(),
+                                       static_cast<DWORD>(name.size())) > 1)
+                    amd = std::wstring_view(name.data()).starts_with(L"Advanced Micro Devices");
+            }
+            data.dwStateAction = WTD_STATEACTION_CLOSE;
+            WinVerifyTrust(static_cast<HWND>(INVALID_HANDLE_VALUE), &action, &data);
+            return amd;
+        }
+
+        // AMD's FidelityFX API: amd_fidelityfx_loader_vk.dll, which loads amd_fidelityfx_upscaler_vk.dll from the
+        // same directory. Loaded once per device on first use of FSR 3.1. The upscaler module also provides FSR 2
+        // and FSR 4; every context this device creates is pinned to the newest FSR 3.1 provider, so a driver
+        // offering FSR 4 does not silently replace the technology the project chose.
+        class FfxApiVulkan
+        {
+        public:
+            FfxApiVulkan(VkPhysicalDevice physicalDevice, VkDevice device)
+                : m_deviceContext{device, physicalDevice, vkGetDeviceProcAddr}
+            {
+                if (const char *disabled = std::getenv("PLUTOGE_DISABLE_FSR3");
+                    disabled && std::string_view(disabled) == "1")
+                {
+                    m_reason = "FSR 3.1 disabled by PLUTOGE_DISABLE_FSR3";
+                    return;
+                }
+                wchar_t executable[MAX_PATH]{};
+                const DWORD length = GetModuleFileNameW(nullptr, executable, MAX_PATH);
+                if (length == 0 || length == MAX_PATH)
+                {
+                    m_reason = "Unable to resolve the executable directory for the AMD FSR runtime";
+                    return;
+                }
+                const auto directory = std::filesystem::path(executable).parent_path();
+                const auto loaderPath = directory / L"amd_fidelityfx_loader_vk.dll";
+                for (const auto &module : {loaderPath, directory / L"amd_fidelityfx_upscaler_vk.dll"})
+                {
+                    std::error_code error;
+                    if (!std::filesystem::exists(module, error))
+                    {
+                        m_reason = module.filename().string() + " was not found beside the executable";
+                        return;
+                    }
+                    if (!HasAmdSignature(module))
+                    {
+                        m_reason = module.filename().string() + " failed AMD signature verification";
+                        return;
+                    }
+                }
+                // Dependencies resolve from the loader's directory and System32 only, never the working directory.
+                m_module = LoadLibraryExW(loaderPath.c_str(), nullptr,
+                                          LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+                if (!m_module)
+                {
+                    m_reason = "amd_fidelityfx_loader_vk.dll could not be loaded";
+                    return;
+                }
+                createContext = reinterpret_cast<PfnFfxCreateContext>(GetProcAddress(m_module, "ffxCreateContext"));
+                destroyContext = reinterpret_cast<PfnFfxDestroyContext>(GetProcAddress(m_module, "ffxDestroyContext"));
+                configure = reinterpret_cast<PfnFfxConfigure>(GetProcAddress(m_module, "ffxConfigure"));
+                query = reinterpret_cast<PfnFfxQuery>(GetProcAddress(m_module, "ffxQuery"));
+                dispatch = reinterpret_cast<PfnFfxDispatch>(GetProcAddress(m_module, "ffxDispatch"));
+                if (!createContext || !destroyContext || !configure || !query || !dispatch)
+                {
+                    m_reason = "amd_fidelityfx_loader_vk.dll does not export the FidelityFX API";
+                    return;
+                }
+                SelectVersion();
+            }
+
+            ~FfxApiVulkan()
+            {
+                if (m_module)
+                    FreeLibrary(m_module);
+            }
+
+            FfxApiVulkan(const FfxApiVulkan &) = delete;
+            FfxApiVulkan &operator=(const FfxApiVulkan &) = delete;
+
+            [[nodiscard]] TemporalUpscalerSupport Support() const
+            {
+                return {m_versionId != 0, m_versionId != 0 ? std::string{} : m_reason};
+            }
+            [[nodiscard]] std::uint64_t VersionId() const noexcept { return m_versionId; }
+            [[nodiscard]] const std::string &VersionName() const noexcept { return m_versionName; }
+            [[nodiscard]] VkDeviceContext DeviceContext() const noexcept { return m_deviceContext; }
+
+            PfnFfxCreateContext createContext = nullptr;
+            PfnFfxDestroyContext destroyContext = nullptr;
+            PfnFfxConfigure configure = nullptr;
+            PfnFfxQuery query = nullptr;
+            PfnFfxDispatch dispatch = nullptr;
+
+        private:
+            // Version names read "FSR 3.1.6", with a trailing " *" for versions the AMD driver provides.
+            [[nodiscard]] static std::optional<std::array<unsigned, 3>> ParseVersion(const char *name)
+            {
+                if (!name)
+                    return std::nullopt;
+                const std::string_view text(name);
+                const auto digit = text.find_first_of("0123456789");
+                if (digit == std::string_view::npos)
+                    return std::nullopt;
+                std::array<unsigned, 3> version{};
+                if (std::sscanf(name + digit, "%u.%u.%u", &version[0], &version[1], &version[2]) < 2)
+                    return std::nullopt;
+                return version;
+            }
+
+            void SelectVersion()
+            {
+                ffxQueryDescGetVersions versions{};
+                versions.header.type = FFX_API_QUERY_DESC_TYPE_GET_VERSIONS;
+                versions.createDescType = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE;
+                versions.device = &m_deviceContext;
+                std::uint64_t count = 0;
+                versions.outputCount = &count;
+                if (query(nullptr, &versions.header) != FFX_API_RETURN_OK || count == 0)
+                {
+                    m_reason = "The AMD FSR runtime offers no upscaler for this Vulkan device";
+                    return;
+                }
+                std::vector<std::uint64_t> ids(count);
+                std::vector<const char *> names(count);
+                versions.versionIds = ids.data();
+                versions.versionNames = names.data();
+                if (query(nullptr, &versions.header) != FFX_API_RETURN_OK)
+                {
+                    m_reason = "The AMD FSR runtime could not list its upscaler versions";
+                    return;
+                }
+                count = std::min<std::uint64_t>(count, ids.size());
+                std::array<unsigned, 3> best{};
+                std::string available;
+                for (std::uint64_t index = 0; index < count; ++index)
+                {
+                    // Names may live in memory a later query overwrites: copy them now.
+                    const std::string name = names[index] ? names[index] : "";
+                    available += (available.empty() ? "" : ", ") + name;
+                    const auto version = ParseVersion(names[index]);
+                    if (!version || (*version)[0] != 3 || (*version)[1] < 1 || *version <= best)
+                        continue;
+                    best = *version;
+                    m_versionId = ids[index];
+                    m_versionName = name;
+                }
+                if (m_versionId == 0)
+                {
+                    m_reason = "The AMD FSR runtime offers no FSR 3.1 upscaler for this Vulkan device (available: " +
+                               available + ")";
+                    return;
+                }
+                std::cerr << "AMD FSR: using " << m_versionName << " (available: " << available << ")\n";
+            }
+
+            VkDeviceContext m_deviceContext{};
+            HMODULE m_module = nullptr;
+            std::uint64_t m_versionId = 0;
+            std::string m_versionName;
+            std::string m_reason;
+        };
+
+        // One FSR 3.1 context: a viewport's reconstruction history. Mirrors Fsr2Vulkan's frame contract (see
+        // docs/FSR2.md), through the FidelityFX API instead of the statically linked FSR 2 SDK.
+        class Fsr3Vulkan
+        {
+        public:
+            Fsr3Vulkan(FfxApiVulkan &api, VkDevice device) : m_api(api), m_device(device) {}
+            ~Fsr3Vulkan() { Shutdown(); }
+            Fsr3Vulkan(const Fsr3Vulkan &) = delete;
+            Fsr3Vulkan &operator=(const Fsr3Vulkan &) = delete;
+
+            void Shutdown(bool waitForDevice = true)
+            {
+                if (!m_context)
+                    return;
+                if (waitForDevice)
+                    vkDeviceWaitIdle(m_device);
+                m_api.destroyContext(&m_context, nullptr);
+                m_context = nullptr;
+            }
+
+            // A context made for the frame's maximum render size survives dynamic resolution below it.
+            [[nodiscard]] static Extent2D MaximumRenderSize(const TemporalUpscalerFrame &frame)
+            {
+                return {(std::max)(frame.maxRenderSize.width, frame.renderSize.width),
+                        (std::max)(frame.maxRenderSize.height, frame.renderSize.height)};
+            }
+
+            [[nodiscard]] bool RequiresRecreation(const TemporalUpscalerOptions &options,
+                                                  const TemporalUpscalerFrame &frame) const
+            {
+                return m_context && (MaximumRenderSize(frame) != m_renderSize || frame.outputSize != m_outputSize ||
+                                     ContextFlags(options, frame) != m_flags);
+            }
+
+            [[nodiscard]] TemporalUpscalerSupport Support() const
+            {
+                return {!m_failed, m_failed ? m_reason : std::string{}};
+            }
+
+            // reactiveInputs: opaque-only colour and the mask target, both or neither.
+            bool Evaluate(const TemporalUpscalerOptions &options, const TemporalUpscalerFrame &frame,
+                          VkCommandBuffer commandBuffer, const std::array<TextureResource *, 4> &textures,
+                          const std::array<TextureResource *, 2> &reactiveInputs)
+            {
+                if (!commandBuffer || std::ranges::any_of(textures, [](auto *texture) { return !texture; }) ||
+                    !EnsureContext(options, frame))
+                    return false;
+
+                ffxDispatchDescUpscale dispatch{};
+                dispatch.header.type = FFX_API_DISPATCH_DESC_TYPE_UPSCALE;
+                dispatch.commandList = commandBuffer;
+                dispatch.color = Resource(*textures[0], FFX_API_RESOURCE_STATE_COMPUTE_READ);
+                dispatch.depth = Resource(*textures[1], FFX_API_RESOURCE_STATE_COMPUTE_READ);
+                dispatch.motionVectors = Resource(*textures[2], FFX_API_RESOURCE_STATE_COMPUTE_READ);
+                dispatch.output = Resource(*textures[3], FFX_API_RESOURCE_STATE_UNORDERED_ACCESS);
+                if (reactiveInputs[0] && reactiveInputs[1])
+                {
+                    // AMD's recommended settings for translucent composition.
+                    ffxDispatchDescUpscaleGenerateReactiveMask reactive{};
+                    reactive.header.type = FFX_API_DISPATCH_DESC_TYPE_UPSCALE_GENERATEREACTIVEMASK;
+                    reactive.commandList = commandBuffer;
+                    reactive.colorOpaqueOnly = Resource(*reactiveInputs[0], FFX_API_RESOURCE_STATE_COMPUTE_READ);
+                    reactive.colorPreUpscale = dispatch.color;
+                    reactive.outReactive = Resource(*reactiveInputs[1], FFX_API_RESOURCE_STATE_UNORDERED_ACCESS);
+                    reactive.renderSize = {frame.renderSize.width, frame.renderSize.height};
+                    reactive.scale = 1.0f;
+                    reactive.cutoffThreshold = 0.2f;
+                    reactive.binaryValue = 0.9f;
+                    reactive.flags = FFX_UPSCALE_AUTOREACTIVEFLAGS_APPLY_TONEMAP |
+                                     FFX_UPSCALE_AUTOREACTIVEFLAGS_APPLY_THRESHOLD |
+                                     FFX_UPSCALE_AUTOREACTIVEFLAGS_USE_COMPONENTS_MAX;
+                    if (m_api.dispatch(&m_context, &reactive.header) == FFX_API_RETURN_OK)
+                        dispatch.reactive = reactive.outReactive;
+                }
+                dispatch.jitterOffset = {frame.jitterPixels[0], frame.jitterPixels[1]};
+                // PlutoGE stores current-minus-previous motion in normalized UV units. FSR expects
+                // previous-minus-current with Vulkan's Y direction, expressed in render pixels.
+                dispatch.motionVectorScale = {
+                    -static_cast<float>(frame.renderSize.width) * frame.motionVectorScale[0],
+                    static_cast<float>(frame.renderSize.height) * frame.motionVectorScale[1]};
+                dispatch.renderSize = {frame.renderSize.width, frame.renderSize.height};
+                dispatch.upscaleSize = {frame.outputSize.width, frame.outputSize.height};
+                // The renderer sharpens the output in a tone-mapped space instead (UpscalerSharpening); RCAS on
+                // exposure-scaled linear HDR rings at bright/dark edges.
+                dispatch.enableSharpening = false;
+                dispatch.sharpness = 0.0f;
+                const auto now = std::chrono::steady_clock::now();
+                dispatch.frameTimeDelta = m_previousDispatch.time_since_epoch().count() == 0
+                                              ? 16.67f
+                                              : std::clamp(std::chrono::duration<float, std::milli>(
+                                                               now - m_previousDispatch).count(),
+                                                           0.1f, 1000.0f);
+                m_previousDispatch = now;
+                // AMD's input checker reports deltas below 1 ms (small editor views can render faster than that);
+                // the value only paces auto-exposure history.
+                dispatch.frameTimeDelta = std::max(dispatch.frameTimeDelta, 1.0f);
+                dispatch.preExposure = std::max(frame.preExposure, 0.0001f);
+                dispatch.reset = frame.resetHistory || m_firstDispatch;
+                m_firstDispatch = false;
+                dispatch.cameraNear = frame.depthInverted ? frame.cameraFar : frame.cameraNear;
+                dispatch.cameraFar = frame.depthInverted ? frame.cameraNear : frame.cameraFar;
+                dispatch.cameraFovAngleVertical = frame.cameraVerticalFovRadians;
+                dispatch.viewSpaceToMetersFactor = 1.0f;
+                dispatch.flags = 0;
+
+                if (m_api.dispatch(&m_context, &dispatch.header) == FFX_API_RETURN_OK)
+                    return true;
+                Fail("AMD FSR 3.1 dispatch failed; using the renderer fallback");
+                return false;
+            }
+
+        private:
+            bool EnsureContext(const TemporalUpscalerOptions &options, const TemporalUpscalerFrame &frame)
+            {
+                const std::uint32_t flags = ContextFlags(options, frame);
+                const auto maximumRenderSize = MaximumRenderSize(frame);
+                if (m_context && maximumRenderSize == m_renderSize && frame.outputSize == m_outputSize &&
+                    flags == m_flags)
+                    return true;
+                if (m_failed && maximumRenderSize == m_renderSize && frame.outputSize == m_outputSize &&
+                    flags == m_flags)
+                    return false; // Do not retry a failed creation every frame.
+
+                Shutdown();
+                m_failed = false;
+                m_reason.clear();
+                m_renderSize = maximumRenderSize;
+                m_outputSize = frame.outputSize;
+                m_flags = flags;
+
+                ffxCreateContextDescUpscale description{};
+                description.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE;
+                description.flags = flags;
+                description.maxRenderSize = {maximumRenderSize.width, maximumRenderSize.height};
+                description.maxUpscaleSize = {frame.outputSize.width, frame.outputSize.height};
+                description.fpMessage = (flags & FFX_UPSCALE_ENABLE_DEBUG_CHECKING) ? &Message : nullptr;
+                ffxCreateBackendVKDesc backend{};
+                backend.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_VK;
+                backend.deviceContext = m_api.DeviceContext();
+                ffxOverrideVersion version{};
+                version.header.type = FFX_API_DESC_TYPE_OVERRIDE_VERSION;
+                version.versionId = m_api.VersionId();
+                ffxCreateContextDescUpscaleVersion apiVersion{};
+                apiVersion.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE_VERSION;
+                apiVersion.version = FFX_UPSCALER_VERSION;
+                description.header.pNext = &backend.header;
+                backend.header.pNext = &version.header;
+                version.header.pNext = &apiVersion.header;
+
+                ffxContext context = nullptr;
+                const auto result = m_api.createContext(&context, &description.header, nullptr);
+                if (result != FFX_API_RETURN_OK || !context)
+                {
+                    Fail("AMD " + m_api.VersionName() + " context creation failed on the selected Vulkan adapter (" +
+                         std::to_string(result) + ")");
+                    return false;
+                }
+                m_context = context;
+                m_previousDispatch = {};
+                m_firstDispatch = true;
+                return true;
+            }
+
+            // FSR reads the textures through its own views; the description says how to make them.
+            static FfxApiResource Resource(const TextureResource &texture, std::uint32_t state)
+            {
+                FfxApiResourceDescription description{};
+                description.type = FFX_API_RESOURCE_TYPE_TEXTURE2D;
+                const VkFormat format = ToVkFormat(texture.descriptor.format);
+                description.format = ffxApiGetSurfaceFormatVK(format);
+                description.width = texture.descriptor.width;
+                description.height = texture.descriptor.height;
+                description.depth = 1;
+                description.mipCount = std::max(texture.mipLevels, 1u);
+                description.flags = FFX_API_RESOURCE_FLAGS_NONE;
+                description.usage = FFX_API_RESOURCE_USAGE_READ_ONLY;
+                if (ffxApiIsDepthFormat(format))
+                    description.usage |= FFX_API_RESOURCE_USAGE_DEPTHTARGET;
+                if (texture.descriptor.storage)
+                    description.usage |= FFX_API_RESOURCE_USAGE_UAV;
+                return ffxApiGetResourceVK(reinterpret_cast<void *>(texture.image), description, state);
+            }
+
+            [[nodiscard]] static std::uint32_t ContextFlags(const TemporalUpscalerOptions &options,
+                                                            const TemporalUpscalerFrame &frame)
+            {
+                // PLUTOGE_FSR3_DEBUG=1 enables AMD's input checker, which reports API misuse through Message.
+                static const bool debugChecking = []
+                {
+                    const char *setting = std::getenv("PLUTOGE_FSR3_DEBUG");
+                    return setting && std::string_view(setting) == "1";
+                }();
+                return (options.hdr ? FFX_UPSCALE_ENABLE_HIGH_DYNAMIC_RANGE : 0u) |
+                       (options.autoExposure ? FFX_UPSCALE_ENABLE_AUTO_EXPOSURE : 0u) |
+                       (frame.depthInverted ? FFX_UPSCALE_ENABLE_DEPTH_INVERTED : 0u) |
+                       (frame.motionVectorsJittered ? FFX_UPSCALE_ENABLE_MOTION_VECTORS_JITTER_CANCELLATION : 0u) |
+                       (debugChecking ? FFX_UPSCALE_ENABLE_DEBUG_CHECKING : 0u);
+            }
+
+            static void Message(std::uint32_t type, const wchar_t *message)
+            {
+                std::string text;
+                for (const wchar_t *character = message; character && *character; ++character)
+                    text.push_back(*character < 128 ? static_cast<char>(*character) : '?');
+                std::cerr << "AMD FSR 3.1 " << (type == FFX_API_MESSAGE_TYPE_ERROR ? "error" : "warning") << ": "
+                          << text << '\n';
+            }
+
+            void Fail(std::string reason)
+            {
+                m_failed = true;
+                m_reason = std::move(reason);
+            }
+
+            FfxApiVulkan &m_api;
+            VkDevice m_device = VK_NULL_HANDLE;
+            ffxContext m_context = nullptr;
+            Extent2D m_renderSize{};
+            Extent2D m_outputSize{};
+            std::uint32_t m_flags = 0;
+            std::chrono::steady_clock::time_point m_previousDispatch{};
+            bool m_firstDispatch = true;
             bool m_failed = false;
             std::string m_reason;
         };
@@ -1523,6 +1961,21 @@ namespace PlutoGE::render::rhi::vulkan
         std::string fsr2FailureReason;
         std::vector<DeferredResource<std::unique_ptr<Fsr2Vulkan>>> deferredFsr2Contexts;
 #endif
+#if PLUTO_HAS_FSR3
+        // Declared before the contexts, which call into the module until they are destroyed.
+        std::once_flag fsr3ApiOnce;
+        std::unique_ptr<FfxApiVulkan> fsr3Api;
+        std::unordered_map<std::uint64_t, std::unique_ptr<Fsr3Vulkan>> fsr3Contexts;
+        std::string fsr3FailureReason;
+        std::vector<DeferredResource<std::unique_ptr<Fsr3Vulkan>>> deferredFsr3Contexts;
+
+        // Loads AMD's runtime the first time FSR 3.1 is asked for, so projects that never use it never load it.
+        FfxApiVulkan &Fsr3Api()
+        {
+            std::call_once(fsr3ApiOnce, [this] { fsr3Api = std::make_unique<FfxApiVulkan>(physicalDevice, device); });
+            return *fsr3Api;
+        }
+#endif
 
         void BeginUniformFrame(std::size_t frameIndex)
         {
@@ -1753,6 +2206,14 @@ namespace PlutoGE::render::rhi::vulkan
             }
 #if PLUTO_HAS_FSR2
             collect(deferredFsr2Contexts, [](auto &context)
+                    {
+                        if (context)
+                            context->Shutdown(false);
+                        context.reset();
+                    });
+#endif
+#if PLUTO_HAS_FSR3
+            collect(deferredFsr3Contexts, [](auto &context)
                     {
                         if (context)
                             context->Shutdown(false);
@@ -5022,6 +5483,14 @@ namespace PlutoGE::render::rhi::vulkan
 #else
         requested13.dynamicRendering = supported13.dynamicRendering;
 #endif
+#if PLUTO_HAS_FSR2 || PLUTO_HAS_FSR3
+        // AMD's FidelityFX Vulkan backends choose FP16 and wave64 shader permutations from what the adapter
+        // supports, so the device must enable those features for the permutations they pick.
+        enabledFeatures.shaderInt16 = supported.features.shaderInt16;
+        requested12.shaderFloat16 = requested12.shaderFloat16 || supported12.shaderFloat16;
+        requested13.subgroupSizeControl = requested13.subgroupSizeControl || supported13.subgroupSizeControl;
+        requested13.computeFullSubgroups = requested13.computeFullSubgroups || supported13.computeFullSubgroups;
+#endif
         if (!requested13.dynamicRendering)
             throw std::runtime_error("The selected Vulkan device does not support dynamic rendering");
         // Bindless textures need a runtime, partially bound, update-after-bind sampled-image array indexed
@@ -5188,6 +5657,9 @@ namespace PlutoGE::render::rhi::vulkan
 #endif
 #if PLUTO_HAS_FSR2
         m_impl->fsr2Contexts.clear();
+#endif
+#if PLUTO_HAS_FSR3
+        m_impl->fsr3Contexts.clear();
 #endif
         m_impl->context.reset();
         // Finishes every compile still running or queued: its pipeline (and shader modules) belong to the device.
@@ -6495,6 +6967,15 @@ namespace PlutoGE::render::rhi::vulkan
             return {false, "PlutoGE was built without AMD FSR2 (PLUTO_ENABLE_FSR2=OFF)"};
 #endif
         }
+        if (upscaler == TemporalUpscaler::Fsr3)
+        {
+#if PLUTO_HAS_FSR3
+            return m_impl->device ? m_impl->Fsr3Api().Support()
+                                  : TemporalUpscalerSupport{false, "AMD FSR 3.1 was not initialized"};
+#else
+            return {false, "PlutoGE was built without AMD FSR 3.1 (PLUTO_ENABLE_FSR3=OFF)"};
+#endif
+        }
         if (upscaler != TemporalUpscaler::Dlss)
             return {false, "The requested Vulkan temporal upscaler is not implemented"};
 #if PLUTO_HAS_STREAMLINE
@@ -6509,6 +6990,9 @@ namespace PlutoGE::render::rhi::vulkan
     {
 #if PLUTO_HAS_FSR2
         if (upscaler == TemporalUpscaler::Fsr2) return m_impl->fsr2FailureReason;
+#endif
+#if PLUTO_HAS_FSR3
+        if (upscaler == TemporalUpscaler::Fsr3) return m_impl->fsr3FailureReason;
 #endif
 #if PLUTO_HAS_STREAMLINE
         if (upscaler == TemporalUpscaler::Dlss && m_impl->streamline)
@@ -6527,6 +7011,10 @@ namespace PlutoGE::render::rhi::vulkan
 #if PLUTO_HAS_FSR2
         if (options.technology == TemporalUpscaler::Fsr2 && m_impl->device)
             return Fsr2Vulkan::OptimalSize(options, outputSize);
+#endif
+#if PLUTO_HAS_FSR3
+        if (options.technology == TemporalUpscaler::Fsr3 && m_impl->device)
+            return AmdQualityRenderSize(options, outputSize);
 #endif
         return outputSize;
     }
@@ -6547,7 +7035,10 @@ namespace PlutoGE::render::rhi::vulkan
             return false;
         m_impl->Transition(commandBuffer, *color, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
-        m_impl->Transition(commandBuffer, *depth, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
+        // FSR 3.1 samples depth through its own views and expects every input in SHADER_READ_ONLY_OPTIMAL.
+        m_impl->Transition(commandBuffer, *depth,
+                           options.technology == TemporalUpscaler::Fsr3 ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+                                                                        : VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL,
                            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
         m_impl->Transition(commandBuffer, *motion, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
@@ -6589,6 +7080,22 @@ namespace PlutoGE::render::rhi::vulkan
             m_impl->fsr2FailureReason = result ? std::string{} : context->Support().reason;
         }
 #endif
+#if PLUTO_HAS_FSR3
+        if (options.technology == TemporalUpscaler::Fsr3 && m_impl->device && m_impl->Fsr3Api().Support().supported)
+        {
+            auto &context = m_impl->fsr3Contexts[frame.contextId];
+            if (context && context->RequiresRecreation(options, frame))
+            {
+                const auto retireAfter = m_impl->context->RetirementSubmission();
+                m_impl->deferredFsr3Contexts.push_back({retireAfter, std::move(context)});
+            }
+            if (!context)
+                context = std::make_unique<Fsr3Vulkan>(m_impl->Fsr3Api(), m_impl->device);
+            result = context->Evaluate(options, frame, commandBuffer,
+                                       {color, depth, motion, output}, {opaque, reactive});
+            m_impl->fsr3FailureReason = result ? std::string{} : context->Support().reason;
+        }
+#endif
         m_impl->context->InvalidateAfterExternalCommands();
         return result;
     }
@@ -6616,6 +7123,16 @@ namespace PlutoGE::render::rhi::vulkan
                                          : 0u;
             m_impl->deferredFsr2Contexts.push_back({retireAfter, std::move(found->second)});
             m_impl->fsr2Contexts.erase(found);
+            if (retireAfter == 0)
+                m_impl->CollectDeferredResources(0);
+        }
+#endif
+#if PLUTO_HAS_FSR3
+        if (const auto fsr3 = m_impl->fsr3Contexts.find(contextId); fsr3 != m_impl->fsr3Contexts.end())
+        {
+            const auto retireAfter = m_impl->context ? m_impl->context->RetirementSubmission() : 0u;
+            m_impl->deferredFsr3Contexts.push_back({retireAfter, std::move(fsr3->second)});
+            m_impl->fsr3Contexts.erase(fsr3);
             if (retireAfter == 0)
                 m_impl->CollectDeferredResources(0);
         }

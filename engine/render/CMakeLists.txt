@@ -642,6 +642,90 @@ else()
     target_compile_definitions(PlutoGERender PRIVATE PLUTO_HAS_FSR2=0)
 endif()
 
+# AMD FidelityFX Super Resolution 3.1 ships only as AMD-signed DLLs behind the
+# FidelityFX API (ffx_api). The renderer loads amd_fidelityfx_loader_vk.dll at
+# runtime, so nothing links against the SDK: the build needs four C headers and
+# the two signed Vulkan modules, which are downloaded individually from the
+# pinned SDK commit (the full repository is over 500 MB). See docs/FSR3.md.
+if (WIN32)
+    set(_pluto_fsr3_default ON)
+else()
+    set(_pluto_fsr3_default OFF)
+endif()
+option(PLUTO_ENABLE_FSR3 "Enable AMD FidelityFX Super Resolution 3.1 for the Vulkan RHI" ${_pluto_fsr3_default})
+set(PLUTO_FSR3_SDK_ROOT "" CACHE PATH
+    "Path to an AMD FSR SDK (FidelityFX SDK 2.x) checkout or extract; empty downloads the pinned files")
+if (PLUTO_ENABLE_FSR3)
+    if (NOT WIN32)
+        message(FATAL_ERROR "PlutoGE's FSR 3.1 integration loads AMD's Windows DLLs and supports Windows only")
+    endif()
+    # FSR SDK v2.4.0: FSR 3.1.6 on Vulkan. Paths keep the SDK layout, which the
+    # headers' relative includes rely on.
+    set(_pluto_fsr3_commit 7539ae8b6568ad29ed78a753404351daf3b5cca7)
+    set(_pluto_fsr3_files
+        "Kits/FidelityFX/api/include/ffx_api.h|4d9dcf243ef5efbf03340a02f16b51a22053243a22e8a9a0b3ce91c26982b4bf"
+        "Kits/FidelityFX/api/include/ffx_api_types.h|53f07c113a9ba493f297656e4481b6539aed0afc9f3cc8da682aa477d270c46c"
+        "Kits/FidelityFX/api/include/vk/ffx_api_vk.h|09ac1855bc4c2f711243d6982909385072ca3f8d30db44d1a82ee5bd637832ad"
+        "Kits/FidelityFX/upscalers/include/ffx_upscale.h|13091e7fe5fd9c82b1fb7c044b9f08f664d9653f599d2ea500738709236fca4d"
+        "Kits/FidelityFX/docs/license.md|32357259b965d6a8001e9e508ba60eda6034027c5923a7d226ffbaff813c2bfb"
+        "Kits/FidelityFX/signedbin/amd_fidelityfx_loader_vk.dll|38a56a01fb3565c0757d9f5c1e4e69de4b65e5f2e5769b323b200dc1f142bab9"
+        "Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_vk.dll|4a7e895af6e0b615d40a84d59eb8c2b1054ad91cdd0c739567940270d51bdab7")
+    if (PLUTO_FSR3_SDK_ROOT STREQUAL "")
+        # Under _deps so CI's dependency cache keeps the 36 MB upscaler module.
+        set(_pluto_fsr3_root "${CMAKE_BINARY_DIR}/_deps/fsr_sdk-src")
+        foreach(entry IN LISTS _pluto_fsr3_files)
+            string(REPLACE "|" ";" entry "${entry}")
+            list(GET entry 0 relative_path)
+            list(GET entry 1 expected_hash)
+            set(destination "${_pluto_fsr3_root}/${relative_path}")
+            if (EXISTS "${destination}")
+                file(SHA256 "${destination}" existing_hash)
+                if (existing_hash STREQUAL expected_hash)
+                    continue()
+                endif()
+            endif()
+            message(STATUS "Downloading AMD FSR SDK file ${relative_path}")
+            file(DOWNLOAD
+                "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/${_pluto_fsr3_commit}/${relative_path}"
+                "${destination}"
+                EXPECTED_HASH SHA256=${expected_hash}
+                TLS_VERIFY ON
+                STATUS download_status)
+            list(GET download_status 0 download_code)
+            if (NOT download_code EQUAL 0)
+                file(REMOVE "${destination}")
+                message(FATAL_ERROR "Downloading ${relative_path} from the AMD FSR SDK failed: ${download_status}. "
+                    "Set PLUTO_FSR3_SDK_ROOT to a local SDK or configure with -DPLUTO_ENABLE_FSR3=OFF.")
+            endif()
+        endforeach()
+    else()
+        set(_pluto_fsr3_root "${PLUTO_FSR3_SDK_ROOT}")
+    endif()
+    foreach(entry IN LISTS _pluto_fsr3_files)
+        string(REPLACE "|" ";" entry "${entry}")
+        list(GET entry 0 relative_path)
+        if (NOT EXISTS "${_pluto_fsr3_root}/${relative_path}")
+            message(FATAL_ERROR "PLUTO_FSR3_SDK_ROOT is missing ${relative_path}; it must be an AMD FSR SDK 2.x tree")
+        endif()
+    endforeach()
+    target_include_directories(PlutoGERender PRIVATE
+        "${_pluto_fsr3_root}/Kits/FidelityFX/api/include"
+        "${_pluto_fsr3_root}/Kits/FidelityFX/upscalers/include")
+    target_compile_definitions(PlutoGERender PRIVATE PLUTO_HAS_FSR3=1)
+    set(_pluto_fsr3_runtime_dlls
+        "${_pluto_fsr3_root}/Kits/FidelityFX/signedbin/amd_fidelityfx_loader_vk.dll"
+        "${_pluto_fsr3_root}/Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_vk.dll")
+    install(FILES ${_pluto_fsr3_runtime_dlls} DESTINATION . COMPONENT Runtime)
+    install(FILES "${_pluto_fsr3_root}/Kits/FidelityFX/docs/license.md"
+            DESTINATION Licenses/ThirdParty RENAME FSR3-LICENSE.md COMPONENT Runtime)
+    # Executables declared after engine/render copy these beside themselves.
+    set(PLUTO_FSR3_RUNTIME_DLLS "${_pluto_fsr3_runtime_dlls}"
+        CACHE INTERNAL "Resolved AMD FSR 3.1 runtime modules" FORCE)
+else()
+    set(PLUTO_FSR3_RUNTIME_DLLS "" CACHE INTERNAL "Resolved AMD FSR 3.1 runtime modules" FORCE)
+    target_compile_definitions(PlutoGERender PRIVATE PLUTO_HAS_FSR3=0)
+endif()
+
 # DLSS is compiled into every Windows build. Whether it is used is decided at
 # runtime: unsupported adapters, drivers or missing modules fall back to the
 # regular Vulkan path.

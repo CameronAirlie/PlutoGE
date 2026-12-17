@@ -134,8 +134,17 @@ namespace PlutoGE::render::rhi
     {
         None,
         Dlss,
-        Fsr2
+        Fsr2,
+        // AMD FidelityFX Super Resolution 3.1, through AMD's signed FidelityFX API DLLs (docs/FSR3.md).
+        Fsr3
     };
+
+    // Whether the technology reconstructs orthographic views. FSR 3.1's API has no orthographic camera
+    // description, so the scene renderer resolves those views with native TAA instead.
+    [[nodiscard]] constexpr bool SupportsOrthographicProjection(TemporalUpscaler technology) noexcept
+    {
+        return technology != TemporalUpscaler::Fsr3;
+    }
 
     enum class UpscalerQuality : std::uint8_t
     {
@@ -182,7 +191,7 @@ namespace PlutoGE::render::rhi
 
         [[nodiscard]] bool IsValid() const noexcept
         {
-            return technology <= TemporalUpscaler::Fsr2 && quality <= UpscalerQuality::Dlaa &&
+            return technology <= TemporalUpscaler::Fsr3 && quality <= UpscalerQuality::Dlaa &&
                    std::isfinite(sharpness) && sharpness >= 0.0f && sharpness <= 1.0f;
         }
         [[nodiscard]] TemporalUpscalerOptions ApplyTo(TemporalUpscalerOptions options) const noexcept

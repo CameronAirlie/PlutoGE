@@ -11,7 +11,8 @@
 #include <vector>
 
 template<class Device, class ReadPixels>
-void CheckTemporalMotionRendering(PlutoGE::render::BasicRenderer &renderer, Device &device, bool fsr, ReadPixels readPixels, unsigned frames = 48)
+void CheckTemporalMotionRendering(PlutoGE::render::BasicRenderer &renderer, Device &device, bool fsr, ReadPixels readPixels, unsigned frames = 48,
+                                  PlutoGE::render::rhi::TemporalUpscaler technology = PlutoGE::render::rhi::TemporalUpscaler::Fsr2)
 {
     using namespace PlutoGE::render;
     const std::array<BasicVertex, 3> vertices{{
@@ -33,7 +34,7 @@ void CheckTemporalMotionRendering(PlutoGE::render::BasicRenderer &renderer, Devi
     std::vector<std::byte> reference;
     for (unsigned reordered = 0; reordered < (fsr ? 4u : 5u); ++reordered)
     {
-        renderer.SetTemporalUpscalerOptions({.technology = fsr ? rhi::TemporalUpscaler::Fsr2 : rhi::TemporalUpscaler::None,
+        renderer.SetTemporalUpscalerOptions({.technology = fsr ? technology : rhi::TemporalUpscaler::None,
                                             .autoExposure = false, .sharpness = 0});
         renderer.Resize(127, 127, output, output);
         renderer.Resize(128, 128, output, output);
@@ -276,7 +277,8 @@ void CheckUpscalerSharpening(PlutoGE::render::rhi::IRenderDevice &device,
 // trail where a moving translucent object used to be. The renderer supplies
 // an opaque-only snapshot so the upscaler can derive one (see FSR2.md).
 template<class Device, class ReadColor>
-void CheckUpscalerTranslucentTrail(PlutoGE::render::BasicRenderer &renderer, Device &device, ReadColor readColor)
+void CheckUpscalerTranslucentTrail(PlutoGE::render::BasicRenderer &renderer, Device &device, ReadColor readColor,
+                                   PlutoGE::render::rhi::TemporalUpscaler technology = PlutoGE::render::rhi::TemporalUpscaler::Fsr2)
 {
     using namespace PlutoGE::render;
     const auto quad = [](float x0, float x1, float y0, float y1, float z) {
@@ -293,7 +295,7 @@ void CheckUpscalerTranslucentTrail(PlutoGE::render::BasicRenderer &renderer, Dev
     BasicDraw pane; pane.mesh = &paneMesh; pane.surfaceType = 0; pane.alphaMode = 2;
     pane.baseColor = {0.f, 0.f, 0.f, .6f}; pane.emission = {0.f, 0.f, 3.f};
     BasicLighting lighting; lighting.ambientIntensity = lighting.directionalIntensity = 0; lighting.shadowsEnabled = false;
-    renderer.SetTemporalUpscalerOptions({.technology = rhi::TemporalUpscaler::Fsr2, .autoExposure = false, .sharpness = 0});
+    renderer.SetTemporalUpscalerOptions({.technology = technology, .autoExposure = false, .sharpness = 0});
     constexpr unsigned render = 128, output = 256;
     renderer.Resize(render, render, output, output);
     const auto halton = [](unsigned n, unsigned base) {

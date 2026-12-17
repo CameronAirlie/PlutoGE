@@ -69,6 +69,7 @@ namespace PlutoGE::assets
         Spatial,
         Dlss,
         Fsr2,
+        Fsr3,
     };
 
     struct ServerEnvironmentVariable

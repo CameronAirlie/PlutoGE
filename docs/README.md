@@ -83,7 +83,7 @@ Inspector. Other code blocks are explicitly identified as fragments.
 | Player window modes | [Fullscreen and window settings](window-fullscreen.md) |
 | Quality levels players can choose | [Graphics presets](GraphicsPresets.md), [Upscaler settings](UPSCALER_SETTINGS.md) |
 | Cooked asset containers | [Content packs](CONTENT_PACKS.md) |
-| Anti-aliasing and upscaling | [TAA](TAA.md), [FSR 2](FSR2.md), [DLSS](DLSS.md) |
+| Anti-aliasing and upscaling | [TAA](TAA.md), [FSR 2](FSR2.md), [FSR 3.1](FSR3.md), [DLSS](DLSS.md) |
 | Player builds | [Exporting](../EXPORTING.md) |
 
 Engine implementation notes, plans and performance investigations are collected

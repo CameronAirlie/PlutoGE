@@ -2,7 +2,8 @@ using PlutoGE.ScriptCore.Native;
 
 namespace PlutoGE.ScriptCore;
 
-/// <summary>The temporal upscaler (DLSS, FSR 2) a game's settings choose. See docs/DLSS.md and docs/FSR2.md.</summary>
+/// <summary>The temporal upscaler (DLSS, FSR 2, FSR 3.1) a game's settings choose. See docs/DLSS.md, docs/FSR2.md and
+/// docs/FSR3.md.</summary>
 public static partial class GraphicsSettings
 {
     /// <summary>Whether this host lets scripts choose the upscaler.</summary>
@@ -35,7 +36,8 @@ public static partial class GraphicsSettings
 
     /// <summary>
     /// Whether this machine can run <paramref name="technology"/> (<see cref="TemporalUpscaler.None"/> always can).
-    /// DLSS needs Vulkan, a supported NVIDIA GPU and driver; FSR 2 needs Vulkan. The reason reads well in a menu.
+    /// DLSS needs Vulkan, a supported NVIDIA GPU and driver; FSR 2 needs Vulkan; FSR 3.1 needs Vulkan on Windows and AMD's
+    /// runtime DLLs beside the executable. The reason reads well in a menu.
     /// </summary>
     public static UpscalerSupport GetUpscalerSupport(TemporalUpscaler technology)
     {

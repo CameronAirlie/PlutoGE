@@ -158,6 +158,7 @@ namespace PlutoGE::ui
             switch (technology)
             {
             case render::rhi::TemporalUpscaler::Fsr2: return "FSR 2";
+            case render::rhi::TemporalUpscaler::Fsr3: return "FSR 3.1";
             case render::rhi::TemporalUpscaler::Dlss: return "DLSS";
             case render::rhi::TemporalUpscaler::None: return "None";
             }
@@ -2351,8 +2352,7 @@ namespace PlutoGE::ui
                 ImGui::TextDisabled("Output: %u x %u", upscaler.outputSize.width, upscaler.outputSize.height);
                 if (upscaler.nativeInput)
                     ImGui::TextWrapped("Native input: temporal reconstruction is active, but this viewport is too small to provide an upscaling performance benefit.");
-                if (m_temporalUpscalerOptions.technology == render::rhi::TemporalUpscaler::Fsr2)
-                    ImGui::TextDisabled("RCAS sharpness: %.2f", m_temporalUpscalerOptions.sharpness);
+                ImGui::TextDisabled("Sharpness: %.2f", m_temporalUpscalerOptions.sharpness);
                 if (m_temporalUpscalerOptions.quality == render::rhi::UpscalerQuality::UltraPerformance)
                     ImGui::TextWrapped("Ultra Performance renders at one third resolution per axis. Quality or Balanced is recommended for a docked editor viewport.");
                 if (!upscaler.active && !upscaler.reason.empty())

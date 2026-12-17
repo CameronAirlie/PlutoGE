@@ -14,7 +14,8 @@ cmake --build --preset msvc18-debug --target PlutoGEEditor
 ```
 
 FSR2 is independent of DLSS, which every Windows build already includes (see
-[DLSS](DLSS.md)).
+[DLSS](DLSS.md)), and of [FSR 3.1](FSR3.md), AMD's newer upscaler, which is also
+on by default on Windows. FSR 2 remains the choice for orthographic cameras.
 
 The Windows build generates AMD's Vulkan shader permutations and links the
 FSR2 implementation statically. No FSR runtime DLL needs to ship beside the

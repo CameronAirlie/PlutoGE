@@ -450,6 +450,9 @@ int main(int argc, char **argv) try
               << " over budget; " << stats.localShadowMaps << " shadow maps, " << stats.droppedLocalShadows
               << " shadows over budget\n";
     std::cout << "Deferred probe resolve: " << stats.deferredProbePixels << " pixels\n";
+    if (stats.giExcludedMeshes)
+        std::cout << "GI scene: " << stats.giExcludedMeshes << " non-static meshes left out (" << stats.giExcludedLargeMeshes
+                  << " large)\n";
     std::cout << "Shadowmask: " << (stats.shadowmask ? "on" : "off");
     if (stats.shadowmask)
         std::cout << ", realtime shadow over " << stats.realtimeShadowPixels << " pixels, static casters "

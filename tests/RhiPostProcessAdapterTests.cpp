@@ -48,13 +48,18 @@ int main()
     fixed.isStatic = true;
     transient = fixed; transient.isStatic = false;
     std::vector<RenderCommand> source{fixed, transient}, selected;
-    SelectVctScene(source, selected);
+    // Left-out meshes are counted, and level-sized ones reported apart (the viewport's "not in GI" warning).
+    auto building = transient; building.worldBounds.radius = VctLargeExcludedMeshRadius;
+    source.push_back(building);
+    auto excluded = SelectVctScene(source, selected);
     if (selected.size() != 1 || !selected.front().isStatic) return 120;
+    if (excluded.meshes != 2 || excluded.large != 1) return 125;
+    source.pop_back();
     source.erase(source.begin()+1);
     SelectVctScene(source, selected);
     if (selected.size() != 1 || !selected.front().isStatic) return 121;
-    source = {transient}; SelectVctScene(source, selected);
-    if (selected.size() != 1) return 122; // Preserve unclassified imported scenes.
+    source = {transient}; excluded = SelectVctScene(source, selected);
+    if (selected.size() != 1 || excluded.meshes != 0) return 122; // Preserve unclassified imported scenes.
     source.clear(); SelectVctScene(source, selected);
     if (!selected.empty()) return 123;
 

@@ -50,6 +50,9 @@ namespace PlutoGE::render
         float visiblePreparationMs = 0.0f;
         float shadowPreparationMs = 0.0f;
         float giPreparationMs = 0.0f;
+        // Rigid meshes DDGI's scene left out because they are not Static while others are (VctSceneSelection.h), and
+        // how many of those are level-sized (VctLargeExcludedMeshRadius). Zero without DDGI.
+        std::size_t giExcludedMeshes = 0, giExcludedLargeMeshes = 0;
         float batchingMs = 0.0f;
         std::size_t reusedDrawPackets = 0;
         std::size_t rebuiltDrawPackets = 0;

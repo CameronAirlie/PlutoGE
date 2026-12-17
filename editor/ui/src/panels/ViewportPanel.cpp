@@ -20,6 +20,7 @@
 #include "PlutoGE/render/RhiRenderService.h"
 #include "PlutoGE/render/LightClusterConfig.h"
 #include "PlutoGE/render/LightCookieConfig.h"
+#include "PlutoGE/render/VctSceneSelection.h"
 #include "PlutoGE/render/Material.h"
 #include "PlutoGE/render/Texture.h"
 #include "PlutoGE/ui/EditorShell.h"
@@ -1888,6 +1889,7 @@ namespace PlutoGE::ui
                 const std::string warning = std::to_string(cookies) + (cookies == 1 ? " cookie" : " cookies") + " over budget";
                 const ImVec2 warningSize = ImGui::CalcTextSize(warning.c_str());
                 const ImVec2 warningMin(warningX, statusMin.y);
+                warningX += warningSize.x + 16.0f;
                 const ImVec2 warningMax(warningMin.x + warningSize.x + 5, warningMin.y + warningSize.y + 3);
                 draw->AddRectFilled(ImVec2(warningMin.x - 5, warningMin.y - 3), warningMax, IM_COL32(74, 52, 20, 225), 3.0f);
                 draw->AddText(warningMin, IM_COL32(255, 196, 92, 255), warning.c_str());
@@ -1896,6 +1898,26 @@ namespace PlutoGE::ui
                                       "use other cookies and shine without them. Share cookie textures between\n"
                                       "lights, or clear the Cookie of lights that do not need one.",
                                       PLUTO_LIGHT_COOKIE_CAPACITY, unsigned(cookies));
+            }
+            // Level-sized meshes that are not Static are missing from DDGI's scene, so the sky lights the rooms they
+            // enclose: name them. Smaller moving props left out are the policy working and stay unmentioned here.
+            if (const auto &stats = m_rhiRenderService->GetTimingStats(); stats.giExcludedLargeMeshes > 0)
+            {
+                const auto large = stats.giExcludedLargeMeshes;
+                const std::string warning = std::to_string(large) + (large == 1 ? " large mesh" : " large meshes") + " not in GI";
+                const ImVec2 warningSize = ImGui::CalcTextSize(warning.c_str());
+                const ImVec2 warningMin(warningX, statusMin.y);
+                warningX += warningSize.x + 16.0f;
+                const ImVec2 warningMax(warningMin.x + warningSize.x + 5, warningMin.y + warningSize.y + 3);
+                draw->AddRectFilled(ImVec2(warningMin.x - 5, warningMin.y - 3), warningMax, IM_COL32(74, 52, 20, 225), 3.0f);
+                draw->AddText(warningMin, IM_COL32(255, 196, 92, 255), warning.c_str());
+                if (ImGui::IsMouseHoveringRect(ImVec2(warningMin.x - 5, warningMin.y - 3), warningMax))
+                    ImGui::SetTooltip("DDGI builds its scene from Static meshes once a scene has any. %zu meshes that\n"
+                                      "are not Static are left out (%zu of them %.0f m or more across), so its rays pass\n"
+                                      "through them: walls and roofs left out let the sky light the rooms inside.\n"
+                                      "Tick Static on level geometry (walls, floors, roofs). Moving objects stay\n"
+                                      "non-static and are meant to be left out.",
+                                      stats.giExcludedMeshes, large, 2.0f * render::VctLargeExcludedMeshRadius);
             }
             draw->PopClipRect();
         }

@@ -2556,7 +2556,9 @@ namespace PlutoGE::render
             const auto sceneCommands = shadowCommands.empty() ? commands : shadowCommands;
             core::CpuScope giScope("GI packet preparation", core::CpuCategory::Rendering);
             const auto start = std::chrono::steady_clock::now();
-            SelectVctScene(sceneCommands, preparation.giSource);
+            const auto excluded = SelectVctScene(sceneCommands, preparation.giSource);
+            m_timingStats.giExcludedMeshes = excluded.meshes;
+            m_timingStats.giExcludedLargeMeshes = excluded.large;
             // The scene list's order follows the camera's LODs (the frontend sorts by draw state), but GI's packets are
             // retained by list position at camera-independent LODs. Keep them in an order of their own, or every LOD
             // change elsewhere re-prepares the GI scene and rebuilds the ray-traced scene over it.
@@ -2568,7 +2570,10 @@ namespace PlutoGE::render
             m_timingStats.giPreparationMs = millisecondsBetween(start, std::chrono::steady_clock::now());
         }
         else
+        {
             preparation.gi = {};
+            m_timingStats.giExcludedMeshes = m_timingStats.giExcludedLargeMeshes = 0;
+        }
         std::size_t particleDrawCount = 0;
         m_particleInstanceKeys.clear();
         const auto acquireParticleDraw = [&]() -> BasicParticleDraw &

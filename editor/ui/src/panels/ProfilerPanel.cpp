@@ -395,6 +395,16 @@ namespace PlutoGE::ui
                                   "and reflects what it meets, shaded from the surface cache where it is on. Its cost is\n"
                                   "the RHI DDGI / Reflection trace pass. Quality tiers below High turn it off.");
         }
+        if (rhiScene.giExcludedMeshes != 0)
+        {
+            ImGui::Text("  DDGI scene: %zu non-static meshes left out (%zu large)", rhiScene.giExcludedMeshes,
+                        rhiScene.giExcludedLargeMeshes);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Once a scene marks any mesh Static, DDGI's voxel and ray-traced scenes hold only Static\n"
+                                  "meshes, so moving objects never force them to rebuild. Rays pass through the meshes\n"
+                                  "left out. Large ones (8 m or more across) are usually level geometry that should be\n"
+                                  "Static: walls and roofs left out let the sky light the rooms inside.");
+        }
         ImGui::Text("  Camera stack composition: %.2f ms", rhiScene.cameraCompositionMs);
         for (const auto &scope : rhi.gpuScopes)
             ImGui::Text("%s: %.2f ms GPU, %.2f ms CPU recording", scope.name.c_str(),

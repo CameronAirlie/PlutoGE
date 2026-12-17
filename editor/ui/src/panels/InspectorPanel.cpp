@@ -3875,7 +3875,9 @@ namespace PlutoGE::ui
             }
         };
         renderFlag("Static", meshComponent.IsStatic(), [&](bool value) { meshComponent.SetStatic(value); }, "Static");
-        ImGui::SetItemTooltip("Static meshes contribute to baked lighting and navigation.");
+        ImGui::SetItemTooltip("Static meshes contribute to baked lighting, navigation and DDGI's scene. Once a scene\n"
+                              "has any Static mesh, DDGI's rays pass through meshes that are not Static: mark walls,\n"
+                              "floors and roofs Static, or the sky lights the rooms they enclose.");
         ImGui::SameLine();
         renderFlag("Visible", meshComponent.IsVisible(), [&](bool value) { meshComponent.SetVisible(value); }, "Visible");
         ImGui::SameLine();

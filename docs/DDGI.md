@@ -430,6 +430,12 @@ probe visibility for leak reduction is an exact segment test. `SurfaceTolerance`
   centre snapped to twice that cascade's probe spacing, so the traced set changes only every few dozen metres of
   travel (`RayTracedSceneSettings` in `BasicRenderer.cpp`). The Vulkan backend reads each bottom level's device
   address once at creation, not per top-level instance.
+- **Static geometry**: once a scene marks any rigid mesh **Static**, DDGI's scene (the voxel scene and the ray-traced
+  scene) holds only Static meshes, so moving objects never force it to rebuild (`SelectVctScene`,
+  `VctSceneSelection.h`); a scene with no Static mesh keeps every rigid mesh. Rays pass through what is left out, so
+  walls and roofs that are not Static let the sky light the rooms inside. The editor viewport warns "N large meshes not
+  in GI" when meshes 8 m or more across are left out (`RhiSceneTimingStats::giExcludedLargeMeshes`), and the Profiler
+  lists every mesh left out.
 - **Stable scene**: the GI draw list does not follow the camera. Static commands are submitted whether or not the
   camera sees them (`RenderSceneFrontend::IsRenderCommandAcceptedForSubmission`), and GI packets draw a camera-independent LOD
   (`SelectGiSceneLod`: the producer's caster floor) rather than the view's, so walking neither changes the list nor

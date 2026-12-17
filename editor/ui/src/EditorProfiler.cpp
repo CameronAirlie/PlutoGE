@@ -517,6 +517,9 @@ namespace PlutoGE::ui
             report << "RHI DDGI reflection trace: skipped, " << rhiScene.ddgiReflectionTraceSkipped << "\n";
         else if (rhiScene.ddgiReflectionTraceTexels != 0)
             report << "RHI DDGI reflection trace: " << rhiScene.ddgiReflectionTraceTexels << " half-resolution texels\n";
+        if (rhiScene.giExcludedMeshes != 0)
+            report << "RHI DDGI scene: " << rhiScene.giExcludedMeshes << " non-static meshes left out ("
+                   << rhiScene.giExcludedLargeMeshes << " large)\n";
         report << "RHI shadow cascade cache: " << rhiScene.shadowCascadeCacheHitCount << " hits, "
                << rhiScene.shadowCascadeUpdateCount << " updates, " << rhiScene.shadowCascadeTargetCount << " allocated targets; "
                << rhiScene.retainedShadowCascades << " projections retained\n";

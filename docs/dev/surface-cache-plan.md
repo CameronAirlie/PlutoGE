@@ -293,10 +293,20 @@ starts. Only the hardware-hit consumer (step 5) needs RT hardware to verify.
        through command slots 34-39 (the RHI's slots stop at 48).
      - **Sampling.** `SurfaceCacheSampling.slang surfaceCacheRadiance(world, normal, threshold, directOnly, coverage)`
        walks the chunk's objects (32 at most). For each object whose box holds the position, it projects the position
-       into up to three cards facing the normal, weighted by facing². It keeps texels whose captured depth lies within
-       the threshold and that were lit, and returns their blend with its coverage.
+       into up to three cards facing the normal, weighted by facing². It keeps texels that were lit and whose captured
+       surface lies up to the threshold behind the position, but no more than half a texel's depth error (more on a
+       slope) in front of it. Tolerances use each local axis' own scale, from the world-to-local rows. It returns
+       their blend with its coverage.
+     - **Behind-surface rule** (2026-12-17). The depth window was symmetric at first, and in box units of the mean
+       scale. A position behind a captured surface (inside the object, or past a thin wall) then took that surface's
+       light. Voxels straddling a 0.3 roof keep one record normal (`InterlockedMax` picks +X, +Y or +Z), so with
+       their centre in the room below they took the sunlit top. Hardware hits, whose threshold grows with
+       distance, could take a building's roof for its floors. `PlutoGEVulkanDdgiSurfaceCacheLeakTests` measures a
+       sealed one-mesh room under the sun: the cache lit it to 1.28 of the sunlit ground (0.15 without the cache);
+       now it adds nothing.
      - **VCT consumer.** `VCTRelightSurfaceCache.slang` is `VCTRelight` with `PLUTO_VCT_SURFACE_CACHE` defined. For
-       non-foliage voxels it blends the voxel-centre direct light towards the cache's by coverage. The cache feeds VCT
+       non-foliage voxels it blends the voxel-centre direct light towards the cache's by coverage. When the record's
+       face lies beyond the centre, it looks up the opposite face, the one on the centre's side. The cache feeds VCT
        direct light only: its bounce is off and `directOnly` drops emission, because VCT carries emission and its own
        bounce.
      - **In the frame.** `SurfaceCacheRenderer` runs scene, lighting and grid, and draws the debug views.

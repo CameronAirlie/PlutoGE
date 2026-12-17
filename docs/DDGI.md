@@ -472,8 +472,9 @@ probe visibility for leak reduction is an exact segment test. `SurfaceTolerance`
 - **Surface cache at hits**: with DDGI's **Surface Cache** on, the cache runs with hardware rays too, and a solid hit
   the cache holds takes its lit radiance by coverage, in place of the direct light and emission above. The cache
   shadows local lights per texel, so walls stop them, which unshadowed hit lighting cannot. The depth tolerance
-  follows the ray's footprint, at least 5 cm. Without the cache the trace binds an empty lookup and shades hits as
-  before. Not yet run on ray tracing hardware.
+  follows the ray's footprint, at least 5 cm, in front of the card's surface only: a hit behind it (a floor under
+  the same mesh's sunlit roof) never takes its light. Without the cache the trace binds an empty lookup and shades
+  hits as before. `PlutoGEVulkanDdgiSurfaceCacheLeakTests` checks a sealed room with both ray sources.
 - **Misses** see the physical sky, or report the distance travelled below the horizon, exactly as the voxel source.
 - **Textured hits** (`DDGIRayQueryTraceTextured`, the trace built with `PLUTO_RT_TEXTURED_HITS`). Each traced draw's
   record (`RayTracedInstance`, `raytracing/RayTracedSurface.h`, 128 bytes) also holds its vertex and index buffers'

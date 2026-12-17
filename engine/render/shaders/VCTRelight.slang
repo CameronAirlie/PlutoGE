@@ -44,7 +44,13 @@ void computeMain(uint3 thread : SV_DispatchThreadID)
             // A voxel's centre lies within about a voxel of its surface.
             const float voxelSize = voxel.volumeSize / voxel.resolution;
             float coverage;
-            const float3 cached = surfaceCacheRadiance(world, normal, voxelSize, true, coverage);
+            float3 cached = surfaceCacheRadiance(world, normal, voxelSize, true, coverage);
+            // A voxel straddling a thin wall or floor keeps one normal for both faces (the record's InterlockedMax picks
+            // +X, +Y or +Z), and its light reaches both sides. The lookup refuses a face whose surface lies in front of
+            // the centre, so the light must come from the face on the centre's side: the opposite one. Taking the
+            // record's face regardless lit rooms under sunlit roofs and behind sunlit walls.
+            if (coverage <= 0.0)
+                cached = surfaceCacheRadiance(world, -normal, voxelSize, true, coverage);
             lit = lerp(lit, cached, coverage);
         }
 #endif

@@ -311,6 +311,13 @@ int main(int argc, char **argv)
         shaders.vctCompute[1].spirv = ReadSpirv("VCTDirectionalMip.compute.spv");
         shaders.vctCompute[2].spirv = ReadSpirv("VCTBounceUpdate.compute.spv");
         shaders.vctCompute[3].spirv = ReadSpirv("VCTRelight.compute.spv");
+        // DDGI's surface cache (off unless a check turns DdgiSettings::surfaceCache on).
+        shaders.surfaceCache.captureVertex.spirv = ReadSpirv("SurfaceCacheCapture.vertex.spv");
+        shaders.surfaceCache.captureFragment.spirv = ReadSpirv("SurfaceCacheCapture.fragment.spv");
+        shaders.surfaceCache.lighting.spirv = ReadSpirv("SurfaceCacheLighting.compute.spv");
+        shaders.surfaceCache.vctRelight.spirv = ReadSpirv("VCTRelightSurfaceCache.compute.spv");
+        shaders.surfaceCache.debug = {{.spirv = ReadSpirv("SurfaceCacheDebug.vertex.spv")},
+                                      {.spirv = ReadSpirv("SurfaceCacheDebug.fragment.spv")}};
         shaders.vctVoxelization.vertexShader.spirv = ReadSpirv("VCTVoxelize.vertex.spv");
         shaders.vctVoxelization.geometryShader.spirv = ReadSpirv("VCTVoxelize.geometry.spv");
         shaders.vctVoxelization.fragmentShader.spirv = ReadSpirv("VCTVoxelize.fragment.spv");
@@ -450,6 +457,11 @@ int main(int argc, char **argv)
         if (argc > 1 && std::string_view(argv[1]) == "--ddgi-leakage")
         {
             CheckDdgiLeakage(renderer, device, true);
+            return 0;
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "--ddgi-surface-cache-leak")
+        {
+            CheckDdgiSurfaceCacheLeak(renderer, device, true);
             return 0;
         }
         if (argc > 1 && std::string_view(argv[1]) == "--ray-traced-scene")

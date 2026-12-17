@@ -410,6 +410,19 @@ inline void CheckSurfaceCacheLookup(PlutoGE::render::BasicRenderer &renderer, Pl
             "covered pixels show the scene in grey, got " + show(pixel(image, 1)));
     require(near(pixel(image, 0), {1.0f, 0.0f, 1.0f}), "uncovered pixels are pink, got " + show(pixel(image, 0)));
 
+    // The lookup holds a surface in front of the position within the threshold (0.25), but not one behind it: a
+    // position under a thin sunlit floor or roof (a voxel centre in the room below) must not take the lit side's light.
+    const auto lifted = [&](float height)
+    {
+        view.inverseViewProjection[3] = glm::vec4(0.0f, height, 0.0f, 1.0f);
+        return pixel(draw(SurfaceCacheRenderer::DebugView::Radiance), 1);
+    };
+    const auto above = lifted(0.2f);
+    require(near(above, glm::vec3(0.5f)), "a position above the floor takes its radiance, got " + show(above));
+    const auto below = lifted(-0.2f);
+    require(near(below, {0.5f, 0.0f, 0.5f}), "a position under the floor is not covered, got " + show(below));
+    view.inverseViewProjection[3] = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+
     // Without the cache the lookups find nothing.
     cache.Disable();
     commands.BeginFrame();

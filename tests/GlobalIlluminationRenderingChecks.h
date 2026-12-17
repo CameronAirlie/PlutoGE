@@ -988,6 +988,141 @@ inline void CheckDdgiLeakage(PlutoGE::render::BasicRenderer &renderer, PlutoGE::
               << ", " << unreduced << " without leak reduction)\n";
 }
 
+// The surface cache must not carry sunlight into a sealed room. The room is one mesh, as an imported building is, so
+// one object's cards hold both its sunlit outside and its dark inside: a card facing up shows the sunlit roof, which
+// lies above the floor and ceiling inside. Lookups once took a card's surface wherever it lay within their threshold of
+// the position, in front or behind: voxels straddling the 0.3 roof and walls (one record normal, +X, +Y or +Z, for both
+// faces) took the outside's sunlight with their centre in the room, and hardware hits, whose threshold grows with
+// distance, could take the roof's light for the floor beneath it. Measures the room's interior with DDGI under a sun,
+// as a share of the sunlit ground outside, with the cache off and on, for each ray source the device has.
+inline void CheckDdgiSurfaceCacheLeak(PlutoGE::render::BasicRenderer &renderer, PlutoGE::render::rhi::IRenderDevice &device,
+                                      bool report = false)
+{
+    using namespace GlobalIlluminationChecks;
+    Require(renderer.Resize(128, 80), "DDGI surface cache leak viewport resize failed");
+    auto cube = MakeCube(renderer);
+    constexpr float Thickness = 0.3f;
+    // Walls and roof around an inside 4 x 2.6 x 4 (the floor is the ground), as one mesh.
+    const auto makeRoom = [&](glm::vec3 offset)
+    {
+        const glm::vec3 inner(2.0f, 2.6f, 2.0f);
+        const std::array<std::pair<glm::vec3, glm::vec3>, 5> boxes{{
+            {{-inner.x - Thickness, 0, -inner.z - Thickness}, {-inner.x, inner.y, inner.z + Thickness}},
+            {{inner.x, 0, -inner.z - Thickness}, {inner.x + Thickness, inner.y, inner.z + Thickness}},
+            {{-inner.x, 0, -inner.z - Thickness}, {inner.x, inner.y, -inner.z}},
+            {{-inner.x, 0, inner.z}, {inner.x, inner.y, inner.z + Thickness}},
+            {{-inner.x - Thickness, inner.y, -inner.z - Thickness}, {inner.x + Thickness, inner.y + Thickness, inner.z + Thickness}}}};
+        std::vector<BasicVertex> vertices;
+        std::vector<std::uint32_t> indices;
+        for (const auto &[minimum, maximum] : boxes)
+            for (int axis = 0; axis < 3; ++axis)
+                for (const float side : {-1.0f, 1.0f})
+                {
+                    glm::vec3 normal(0.0f), u(0.0f), v(0.0f);
+                    normal[axis] = side;
+                    const glm::vec3 half = (maximum - minimum) * 0.5f;
+                    u[(axis + 1) % 3] = half[(axis + 1) % 3];
+                    v[(axis + 2) % 3] = half[(axis + 2) % 3];
+                    if (side < 0.0f) std::swap(u, v);
+                    const glm::vec3 center = (minimum + maximum) * 0.5f + offset + normal * half[axis];
+                    const auto base = static_cast<std::uint32_t>(vertices.size());
+                    for (const auto &corner : {center - u - v, center + u - v, center + u + v, center - u + v})
+                    {
+                        BasicVertex vertex{};
+                        vertex.position = {corner.x, corner.y, corner.z};
+                        vertex.normal = {normal.x, normal.y, normal.z};
+                        vertices.push_back(vertex);
+                    }
+                    for (const std::uint32_t index : {0u, 1u, 2u, 0u, 2u, 3u}) indices.push_back(base + index);
+                }
+        return renderer.CreateMesh({vertices, indices});
+    };
+    Scene scene{renderer, device};
+    scene.lighting.shadowsEnabled = true;
+    scene.lighting.ambientIntensity = 0.0f;
+    scene.lighting.directionalDirection = glm::normalize(glm::vec3(0.35f, -1.0f, 0.25f));
+    scene.lighting.directionalColor = glm::vec3(1.0f);
+    scene.lighting.directionalIntensity = 3.0f;
+
+    auto settings = ApplyDdgiQuality(DdgiSettings{}, DdgiQuality::Medium);
+    settings.grid.probesPerFrame = DdgiGridSettings::MaxProbesPerFrame;
+    settings.voxels.updateSpeed = 4.0f;
+    settings.voxels.commandBudget = 256;
+    settings.surfaceCache.minimumRadius = 0.0f;
+    constexpr int Frames = 96;
+    const auto luminance = [](const std::vector<float> &image) {
+        double sum = 0.0;
+        for (std::size_t i = 0; i < image.size(); i += 4)
+            sum += 0.2126 * image[i] + 0.7152 * image[i + 1] + 0.0722 * image[i + 2];
+        return sum / double(image.size() / 4);
+    };
+
+    double worstOff = 0.0, worstOn = 0.0, worstGain = 0.0;
+    bool hardwareMeasured = false;
+    const std::array offsets{glm::vec3(0.0f), glm::vec3(0.4f, 0.2f, 0.55f), glm::vec3(0.7f, 0.5f, 0.15f)};
+    for (const auto source : {DdgiRaySource::Voxels, DdgiRaySource::Hardware})
+    {
+        if (source == DdgiRaySource::Hardware && !device.GetRayTracingSupport().supported)
+            continue;
+        settings.raySource = source;
+        for (const auto offset : offsets)
+        {
+            auto roomMesh = makeRoom(offset);
+            BasicDraw room{.mesh = &roomMesh};
+            room.baseColor = {0.8f, 0.8f, 0.8f, 1.0f};
+            // The cache gives cards to draws with local bounds.
+            room.localBoundsMin = offset + glm::vec3(-2.0f - Thickness, 0.0f, -2.0f - Thickness);
+            room.localBoundsMax = offset + glm::vec3(2.0f + Thickness, 2.6f + Thickness, 2.0f + Thickness);
+            auto ground = Box(cube, glm::vec3(-30, -Thickness, -30) + offset, glm::vec3(30, 0, 30) + offset);
+            ground.localBoundsMin = glm::vec3(-0.5f);
+            ground.localBoundsMax = glm::vec3(0.5f);
+            const std::array draws{ground, room};
+            // The sunlit ground outside, without GI: the reference the interior's light is a share of.
+            scene.Look(offset + glm::vec3(-6.0f, 1.5f, 6.0f), offset + glm::vec3(-9.0f, 0.0f, 9.0f));
+            const double outside = luminance(scene.Render(draws, {}, 2));
+            Require(outside > 0.05, "DDGI surface cache leak check sees no sunlit ground");
+            // From one inside corner towards the opposite one, seeing floor, ceiling and two walls.
+            scene.Look(offset + glm::vec3(-1.5f, 1.2f, 1.5f), offset + glm::vec3(1.5f, 0.9f, -1.5f));
+            double shares[2]{};
+            for (const bool cached : {false, true})
+            {
+                settings.surfaceCache.enabled = cached;
+                const auto discard = EncodeDdgiPacket(settings, &scene);
+                (void)scene.Render(draws, std::span(&discard, 1), 1);
+                const auto packet = EncodeDdgiPacket(settings, &settings);
+                shares[cached] = luminance(scene.Render(draws, std::span(&packet, 1), Frames)) / outside;
+                if (cached)
+                {
+                    const auto &stats = renderer.GetFrameStats();
+                    if (report)
+                        std::cout << "  cache objects " << stats.surfaceCacheObjects << ", resident "
+                                  << stats.surfaceCacheResident << ", grid " << stats.surfaceCacheGridObjects << '\n';
+                    Require(stats.surfaceCacheGridObjects == 2, "DDGI surface cache leak check ran without the cache");
+                }
+                if (source == DdgiRaySource::Hardware)
+                    hardwareMeasured = hardwareMeasured || renderer.GetFrameStats().ddgiHardwareRays;
+            }
+            worstOff = std::max(worstOff, shares[0]);
+            worstOn = std::max(worstOn, shares[1]);
+            worstGain = std::max(worstGain, shares[1] - shares[0]);
+            if (report)
+                std::cout << "DDGI surface cache leak, " << (source == DdgiRaySource::Voxels ? "voxels" : "hardware")
+                          << " offset (" << offset.x << ", " << offset.y << ", " << offset.z << "): cache off "
+                          << shares[0] << ", on " << shares[1] << '\n';
+        }
+    }
+    std::cout << "DDGI surface cache leak: interior share of the sunlit ground, worst " << worstOff << " without the cache, "
+              << worstOn << " with it" << (hardwareMeasured ? " (voxel and hardware rays)" : " (voxel rays)") << '\n';
+    // Measured 2026-12-17 (voxels): before the lookup refused surfaces behind the position, the cache lit the room to
+    // 1.28 of the sunlit ground where it was 0.15 without the cache (and 0.097 against 0.030 at the second placement);
+    // since, the cache never adds more than run-to-run noise (0.0003). Hardware rays changed by less than 0.001 either
+    // way: in a room this small their threshold stays under the wall's distance from the roof. The voxel source leaks
+    // 0.84 at the third placement without the cache, a voxel resolution leak this check does not judge.
+    if (worstGain >= 0.01)
+        std::cerr << "DDGI surface cache leak: the interior gained " << worstGain << " of the sunlit ground\n";
+    Require(worstGain < 0.01, "DDGI's surface cache carried sunlight into a sealed room");
+}
+
 // A surface's indirect light does not depend on where it is seen from (DdgiSettings::normalBias). Lookups used to move
 // towards the camera as well, as standard DDGI's view bias does, so the same floor point beside a glowing wall read
 // different probes from each viewpoint and its ambient light changed as the camera moved or orbited it. Cameras around

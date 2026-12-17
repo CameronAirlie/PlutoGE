@@ -181,7 +181,7 @@ namespace PlutoGE::assetimport
         constexpr uint32_t kCookedMeshCacheMagic = 0x434d4750; // PGMC
         // Increment whenever imported geometry, skeleton, or animation
         // semantics change so unchanged source files are recooked.
-        constexpr uint32_t kCookedMeshCacheVersion = 45;
+        constexpr uint32_t kCookedMeshCacheVersion = 46;
 
         // Merges material slots that are indistinguishable: same authored name and same parameters. Differently named
         // materials stay separate even when their exportable parameters match.
@@ -1348,14 +1348,53 @@ namespace PlutoGE::assetimport
                 userData);
         }
 
+        constexpr const char *kSpecularGlossinessExtension = "KHR_materials_pbrSpecularGlossiness";
+
+        struct ExtensionTextureInfo
+        {
+            int index = -1;
+            int texCoord = 0;
+        };
+
+        // A texture an extension references ({"index": n, "texCoord": m} under `propertyName`); index -1 when absent.
+        ExtensionTextureInfo ReadExtensionTextureInfo(const tinygltf::Material &material, const char *extensionName,
+                                                      const char *propertyName)
+        {
+            const auto extensionIt = material.extensions.find(extensionName);
+            if (extensionIt == material.extensions.end() || !extensionIt->second.IsObject() ||
+                !extensionIt->second.Has(propertyName))
+                return {};
+            const auto &info = extensionIt->second.Get(propertyName);
+            if (!info.IsObject() || !info.Has("index") || !info.Get("index").IsInt()) return {};
+            const int texCoord = info.Has("texCoord") && info.Get("texCoord").IsInt() ? info.Get("texCoord").Get<int>() : 0;
+            return {info.Get("index").Get<int>(), texCoord};
+        }
+
+        // Specular-glossiness materials (common in Sketchfab exports) leave the core metallic-roughness block empty and
+        // keep their colour in the extension. The core block wins when it carries textures of its own.
+        bool UsesSpecularGlossiness(const tinygltf::Material &material)
+        {
+            const auto extensionIt = material.extensions.find(kSpecularGlossinessExtension);
+            return extensionIt != material.extensions.end() && extensionIt->second.IsObject() &&
+                   material.pbrMetallicRoughness.baseColorTexture.index < 0 &&
+                   material.pbrMetallicRoughness.metallicRoughnessTexture.index < 0;
+        }
+
         // The core glTF textures of a material, in the order they claim the primary UV stream.
         std::array<SourceTextureUvUse, 5> GltfTextureUvUses(const tinygltf::Material &material)
         {
             const auto use = [](int textureIndex, int texCoord) { return SourceTextureUvUse{textureIndex >= 0, texCoord}; };
             const auto &pbr = material.pbrMetallicRoughness;
-            return {use(pbr.baseColorTexture.index, pbr.baseColorTexture.texCoord),
+            ExtensionTextureInfo baseColor{pbr.baseColorTexture.index, pbr.baseColorTexture.texCoord};
+            ExtensionTextureInfo metallicRoughness{pbr.metallicRoughnessTexture.index, pbr.metallicRoughnessTexture.texCoord};
+            if (UsesSpecularGlossiness(material))
+            {
+                baseColor = ReadExtensionTextureInfo(material, kSpecularGlossinessExtension, "diffuseTexture");
+                metallicRoughness = ReadExtensionTextureInfo(material, kSpecularGlossinessExtension, "specularGlossinessTexture");
+            }
+            return {use(baseColor.index, baseColor.texCoord),
                     use(material.normalTexture.index, material.normalTexture.texCoord),
-                    use(pbr.metallicRoughnessTexture.index, pbr.metallicRoughnessTexture.texCoord),
+                    use(metallicRoughness.index, metallicRoughness.texCoord),
                     use(material.occlusionTexture.index, material.occlusionTexture.texCoord),
                     use(material.emissiveTexture.index, material.emissiveTexture.texCoord)};
         }
@@ -1386,6 +1425,69 @@ namespace PlutoGE::assetimport
                               << kTextureNames[index] << " texture uses TEXCOORD_" << uses[index].uvSet
                               << " but the material's UVs come from TEXCOORD_" << primaryUvSet << "." << std::endl;
             }
+        }
+
+        // Builds a glTF-layout metallic-roughness texture (roughness in green, no metallic) from a specular-glossiness
+        // texture, whose glossiness sits in alpha. Returns -1 when the image cannot be decoded.
+        int BuildSpecularGlossinessRoughnessTexture(
+            std::vector<ImportedTextureData> &textures,
+            int imageIndex,
+            float glossinessFactor,
+            std::unordered_map<std::string, int> &textureVariantByCacheKey)
+        {
+            if (imageIndex < 0 || imageIndex >= static_cast<int>(textures.size())) return -1;
+
+            const ImportedTextureData &source = textures[static_cast<std::size_t>(imageIndex)];
+            const std::string sourceKey = source.baseCacheKey.empty() ? source.cacheKey : source.baseCacheKey;
+            const std::string baseCacheKey =
+                sourceKey + "#specgloss-roughness-" + std::to_string(static_cast<int>(std::lround(glossinessFactor * 1000.0f)));
+            const std::string cacheKey = BuildImportedTextureCacheKey(baseCacheKey, ImportedTextureColorSpace::Linear);
+            if (const auto existing = textureVariantByCacheKey.find(cacheKey); existing != textureVariantByCacheKey.end())
+                return existing->second;
+
+            int width = source.width;
+            int height = source.height;
+            int channels = source.channels;
+            const unsigned char *pixels = nullptr;
+            std::unique_ptr<unsigned char, void (*)(void *)> decoded(nullptr, stbi_image_free);
+            if (!source.pixels.empty() && width > 0 && height > 0 && channels > 0)
+            {
+                pixels = source.pixels.data();
+            }
+            else if (!source.sourcePath.empty())
+            {
+                decoded.reset(stbi_load(source.sourcePath.c_str(), &width, &height, &channels, 0));
+                pixels = decoded.get();
+            }
+            if (!pixels || width <= 0 || height <= 0 || channels <= 0) return -1;
+
+            ImportedTextureData roughness;
+            roughness.name = (source.name.empty() ? std::string("SpecularGlossiness") : source.name) + "_Roughness";
+            roughness.baseCacheKey = baseCacheKey;
+            roughness.cacheKey = cacheKey;
+            roughness.colorSpace = ImportedTextureColorSpace::Linear;
+            roughness.width = width;
+            roughness.height = height;
+            roughness.channels = 4;
+            const std::size_t pixelCount = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+            roughness.pixels.resize(pixelCount * 4);
+            // Glossiness is alpha; an image without alpha reads as fully glossy, so the factor alone decides.
+            const int glossChannel = channels == 4 ? 3 : (channels == 2 ? 1 : -1);
+            for (std::size_t pixel = 0; pixel < pixelCount; ++pixel)
+            {
+                const float gloss = glossChannel >= 0 ? pixels[pixel * channels + glossChannel] / 255.0f : 1.0f;
+                const float value = std::clamp(1.0f - gloss * glossinessFactor, 0.0f, 1.0f);
+                unsigned char *out = roughness.pixels.data() + pixel * 4;
+                out[0] = 255;
+                out[1] = static_cast<unsigned char>(std::lround(value * 255.0f));
+                out[2] = 0;
+                out[3] = 255;
+            }
+
+            const int roughnessIndex = static_cast<int>(textures.size());
+            textures.push_back(std::move(roughness));
+            textureVariantByCacheKey.emplace(cacheKey, roughnessIndex);
+            return roughnessIndex;
         }
 
         ImportedMaterialData ParseMaterial(
@@ -1547,6 +1649,35 @@ namespace PlutoGE::assetimport
             }
 
             parsedMaterial.roughness = static_cast<float>(material.pbrMetallicRoughness.roughnessFactor);
+            if (UsesSpecularGlossiness(material))
+            {
+                // Imported as a dielectric: diffuse is the base colour and glossiness becomes roughness. Specular colour
+                // has no direct metallic-roughness equivalent and is dropped.
+                const auto &extension = material.extensions.at(kSpecularGlossinessExtension);
+                if (extension.Has("diffuseFactor") && extension.Get("diffuseFactor").IsArray() &&
+                    extension.Get("diffuseFactor").ArrayLen() >= 4)
+                {
+                    const auto &factor = extension.Get("diffuseFactor");
+                    for (int component = 0; component < 4; ++component)
+                        if (factor.Get(static_cast<size_t>(component)).IsNumber())
+                            parsedMaterial.color[component] =
+                                static_cast<float>(factor.Get(static_cast<size_t>(component)).Get<double>());
+                }
+                parsedMaterial.albedoTextureIndex = ResolveImportedTextureColorSpaceIndex(
+                    textures, ResolveImageIndex(model, ReadExtensionTextureInfo(material, kSpecularGlossinessExtension, "diffuseTexture").index),
+                    ImportedTextureColorSpace::SRGB, textureVariantByCacheKey);
+
+                const float glossiness = std::clamp(readExtensionNumber(kSpecularGlossinessExtension, "glossinessFactor", 1.0f), 0.0f, 1.0f);
+                parsedMaterial.metallic = 0.0f;
+                parsedMaterial.roughness = 1.0f - glossiness;
+                parsedMaterial.metallicRoughnessTextureHasMetallicChannel = false;
+                parsedMaterial.metallicRoughnessTextureIndex = BuildSpecularGlossinessRoughnessTexture(
+                    textures,
+                    ResolveImageIndex(model, ReadExtensionTextureInfo(material, kSpecularGlossinessExtension, "specularGlossinessTexture").index),
+                    glossiness,
+                    textureVariantByCacheKey);
+                if (parsedMaterial.metallicRoughnessTextureIndex >= 0) parsedMaterial.roughness = 1.0f;
+            }
             if (material.emissiveFactor.size() >= 3)
             {
                 const float emissiveStrength = std::max(readExtensionNumber("KHR_materials_emissive_strength", "emissiveStrength", 1.0f), 0.0f);

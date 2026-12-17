@@ -61,3 +61,49 @@ inline void CheckLayerMaterial(PlutoGE::assets::AssetManager &assets, const std:
             reloaded.sheenColorTexture && !reloaded.clearCoatRoughnessTexture && !reloaded.sheenRoughnessTexture,
             "Layer textures did not round-trip");
 }
+
+// KHR_materials_pbrSpecularGlossiness (Sketchfab exports): diffuse becomes the base colour and the glossiness alpha a
+// generated roughness texture, so such models do not import white.
+inline void CheckSpecularGlossinessMaterial(const std::filesystem::path &root)
+{
+    using namespace PlutoGE;
+    const auto require = [](bool condition, const char *message) { if (!condition) throw std::runtime_error(message); };
+    const auto directory = root / "Assets";
+    const auto imagePath = directory / "specgloss.png", modelPath = directory / "specgloss.gltf";
+    // 2x1 RGBA, alpha 255 in both pixels.
+    constexpr unsigned char png[]{137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,2,0,0,0,1,8,6,0,0,0,244,34,127,138,0,0,0,17,73,68,65,84,120,156,99,96,96,96,248,223,240,159,225,63,0,11,0,3,126,241,241,238,113,0,0,0,0,73,69,78,68,174,66,96,130};
+    { std::ofstream file(imagePath, std::ios::binary); file.write(reinterpret_cast<const char *>(png), sizeof(png)); }
+    { std::ofstream file(modelPath); file << R"json({"asset":{"version":"2.0"},"extensionsUsed":["KHR_materials_pbrSpecularGlossiness"],"extensionsRequired":["KHR_materials_pbrSpecularGlossiness"],"buffers":[{"byteLength":36,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA"}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}],"images":[{"uri":"specgloss.png"}],"textures":[{"source":0}],"materials":[{"name":"sg","extensions":{"KHR_materials_pbrSpecularGlossiness":{"diffuseFactor":[0.5,0.25,1.0,1.0],"diffuseTexture":{"index":0},"glossinessFactor":0.6,"specularFactor":[1,1,1],"specularGlossinessTexture":{"index":0}}}},{"name":"plain","extensions":{"KHR_materials_pbrSpecularGlossiness":{"glossinessFactor":0.3}}}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"material":0},{"attributes":{"POSITION":0},"material":1}]}],"nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}],"scene":0})json"; }
+    assetimport::MeshImporter importer;
+    const auto near = [](float a, float b) { return a > b - 0.001f && a < b + 0.001f; };
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        const auto imported = importer.ImportMeshSourceAsset(modelPath.string());
+        const assetimport::ImportedMaterialData *textured = nullptr, *plain = nullptr;
+        for (const auto &material : imported.materials)
+        {
+            if (material.name == "sg") textured = &material;
+            if (material.name == "plain") plain = &material;
+        }
+        require(textured && plain, "Specular-glossiness materials were not imported");
+        require(near(textured->color.r, .5f) && near(textured->color.g, .25f) && near(textured->color.b, 1.0f) &&
+                textured->albedoTextureIndex >= 0 &&
+                imported.textures[textured->albedoTextureIndex].colorSpace == assetimport::ImportedTextureColorSpace::SRGB,
+                "Specular-glossiness diffuse colour/texture was not imported as base colour");
+        require(textured->metallicRoughnessTextureIndex >= 0 && textured->metallicRoughnessTextureIndex != textured->albedoTextureIndex &&
+                !textured->metallicRoughnessTextureHasMetallicChannel && near(textured->metallic, 0.0f) &&
+                near(textured->roughness, 1.0f), "Specular-glossiness texture did not become a roughness texture");
+        const auto &roughness = imported.textures[textured->metallicRoughnessTextureIndex];
+        require(roughness.colorSpace == assetimport::ImportedTextureColorSpace::Linear && roughness.width == 2 &&
+                roughness.height == 1 && roughness.channels == 4 && roughness.pixels.size() == 8 &&
+                roughness.pixels[1] == 102 && roughness.pixels[5] == 102 && roughness.pixels[2] == 0,
+                "Generated roughness texture did not hold 1 - glossiness in green");
+        require(plain->albedoTextureIndex < 0 && plain->metallicRoughnessTextureIndex < 0 && near(plain->roughness, .7f) &&
+                near(plain->metallic, 0.0f), "Untextured glossiness factor did not become roughness");
+        const auto definition = assetimport::DescribeImportedMaterial(*textured);
+        require(definition.TextureIndex(render::MaterialTextureSlot::Roughness) == textured->metallicRoughnessTextureIndex &&
+                definition.config.roughnessTextureChannel == render::TextureChannel::Green &&
+                definition.TextureIndex(render::MaterialTextureSlot::Metallic) < 0,
+                "Specular-glossiness roughness did not map to the roughness slot");
+    }
+}

@@ -98,6 +98,7 @@ int main() try
     CheckEmissionMaterial(assets, root);
     CheckOcclusionMaterial(assets, root);
     CheckLayerMaterial(assets, root);
+    CheckSpecularGlossinessMaterial(root);
     std::cout << "Material reload, emissive, occlusion and layer import checks passed\n";
     return 0;
 }

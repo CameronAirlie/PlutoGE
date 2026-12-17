@@ -48,7 +48,9 @@ int main(int argc, char **argv)
             const auto &material = asset.materials[i];
             std::cout << "material=" << i << " rgba=" << material.color.r << ',' << material.color.g << ','
                       << material.color.b << ',' << material.color.a << " metallic=" << material.metallic
-                      << " roughness=" << material.roughness << '\n';
+                      << " roughness=" << material.roughness << " albedo_tex=" << material.albedoTextureIndex
+                      << " normal_tex=" << material.normalTextureIndex
+                      << " roughness_tex=" << material.metallicRoughnessTextureIndex << " name=" << material.name << '\n';
         }
         return 0;
     }

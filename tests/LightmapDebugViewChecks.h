@@ -2,7 +2,7 @@
 // The Lightmap and Lightmap Coverage debug views (docs/BAKED_LIGHTING.md): three quads side by side, one lightmapped,
 // one static mesh missing from the bake (LightmapRect::staticReceiver) and one moving, read back through the display.
 // Then directional lightmaps (LightmapEncoding::Directionality): three lightmapped quads whose normals face the baked
-// light, away from it and the way they were baked.
+// light, away from it and the way they were baked. Then a two-page atlas: each quad reads its own page.
 #include "PlutoGE/render/BasicRenderer.h"
 #include "PlutoGE/render/rhi/Resource.h"
 
@@ -56,6 +56,7 @@ void CheckLightmapDebugViews(PlutoGE::render::BasicRenderer &renderer, PlutoGE::
     descriptor.height = 4;
     descriptor.format = rhi::Format::R16G16B16A16Float;
     descriptor.mipLevels = 1;
+    descriptor.arrayLayers = 1; // the atlas is a texture array (StackLightmapLayers): one slice per page and layer
     descriptor.debugName = "Lightmap debug view atlas";
     rhi::Texture atlas(device, device.CreateTexture(descriptor, std::as_bytes(std::span(texels))));
 
@@ -133,12 +134,12 @@ void CheckLightmapDebugViews(PlutoGE::render::BasicRenderer &renderer, PlutoGE::
             vertex.normal = {normal.x, normal.y, normal.z};
         tiltedMeshes.push_back(renderer.CreateMesh({tilted, indices}));
     }
-    // The stacked atlas (StackLightmapLayers): the same radiance, then the directionality layer.
+    // The stacked atlas (StackLightmapLayers): the same radiance, then the directionality layer, as two slices.
     auto stackedTexels = texels;
     for (int texel = 0; texel < 16; ++texel)
         for (const float value : {0.8f, 0.0f, 0.6f, 0.8f})
             stackedTexels.push_back(glm::packHalf1x16(value));
-    descriptor.height = 8;
+    descriptor.arrayLayers = 2;
     descriptor.debugName = "Directional lightmap atlas";
     rhi::Texture stackedAtlas(device, device.CreateTexture(descriptor, std::as_bytes(std::span(stackedTexels))));
     auto directionalDraws = draws;
@@ -172,4 +173,34 @@ void CheckLightmapDebugViews(PlutoGE::render::BasicRenderer &renderer, PlutoGE::
                                                          describe(directional[2]) + " vs " + describe(directional[0]));
     std::cout << "PASS directional lightmaps: flat " << describe(directional[0]) << ", towards " << describe(directional[1])
               << ", away " << describe(directional[2]) << '\n';
+
+    // Two pages (LightmapRect::page, carried in the integer part of the packed U offset): page 0 holds a blue
+    // radiance, page 1 the red one above. The outer quads are on page 1, the middle one on page 0.
+    std::vector<std::uint16_t> pagedTexels;
+    for (int texel = 0; texel < 16; ++texel)
+        for (const float value : {0.1f, 0.3f, 0.6f, 1.0f})
+            pagedTexels.push_back(glm::packHalf1x16(value));
+    pagedTexels.insert(pagedTexels.end(), texels.begin(), texels.end());
+    descriptor.arrayLayers = 2;
+    descriptor.debugName = "Two-page lightmap atlas";
+    rhi::Texture pagedAtlas(device, device.CreateTexture(descriptor, std::as_bytes(std::span(pagedTexels))));
+    // The last check, so it moves the draws (render() draws them) rather than copying them.
+    const auto pagedRect = draws[0].lightmap;
+    for (std::size_t index = 0; index < draws.size(); ++index)
+    {
+        draws[index].lightmap = pagedRect;
+        draws[index].lightmap.page = index == 1 ? 0u : 1u;
+    }
+    lighting.bakedLighting = {};
+    lighting.bakedLighting.active = true;
+    lighting.bakedLighting.atlas = pagedAtlas.Get();
+    lighting.bakedLighting.atlasSize = {4, 4};
+    lighting.bakedLighting.layerCount = 1;
+    const auto paged = render(PostProcessDebugView::Lightmap);
+    for (const int index : {0, 2})
+        require(std::abs(paged[index].r - lightmap[0].r) <= 3 && std::abs(paged[index].b - lightmap[0].b) <= 3,
+                "a quad on page 1 should read page 1's radiance: " + describe(paged[index]) + " vs " + describe(lightmap[0]));
+    require(paged[1].b > paged[1].g + 20 && paged[1].g > paged[1].r + 20,
+            "a quad on page 0 should read page 0's blue radiance: " + describe(paged[1]));
+    std::cout << "PASS lightmap pages: page 1 " << describe(paged[0]) << ", page 0 " << describe(paged[1]) << '\n';
 }

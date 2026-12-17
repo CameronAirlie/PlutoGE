@@ -6134,10 +6134,14 @@ namespace PlutoGE::render::rhi::vulkan
     TextureHandle VulkanDevice::CreateTextureArray(const TextureDescriptor &descriptor, std::span<const std::byte> data)
     {
         std::lock_guard lock(m_impl->sharedMutex);
+        // Half-float arrays (lightmap pages) carry their base level only: blitting float mips is not required of devices.
+        const bool halfFloat = descriptor.format == Format::R16G16B16A16Float;
         if (descriptor.depth != 1 || descriptor.storage || descriptor.normalMipmapsProvided ||
-            (descriptor.format != Format::R8G8B8A8Unorm && descriptor.format != Format::R8G8B8A8Srgb))
-            throw std::invalid_argument("RHI texture arrays are 2D RGBA8 sampled textures");
-        const std::size_t layerBytes = std::size_t(descriptor.width) * descriptor.height * 4;
+            (descriptor.format != Format::R8G8B8A8Unorm && descriptor.format != Format::R8G8B8A8Srgb && !halfFloat))
+            throw std::invalid_argument("RHI texture arrays are 2D RGBA8 or RGBA16F sampled textures");
+        if (halfFloat && descriptor.mipLevels != 1)
+            throw std::invalid_argument("RGBA16F texture arrays have one mip level");
+        const std::size_t layerBytes = TextureLevelByteSize(descriptor.format, descriptor.width, descriptor.height);
         if (!data.empty() && data.size() != layerBytes * descriptor.arrayLayers)
             throw std::invalid_argument("RHI texture array data must hold every layer's base level");
         TextureResource resource;

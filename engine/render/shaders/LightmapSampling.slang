@@ -1,4 +1,5 @@
-// Lightmaps (docs/BAKED_LIGHTING.md): static draws sample baked light from one atlas through their secondary UVs.
+// Lightmaps (docs/BAKED_LIGHTING.md): static draws sample baked light from an atlas of one or more pages through their
+// secondary UVs.
 // The atlas holds render::LightmapEncoding::IrradianceShadowMask: rgb is cosine-weighted mean radiance (irradiance /
 // pi, the convention every ambient layer multiplies by the diffuse response), a is the directional light's static
 // shadow mask. An optional Directionality layer turns the radiance towards the shading normal (sampleLightmap).
@@ -7,16 +8,18 @@
 // BasicRenderer::LightmapAtlasSlot / LightmapAtlasBinding (equal: OpenGL uses the binding as the texture unit). Glass (blended, never lightmapped) leaves it out: its
 // pipeline is at OpenGL's fragment sampler limit.
 #ifndef PLUTO_GLASS
-[[vk::binding(42, 0)]] Sampler2D lightmapAtlas : register(t42, space0);
+// One slice per page and layer (render::StackLightmapLayers): slice = page * layers + layer.
+[[vk::binding(42, 0)]] Sampler2DArray lightmapAtlas : register(t42, space0);
 #endif
 
 // The indirect target's alpha for lightmapped surfaces (DiffuseResponse.slang lists every code): baked bounce light
 // that DDGI and SSGI keep (they replace only at 0.5 and above) and screen-space AO still darkens.
 static const float BakedIndirectAlpha = 0.375;
 
-// The atlas coordinate of a vertex: uv2 through the draw's rect (BasicDraw::lightmap, xy scale and zw offset). z is 1
-// for lightmapped draws, so it stays 1 across their triangles; -1 for static meshes without texels
-// (LightmapRect::staticReceiver); 0 otherwise.
+// The atlas coordinate of a vertex: uv2 through the draw's rect (BasicDraw::lightmap, xy scale and zw offset). The
+// integer part of x is the page (LightmapRect::Packed); every texel of a draw lies inside its page's padding, so
+// interpolation never crosses a page. z is 1 for lightmapped draws, so it stays 1 across their triangles; -1 for static
+// meshes without texels (LightmapRect::staticReceiver); 0 otherwise.
 float3 lightmapCoordinate(float2 uv2, float4 scaleOffset)
 {
     if (scaleOffset.x > 0.0)
@@ -36,15 +39,13 @@ struct LightmapSample
 };
 
 #ifndef PLUTO_GLASS
-// The atlas texture stacks the bake's layers (render::StackLightmapLayers): a chart coordinate in `layer`. It stays half
-// a texel inside the layer, so bilinear reads never take a texel of the next one.
-float2 lightmapLayerCoordinate(float2 coordinate, int layer)
+// The array coordinate of a chart coordinate in `layer` (render::StackLightmapLayers): the page UV and the slice of that
+// page's layer. Slices never bleed into each other, so bilinear reads need no clamp.
+float3 lightmapLayerCoordinate(float2 coordinate, int layer)
 {
-    uint width, height;
-    lightmapAtlas.GetDimensions(width, height);
+    const float page = floor(coordinate.x);
     const float layers = max(lightmapLayers.x, 1.0);
-    const float halfTexel = 0.5 * layers / max(float(height), 1.0);
-    return float2(coordinate.x, (clamp(coordinate.y, halfTexel, 1.0 - halfTexel) + float(layer)) / layers);
+    return float3(coordinate.x - page, coordinate.y, page * layers + float(layer));
 }
 #endif
 

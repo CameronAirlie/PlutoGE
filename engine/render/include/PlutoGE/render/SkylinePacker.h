@@ -33,21 +33,51 @@ namespace PlutoGE::render
                                                              std::uint32_t maxHeight = std::numeric_limits<std::uint32_t>::max(),
                                                              std::uint32_t *usedHeight = nullptr)
         {
+            std::vector<std::optional<PackPosition>> placed;
+            if (!PackInto(sizes, width, maxHeight, false, placed, usedHeight))
+                return std::nullopt;
+            std::vector<PackPosition> positions(sizes.size());
+            for (std::size_t index = 0; index < sizes.size(); ++index)
+                positions[index] = placed[index].value_or(PackPosition{});
+            return positions;
+        }
+
+        // Places as many sizes as fit in a width x maxHeight bin, largest first as Pack does, and leaves the rest
+        // unplaced (nullopt) for another bin. Zero sizes are placed at the origin.
+        static std::vector<std::optional<PackPosition>> PackWhatFits(std::span<const PackSize> sizes, std::uint32_t width,
+                                                                     std::uint32_t maxHeight, std::uint32_t *usedHeight = nullptr)
+        {
+            std::vector<std::optional<PackPosition>> placed;
+            PackInto(sizes, width, maxHeight, true, placed, usedHeight);
+            return placed;
+        }
+
+    private:
+        static bool PackInto(std::span<const PackSize> sizes, std::uint32_t width, std::uint32_t maxHeight, bool skipMisfits,
+                             std::vector<std::optional<PackPosition>> &positions, std::uint32_t *usedHeight)
+        {
             std::vector<std::size_t> order(sizes.size());
             std::iota(order.begin(), order.end(), std::size_t{0});
             std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
                 return sizes[a].height != sizes[b].height ? sizes[a].height > sizes[b].height : sizes[a].width > sizes[b].width;
             });
             std::vector<Segment> skyline{{0, 0, width}};
-            std::vector<PackPosition> positions(sizes.size());
+            positions.assign(sizes.size(), std::nullopt);
             std::uint32_t height = 0;
             for (const auto index : order)
             {
                 const auto size = sizes[index];
                 if (size.width == 0 || size.height == 0)
+                {
+                    positions[index] = PackPosition{};
                     continue;
+                }
                 if (size.width > width)
-                    return std::nullopt;
+                {
+                    if (skipMisfits)
+                        continue;
+                    return false;
+                }
                 std::size_t best = skyline.size();
                 std::uint32_t bestY = std::numeric_limits<std::uint32_t>::max();
                 std::uint32_t bestWaste = std::numeric_limits<std::uint32_t>::max();
@@ -66,17 +96,20 @@ namespace PlutoGE::render
                     }
                 }
                 if (best == skyline.size())
-                    return std::nullopt;
-                positions[index] = {skyline[best].x, bestY};
+                {
+                    if (skipMisfits)
+                        continue;
+                    return false;
+                }
+                positions[index] = PackPosition{skyline[best].x, bestY};
                 Place(skyline, best, size.width, bestY + size.height);
                 height = std::max(height, bestY + size.height);
             }
             if (usedHeight)
                 *usedHeight = height;
-            return positions;
+            return true;
         }
 
-    private:
         struct Segment
         {
             std::uint32_t x = 0;

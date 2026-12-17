@@ -17,11 +17,17 @@ namespace PlutoGE::scene
     //   "PLMAP\0\0\0", uint32 version (2), uint32 layer count, uint32 width, uint32 height,
     //   one uint32 encoding per layer, then each layer's width * height * 4 half floats (RGBA, little-endian, rows from
     //   UV v = 0).
+    // Version 3 (atlases of more than one page) adds uint32 page count after the height; each layer then holds its pages
+    // one after another. One-page atlases are still written as version 2, which older builds read.
     // Version 1 files ("PLMAP\0\0\0", 1, encoding, width, height, texels) still read, as a single layer. Readers reject
-    // other versions, unknown or repeated encodings and sizes above kMaxLightmapAtlasSize.
+    // other versions, unknown or repeated encodings, sizes above kMaxLightmapAtlasSize and more than
+    // render::kMaxLightmapPages pages.
     inline constexpr std::uint32_t kLightmapFileVersion = 2;
+    inline constexpr std::uint32_t kLightmapPagedFileVersion = 3;
     inline constexpr std::uint32_t kMaxLightmapLayers = 8;
     inline constexpr std::uint32_t kMaxLightmapAtlasSize = 8192;
+    // Texels over every page: as many as one page of the largest size (16 pages of 2048 x 2048).
+    inline constexpr std::size_t kMaxLightmapTexels = std::size_t(kMaxLightmapAtlasSize) * kMaxLightmapAtlasSize;
     inline constexpr const char *kLightmapFileExtension = ".plutolightmap";
 
     bool WriteLightmapFile(const std::filesystem::path &path, const render::LightmapAtlas &atlas, std::string *error = nullptr);

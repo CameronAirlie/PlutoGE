@@ -26,7 +26,9 @@ namespace PlutoGE::scene
         // The version also names the lightmap UV layouts the rects were baked against: bakes from another version
         // load as no bake (realtime lighting until rebaked) rather than sampling the wrong texels.
         // 2: stretched built-in shapes use layouts fitted to their scale (MeshComponent::GetLightmapMesh).
+        // Version 3 adds each rect's atlas page; bakes on one page still write version 2, as before pages existed.
         constexpr int kRectTextVersion = 2;
+        constexpr int kPagedRectTextVersion = 3;
         constexpr std::size_t kMaxRects = 1u << 20;
 
         std::string EncodeRects(const LightmapBakeOutput &bake)
@@ -43,7 +45,8 @@ namespace PlutoGE::scene
                 if constexpr (std::is_floating_point_v<decltype(value)>) AppendNumber(text, static_cast<float>(value));
                 else AppendNumber(text, static_cast<std::uint64_t>(value));
             };
-            number(kRectTextVersion);
+            const bool paged = std::any_of(rects.begin(), rects.end(), [](const auto &entry) { return entry.second.page > 0; });
+            number(paged ? kPagedRectTextVersion : kRectTextVersion);
             number(bake.hasShadowMask ? 1u : 0u);
             number(bake.shadowMaskDirection.x); number(bake.shadowMaskDirection.y); number(bake.shadowMaskDirection.z);
             number(rects.size());
@@ -51,6 +54,8 @@ namespace PlutoGE::scene
             {
                 number(key.entity); number(key.submesh);
                 number(rect.scale.x); number(rect.scale.y); number(rect.offset.x); number(rect.offset.y);
+                if (paged)
+                    number(rect.page);
             }
             return text;
         }
@@ -86,7 +91,7 @@ namespace PlutoGE::scene
             int hasMask = 0;
             std::size_t count = 0;
             in >> version >> hasMask >> bake.shadowMaskDirection.x >> bake.shadowMaskDirection.y >> bake.shadowMaskDirection.z >> count;
-            if (!in || version != kRectTextVersion || count > kMaxRects)
+            if (!in || (version != kRectTextVersion && version != kPagedRectTextVersion) || count > kMaxRects)
                 return false;
             bake.hasShadowMask = hasMask == 1;
             bake.rects.clear();
@@ -96,7 +101,9 @@ namespace PlutoGE::scene
                 LightmapKey key;
                 render::LightmapRect rect;
                 in >> key.entity >> key.submesh >> rect.scale.x >> rect.scale.y >> rect.offset.x >> rect.offset.y;
-                if (!in)
+                if (version == kPagedRectTextVersion)
+                    in >> rect.page;
+                if (!in || rect.page >= render::kMaxLightmapPages)
                     return false;
                 if (rect.IsValid())
                     bake.rects[key] = rect;
@@ -110,6 +117,10 @@ namespace PlutoGE::scene
         const auto finite = [](float value, float fallback) { return std::isfinite(value) ? value : fallback; };
         settings.texelsPerUnit = std::clamp(finite(settings.texelsPerUnit, 4.0f), 0.05f, 256.0f);
         settings.maxAtlasSize = std::clamp(settings.maxAtlasSize, 64, 8192);
+        // As many pages as the file holds (kMaxLightmapTexels): 16 of 2048, 64 of 1024 and smaller.
+        const auto pageTexels = std::size_t(settings.maxAtlasSize) * std::size_t(settings.maxAtlasSize);
+        settings.maxPages = std::clamp(settings.maxPages, 1,
+                                       int(std::min<std::size_t>(render::kMaxLightmapPages, kMaxLightmapTexels / pageTexels)));
         settings.padding = std::clamp(settings.padding, 1, 16);
         settings.directShadowSamples = std::clamp(settings.directShadowSamples, 1, 256);
         settings.indirectSamples = std::clamp(settings.indirectSamples, 0, 4096);
@@ -252,6 +263,7 @@ namespace PlutoGE::scene
              {"Alongside Bake", "Off While Baked"}},
             {"Texels Per Unit", PropertyType::Float, std::to_string(m_settings.texelsPerUnit)},
             {"Max Atlas Size", PropertyType::Int, std::to_string(m_settings.maxAtlasSize)},
+            {"Max Atlas Pages", PropertyType::Int, std::to_string(m_settings.maxPages)},
             {"Chart Padding", PropertyType::Int, std::to_string(m_settings.padding)},
             {"Direct Shadow Samples", PropertyType::Int, std::to_string(m_settings.directShadowSamples)},
             {"Indirect Samples", PropertyType::Int, std::to_string(m_settings.indirectSamples)},
@@ -286,7 +298,8 @@ namespace PlutoGE::scene
         auto settings = m_settings;
         std::string atlasReference;
         std::optional<LightmapBakeOutput> bake;
-        bool sawLightingMode = false, sawMixedShadows = false, sawDirectionality = false, sawRealtimeGi = false;
+        bool sawLightingMode = false, sawMixedShadows = false, sawDirectionality = false, sawRealtimeGi = false,
+             sawMaxPages = false;
         for (const auto &property : properties)
         {
             try
@@ -308,6 +321,11 @@ namespace PlutoGE::scene
                 }
                 else if (property.name == "Texels Per Unit") settings.texelsPerUnit = std::stof(property.value);
                 else if (property.name == "Max Atlas Size") settings.maxAtlasSize = std::stoi(property.value);
+                else if (property.name == "Max Atlas Pages")
+                {
+                    sawMaxPages = true;
+                    settings.maxPages = std::stoi(property.value);
+                }
                 else if (property.name == "Chart Padding") settings.padding = std::stoi(property.value);
                 else if (property.name == "Direct Shadow Samples") settings.directShadowSamples = std::stoi(property.value);
                 else if (property.name == "Indirect Samples") settings.indirectSamples = std::stoi(property.value);
@@ -343,6 +361,9 @@ namespace PlutoGE::scene
         // Likewise for directional lightmaps: a rebake keeps the lighting the scene was saved with.
         if (sawLightingMode && !sawDirectionality)
             settings.directionality = render::LightmapDirectionality::None;
+        // And for pages: a rebake keeps the single page the scene was baked into, until Max Atlas Pages is raised.
+        if (sawLightingMode && !sawMaxPages)
+            settings.maxPages = 1;
         SetBakeSettings(settings);
         if (bake && !atlasReference.empty())
         {

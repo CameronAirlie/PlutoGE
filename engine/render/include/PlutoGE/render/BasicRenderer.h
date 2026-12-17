@@ -2377,6 +2377,7 @@ namespace PlutoGE::render
         rhi::Texture m_fallbackTexture;
         rhi::Texture m_fallbackNormalTexture;
         rhi::Texture m_fallbackDataTexture;
+        rhi::Texture m_fallbackLightmapTexture; // a one-slice array for the lightmap atlas slot
         rhi::Texture m_ltcTable;
         rhi::Sampler m_fallbackSampler;
         std::array<rhi::Sampler,4> m_graphSamplers;

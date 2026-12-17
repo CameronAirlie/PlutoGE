@@ -43,7 +43,7 @@ namespace PlutoGE::scene::lightmap
 
     struct LightmapPlacement
     {
-        render::PackPosition origin; // first texel inside the padding
+        render::PackPosition origin; // first texel inside the padding, on page rect.page
         render::PackSize size;       // texels, padding excluded
         render::LightmapRect rect;
         // Texels per metre this draw got: the layout's density times its Lightmap Scale, lower when it was capped.
@@ -55,7 +55,8 @@ namespace PlutoGE::scene::lightmap
     struct LightmapLayout
     {
         std::uint32_t width = 0;
-        std::uint32_t height = 0;
+        std::uint32_t height = 0;   // per page: every page has the same size (one texture array)
+        std::uint32_t pages = 1;
         float texelsPerUnit = 0.0f; // after fitting the atlas budget
         std::vector<LightmapPlacement> placements; // parallel to the targets
     };
@@ -65,7 +66,8 @@ namespace PlutoGE::scene::lightmap
     inline constexpr float kMaxTargetAtlasFraction = 0.25f;
 
     // Sizes every target from its world area at the requested density and packs them; caps draws wider than
-    // kMaxTargetAtlasFraction of maxAtlasSize, then lowers the density until the atlas fits maxAtlasSize.
+    // kMaxTargetAtlasFraction of maxAtlasSize. What fits one page gets a page shrunk to it, as before pages existed;
+    // otherwise draws fill pages of maxAtlasSize, up to maxPages, and only then is the density lowered.
     std::optional<LightmapLayout> LayoutTargets(const std::vector<LightmapTarget> &targets, const LightmapBakeSettings &settings);
 
     struct LightmapBakeInput

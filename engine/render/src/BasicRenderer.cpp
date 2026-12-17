@@ -2012,6 +2012,13 @@ namespace PlutoGE::render
             constexpr std::array<std::uint8_t, 4> neutralData = {255, 255, 255, 255};
             m_fallbackNormalTexture = rhi::Texture(device, device.CreateTexture({1, 1, rhi::Format::R8G8B8A8Unorm, rhi::TextureUsage::Sampled, "BasicRenderer neutral normal"}, Bytes(std::span(neutralNormal))));
             m_fallbackDataTexture = rhi::Texture(device, device.CreateTexture({1, 1, rhi::Format::R8G8B8A8Unorm, rhi::TextureUsage::Sampled, "BasicRenderer neutral material data"}, Bytes(std::span(neutralData))));
+            {
+                // Bound at the lightmap atlas slot without a bake: the shaders declare a texture array there.
+                rhi::TextureDescriptor lightmapFallback{1, 1, rhi::Format::R8G8B8A8Unorm, rhi::TextureUsage::Sampled, "BasicRenderer no lightmap"};
+                lightmapFallback.arrayLayers = 1;
+                lightmapFallback.mipLevels = 1;
+                m_fallbackLightmapTexture = rhi::Texture(device, device.CreateTexture(lightmapFallback, Bytes(std::span(neutralData))));
+            }
             m_fallbackSampler = rhi::Sampler(device, device.CreateSampler(
                                                         {true, true, "BasicRenderer material sampler", true, 0.0f, 16.0f}));
             {
@@ -2221,6 +2228,7 @@ namespace PlutoGE::render
         m_fallbackTexture.Reset();
         m_fallbackNormalTexture.Reset();
         m_fallbackDataTexture.Reset();
+        m_fallbackLightmapTexture.Reset();
         m_geometryParameters.reset();
         m_shadowParameters.reset();
         m_materialPreparation.reset();
@@ -4807,7 +4815,7 @@ namespace PlutoGE::render
                 commands.BindTexture(DecalBufferSlots[target], m_decalBufferActive && m_decalBufferTargets[target]
                     ? m_decalBufferTargets[target].Get() : m_fallbackDataTexture.Get(), m_shadowSampler.Get());
             commands.BindTexture(LightmapAtlasSlot, lighting.bakedLighting.active && lighting.bakedLighting.atlas
-                ? lighting.bakedLighting.atlas : m_fallbackTexture.Get(), m_screenSampler.Get());
+                ? lighting.bakedLighting.atlas : m_fallbackLightmapTexture.Get(), m_screenSampler.Get());
             commands.BindTexture(SurfaceTerrainOcclusionSlot, m_terrainOcclusionTexture.Present()
                 ? m_terrainOcclusionTexture.texture.Get() : m_fallbackDataTexture.Get(), m_shadowSampler.Get());
             commands.BindTexture(SurfaceCanopyOcclusionSlot, m_canopyOcclusionTexture.Present()

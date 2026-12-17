@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <numeric>
 
 namespace PlutoGE::scene::lightmap
 {
@@ -514,6 +515,7 @@ namespace PlutoGE::scene::lightmap
             return std::nullopt;
         const auto maxSize = static_cast<std::uint32_t>(settings.maxAtlasSize);
         const auto padding = static_cast<std::uint32_t>(settings.padding);
+        const auto maxPages = static_cast<std::uint32_t>(std::max(settings.maxPages, 1));
         // The widest a draw may be, padding excluded (kMaxTargetAtlasFraction).
         const double targetCap = std::max<double>(kMinTargetTexels,
                                                   std::floor(maxSize * double(kMaxTargetAtlasFraction)) - 2.0 * padding);
@@ -542,22 +544,68 @@ namespace PlutoGE::scene::lightmap
                 sizes.push_back(padded);
                 area += double(padded.width) * padded.height;
             }
-            if (area > double(maxSize) * maxSize)
+            const double pageArea = double(maxSize) * maxSize;
+            if (area > pageArea * maxPages)
                 continue;
-            const auto width = std::clamp(static_cast<std::uint32_t>(std::ceil(std::sqrt(area) * 1.08)), 64u, maxSize);
-            std::uint32_t usedHeight = 0;
-            const auto positions = render::SkylinePacker::Pack(sizes, width, maxSize, &usedHeight);
-            if (!positions)
+            std::vector<render::PackPosition> positions(targets.size());
+            std::vector<std::uint32_t> pageOf(targets.size(), 0);
+            std::uint32_t width = 0, usedHeight = 0, pages = 0;
+            // One page shrunk to what it holds, exactly as before pages existed.
+            if (area <= pageArea)
+            {
+                width = std::clamp(static_cast<std::uint32_t>(std::ceil(std::sqrt(area) * 1.08)), 64u, maxSize);
+                if (auto packed = render::SkylinePacker::Pack(sizes, width, maxSize, &usedHeight))
+                {
+                    positions = std::move(*packed);
+                    pages = 1;
+                }
+            }
+            // Otherwise pages of maxSize, each filled with what the previous ones left (largest first).
+            if (pages == 0 && maxPages > 1)
+            {
+                width = maxSize;
+                usedHeight = 0;
+                std::vector<std::size_t> remaining(targets.size());
+                std::iota(remaining.begin(), remaining.end(), std::size_t{0});
+                while (!remaining.empty() && pages < maxPages)
+                {
+                    std::vector<render::PackSize> pageSizes;
+                    pageSizes.reserve(remaining.size());
+                    for (const auto index : remaining)
+                        pageSizes.push_back(sizes[index]);
+                    std::uint32_t pageHeight = 0;
+                    const auto placed = render::SkylinePacker::PackWhatFits(pageSizes, width, maxSize, &pageHeight);
+                    std::vector<std::size_t> left;
+                    for (std::size_t slot = 0; slot < remaining.size(); ++slot)
+                        if (placed[slot])
+                        {
+                            positions[remaining[slot]] = *placed[slot];
+                            pageOf[remaining[slot]] = pages;
+                        }
+                        else
+                            left.push_back(remaining[slot]);
+                    if (left.size() == remaining.size())
+                        break;
+                    remaining = std::move(left);
+                    usedHeight = std::max(usedHeight, pageHeight);
+                    ++pages;
+                }
+                if (!remaining.empty())
+                    pages = 0;
+            }
+            if (pages == 0)
                 continue;
             LightmapLayout layout;
             layout.width = width;
-            layout.height = std::max<std::uint32_t>((usedHeight + 3u) & ~3u, 4u);
+            layout.height = std::min(std::max<std::uint32_t>((usedHeight + 3u) & ~3u, 4u), std::max(maxSize, 4u));
+            layout.pages = pages;
             layout.texelsPerUnit = density;
             layout.placements.reserve(targets.size());
             for (std::size_t index = 0; index < targets.size(); ++index)
             {
                 LightmapPlacement placement;
-                placement.origin = {(*positions)[index].x + padding, (*positions)[index].y + padding};
+                placement.origin = {positions[index].x + padding, positions[index].y + padding};
+                placement.rect.page = pageOf[index];
                 placement.size = {sizes[index].width - 2 * padding, sizes[index].height - 2 * padding};
                 placement.texelsPerUnit = static_cast<float>(density * targets[index].texelScale * capScale[index]);
                 placement.capped = capScale[index] < 1.0;
@@ -567,7 +615,8 @@ namespace PlutoGE::scene::lightmap
                 const glm::dvec2 scale = glm::dvec2(placement.size.width / double(layout.width), placement.size.height / double(layout.height)) / uvExtent;
                 const glm::dvec2 offset = glm::dvec2(placement.origin.x / double(layout.width), placement.origin.y / double(layout.height)) -
                                           glm::dvec2(target.uvMin) * scale;
-                placement.rect = {glm::vec2(scale), glm::vec2(offset)};
+                placement.rect.scale = glm::vec2(scale);
+                placement.rect.offset = glm::vec2(offset);
                 layout.placements.push_back(placement);
             }
             return layout;
@@ -627,7 +676,10 @@ namespace PlutoGE::scene::lightmap
                                     const LightmapBakeInput &input, const std::shared_ptr<std::atomic<bool>> &cancel,
                                     LightmapProgress *progress)
     {
-        const std::uint32_t width = layout.width, height = layout.height;
+        // The pages are baked as one tall atlas, page p in rows [p * pageHeight, (p + 1) * pageHeight): its texels are
+        // then each layer's pages in order (render::LightmapLayer), and dilation and denoising, which never mix draws,
+        // need no notion of pages.
+        const std::uint32_t width = layout.width, pageHeight = layout.height, height = layout.height * layout.pages;
         const std::size_t texelCount = std::size_t(width) * height;
         const auto &triangles = *input.triangles;
         std::vector<Texel> texels(texelCount);
@@ -640,7 +692,8 @@ namespace PlutoGE::scene::lightmap
         for (std::size_t targetIndex = 0; targetIndex < targets.size(); ++targetIndex)
         {
             const auto &placement = layout.placements[targetIndex];
-            for (std::uint32_t y = placement.origin.y - padding; y < placement.origin.y + placement.size.height + padding; ++y)
+            const std::uint32_t pageRow = placement.rect.page * pageHeight;
+            for (std::uint32_t y = pageRow + placement.origin.y - padding; y < pageRow + placement.origin.y + placement.size.height + padding; ++y)
                 for (std::uint32_t x = placement.origin.x - padding; x < placement.origin.x + placement.size.width + padding; ++x)
                     owner[std::size_t(y) * width + x] = static_cast<int>(targetIndex);
             for (int pass = 0; pass < 2; ++pass)
@@ -652,7 +705,7 @@ namespace PlutoGE::scene::lightmap
                     {
                         const glm::dvec2 atlasUv = glm::dvec2(TriangleUv(triangle, corner)) * glm::dvec2(placement.rect.scale) +
                                                    glm::dvec2(placement.rect.offset);
-                        p[corner] = atlasUv * glm::dvec2(width, height);
+                        p[corner] = atlasUv * glm::dvec2(width, pageHeight) + glm::dvec2(0.0, pageRow);
                     }
                     const double area = (p[1].x - p[0].x) * (p[2].y - p[0].y) - (p[1].y - p[0].y) * (p[2].x - p[0].x);
                     if (std::abs(area) < 1.0e-12)
@@ -773,7 +826,8 @@ namespace PlutoGE::scene::lightmap
                      },
                      glm::vec4(0.0f, 0.0f, 0.0f, 0.5f));
         atlas.width = width;
-        atlas.height = height;
+        atlas.height = pageHeight;
+        atlas.pages = layout.pages;
         return atlas;
     }
 }

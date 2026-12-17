@@ -1,6 +1,7 @@
 # Static lighting plan: baked GI and probes for whole levels (2026-12-17)
 
-Status: Phase 0 done (results at the end). Next: Phase 2 before Phase 3; Phase 1 needs an interior benchmark.
+Status: Phase 0 done, Phase 2a (multi-page atlas) done (results at the end). Next: Phase 2b (section-owned pages) or
+Phase 3; Phase 1 needs an interior benchmark.
 
 PlutoGE already bakes lightmaps (Realtime/Mixed/Baked light modes, shadowmask, directional lightmaps, sky
 visibility), ambient probe volumes with a live sky, and reflection captures relit from those volumes
@@ -42,10 +43,12 @@ precomputed lighting: baked light where nothing moves, realtime work only for wh
 
 ### Phase 2: multi-page lightmaps and streaming (medium)
 
-- Float texture arrays in the RHI. `LightmapRect` gains a page index; `.plutolightmap` version 3 holds pages.
-- Pages grouped by scene-streaming cell, loaded and unloaded with their geometry, so texel density is never lowered
-  to fit.
-- Tests: file round trip, sampling the correct page, streaming a page in and out.
+- **2a (done):** float texture arrays in the RHI. `LightmapRect` gains a page index; `.plutolightmap` version 3 holds
+  pages; Max Atlas Pages setting (default 4, older scenes 1). Every page stays resident.
+- **2b:** pages grouped by scene-streaming section, loaded and unloaded with their geometry, so texel density is never
+  lowered to fit. Blocker: streamed sections get fresh entity IDs, and rects are keyed by entity ID, so a section's
+  rects need a section-stable key (for example the entity's index in the section file) before they can live with it.
+- Tests: file round trip, sampling the correct page, streaming a page in and out (2b).
 
 ### Phase 3: GPU baker (large)
 
@@ -120,3 +123,19 @@ Findings:
 
 Not yet measured: an interior with many captures (Phase 1's case) and a large outdoor scene. CityDriving has a day
 cycle, so it is Phase 5's case.
+
+## Phase 2a results (2026-12-17)
+
+Same Bistro copy, Max Atlas Pages 4, Realtime GI Off While Baked.
+
+| Bake | Density | Atlas | Bake time | GPU memory | Frame (same session) |
+| --- | --- | --- | --- | --- | --- |
+| One page | 2.9 texels/m | 1995x1976 | 37.6 s | 94 MB | 3.9 ms (GPU 3.90) |
+| Pages | 4 texels/m | 2 pages of 2048x2048 | 49.2 s | 201 MB | 3.9 ms (GPU 4.03) |
+
+- The run E scene measured 5.9 ms in Phase 0 and 3.9 ms in this session, with the same build settings, so frame
+  times compare only within one session.
+- The final image changed little: 1.1% of pixels differ by more than 8 of 255. The lightmap debug view shows no
+  page mix-ups.
+- Seven draws are now capped instead of three. The cap is a quarter of a page, and more draws pass it at 4 texels/m.
+- The file and GPU cost scale with pages × layers: three layers of 2048² RGBA16F is 96 MB a page.

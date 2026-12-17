@@ -32,7 +32,7 @@ namespace PlutoGE::scene
     bool WriteLightmapFile(const std::filesystem::path &path, const render::LightmapAtlas &atlas, std::string *error)
     {
         if (!atlas.IsValid() || atlas.width > kMaxLightmapAtlasSize || atlas.height > kMaxLightmapAtlasSize ||
-            atlas.layers.size() > kMaxLightmapLayers)
+            atlas.layers.size() > kMaxLightmapLayers || std::size_t(atlas.width) * atlas.height * atlas.pages > kMaxLightmapTexels)
         {
             Fail(error, "Invalid lightmap atlas.");
             return false;
@@ -45,10 +45,13 @@ namespace PlutoGE::scene
         temporary += ".tmp";
         {
             std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
-            const std::array<std::uint32_t, 4> header{kLightmapFileVersion, static_cast<std::uint32_t>(atlas.layers.size()),
-                                                      atlas.width, atlas.height};
+            const bool paged = atlas.pages > 1;
+            const std::array<std::uint32_t, 4> header{paged ? kLightmapPagedFileVersion : kLightmapFileVersion,
+                                                      static_cast<std::uint32_t>(atlas.layers.size()), atlas.width, atlas.height};
             file.write(kMagic.data(), kMagic.size());
             file.write(reinterpret_cast<const char *>(header.data()), sizeof(header));
+            if (paged)
+                file.write(reinterpret_cast<const char *>(&atlas.pages), sizeof(atlas.pages));
             for (const auto &layer : atlas.layers)
             {
                 const auto encoding = static_cast<std::uint32_t>(layer.encoding);
@@ -102,9 +105,17 @@ namespace PlutoGE::scene
             Fail(error, path.string() + " has an unsupported lightmap version, encoding or size.");
             return std::nullopt;
         };
-        if ((version != 1 && version != kLightmapFileVersion) || width == 0 || height == 0 ||
-            width > kMaxLightmapAtlasSize || height > kMaxLightmapAtlasSize)
+        if ((version != 1 && version != kLightmapFileVersion && version != kLightmapPagedFileVersion) || width == 0 ||
+            height == 0 || width > kMaxLightmapAtlasSize || height > kMaxLightmapAtlasSize)
             return unsupported();
+        std::uint32_t pages = 1;
+        if (version == kLightmapPagedFileVersion)
+        {
+            file.read(reinterpret_cast<char *>(&pages), sizeof(pages));
+            if (!file || pages == 0 || pages > render::kMaxLightmapPages ||
+                std::size_t(width) * height * pages > kMaxLightmapTexels)
+                return unsupported();
+        }
         // Version 1 holds one layer and names its encoding in the header; version 2 counts layers and lists theirs.
         std::vector<std::uint32_t> encodings;
         if (version == 1)
@@ -120,13 +131,14 @@ namespace PlutoGE::scene
         render::LightmapAtlas atlas;
         atlas.width = width;
         atlas.height = height;
+        atlas.pages = pages;
         for (const auto encoding : encodings)
         {
             if (!KnownEncoding(encoding))
                 return unsupported();
             auto &layer = atlas.layers.emplace_back();
             layer.encoding = static_cast<render::LightmapEncoding>(encoding);
-            layer.texels.resize(std::size_t(width) * height * 4u);
+            layer.texels.resize(atlas.PageValues() * pages);
         }
         for (auto &layer : atlas.layers)
             file.read(reinterpret_cast<char *>(layer.texels.data()),

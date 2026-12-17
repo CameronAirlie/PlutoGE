@@ -472,11 +472,13 @@ namespace PlutoGE::render
         if (!m_lightmapAtlas || m_lightmapScene != scene || m_lightmapRevision != component->GetRevision())
         {
             const auto &atlas = *component->GetBake().atlas;
-            // One texture for every layer (LightmapSampling.slang lightmapLayerCoordinate): no binding per layer.
+            // One texture array for every page and layer (LightmapSampling.slang lightmapLayerCoordinate): no binding
+            // per page or layer.
             const auto stacked = StackLightmapLayers(atlas);
             rhi::TextureDescriptor descriptor;
             descriptor.width = atlas.width;
-            descriptor.height = atlas.height * stacked.layerCount;
+            descriptor.height = atlas.height;
+            descriptor.arrayLayers = stacked.SliceCount();
             descriptor.format = rhi::Format::R16G16B16A16Float;
             // No mips: charts are padded for bilinear reads at full resolution only.
             descriptor.mipLevels = 1;

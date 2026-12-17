@@ -2739,7 +2739,9 @@ namespace PlutoGE::ui
                             const auto &bake = bakedLighting->GetBake();
                             if (bakedLighting->HasBake())
                             {
-                                ImGui::Text("Lightmaps: %zu draw(s) in a %ux%u atlas", bake.rects.size(), bake.atlas->width, bake.atlas->height);
+                                ImGui::Text("Lightmaps: %zu draw(s) in %u page(s) of %ux%u (%.0f MB on the GPU)", bake.rects.size(),
+                                            bake.atlas->pages, bake.atlas->width, bake.atlas->height,
+                                            double(bake.atlas->PageValues() * bake.atlas->pages * bake.atlas->layers.size() * 2u) / (1024.0 * 1024.0));
                                 ImGui::Text("Sun shadow mask: %s", bake.hasShadowMask ? "baked" : "none (no Mixed directional light)");
                                 if (bake.atlasReference.empty())
                                     ImGui::TextWrapped("Not saved yet: save the scene inside a project to keep this bake.");

@@ -16,9 +16,11 @@
 #include "PlutoGE/scene/components/MeshComponent.h"
 #include "PlutoGE/scene/components/PhysicalSkyComponent.h"
 #include "../engine/scene/src/bake/BakeKernel.h"
+#include "../engine/scene/src/lightmap/LightmapBake.h"
 
 #include <glm/gtc/packing.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -212,6 +214,28 @@ namespace
         }
         Require(used / (256.0 * height) > 0.7, "Skyline packing wastes over 30% of the strip");
         Require(!render::SkylinePacker::Pack(sizes, 256, 64).has_value(), "Packing ignores the height limit");
+
+        // PackWhatFits fills a short bin with some of them and leaves the rest for the next bin.
+        std::uint32_t binHeight = 0;
+        const auto partial = render::SkylinePacker::PackWhatFits(sizes, 256, 64, &binHeight);
+        Require(partial.size() == sizes.size() && binHeight <= 64, "PackWhatFits does not answer every size within the bin");
+        std::vector<int> bin(256u * 64u, -1);
+        std::size_t placed = 0;
+        for (std::size_t index = 0; index < sizes.size(); ++index)
+        {
+            if (!partial[index])
+                continue;
+            ++placed;
+            const auto [x, y] = *partial[index];
+            Require(x + sizes[index].width <= 256 && y + sizes[index].height <= 64, "A rectangle PackWhatFits placed leaves the bin");
+            for (std::uint32_t py = y; py < y + sizes[index].height; ++py)
+                for (std::uint32_t px = x; px < x + sizes[index].width; ++px)
+                {
+                    Require(bin[py * 256u + px] < 0, "Rectangles PackWhatFits placed overlap");
+                    bin[py * 256u + px] = int(index);
+                }
+        }
+        Require(placed > 10 && placed < sizes.size(), "PackWhatFits should place some sizes, not none or all: " + std::to_string(placed));
         std::cout << "PASS skyline packing\n";
     }
 
@@ -244,6 +268,46 @@ namespace
         Require(stacked.layerCount == 3 && stacked.skyVisibilityLayer == 1 && stacked.directionalityLayer == 2 &&
                     stacked.texels.size() == 3u * 5 * 3 * 4,
                 "Lightmap layers do not stack in order");
+
+        const auto fileVersion = [&]
+        {
+            std::ifstream file(path, std::ios::binary);
+            char magic[8] = {};
+            std::uint32_t version = 0;
+            file.read(magic, sizeof(magic));
+            file.read(reinterpret_cast<char *>(&version), sizeof(version));
+            return version;
+        };
+        // One page stays a version 2 file, which older builds read.
+        Require(fileVersion() == 2, "A one-page atlas should be written as version 2");
+
+        // Several pages: version 3, every layer holding every page.
+        {
+            render::LightmapAtlas paged = atlas;
+            paged.pages = 3;
+            for (auto &layer : paged.layers)
+                for (std::uint32_t page = 1; page < 3; ++page)
+                    for (std::size_t index = 0; index < atlas.PageValues(); ++index)
+                        layer.texels.push_back(glm::packHalf1x16(float(page) * 100.0f + float(index)));
+            Require(paged.IsValid(), "A three-page atlas is not valid");
+            Require(scene::WriteLightmapFile(path, paged, &error), "Paged lightmap write failed: " + error);
+            Require(fileVersion() == 3, "A paged atlas should be written as version 3");
+            const auto pagedRead = scene::ReadLightmapFile(path, &error);
+            Require(pagedRead.has_value() && pagedRead->pages == 3 && pagedRead->width == 5 && pagedRead->height == 3 &&
+                        pagedRead->layers.size() == 3 && pagedRead->layers[0].texels == paged.layers[0].texels &&
+                        pagedRead->layers[2].texels == paged.layers[2].texels,
+                    "A paged lightmap file does not round trip: " + error);
+            const auto pagedStack = render::StackLightmapLayers(paged);
+            Require(pagedStack.pages == 3 && pagedStack.SliceCount() == 9 &&
+                        pagedStack.texels.size() == 9 * paged.PageValues(),
+                    "A paged atlas does not stack a slice per page and layer");
+            // Slice page * layers + layer: page 2's sky visibility layer is slice 7.
+            Require(pagedStack.texels[7 * paged.PageValues()] == paged.layers[1].texels[2 * paged.PageValues()],
+                    "Paged atlas slices are not page-major");
+            paged.pages = 0;
+            Require(!paged.IsValid(), "An atlas with no pages is valid");
+            Require(scene::WriteLightmapFile(path, atlas, &error), "Lightmap rewrite failed: " + error);
+        }
 
         // Version 1 files (one layer named in the header) still read.
         {
@@ -280,17 +344,20 @@ namespace
     }
 
     float Channel(const render::LightmapAtlas &atlas, glm::vec2 uv, int channel,
-                  render::LightmapEncoding encoding = render::LightmapEncoding::IrradianceShadowMask)
+                  render::LightmapEncoding encoding = render::LightmapEncoding::IrradianceShadowMask, std::uint32_t page = 0)
     {
         const auto *layer = atlas.Find(encoding);
         Require(layer != nullptr, "The atlas has no such layer");
+        Require(page < atlas.pages, "The atlas has no such page");
         const auto x = std::min(std::uint32_t(uv.x * atlas.width), atlas.width - 1);
         const auto y = std::min(std::uint32_t(uv.y * atlas.height), atlas.height - 1);
-        return glm::unpackHalf1x16(layer->texels[(std::size_t(y) * atlas.width + x) * 4 + channel]);
+        return glm::unpackHalf1x16(layer->texels[atlas.PageValues() * page + (std::size_t(y) * atlas.width + x) * 4 + channel]);
     }
-    float Luminance(const render::LightmapAtlas &atlas, glm::vec2 uv)
+    float Luminance(const render::LightmapAtlas &atlas, glm::vec2 uv, std::uint32_t page = 0)
     {
-        return Channel(atlas, uv, 0) * 0.2126f + Channel(atlas, uv, 1) * 0.7152f + Channel(atlas, uv, 2) * 0.0722f;
+        constexpr auto kIrradiance = render::LightmapEncoding::IrradianceShadowMask;
+        return Channel(atlas, uv, 0, kIrradiance, page) * 0.2126f + Channel(atlas, uv, 1, kIrradiance, page) * 0.7152f +
+               Channel(atlas, uv, 2, kIrradiance, page) * 0.0722f;
     }
 
     // A 10 m floor (the built-in cube, whose top face has its own lightmap chart) under a 2 m box held 2 m above it.
@@ -645,6 +712,136 @@ namespace
         std::cout << "PASS oversized draw capped alone\n";
     }
 
+    // Draws that overflow one page go onto more pages at the requested density; with Max Atlas Pages 1 the density
+    // drops instead, as before pages existed.
+    void CheckLayoutPages()
+    {
+        std::vector<scene::lightmap::LightmapTarget> targets(40);
+        for (auto &target : targets)
+        {
+            target.worldArea = 625.0; // 25 m x 25 m: 100 x 100 texels at 4 per metre
+            target.uvArea = 1.0;
+            target.uvMax = {1.0f, 1.0f};
+        }
+        scene::LightmapBakeSettings settings;
+        settings.maxAtlasSize = 512;
+        settings.texelsPerUnit = 4.0f;
+        settings.maxPages = 4;
+        const auto paged = scene::lightmap::LayoutTargets(targets, settings);
+        Require(paged.has_value(), "Forty draws did not lay out on four pages");
+        Require(paged->pages >= 2 && paged->pages <= 4 && paged->width == 512 && paged->height <= 512,
+                "Forty 100-texel draws should fill 2 to 4 pages of 512: " + std::to_string(paged->pages));
+        Require(paged->texelsPerUnit == 4.0f, "Paging lowered the density to " + std::to_string(paged->texelsPerUnit));
+        std::vector<int> owner(std::size_t(paged->width) * paged->height * paged->pages, -1);
+        std::vector<bool> pageUsed(paged->pages, false);
+        for (std::size_t index = 0; index < paged->placements.size(); ++index)
+        {
+            const auto &placement = paged->placements[index];
+            Require(placement.rect.page < paged->pages, "A draw is placed past the last page");
+            pageUsed[placement.rect.page] = true;
+            Require(placement.origin.x + placement.size.width <= paged->width &&
+                        placement.origin.y + placement.size.height <= paged->height,
+                    "A draw leaves its page");
+            // The packed rect carries the page in its U offset's whole part.
+            const glm::vec4 packed = placement.rect.Packed();
+            Require(std::floor(packed.z) == float(placement.rect.page) &&
+                        std::abs(packed.z - std::floor(packed.z) - placement.rect.offset.x) < 1e-5f,
+                    "The packed rect does not carry the draw's page");
+            for (std::uint32_t y = placement.origin.y; y < placement.origin.y + placement.size.height; ++y)
+                for (std::uint32_t x = placement.origin.x; x < placement.origin.x + placement.size.width; ++x)
+                {
+                    auto &texel = owner[(std::size_t(placement.rect.page) * paged->height + y) * paged->width + x];
+                    Require(texel < 0, "Draws overlap on a page");
+                    texel = int(index);
+                }
+        }
+        for (const bool used : pageUsed)
+            Require(used, "A page holds no draws");
+
+        settings.maxPages = 1;
+        const auto single = scene::lightmap::LayoutTargets(targets, settings);
+        Require(single.has_value() && single->pages == 1 && single->texelsPerUnit < 3.0f,
+                "With one page the density should drop below 3 texels per metre");
+        std::cout << "PASS lightmap layout pages\n";
+    }
+
+    // A scene too big for one small page bakes onto several, and draws on later pages hold their own lighting: the
+    // sunlit top of every block is brighter than its underside, wherever the block landed.
+    void CheckPagedBake()
+    {
+        ShadowScene shadow(render::LightBakeMode::Baked);
+        auto bakedEntity = std::make_unique<scene::Entity>();
+        auto *component = bakedEntity->CreateComponent<scene::BakedLightingComponent>();
+        auto settings = component->GetBakeSettings();
+        // Small pages and a low density, so every block fits under the per-draw cap and the blocks still overflow a page.
+        settings.maxAtlasSize = 128;
+        settings.texelsPerUnit = 2.0f;
+        settings.maxPages = 8;
+        settings.indirectSamples = 16;
+        settings.skyVisibilitySamples = 0;
+        settings.bounces = 1;
+        component->SetBakeSettings(settings);
+        shadow.scene.AddEntity(std::move(bakedEntity));
+        shadow.floor->GetComponent<scene::MeshComponent>()->SetLightmapScale(0.0f);
+        std::vector<scene::Entity *> blocks;
+        for (int index = 0; index < 40; ++index)
+        {
+            auto block = std::make_unique<scene::Entity>();
+            block->SetName("Block " + std::to_string(index));
+            block->SetPosition({30.0f + float(index % 6) * 8.0f, 3.0f, float(index / 6) * 8.0f});
+            block->SetScale({3.0f, 3.0f, 3.0f});
+            block->AddComponent(new scene::MeshComponent({shadow.cube.get(), &shadow.material}))->SetStatic(true);
+            blocks.push_back(shadow.scene.AddEntity(std::move(block)));
+        }
+        const auto result = scene::SceneBaker().Bake(shadow.scene, LightmapOnly());
+        Require(result.succeeded, "Paged bake failed: " + result.message);
+        const auto *baked = shadow.scene.GetBakedLighting();
+        Require(baked == component, "The bake did not use the scene's Baked Lighting");
+        const auto &atlas = *baked->GetBake().atlas;
+        Require(atlas.pages > 1 && atlas.IsValid(), "The scene should need more than one 128 page: " + result.message);
+        Require(result.message.find("page") != std::string::npos, "The bake report does not mention pages: " + result.message);
+        Require(result.message.find("too large") == std::string::npos, "A block was capped: " + result.message);
+        Require(baked->GetBakeSettings().texelsPerUnit == settings.texelsPerUnit, "The bake changed the requested density");
+
+        std::uint32_t laterPageBlocks = 0;
+        for (auto *block : blocks)
+        {
+            const auto rect = baked->FindRect(block->GetID(), 0);
+            Require(rect.IsValid(), block->GetName() + " was not lightmapped");
+            auto *mesh = block->GetComponent<scene::MeshComponent>()->GetLightmapMesh();
+            const auto top = FaceLightmapUv(*mesh, {0.0f, 0.5f, 0.0f}, {0, 1, 0});
+            const auto bottom = FaceLightmapUv(*mesh, {0.0f, -0.5f, 0.0f}, {0, -1, 0});
+            Require(top && bottom, block->GetName() + " has no lightmap UV on its top or bottom");
+            const float lit = Luminance(atlas, *top * rect.scale + rect.offset, rect.page);
+            const float under = Luminance(atlas, *bottom * rect.scale + rect.offset, rect.page);
+            Require(lit > 0.8f * 3.0f / 3.14159f && lit > under * 2.0f,
+                    block->GetName() + " on page " + std::to_string(rect.page) + " reads " + std::to_string(lit) +
+                        " on top and " + std::to_string(under) + " underneath");
+            if (rect.page > 0)
+                ++laterPageBlocks;
+        }
+        Require(laterPageBlocks > 0, "No block landed past the first page");
+
+        // The rects keep their pages through a save, and Max Atlas Pages persists; scenes saved before it bake to one page.
+        const auto path = std::filesystem::temp_directory_path() / "PlutoGEBakedLightingTests" / "paged.plutolightmap";
+        std::string error;
+        Require(scene::WriteLightmapFile(path, atlas, &error), "Paged atlas write failed: " + error);
+        component->SetAtlasReference(path.generic_string());
+        scene::BakedLightingComponent loaded;
+        loaded.Deserialize(baked->Serialize());
+        Require(loaded.GetBakeSettings().maxPages == 8, "Max Atlas Pages does not persist");
+        Require(loaded.HasBake() && loaded.GetBake().atlas->pages == atlas.pages, "The paged atlas does not load back");
+        for (auto *block : blocks)
+            Require(loaded.FindRect(block->GetID(), 0) == baked->FindRect(block->GetID(), 0), "Paged lightmap rects do not persist");
+        auto legacyProperties = baked->Serialize();
+        std::erase_if(legacyProperties, [](const scene::Property &property) { return property.name == "Max Atlas Pages"; });
+        scene::BakedLightingComponent legacy;
+        legacy.Deserialize(legacyProperties);
+        Require(legacy.GetBakeSettings().maxPages == 1, "A scene saved before Max Atlas Pages should keep one page");
+        Require(scene::BakedLightingComponent().GetBakeSettings().maxPages == 4, "New scenes should allow four pages");
+        std::cout << "PASS paged bake\n";
+    }
+
     void CheckUnusableTargetsReported()
     {
         // A static mesh without lightmap UVs is reported, not baked into other draws' texels.
@@ -855,6 +1052,8 @@ int main()
         CheckStretchedFloorDensity();
         CheckLightmapScale();
         CheckOversizedDrawCapped();
+        CheckLayoutPages();
+        CheckPagedBake();
         CheckBakeBvhMatchesBruteForce();
         CheckUnusableTargetsReported();
         CheckMixedShadowsSetting();

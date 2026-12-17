@@ -69,6 +69,44 @@ namespace
         std::cout << "PASS lightmap layer stacking\n";
     }
 
+    // Pages: every layer holds every page, the renderer uploads one slice per page and layer (page after page, each
+    // page's layers in LightmapLayerOrder), and a rect carries its page in the integer part of its packed U offset.
+    void CheckPages()
+    {
+        auto paged = Atlas({Layer(LightmapEncoding::IrradianceShadowMask, 7, 2 * 2 * 4 * 3),
+                            Layer(LightmapEncoding::SkyVisibility, 9, 2 * 2 * 4 * 3)});
+        paged.pages = 3;
+        // Mark each page of the irradiance layer so the slice order is visible.
+        for (std::uint16_t page = 0; page < 3; ++page)
+            paged.layers[0].texels[paged.PageValues() * page] = std::uint16_t(100 + page);
+        Require(paged.IsValid(), "Three pages of two layers are a valid atlas");
+        auto missing = paged;
+        missing.pages = 4;
+        Require(!missing.IsValid(), "Every layer must hold every page");
+        missing.pages = 0;
+        Require(!missing.IsValid(), "An atlas has at least one page");
+
+        const auto stacked = StackLightmapLayers(paged);
+        Require(stacked.pages == 3 && stacked.layerCount == 2 && stacked.SliceCount() == 6 &&
+                    stacked.texels.size() == paged.PageValues() * 6,
+                "A paged atlas stacks one slice per page and layer");
+        for (std::uint32_t page = 0; page < 3; ++page)
+        {
+            const auto slice = [&](std::uint32_t layer) { return stacked.texels[paged.PageValues() * (page * 2 + layer)]; };
+            Require(slice(0) == 100 + page && slice(1) == 9, "Slices go page by page, each page's layers in order");
+        }
+
+        LightmapRect rect;
+        rect.scale = {0.5f, 0.5f};
+        rect.offset = {0.25f, 0.125f};
+        rect.page = 2;
+        const auto packed = rect.Packed();
+        Require(packed.z == 2.25f && packed.w == 0.125f && rect.IsValid(), "The page rides in the packed U offset");
+        rect.page = 0;
+        Require(rect.Packed().z == 0.25f, "Page 0 packs as before pages existed");
+        std::cout << "PASS lightmap pages\n";
+    }
+
     // The renderer's directional response (LightmapSampling.slang applies the same formula).
     void CheckDirectionalResponse()
     {
@@ -96,6 +134,7 @@ int main()
     {
         CheckValidity();
         CheckStacking();
+        CheckPages();
         CheckDirectionalResponse();
         std::cout << "PASS lightmap layers\n";
         return 0;

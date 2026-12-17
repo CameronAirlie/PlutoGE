@@ -116,8 +116,9 @@ Pixels are written by `BasicLit.slang` into the albedo target (`LightmapSampling
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| Texels Per Unit | 4 | Lightmap texels per metre, multiplied by each mesh's Lightmap Scale. The bake lowers it until the atlas fits Max Atlas Size; the status bar reports what it used. |
-| Max Atlas Size | 2048 | Width and height limit of the single atlas. |
+| Texels Per Unit | 4 | Lightmap texels per metre, multiplied by each mesh's Lightmap Scale. The bake lowers it only when the draws do not fit Max Atlas Pages pages of Max Atlas Size; the status bar reports what it used. |
+| Max Atlas Size | 2048 | Width and height of an atlas page, in texels. |
+| Max Atlas Pages | 4 | Pages the bake may fill before it lowers the density. Each page costs Max Atlas Size² × 8 bytes per layer on the GPU (32 MB per layer at 2048), so 2 pages with the three default layers is 192 MB. Scenes saved before the setting load as 1, the single page they were baked into. |
 | Chart Padding | 2 | Empty texels around each draw's charts, filled by dilation so bilinear reads never pick up a neighbour. |
 | Direct Shadow Samples | 16 | Shadow rays per texel for soft (Shadow Softness) directional shadows. |
 | Indirect Samples | 128 | Gather rays per texel. More samples, less noise. |
@@ -143,6 +144,11 @@ UVs, or moving objects, need more than an ambient volume's coarse light.
 
 **Bake** (CPU, background thread; `engine/scene/src`):
 
+- Draws that fit one page get a page shrunk to what they hold, as before pages existed. Otherwise the bake fills
+  pages of Max Atlas Size, largest draws first (`SkylinePacker::PackWhatFits`), and lowers the density only when Max
+  Atlas Pages are full. Every page shares one height, so they stack into one texture array. The bake rasterises,
+  dilates and denoises the pages as one tall image; dilation and the denoiser only mix texels of the same draw, so
+  nothing crosses a page. Bistro bakes at 4 texels/m on 2 pages of 2048 (2.9 on one page).
 - A draw wider than a quarter of Max Atlas Size at the requested density (`kMaxTargetAtlasFraction`, for example a
   ground plane kilometres wide) is capped to that width and loses density alone. The bake report names it. Before
   this, one such draw lowered every draw's density until it fit: Bistro's 10 km static floor took the scene from 4 to
@@ -188,9 +194,10 @@ UVs, or moving objects, need more than an ambient volume's coarse light.
   light direction.
 - The atlas is a `.plutolightmap` file (`LightmapFile.h`): versioned, one or more half-float RGBA layers sharing the
   charts (`LightmapAtlas::layers`): `IrradianceShadowMask`, then optionally `SkyVisibility` and `Directionality`.
-  Version 2 lists the layers;
-  version 1 files load as one layer. New layer kinds append a `LightmapEncoding` and a slot in `LightmapLayerOrder`.
-- Rects are stored in the scene as compact text.
+  Version 2 lists the layers; version 3 adds a page count, and every layer then holds its pages one after another
+  (`LightmapAtlas::pages`). One-page atlases are still written as version 2. Version 1 files load as one layer. New layer kinds append a `LightmapEncoding` and a slot in `LightmapLayerOrder`.
+- Rects are stored in the scene as compact text. Version 3 adds each rect's page (`LightmapRect::page`) and is
+  written only when a rect is past page 0.
 - Ambient volumes store their probes as versioned text; version 4 adds the sun's visibility and its direction. Older
   versions still load, without it.
 - Meshes look their rect up when they rebuild render commands, and a new bake marks them dirty.
@@ -199,7 +206,9 @@ UVs, or moving objects, need more than an ambient volume's coarse light.
 
 - Each draw carries its rect (`RenderCommand::lightmap`, then `BasicDraw::lightmap`), which reaches the shader in its
   object constants: bound, streamed, or the bindless instance record.
-- The atlas is one RGBA16F texture bound per pass (set 0 binding 42, OpenGL unit 42). `BuildSceneLighting` decides whether baked
+- The atlas is one RGBA16F texture array bound per pass (set 0 binding 42), one slice per page and layer
+  (`StackLightmapLayers`: slice = page × layers + layer). A rect's page travels in the integer part of its packed U
+  offset (`LightmapRect::Packed`), so draw records do not grow; the shader splits it off with `floor`. `BuildSceneLighting` decides whether baked
   lighting is active, the sun's mode and whether the mask applies.
 - `BasicLit.slang` (`LightmapSampling.slang`) uses the lightmap in place of the ambient grid and sky diffuse light,
   takes the darker of the realtime shadow and the mask, and leaves out a Baked sun.
@@ -262,9 +271,9 @@ cost of moving objects' realtime sun shadows.
 
 ## Limits and next steps
 
-- **One atlas page.** Very large static worlds lower their texel density to fit Max Atlas Size (lower distant meshes'
-  Lightmap Scale first). Multiple pages need float
-  texture arrays in the RHI.
+- **Every page is resident.** Pages are not streamed: a large world's pages all sit in GPU memory while its scene is
+  loaded. Streamed sections keep using the scene's atlas; pages owned by streaming sections are a planned follow-up
+  (`docs/dev/static-lighting-plan.md`, Phase 2b). Lower distant meshes' Lightmap Scale to keep the page count down.
 - **Non-uniformly scaled imported meshes.** Built-in shapes refit their layout to their scale (above); imported meshes
   keep the layout unwrapped at import, so a stretched instance gets uneven texel density. Model them at size, or let
   their layout opt in through `MeshConfig::lightmapUvsFollowScale` (meshes without LODs or a skeleton).
@@ -289,8 +298,9 @@ cost of moving objects' realtime sun shadows.
   - generated lightmap UVs: inside 0..1, no overlaps, reasonable use of the layout;
   - scale-fitted layouts for stretched built-in shapes (face area follows world area; only static meshes in scenes
     with baked lighting), and a stretched floor baking at the requested texel density;
-  - skyline packing;
-  - the lightmap file round trip and rejection of truncated files;
+  - skyline packing, and `PackWhatFits` filling a bin with some sizes and leaving the rest;
+  - the lightmap file round trip (paged atlases as version 3, one page still as version 2), page-major layer stacking
+    and rejection of truncated files;
   - light mode migration;
   - Baked Lighting persistence;
   - a Mixed sun's static shadow in the mask;
@@ -299,6 +309,10 @@ cost of moving objects' realtime sun shadows.
     and older scenes loading without it;
   - reports of meshes without lightmap UVs;
   - an oversized ground plane capped alone, with the floor beside it keeping its density, and the capped draw reported;
+  - paged layouts: draws that overflow a page keep their density on more pages, no overlaps, the page in the packed
+    rect; with Max Atlas Pages 1 the density drops instead;
+  - a paged bake: blocks on every page lit from above and dark underneath, rects and Max Atlas Pages persisting, older
+    scenes loading as one page;
   - the Realtime GI setting: its default, persistence, older scenes loading as Alongside Bake, and when the renderer
     turns realtime GI off;
   - shadowmask: the probes' sun visibility under and beside a box, the renderer's decision and the editor's status
@@ -315,7 +329,7 @@ cost of moving objects' realtime sun shadows.
   moving quad through both debug views (`tests/LightmapDebugViewChecks.h`). It is also the only render check that
   samples a lightmap atlas, so it covers the atlas binding. It then renders three quads over a directional atlas: the
   one facing the way it was baked must match the plain lightmap, and the ones turned towards and away from the baked
-  light must brighten and darken.
-- `PlutoGELightmapLayerTests` (CPU) covers atlas validity, layer stacking (directionality included) and the directional
-  response.
+  light must brighten and darken. Last, three quads on a two-page atlas must each read their own page.
+- `PlutoGELightmapLayerTests` (CPU) covers atlas validity, layer stacking (directionality and pages included), the
+  packed rect's page and the directional response.
 - `PlutoGERenderSceneShot --bake-lighting`, then a render of the saved scene, checks lightmaps end to end.

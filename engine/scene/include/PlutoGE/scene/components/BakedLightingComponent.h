@@ -51,6 +51,9 @@ namespace PlutoGE::scene
     {
         float texelsPerUnit = 4.0f;  // lightmap texels per metre before the atlas budget scales them down
         int maxAtlasSize = 2048;     // the atlas' width and height limit, in texels
+        // Pages of maxAtlasSize the bake may fill before it lowers the density. Scenes saved before the setting load
+        // as 1, the single page they baked into.
+        int maxPages = 4;
         int padding = 2;             // empty texels around every chart, so bilinear reads never bleed
         int directShadowSamples = 16; // shadow rays per texel for soft (sun-softness) shadows
         int indirectSamples = 128;   // gather rays per texel

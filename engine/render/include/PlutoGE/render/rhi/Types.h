@@ -341,7 +341,8 @@ namespace PlutoGE::render::rhi
         bool normalMipmapsProvided = false;
         // Non-zero creates a sampled 2D array (Sampler2DArray in shaders) with this many
         // layers; zero is an ordinary texture. Data is the layers' base levels in order,
-        // and mips are generated per layer. Arrays are 2D, RGBA8 and never storage images.
+        // and mips are generated per layer. Arrays are 2D and never storage images: RGBA8, or RGBA16F with
+        // mipLevels 1 (lightmap pages).
         std::uint32_t arrayLayers = 0;
         // Data contains every mip level, packed from level 0 down, each level sized by TextureLevelByteSize for
         // `format`; the device uploads them as given instead of generating mips. Required for block-compressed

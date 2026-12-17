@@ -385,9 +385,10 @@ namespace PlutoGE::scene
                 preparedBake.lightmapTargets.clear();
             LogBakeTiming("Lightmap layout", start);
             if (preparedBake.lightmapLayout)
-                LogBakeMessage("Lightmaps: " + std::to_string(preparedBake.lightmapTargets.size()) + " draw(s) in a " +
+                LogBakeMessage("Lightmaps: " + std::to_string(preparedBake.lightmapTargets.size()) + " draw(s) in " +
+                               std::to_string(preparedBake.lightmapLayout->pages) + " page(s) of " +
                                std::to_string(preparedBake.lightmapLayout->width) + "x" + std::to_string(preparedBake.lightmapLayout->height) +
-                               " atlas at " + std::to_string(preparedBake.lightmapLayout->texelsPerUnit) + " texels per metre.");
+                               " at " + std::to_string(preparedBake.lightmapLayout->texelsPerUnit) + " texels per metre.");
         }
 
         std::optional<PreparedSceneBake> PrepareSceneBake(Scene &scene, const SceneBakeSettings &settings, SceneBakeResult &outImmediateResult)
@@ -582,8 +583,9 @@ namespace PlutoGE::scene
 
             std::ostringstream message;
             if (lightmappedDraws > 0)
-                message << "Lightmapped " << lightmappedDraws << " draw(s) in a " << preparedBake.lightmapLayout->width << "x"
-                        << preparedBake.lightmapLayout->height << " atlas (" << preparedBake.lightmapLayout->texelsPerUnit
+                message << "Lightmapped " << lightmappedDraws << " draw(s) in " << preparedBake.lightmapLayout->pages
+                        << " page(s) of " << preparedBake.lightmapLayout->width << "x"
+                        << preparedBake.lightmapLayout->height << " (" << preparedBake.lightmapLayout->texelsPerUnit
                         << " texels/m). ";
             if (result.bakedProbeCount > 0)
                 message << "Generated " << result.bakedProbeCount << " probe samples.";

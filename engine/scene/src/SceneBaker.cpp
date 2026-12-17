@@ -28,6 +28,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <iomanip>
 #include <sstream>
 #include <thread>
 #include <unordered_map>
@@ -582,6 +583,7 @@ namespace PlutoGE::scene
             result.succeeded = result.bakedProbeCount > 0 || lightmappedDraws > 0;
 
             std::ostringstream message;
+            message << std::setprecision(3); // densities read 17 and 0.78, not 17.0061 and 0.780004
             if (lightmappedDraws > 0)
                 message << "Lightmapped " << lightmappedDraws << " draw(s) in " << preparedBake.lightmapLayout->pages
                         << " page(s) of " << preparedBake.lightmapLayout->width << "x"
@@ -594,6 +596,7 @@ namespace PlutoGE::scene
             else if (preparedBake.shouldStoreProbeVolume)
                 message << "No probe samples were baked: every probe was inside geometry.";
             const auto &report = preparedBake.lightmapReport;
+            result.warnings = !report.withoutUvs.empty() || !report.unusableUvs.empty();
             if (!report.withoutUvs.empty())
                 message << " " << report.withoutUvs.size() << " static mesh(es) have no lightmap UVs (first: " << report.withoutUvs.front()
                         << "); enable Generate lightmap UVs in their import settings.";
@@ -605,14 +608,18 @@ namespace PlutoGE::scene
                 const auto capped = std::count_if(placements.begin(), placements.end(), [](const auto &p) { return p.capped; });
                 if (const auto first = std::find_if(placements.begin(), placements.end(), [](const auto &p) { return p.capped; });
                     first != placements.end())
+                {
+                    result.warnings = true;
                     message << " " << capped << " draw(s) too large for the atlas were baked at lower density (first: "
                             << preparedBake.lightmapTargets[std::size_t(first - placements.begin())].name << ", "
                             << first->texelsPerUnit << " texels/m); lower their Lightmap Scale, or set it to 0 for ground planes.";
+                }
                 // The whole scene lost density: say which setting buys it back, and its cost.
                 const auto &layout = *preparedBake.lightmapLayout;
                 const auto &settings = preparedBake.lightmapSettings;
                 if (layout.texelsPerUnit < settings.texelsPerUnit * 0.999f)
                 {
+                    result.warnings = true;
                     message << " Texels Per Unit was lowered from " << settings.texelsPerUnit << " to " << layout.texelsPerUnit
                             << " to fit " << settings.maxPages << " page(s) of " << settings.maxAtlasSize << ": ";
                     LightmapBakeSettings raised = settings;

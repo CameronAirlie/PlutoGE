@@ -345,9 +345,38 @@ namespace PlutoGE::ui
             ImGui::SetClipboardText(CopyText(*entry, true).c_str());
 
         // Read-only text box so the message and stack trace can be selected and copied.
-        std::string body = entry->text;
+        std::string text = entry->text;
         if (!entry->details.empty() && entry->details != entry->text)
-            body += "\n\n" + entry->details;
+            text += "\n\n" + entry->details;
+        // The text box cannot wrap, so long messages (bake reports) are broken at the box's width here; Copy above
+        // keeps the original lines.
+        const auto &style = ImGui::GetStyle();
+        const float wrapWidth = std::max(ImGui::GetContentRegionAvail().x - style.FramePadding.x * 2.0f - style.ScrollbarSize,
+                                         ImGui::GetFontSize() * 8.0f);
+        std::string body;
+        body.reserve(text.size() + text.size() / 64);
+        for (std::size_t lineStart = 0; lineStart <= text.size();)
+        {
+            const auto lineEnd = std::min(text.find('\n', lineStart), text.size());
+            const char *cursor = text.data() + lineStart;
+            const char *end = text.data() + lineEnd;
+            do
+            {
+                const char *wrap = ImGui::GetFont()->CalcWordWrapPosition(ImGui::GetFontSize(), cursor, end, wrapWidth);
+                if (wrap <= cursor)
+                    wrap = std::min(cursor + 1, end);
+                body.append(cursor, wrap);
+                cursor = wrap;
+                while (cursor < end && *cursor == ' ')
+                    ++cursor;
+                if (cursor < end)
+                    body.push_back('\n');
+            } while (cursor < end);
+            if (lineEnd >= text.size())
+                break;
+            body.push_back('\n');
+            lineStart = lineEnd + 1;
+        }
         ImGui::InputTextMultiline("##ConsoleDetails", body.data(), body.size() + 1, ImVec2(-FLT_MIN, -FLT_MIN),
                                   ImGuiInputTextFlags_ReadOnly);
     }

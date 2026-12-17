@@ -117,7 +117,7 @@ namespace PlutoGE::scene
         const int layers = 1 + (settings.skyVisibilitySamples > 0 ? 1 : 0) +
                            (settings.directionality != render::LightmapDirectionality::None ? 1 : 0);
         const double bytes = double(settings.maxAtlasSize) * settings.maxAtlasSize * 8.0 * layers;
-        return static_cast<int>(std::lround(bytes / (1024.0 * 1024.0)));
+        return static_cast<int>(std::ceil(bytes / (1024.0 * 1024.0))); // never "about 0 MB"
     }
 
     void SanitizeLightmapBakeSettings(LightmapBakeSettings &settings)

@@ -42,6 +42,8 @@ namespace PlutoGE::scene
         int bakedProbeCount = 0;
         int lightmappedDrawCount = 0;
         std::string message;
+        // The message reports something to act on: meshes left out, draws capped, or density lowered to fit.
+        bool warnings = false;
     };
 
     class SceneBakeTask

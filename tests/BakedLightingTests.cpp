@@ -847,6 +847,7 @@ namespace
                     onePage.message.find("raise Max Atlas Pages") != std::string::npos,
                 "A bake that lowered the density does not point at Max Atlas Pages: " + onePage.message);
         Require(result.message.find("was lowered") == std::string::npos, "The paged bake reported a lowered density");
+        Require(onePage.warnings && !result.warnings, "Only the bake that lowered the density should flag warnings");
         Require(scene::LightmapPageMegabytes(scene::LightmapBakeSettings{}) == 96,
                 "A default 2048 page with three layers should cost 96 MB");
         std::cout << "PASS paged bake\n";

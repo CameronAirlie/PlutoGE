@@ -150,7 +150,8 @@ UVs, or moving objects, need more than an ambient volume's coarse light.
   dilates and denoises the pages as one tall image; dilation and the denoiser only mix texels of the same draw, so
   nothing crosses a page. Bistro bakes at 4 texels/m on 2 pages of 2048 (2.9 on one page).
   When the density still drops, the bake report says so and names the setting that buys it back (Max Atlas Pages,
-  with a page's GPU cost). The Baked Lighting inspector shows that cost and warns when the last bake used every
+  with a page's GPU cost). The editor logs every bake report to the Console, as a warning when it has something to
+  act on (meshes left out, capped draws, lowered density); the status bar shows only its start. The Baked Lighting inspector shows that cost and warns when the last bake used every
   allowed page.
 - A draw wider than a quarter of Max Atlas Size at the requested density (`kMaxTargetAtlasFraction`, for example a
   ground plane kilometres wide) is capped to that width and loses density alone. The bake report names it. Before

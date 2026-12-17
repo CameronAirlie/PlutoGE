@@ -4286,6 +4286,10 @@ namespace PlutoGE::ui
                 m_generateAmbientReflections = false;
                 m_statusMessage = bakeResult.message;
                 std::cout << bakeResult.message << std::endl;
+                // The status bar cuts long reports off; the Console keeps all of it.
+                Log(!bakeResult.succeeded ? ConsoleSeverity::Error
+                    : bakeResult.warnings ? ConsoleSeverity::Warning : ConsoleSeverity::Info,
+                    "Lighting bake: " + bakeResult.message);
                 if (bakeResult.lightmappedDrawCount > 0)
                     SaveBakedLightmaps();
 

@@ -2750,6 +2750,19 @@ namespace PlutoGE::ui
                                 ImGui::TextWrapped("Lightmap file missing or unreadable: %s. Rebake lighting.", bake.atlasReference.c_str());
                             else
                                 ImGui::TextUnformatted("Lightmaps: not baked (Scene > Lighting > Bake Lighting)");
+                            {
+                                // Max Atlas Pages: what a page costs, and whether the last bake used every page allowed.
+                                const auto &settings = bakedLighting->GetBakeSettings();
+                                const bool full = bakedLighting->HasBake() && int(bake.atlas->pages) >= settings.maxPages &&
+                                                  int(bake.atlas->width) >= settings.maxAtlasSize;
+                                if (full)
+                                    ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "Every allowed page is full.");
+                                ImGui::TextWrapped("The bake adds pages of Max Atlas Size, up to Max Atlas Pages (%d now, about %d MB on the "
+                                                   "GPU each), before it lowers Texels Per Unit.%s",
+                                                   settings.maxPages, scene::LightmapPageMegabytes(settings),
+                                                   full ? " If the bake report says Texels Per Unit was lowered, raise Max Atlas Pages "
+                                                          "and rebake." : "");
+                            }
                             ImGui::TextWrapped(bakedLighting->GetLightingMode() == scene::SceneLightingMode::Baked
                                 ? "Baked: static meshes use their lightmaps and each light follows its Mode. Mixed lights keep realtime "
                                   "shadows for moving objects."

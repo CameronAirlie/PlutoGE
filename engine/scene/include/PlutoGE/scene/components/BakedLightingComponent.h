@@ -68,6 +68,8 @@ namespace PlutoGE::scene
         bool operator==(const LightmapBakeSettings &) const = default;
     };
     void SanitizeLightmapBakeSettings(LightmapBakeSettings &settings);
+    // GPU memory of one atlas page under these settings, in MiB (RGBA16F, one slice per layer the bake writes).
+    int LightmapPageMegabytes(const LightmapBakeSettings &settings);
 
     // A draw's identity in a bake: its entity and submesh.
     struct LightmapKey

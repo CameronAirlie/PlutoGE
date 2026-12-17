@@ -608,6 +608,20 @@ namespace PlutoGE::scene
                     message << " " << capped << " draw(s) too large for the atlas were baked at lower density (first: "
                             << preparedBake.lightmapTargets[std::size_t(first - placements.begin())].name << ", "
                             << first->texelsPerUnit << " texels/m); lower their Lightmap Scale, or set it to 0 for ground planes.";
+                // The whole scene lost density: say which setting buys it back, and its cost.
+                const auto &layout = *preparedBake.lightmapLayout;
+                const auto &settings = preparedBake.lightmapSettings;
+                if (layout.texelsPerUnit < settings.texelsPerUnit * 0.999f)
+                {
+                    message << " Texels Per Unit was lowered from " << settings.texelsPerUnit << " to " << layout.texelsPerUnit
+                            << " to fit " << settings.maxPages << " page(s) of " << settings.maxAtlasSize << ": ";
+                    LightmapBakeSettings raised = settings;
+                    raised.maxPages = settings.maxPages + 1;
+                    SanitizeLightmapBakeSettings(raised);
+                    if (raised.maxPages > settings.maxPages)
+                        message << "raise Max Atlas Pages (about " << LightmapPageMegabytes(settings) << " MB on the GPU per page), or ";
+                    message << "lower distant meshes' Lightmap Scale.";
+                }
             }
 
             message << " Bake time: " << elapsedMs << " ms.";

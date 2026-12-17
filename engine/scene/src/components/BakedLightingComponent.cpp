@@ -112,6 +112,14 @@ namespace PlutoGE::scene
         }
     }
 
+    int LightmapPageMegabytes(const LightmapBakeSettings &settings)
+    {
+        const int layers = 1 + (settings.skyVisibilitySamples > 0 ? 1 : 0) +
+                           (settings.directionality != render::LightmapDirectionality::None ? 1 : 0);
+        const double bytes = double(settings.maxAtlasSize) * settings.maxAtlasSize * 8.0 * layers;
+        return static_cast<int>(std::lround(bytes / (1024.0 * 1024.0)));
+    }
+
     void SanitizeLightmapBakeSettings(LightmapBakeSettings &settings)
     {
         const auto finite = [](float value, float fallback) { return std::isfinite(value) ? value : fallback; };

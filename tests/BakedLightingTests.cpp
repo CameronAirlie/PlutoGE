@@ -839,6 +839,16 @@ namespace
         legacy.Deserialize(legacyProperties);
         Require(legacy.GetBakeSettings().maxPages == 1, "A scene saved before Max Atlas Pages should keep one page");
         Require(scene::BakedLightingComponent().GetBakeSettings().maxPages == 4, "New scenes should allow four pages");
+        // With one page the density drops, and the report says which setting buys it back.
+        settings.maxPages = 1;
+        component->SetBakeSettings(settings);
+        const auto onePage = scene::SceneBaker().Bake(shadow.scene, LightmapOnly());
+        Require(onePage.succeeded && onePage.message.find("Texels Per Unit was lowered") != std::string::npos &&
+                    onePage.message.find("raise Max Atlas Pages") != std::string::npos,
+                "A bake that lowered the density does not point at Max Atlas Pages: " + onePage.message);
+        Require(result.message.find("was lowered") == std::string::npos, "The paged bake reported a lowered density");
+        Require(scene::LightmapPageMegabytes(scene::LightmapBakeSettings{}) == 96,
+                "A default 2048 page with three layers should cost 96 MB");
         std::cout << "PASS paged bake\n";
     }
 

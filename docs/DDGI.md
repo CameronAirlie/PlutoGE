@@ -43,10 +43,13 @@ Other controls:
   In Basin (Hysteresis 0.9) it halved the indirect light's flicker (0.068 to 0.030 at the pipe racks, 0.107 to 0.051
   in the hall), and an emitter switched off still faded in the same seven frames. Set it equal to Hysteresis to treat
   every change alike.
-- **Normal Bias** and **View Bias** (in probe spacings) move lookups off the surface so probes behind it are not seen.
-  The renderer never uses less than one and a half voxels for either, which is as sharply as the voxel scene places
-  surfaces. A smaller view offset lit inside corners from probes outside the room (Medium's default view bias is only
-  0.6 units against 0.75-unit voxels). The voxel is the one of the voxel cascade holding the surface
+- **Normal Bias** (in probe spacings, default 0.35) moves lookups off the surface along its normal so probes behind
+  it are not seen. Lookups never move towards the camera: the former **View Bias** did (as standard DDGI does), so the
+  same surface read different probes from each place it was seen from, and its indirect light changed as the camera
+  moved or orbited it (20% at a SSS cloister wall between View Bias 0.3 and 0). Saved stacks with a View Bias load with
+  half of it added to their Normal Bias (`DdgiLegacyViewBiasShare`), which keeps their brightness (0.2 + 0.15 read
+  within 7% of the former lookup there). The renderer never uses less than one and a half voxels, which is as sharply
+  as the voxel scene places surfaces. The voxel is the one of the voxel cascade holding the surface
   (`ddgiMinimumBias`), not the finest: the outer cascades' voxels are two and four times as coarse, and a floor there
   is a slab of them. Offset by the finest voxel, lookups on open ground beyond the finest voxel cascade stayed inside
   that slab and fell to 0.4 of the light hardware rays gave the same ground (now within 2%). The same rule means two

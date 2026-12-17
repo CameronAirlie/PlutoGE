@@ -70,8 +70,7 @@
     float4 ddgiRotation[3];   // rows of this frame's rotation of the blended ray directions
     float4 ddgiBlend;         // x hysteresis, y brightness clamp, z visibility sharpness exponent,
                               // w visibility range (spacing units)
-    float4 ddgiBias;          // x normal bias, y view bias (spacing units), z minimum normal bias, w minimum view
-                              // bias (world units)
+    float4 ddgiBias;          // x normal bias (spacing units), y unused, z minimum normal bias (world units), w unused
     float4 ddgiSurfaceRegions[3]; // where the ray source's tolerance is coarser: xyz origin, w size, finest first
     float4 ddgiSurface;       // x regions, y tolerances across each region (ddgiMinimumBias)
     float4 ddgiState;         // x relocation (0 off, 1 on, 2 also out of thin surfaces), y classification, z min frontface distance (spacing units),
@@ -289,7 +288,8 @@ bool ddgiIsFallbackProbe(uint cascade, int3 gridCoordinate)
 }
 
 #ifdef PLUTO_DDGI_SAMPLING
-// The cell of a cascade's probe grid that holds a surface lookup, offset off the surface by the biases.
+// The cell of a cascade's probe grid that holds a surface lookup, offset off the surface along its normal. Never towards
+// the camera: a lookup that followed the viewpoint gave a surface different light from each place it was seen from.
 struct DdgiCell
 {
     float3 biasedPosition;
@@ -299,12 +299,11 @@ struct DdgiCell
 };
 
 // False when the biased lookup lies outside the cascade.
-bool ddgiCell(uint cascade, float3 position, float3 normal, float3 viewDirection, out DdgiCell cell)
+bool ddgiCell(uint cascade, float3 position, float3 normal, out DdgiCell cell)
 {
     const float spacing = ddgiSpacing(cascade);
     const float minimumBias = ddgiMinimumBias(position);
-    cell.biasedPosition = position + normal * max(ddgiBias.x * spacing, minimumBias) +
-                          viewDirection * max(ddgiBias.y * spacing, minimumBias);
+    cell.biasedPosition = position + normal * max(ddgiBias.x * spacing, minimumBias);
     cell.local = (cell.biasedPosition - ddgiCascadeOrigins[cascade].xyz) / spacing;
     cell.base = clamp(int3(floor(cell.local)), int3(0), ddgiCounts.xyz - 2);
     return all(cell.local >= 0.0) && all(cell.local <= float3(ddgiCounts.xyz - 1));
@@ -504,7 +503,7 @@ float3 ddgiCascadeIrradiance(uint cascade, float3 position, float3 normal, float
     coverage = 0.0;
     maturity = 0.0;
     DdgiCell cell;
-    if (!ddgiCell(cascade, position, normal, viewDirection, cell))
+    if (!ddgiCell(cascade, position, normal, cell))
         return 0.0;
     float visibility[8];
     ddgiCornerVisibility(cascade, cell, visibility);
@@ -592,7 +591,7 @@ DdgiSample ddgiFallbackSample(float3 position, float3 normal, float3 viewDirecti
     for (uint cascade = 0; cascade < ddgiCascades(); ++cascade)
     {
         DdgiCell cell;
-        if (!ddgiCell(cascade, position, normal, viewDirection, cell))
+        if (!ddgiCell(cascade, position, normal, cell))
             continue;
         // The lattice cell in this cascade's grid coordinates.
         const int3 cascadeCell = ddgiCascadeCells[cascade].xyz;
@@ -718,7 +717,7 @@ DdgiSample ddgiCascadeSample(uint cascade, float3 position, float3 normal, float
     coverage = 0.0;
     maturity = 0.0;
     DdgiCell cell;
-    if (!ddgiCell(cascade, position, normal, viewDirection, cell))
+    if (!ddgiCell(cascade, position, normal, cell))
         return ddgiZeroSample();
     float visibility[8];
     ddgiCornerVisibility(cascade, cell, visibility);

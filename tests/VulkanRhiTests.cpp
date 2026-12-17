@@ -483,6 +483,7 @@ int main(int argc, char **argv)
             CheckDdgiRendering(renderer, device);
             CheckDdgiFallbackProbes(renderer, device);
             CheckDdgiProbeReactivation(renderer, device);
+            CheckDdgiViewIndependence(renderer, device);
             CheckDdgiLeakage(renderer, device);
             return 0;
         }
@@ -688,6 +689,11 @@ int main(int argc, char **argv)
         if (argc > 1 && std::string_view(argv[1]) == "--vct-removed-character")
         {
             CheckVctRemovedCharacter(renderer);
+            return 0;
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "--ddgi-view-independence")
+        {
+            CheckDdgiViewIndependence(renderer, device);
             return 0;
         }
         if (argc > 1 && std::string_view(argv[1]) == "--ddgi-reflection-trace")

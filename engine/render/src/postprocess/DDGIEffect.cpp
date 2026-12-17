@@ -71,7 +71,6 @@ namespace PlutoGE::render
             {"Hysteresis", PostProcessParameterType::Float, std::to_string(s.hysteresis)},
             {"Stable Hysteresis", PostProcessParameterType::Float, std::to_string(s.stableHysteresis)},
             {"Normal Bias", PostProcessParameterType::Float, std::to_string(s.normalBias)},
-            {"View Bias", PostProcessParameterType::Float, std::to_string(s.viewBias)},
             {"Leak Reduction", PostProcessParameterType::Float, std::to_string(s.leakReduction)},
             {"Probe Relocation", PostProcessParameterType::Bool, Bool(s.relocation)},
             {"Relocate From Thin Surfaces", PostProcessParameterType::Bool, Bool(s.relocateFromThinSurfaces)},
@@ -109,6 +108,8 @@ namespace PlutoGE::render
         const auto previousQuality = GetQuality();
         std::optional<DdgiQuality> requestedQuality;
         auto s = m_settings;
+        std::optional<float> legacyViewBias;
+        bool normalBiasGiven = false;
         for (const auto &p : parameters)
         {
             if (p.name == "Quality")
@@ -130,8 +131,14 @@ namespace PlutoGE::render
                 s.grid.probesPerFrame = static_cast<std::uint32_t>(std::max(ParseInt(p.value, 1152), 0));
             else if (p.name == "Hysteresis") s.hysteresis = ParseFloat(p.value, s.hysteresis);
             else if (p.name == "Stable Hysteresis") s.stableHysteresis = ParseFloat(p.value, s.stableHysteresis);
-            else if (p.name == "Normal Bias") s.normalBias = ParseFloat(p.value, s.normalBias);
-            else if (p.name == "View Bias") s.viewBias = ParseFloat(p.value, s.viewBias);
+            else if (p.name == "Normal Bias")
+            {
+                s.normalBias = ParseFloat(p.value, s.normalBias);
+                normalBiasGiven = true;
+            }
+            // Retired: lookups no longer follow the camera. Half of it moves to Normal Bias (after the loop), which
+            // keeps a saved stack's brightness.
+            else if (p.name == "View Bias") legacyViewBias = ParseFloat(p.value, 0.0f);
             else if (p.name == "Leak Reduction") s.leakReduction = ParseFloat(p.value, s.leakReduction);
             else if (p.name == "Probe Relocation") s.relocation = ParseBool(p.value);
             else if (p.name == "Relocate From Thin Surfaces") s.relocateFromThinSurfaces = ParseBool(p.value);
@@ -165,6 +172,9 @@ namespace PlutoGE::render
             else if (p.name == "Debug View") s.debugView = ParseInt(p.value, 0);
             else if (p.name == "Probe Debug Radius") s.probeRadius = ParseFloat(p.value, s.probeRadius);
         }
+        // A stack saved with View Bias: its Normal Bias (the former default, 0.2, when absent) gains half of it.
+        if (legacyViewBias)
+            s.normalBias = (normalBiasGiven ? s.normalBias : 0.2f) + DdgiLegacyViewBiasShare * *legacyViewBias;
         if (requestedQuality)
             s = ApplyDdgiQuality(s, *requestedQuality);
         m_settings = s.Sanitized();

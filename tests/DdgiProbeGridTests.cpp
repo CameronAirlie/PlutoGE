@@ -219,6 +219,24 @@ namespace
         Check(loaded.GetSettings() == effect.GetSettings(), "parameters must restore the same settings");
         Check(loaded.GetParameters().front().value == "4", "custom quality label");
 
+        // Lookups no longer move towards the camera: View Bias is not offered, and a saved stack's View Bias adds half of
+        // itself to its Normal Bias (0.2 + 0.3 / 2, the new default), with the former Normal Bias default when absent.
+        {
+            DDGIEffect legacy;
+            auto legacyParameters = legacy.GetParameters();
+            Check(std::ranges::none_of(legacyParameters, [](const auto &p) { return p.name == "View Bias"; }),
+                  "View Bias is retired");
+            for (auto &parameter : legacyParameters)
+                if (parameter.name == "Normal Bias") parameter.value = "0.2";
+            legacyParameters.push_back({.name = "View Bias", .type = PostProcessParameterType::Float, .value = "0.3"});
+            legacy.ApplyParameters(legacyParameters);
+            Check(std::abs(legacy.GetSettings().normalBias - 0.35f) < 1e-4f, "legacy View Bias folds into Normal Bias");
+            DDGIEffect viewOnly;
+            viewOnly.ApplyParameters({{.name = "View Bias", .type = PostProcessParameterType::Float, .value = "0.4"}});
+            Check(std::abs(viewOnly.GetSettings().normalBias - 0.4f) < 1e-4f, "legacy View Bias without Normal Bias");
+            Check(std::abs(DdgiSettings{}.normalBias - 0.35f) < 1e-4f, "default Normal Bias");
+        }
+
         // Reflection occlusion is not quality-controlled: changing it keeps the quality level.
         DDGIEffect occluded;
         auto occlusionParameters = occluded.GetParameters();

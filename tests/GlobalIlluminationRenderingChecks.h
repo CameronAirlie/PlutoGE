@@ -975,15 +975,75 @@ inline void CheckDdgiLeakage(PlutoGE::render::BasicRenderer &renderer, PlutoGE::
     const double unreduced = MeasureDdgiLeak(scene, cube, settings, offsets[0], narrowRoom);
     // Measured: wide rooms below 0.0012 at every placement (thin relocation reached 0.04 before the occlusion volume),
     // the narrow room 0.05 on average; without leak reduction 0.49 when written, 0.24 on the Vega 8 (voxel ray source).
-    // Without leak reduction the narrow room must leak past its pass bound (0.12), so the check still sees leaks.
-    if (wideWorst >= 0.005 || narrowMean >= 0.12 || unreduced <= 0.15)
+    // Since lookups stopped moving towards the camera (2026-12-17, normal offset only, Vega 8): the narrow room 0.019
+    // on average and 0.078 without leak reduction, so its bound is 0.04, and without leak reduction it must leak past
+    // one and a half times that bound, so the check still sees leaks.
+    if (wideWorst >= 0.005 || narrowMean >= 0.04 || unreduced <= 0.06)
         std::cerr << "DDGI leak: wide room worst " << wideWorst << ", narrow room mean " << narrowMean
                   << ", narrow room without leak reduction " << unreduced << '\n';
-    Require(unreduced > 0.15, "DDGI leak check no longer sees light leak into a narrow room");
+    Require(unreduced > 0.06, "DDGI leak check no longer sees light leak into a narrow room");
     Require(wideWorst < 0.005, "DDGI leaked light into a sealed room");
-    Require(narrowMean < 0.12, "DDGI leaked light into a sealed room narrower than the probe spacing");
+    Require(narrowMean < 0.04, "DDGI leaked light into a sealed room narrower than the probe spacing");
     std::cout << "DDGI leakage passed (wide room worst " << wideWorst << ", narrow room mean " << narrowMean
               << ", " << unreduced << " without leak reduction)\n";
+}
+
+// A surface's indirect light does not depend on where it is seen from (DdgiSettings::normalBias). Lookups used to move
+// towards the camera as well, as standard DDGI's view bias does, so the same floor point beside a glowing wall read
+// different probes from each viewpoint and its ambient light changed as the camera moved or orbited it. Cameras around
+// one floor point read its irradiance (the Irradiance debug view) at the centre of the image.
+inline void CheckDdgiViewIndependence(PlutoGE::render::BasicRenderer &renderer, PlutoGE::render::rhi::IRenderDevice &device)
+{
+    using namespace GlobalIlluminationChecks;
+    Require(renderer.Resize(96, 64), "DDGI view independence viewport resize failed");
+    auto cube = MakeCube(renderer);
+    Scene scene{renderer, device};
+    scene.lighting.shadowsEnabled = false;
+    scene.lighting.directionalIntensity = 0;
+    scene.lighting.ambientIntensity = 1.0f;
+    auto wall = Box(cube, {1.0f, 0.0f, -3.0f}, {1.3f, 3.0f, 3.0f});
+    wall.emission = {3.0f, 0.0f, 0.0f};
+    const std::array draws{Box(cube, {-6.0f, -0.3f, -6.0f}, {6.0f, 0.0f, 6.0f}), wall,
+                           Box(cube, {-1.0f, 3.0f, -3.0f}, {1.3f, 3.3f, 3.0f})};
+    auto settings = ApplyDdgiQuality(DdgiSettings{}, DdgiQuality::Medium);
+    settings.raySource = DdgiRaySource::Voxels;
+    settings.grid.probesPerFrame = DdgiGridSettings::MaxProbesPerFrame;
+    settings.voxels.updateSpeed = 4.0f;
+    settings.voxels.commandBudget = 256;
+    settings.debugView = PLUTO_DDGI_VIEW_IRRADIANCE;
+    const auto packet = EncodeDdgiPacket(settings, &settings);
+    // Between probes, 0.4 units from the wall: the light changes fastest here, so a lookup that moved read differently.
+    const glm::vec3 target(0.6f, 0.0f, 0.3f);
+    const auto centre = [&](const std::vector<float> &image) {
+        const int width = int(renderer.GetWidth()), height = int(renderer.GetHeight());
+        double sum = 0.0;
+        for (int y = height / 2 - 1; y <= height / 2; ++y)
+            for (int x = width / 2 - 1; x <= width / 2; ++x)
+            {
+                const auto *texel = &image[(std::size_t(y) * width + x) * 4];
+                sum += 0.2126 * texel[0] + 0.7152 * texel[1] + 0.0722 * texel[2];
+            }
+        return sum / 4.0;
+    };
+    const std::array<glm::vec3, 5> offsets{glm::vec3(-2.0f, 0.6f, 0.0f), glm::vec3(-1.4f, 1.5f, 1.4f),
+                                           glm::vec3(-1.4f, 2.5f, -1.4f), glm::vec3(-0.5f, 1.0f, 1.9f),
+                                           glm::vec3(-0.5f, 2.0f, -1.9f)};
+    scene.Look(target + offsets[0], target);
+    (void)scene.Render(draws, std::span(&packet, 1), 96);
+    double lowest = 1e30, highest = 0.0;
+    std::cout << "DDGI irradiance at one floor point from each viewpoint:";
+    for (const auto offset : offsets)
+    {
+        scene.Look(target + offset, target);
+        const double value = centre(scene.Render(draws, std::span(&packet, 1), 4));
+        std::cout << ' ' << value;
+        lowest = std::min(lowest, value);
+        highest = std::max(highest, value);
+    }
+    const double spread = (highest - lowest) / std::max(highest, 1e-6);
+    std::cout << " (spread " << spread << ")\n";
+    Require(lowest > 0.01, "DDGI view independence check sees no indirect light at its floor point");
+    Require(spread < 0.05, "DDGI gave one surface different indirect light from different viewpoints");
 }
 
 // Steady-state GPU timings of SSGI and of DDGI at each quality level, in a lit room with an emissive panel. Stage

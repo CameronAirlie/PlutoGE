@@ -249,11 +249,11 @@ namespace PlutoGE::render
         // clamping keeps them precise.
         parameters.blend = {m_settings.hysteresis, m_settings.brightnessClamp, DistanceExponent, 1.5f * std::sqrt(3.0f)};
         // Lookups must clear the probes embedded in or behind the surface. Visibility separates them only as sharply
-        // as the ray source places surfaces, so the normal and view offsets are each at least one and a half times that
-        // tolerance. A smaller view offset left lookups beside an inside corner occluded from the room's probes by the
-        // adjacent wall's voxels, and only probes seeing outside lit them.
+        // as the ray source places surfaces, so the normal offset is at least one and a half times that tolerance.
+        // Lookups move along the normal only, never towards the camera, so a surface's light does not depend on the
+        // viewpoint (y is unused).
         const float minimumBias = 1.5f * m_surfaceTolerance;
-        parameters.bias = {m_settings.normalBias, m_settings.viewBias, minimumBias, minimumBias};
+        parameters.bias = {m_settings.normalBias, 0.0f, minimumBias, minimumBias};
         // Where the source's tolerance is coarser (the voxel scene's outer cascades), the minimum follows it there
         // (DDGICommon.slang ddgiMinimumBias).
         parameters.surfaceRegions = m_surfaceRegions.boxes;

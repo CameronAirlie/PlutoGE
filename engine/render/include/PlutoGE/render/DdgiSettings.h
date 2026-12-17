@@ -38,6 +38,9 @@ namespace PlutoGE::render
 
     // What DDGI's probe rays trace: the voxel scene (every GPU) or triangles with hardware ray queries (GPUs with
     // ray tracing). Auto uses hardware when the device has it.
+    // Saved stacks' View Bias (retired) adds this share of itself to Normal Bias when they load.
+    inline constexpr float DdgiLegacyViewBiasShare = 0.5f;
+
     enum class DdgiRaySource : std::uint8_t { Auto, Voxels, Hardware };
 
     // DDGI packet lane 2.y (EncodeDdgiPacket) holds the switches as bits: the Reflection Trace's is this one, and its
@@ -57,12 +60,15 @@ namespace PlutoGE::render
         // sample, so these changes are noise and averaging them longer removes shimmer without delaying real changes.
         // Never below `hysteresis`; equal to it turns the distinction off.
         float stableHysteresis = 0.98f;
-        float normalBias = 0.2f;
+        // How far lookups move off the surface along its normal (probe spacings), so probes behind it are not seen.
+        // Only the normal: an offset towards the camera (the former View Bias) moved the lookup whenever the camera
+        // moved, so a surface's indirect light changed with the viewpoint. 0.35 is the former 0.2 plus half the former
+        // view offset (0.3), which kept scenes' brightness (DdgiLegacyViewBiasShare).
+        float normalBias = 0.35f;
         // How far lookups trust visibility over normalisation (0-1): a lookup whose probes are mostly occluded from it
         // (all of them outside a room smaller than the probe spacing) fades with the share they see once that share
         // drops below this, rather than spreading the occluded probes' light over it. 0 is standard DDGI.
         float leakReduction = 0.3f;
-        float viewBias = 0.3f;
         bool relocation = true;
         // Relocation also moves probes out of surfaces thinner than the ray source places surfaces (a probe layer in a
         // floor, a thin roof). Off, those probes stay inside and inactive: probes moved out sit right against the

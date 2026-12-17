@@ -67,9 +67,8 @@ namespace PlutoGE::render
         result.intensity = std::clamp(Finite(intensity, 1.0f), 0.0f, 8.0f);
         result.hysteresis = std::clamp(Finite(hysteresis, 0.97f), 0.0f, 0.99f);
         result.stableHysteresis = std::clamp(Finite(stableHysteresis, 0.98f), result.hysteresis, 0.99f);
-        result.normalBias = std::clamp(Finite(normalBias, 0.2f), 0.0f, 1.0f);
+        result.normalBias = std::clamp(Finite(normalBias, 0.35f), 0.0f, 1.0f);
         result.leakReduction = std::clamp(Finite(leakReduction, 0.3f), 0.0f, 1.0f);
-        result.viewBias = std::clamp(Finite(viewBias, 0.3f), 0.0f, 1.0f);
         result.minFrontfaceDistance = std::clamp(Finite(minFrontfaceDistance, 0.2f), 0.0f, 0.45f);
         result.brightnessClamp = std::clamp(Finite(brightnessClamp, 32.0f), 0.1f, 10000.0f);
         result.reflectionOcclusion = std::clamp(Finite(reflectionOcclusion, 1.0f), 0.0f, 1.0f);
@@ -129,7 +128,7 @@ namespace PlutoGE::render
         packet.historyOwner = historyOwner;
         packet.quality = settings.grid.blendedRays;
         packet.parameters[0] = {glm::vec3(settings.grid.counts), settings.grid.spacing};
-        packet.parameters[1] = {settings.intensity, settings.hysteresis, settings.normalBias, settings.viewBias};
+        packet.parameters[1] = {settings.intensity, settings.hysteresis, settings.normalBias, 0.0f};
         packet.parameters[2] = {static_cast<float>(settings.grid.probesPerFrame), PackFlags(settings),
                                 static_cast<float>(settings.fallbackProbeStride), static_cast<float>(settings.debugView)};
         packet.parameters[3] = {static_cast<float>(settings.voxels.resolution), static_cast<float>(settings.voxels.cascades),
@@ -160,7 +159,6 @@ namespace PlutoGE::render
         settings.intensity = lanes[1].x;
         settings.hysteresis = lanes[1].y;
         settings.normalBias = lanes[1].z;
-        settings.viewBias = lanes[1].w;
         const auto flags = static_cast<std::uint32_t>(std::max(std::lround(lanes[2].y), 0L));
         settings.relocation = (flags & RelocationFlag) != 0;
         settings.classification = (flags & ClassificationFlag) != 0;

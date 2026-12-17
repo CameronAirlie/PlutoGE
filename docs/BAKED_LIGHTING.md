@@ -123,15 +123,30 @@ Pixels are written by `BasicLit.slang` into the albedo target (`LightmapSampling
 | Indirect Samples | 128 | Gather rays per texel. More samples, less noise. |
 | Sky Visibility Samples | 64 | Rays per texel for the sky visibility layer, which occludes lightmapped surfaces' sky reflections and relights reflection captures without the ambient volumes. 0 bakes no layer: lightmapped surfaces then take those terms from the volumes, at a cost. |
 | Reflection Occlusion | 1 | How strongly the sky visibility layer occludes sky reflections (0 to 1), as an ambient volume's setting does. Applies without a rebake. |
+| Realtime GI | Off While Baked | **Off While Baked** leaves the camera's DDGI and SSGI out while baked lighting is active: lightmaps light static geometry, and ambient volumes light moving and unlightmapped surfaces, fog and glass. **Alongside Bake** keeps them running, lighting what the bake leaves out. Scenes saved before the setting load as Alongside Bake. See [Realtime GI](#realtime-gi). |
 | Bounces | 2 | Diffuse bounces. 1 is light reflected once off a surface. |
 | Bounce Strength | 1 | Scales every bounce. 1 is physically based. |
 | Denoise | on | Edge-stopping filtering of the gathered light and sky visibility within each draw: removes sampling noise, keeps contact occlusion (see below). |
 | Directional Lightmaps | Dominant Direction | Keeps where each texel's light comes from, so normal maps and detail normals on lightmapped surfaces pick up the baked sun and bounce (see "Directional lightmaps" below). None bakes one value per texel. Scenes saved before the setting existed load as None. Costs a layer (8 bytes per texel) and one texture read per lightmapped pixel. |
 
+## Realtime GI
+
+Lightmapped surfaces ignore DDGI and SSGI (they write indirect alpha 0.375, below), but both effects still update
+and trace every frame. On Bistro at 1080p Ultra (RTX 4070 SUPER, docs/dev/static-lighting-plan.md) a baked scene with
+both running took 8.7 ms a frame and 5.9 ms with them off. SSGI alone cost about 2 ms and changed 0.1% of the
+pixels. With **Realtime GI: Off While Baked** (`BakedLightingComponent::SetRealtimeGi`), the scene renderer drops
+both effects from every view after the quality tier's own filter (`RhiSceneRenderer`). The profiler and
+RenderSceneShot then report "Realtime GI: off while baked". Use Alongside Bake when static meshes without lightmap
+UVs, or moving objects, need more than an ambient volume's coarse light.
+
 ## How it works
 
 **Bake** (CPU, background thread; `engine/scene/src`):
 
+- A draw wider than a quarter of Max Atlas Size at the requested density (`kMaxTargetAtlasFraction`, for example a
+  ground plane kilometres wide) is capped to that width and loses density alone. The bake report names it. Before
+  this, one such draw lowered every draw's density until it fit: Bistro's 10 km static floor took the scene from 4 to
+  0.19 texels per metre.
 - `bake/BakeKernel` is the ray kernel the probe and lightmap bakes share. It holds the static triangles with their
   materials, a BVH, readable albedo textures, the Mixed and Baked lights, and the sky (`BakeEnvironment`).
 - `lightmap/LightmapBake` groups static mesh triangles by draw (entity and submesh). It sizes each draw from its world
@@ -283,6 +298,9 @@ cost of moving objects' realtime sun shadows.
   - directional lightmaps: a tilted Baked sun's direction on open floor, the stored response, the setting's persistence
     and older scenes loading without it;
   - reports of meshes without lightmap UVs;
+  - an oversized ground plane capped alone, with the floor beside it keeping its density, and the capped draw reported;
+  - the Realtime GI setting: its default, persistence, older scenes loading as Alongside Bake, and when the renderer
+    turns realtime GI off;
   - shadowmask: the probes' sun visibility under and beside a box, the renderer's decision and the editor's status
     (including after the sun turns), and Mixed Shadows persistence with older scenes loading as All Realtime.
 - `PlutoGEShadowmaskRenderTests` (CPU) covers the screen tile grid (disjoint rectangles, eye-plane and off-screen

@@ -218,6 +218,7 @@ namespace PlutoGE::render
         baked.active = true;
         baked.atlasSize = {component->GetBake().atlas->width, component->GetBake().atlas->height};
         baked.reflectionOcclusion = component->GetReflectionOcclusion();
+        baked.realtimeGiOff = component->GetRealtimeGi() == scene::RealtimeGiMode::OffWhileBaked;
         if (!directional)
             return;
         baked.directionalMode = directional->bakeMode;

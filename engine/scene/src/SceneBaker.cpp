@@ -597,6 +597,16 @@ namespace PlutoGE::scene
                         << "); enable Generate lightmap UVs in their import settings.";
             if (!report.unusableUvs.empty())
                 message << " " << report.unusableUvs.size() << " have lightmap UVs outside 0..1 (first: " << report.unusableUvs.front() << ").";
+            if (lightmappedDraws > 0)
+            {
+                const auto &placements = preparedBake.lightmapLayout->placements;
+                const auto capped = std::count_if(placements.begin(), placements.end(), [](const auto &p) { return p.capped; });
+                if (const auto first = std::find_if(placements.begin(), placements.end(), [](const auto &p) { return p.capped; });
+                    first != placements.end())
+                    message << " " << capped << " draw(s) too large for the atlas were baked at lower density (first: "
+                            << preparedBake.lightmapTargets[std::size_t(first - placements.begin())].name << ", "
+                            << first->texelsPerUnit << " texels/m); lower their Lightmap Scale, or set it to 0 for ground planes.";
+            }
 
             message << " Bake time: " << elapsedMs << " ms.";
             result.message = message.str();

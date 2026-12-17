@@ -1,0 +1,122 @@
+# Static lighting plan: baked GI and probes for whole levels (2026-12-17)
+
+Status: Phase 0 done (results at the end). Next: Phase 2 before Phase 3; Phase 1 needs an interior benchmark.
+
+PlutoGE already bakes lightmaps (Realtime/Mixed/Baked light modes, shadowmask, directional lightmaps, sky
+visibility), ambient probe volumes with a live sky, and reflection captures relit from those volumes
+([BAKED_LIGHTING.md](../BAKED_LIGHTING.md), [BAKED_ENVIRONMENT_LIGHTING.md](../BAKED_ENVIRONMENT_LIGHTING.md)). This
+plan removes the limits that stop that path from carrying a whole static level the way Frostbite-era games used
+precomputed lighting: baked light where nothing moves, realtime work only for what does.
+
+## Current limits
+
+| Limit | Where | Effect |
+| --- | --- | --- |
+| 4 reflection captures per frame | `float4 iblSettings[4]` (`SceneLightingParameters.slang`) | No capture per room or street in a city or interior level |
+| One lightmap atlas page (default 2048) | BAKED_LIGHTING.md "Limits" | Large scenes lower texel density to fit |
+| 8 probe volumes, uniform grids of at most 16384 cells | ambient-probe-grids.md | Dense city coverage means many hand-placed volumes |
+| CPU baker | `bake/BakeKernel`, `lightmap/LightmapBake` | 21 s for RocketLeg (16 threads); minutes for a city |
+| Fixed sun | Shadow mask and bounce baked for one direction | No day cycle |
+| GI effects still run over baked scenes | DDGI/SSGI skip lightmapped pixels but keep their update cost | The performance case for baking is not collected |
+
+## Phases
+
+### Phase 0: baseline and a baked GI tier (small)
+
+- Bake fixed-time copies of an interior scene and a large outdoor one and measure GPU time against the DDGI path:
+  opaque pass, GI passes, VGPRs, memory.
+- Skip DDGI and SSGI when the scene's baked lighting covers the view, so a baked scene stops paying for realtime GI.
+  Moving objects keep their light from the probes.
+- Output: a table of the milliseconds the baked path saves, which decides whether the later phases are worth doing.
+
+### Phase 1: clustered reflection captures (medium)
+
+- Capture parameters move from the 4-entry uniform array to a storage buffer; atlases into one prefiltered array
+  (32-64 resident captures).
+- Per-tile/per-froxel capture lists, built like deferred local lights' tiles. `DeferredSurfaceLighting` reads the
+  tile list; forward and glass pipelines read the froxel list.
+- Keep box projection, relighting from the probe volume and per-capture blend weights. Keep capture lookups out of
+  lightmapped surface shaders (the 128-VGPR cliff, docs/dev/rendering-performance.md).
+- Tests: more than four overlapping captures, priority and blending, forward and deferred paths matching
+  (`CheckBakedEnvironmentRendering`).
+
+### Phase 2: multi-page lightmaps and streaming (medium)
+
+- Float texture arrays in the RHI. `LightmapRect` gains a page index; `.plutolightmap` version 3 holds pages.
+- Pages grouped by scene-streaming cell, loaded and unloaded with their geometry, so texel density is never lowered
+  to fit.
+- Tests: file round trip, sampling the correct page, streaming a page in and out.
+
+### Phase 3: GPU baker (large)
+
+- The bake integrator on hardware rays over `RayTracingScene`: gather, sky visibility, shadowmask, directionality and
+  the à-trous denoiser in compute, with the same results as the CPU kernel.
+- The CPU kernel stays as the reference and the fallback for CI and machines without ray tracing.
+- Progressive bakes: the editor viewport refines over time; editing one object rebakes the draws near it.
+- Tests: CPU and GPU bakes agree within noise, including the existing reference values (3/pi on open ground, the
+  box occlusion check).
+
+### Phase 4: sparse adaptive probe volume (large)
+
+- Bricks placed automatically from static geometry, dense near surfaces and sparse in open air (as in UE's volumetric
+  lightmaps or Unity's adaptive probe volumes).
+- Each probe keeps today's data (SH, distance map, sky visibility, sun visibility), so `AmbientProbeSampling` mainly
+  changes how it finds the brick.
+- Covers terrain, foliage and moving objects across a level and removes the 8-volume / 16384-cell limits. Existing
+  grids still load and act as overrides.
+
+### Phase 5: time-of-day keyframes (medium, optional)
+
+- Bake the sun's bounce for K sun directions (6-8 over the day) and blend the nearest two at runtime. The sun's direct
+  light and shadows stay realtime (Mixed, All Realtime); the sky is already live.
+- Costs K bounce layers; may be limited to probes plus a half-resolution lightmap layer.
+
+### Phase 6: polish (small)
+
+- Lightmap chart seam stitching.
+- An L1 SH directional lightmap mode (three layers) so light of different colours from different sides stays separate.
+- Baked AO for foliage and instanced meshes, which are never lightmapped.
+
+## Open decisions
+
+- Target scenes: new interior/arena levels, CityDriving, or both. CityDriving has a day cycle, so it benefits fully
+  only from Phase 5.
+- If bake time is the bottleneck, Phase 3 comes before Phase 2.
+
+## Phase 0 results (2026-12-17)
+
+Scene: Bistro (`S:/PlutoGE/SCGI`, night, 26 lights), copies only, with a camera added (the scene has none; it is
+viewed through the editor camera). The baked copy uses Lighting Mode Baked, a Mixed sun, shadowmask, directional
+lightmaps and its Ambient Light Volume enabled (inactive in the source scene). Bake: 37.6 s on the CPU (16 threads),
+1516 draws, 3208 probes. Benchmark: `PlutoGERuntime --benchmark-project S:/PlutoGE/SCGI/scgi.plutoproject <csv> 300 200
+--frozen-render --quality=ultra --window=1920x1080 --upscaler=none --scene=<copy>`, RTX 4070 SUPER.
+
+| Run | Frame (mean) | DDGI | SSGI | Mean luma |
+| --- | --- | --- | --- | --- |
+| A Realtime, GI on | 8.8 ms | 1.23 ms | 1.62 ms | 15.8 |
+| B Realtime, GI off | 5.6 ms | - | - | 27.2 |
+| C Baked, GI on | 8.8 ms | 0.63 ms | 1.66 ms | 12.7 |
+| C, SSGI disabled | 6.8 ms | on | - | 12.7 |
+| C, DDGI disabled | 7.5 ms | - | on | 16.6 |
+| D Baked, GI off | 5.9 ms | - | - | 16.6 |
+| E Baked, Realtime GI: Off While Baked | 5.9 ms | - | - | identical to D |
+
+Findings:
+
+1. **Baking saved nothing while GI ran** (A = C = 8.8 ms). SSGI kept its full cost (about 2 ms) on the baked scene
+   and changed 0.1% of the pixels. DDGI still cost 1.3 ms.
+2. **Realtime GI: Off While Baked** (new Baked Lighting setting, built in this phase) saves 2.9 ms of 8.8 (33%).
+   New Baked Lighting objects default to it; older scenes load as Alongside Bake.
+3. **DDGI over a baked scene darkens it**: C is 25% darker than both D (bake alone) and A (DDGI alone), concentrated
+   on lightmapped ground and facades. It looks like occlusion applied twice (DDGI reflection or sky occlusion on
+   top of the lightmap's sky visibility). Not investigated yet; it matters only for Alongside Bake.
+4. **One oversized draw ruined the whole atlas.** Bistro's static `Floor` is a built-in plane scaled 10 km x 10 km.
+   The layout lowered *every* draw's density until it fit: 0.19 texels/m instead of 4. Fixed: such draws are capped
+   at a quarter of the atlas and lose density alone (`kMaxTargetAtlasFraction`), and the report names them. The
+   rebake reached 2.9 texels/m: still below 4 because the single 2048 page is full. That is Phase 2's case.
+5. **Bake time is not the bottleneck at Bistro's size** (19-38 s). Phase 2 (pages) before Phase 3 (GPU baker).
+6. Lighting coverage at the benchmark view: everything lightmapped except the 16 draws whose generated lightmap UVs
+   fall outside 0..1 (ironwork) and the moving sphere.
+
+Not yet measured: an interior with many captures (Phase 1's case) and a large outdoor scene. CityDriving has a day
+cycle, so it is Phase 5's case.

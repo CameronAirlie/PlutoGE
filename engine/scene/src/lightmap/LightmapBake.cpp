@@ -514,26 +514,35 @@ namespace PlutoGE::scene::lightmap
             return std::nullopt;
         const auto maxSize = static_cast<std::uint32_t>(settings.maxAtlasSize);
         const auto padding = static_cast<std::uint32_t>(settings.padding);
+        // The widest a draw may be, padding excluded (kMaxTargetAtlasFraction).
+        const double targetCap = std::max<double>(kMinTargetTexels,
+                                                  std::floor(maxSize * double(kMaxTargetAtlasFraction)) - 2.0 * padding);
         float density = settings.texelsPerUnit;
         for (int attempt = 0; attempt < 64; ++attempt, density *= 0.9f)
         {
             std::vector<render::PackSize> sizes;
+            std::vector<double> capScale(targets.size(), 1.0);
             sizes.reserve(targets.size());
             double area = 0.0;
-            bool tooLarge = false;
-            for (const auto &target : targets)
+            for (std::size_t index = 0; index < targets.size(); ++index)
             {
+                const auto &target = targets[index];
                 // World metres per unit of UV, so the draw's texels are density per metre on average.
                 const double metresPerUv = std::sqrt(target.worldArea / target.uvArea);
-                const glm::dvec2 extent = glm::dvec2(target.uvMax - target.uvMin) * metresPerUv * double(density * target.texelScale);
+                glm::dvec2 extent = glm::dvec2(target.uvMax - target.uvMin) * metresPerUv * double(density * target.texelScale);
+                // Scaled down uniformly, so the capped draw keeps square texels.
+                if (const double widest = std::max(extent.x, extent.y); widest > targetCap)
+                {
+                    capScale[index] = targetCap / widest;
+                    extent *= capScale[index];
+                }
                 const render::PackSize inner{std::max(kMinTargetTexels, static_cast<std::uint32_t>(std::ceil(extent.x))),
                                              std::max(kMinTargetTexels, static_cast<std::uint32_t>(std::ceil(extent.y)))};
                 const render::PackSize padded{inner.width + 2 * padding, inner.height + 2 * padding};
-                tooLarge = tooLarge || padded.width > maxSize || padded.height > maxSize;
                 sizes.push_back(padded);
                 area += double(padded.width) * padded.height;
             }
-            if (tooLarge || area > double(maxSize) * maxSize)
+            if (area > double(maxSize) * maxSize)
                 continue;
             const auto width = std::clamp(static_cast<std::uint32_t>(std::ceil(std::sqrt(area) * 1.08)), 64u, maxSize);
             std::uint32_t usedHeight = 0;
@@ -550,6 +559,8 @@ namespace PlutoGE::scene::lightmap
                 LightmapPlacement placement;
                 placement.origin = {(*positions)[index].x + padding, (*positions)[index].y + padding};
                 placement.size = {sizes[index].width - 2 * padding, sizes[index].height - 2 * padding};
+                placement.texelsPerUnit = static_cast<float>(density * targets[index].texelScale * capScale[index]);
+                placement.capped = capScale[index] < 1.0;
                 // atlas UV = uv2 * scale + offset maps the draw's UV bounds onto its texels.
                 const auto &target = targets[index];
                 const glm::dvec2 uvExtent = glm::dvec2(target.uvMax - target.uvMin);
@@ -722,7 +733,7 @@ namespace PlutoGE::scene::lightmap
             return atlas;
         std::vector<float> texelWorldSize(targets.size());
         for (std::size_t targetIndex = 0; targetIndex < targets.size(); ++targetIndex)
-            texelWorldSize[targetIndex] = 1.0f / std::max(layout.texelsPerUnit * targets[targetIndex].texelScale, 1.0e-3f);
+            texelWorldSize[targetIndex] = 1.0f / std::max(layout.placements[targetIndex].texelsPerUnit, 1.0e-3f);
         if (input.settings.denoise && input.settings.indirectSamples > 0)
             Denoise(indirect, std::move(indirectVariance),
                     [](const DirectionalLight &value, const Texel &) { return Luminance(value.radiance); },

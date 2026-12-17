@@ -2406,6 +2406,12 @@ namespace PlutoGE::render
                               cameraData.projection * cameraData.view, HeightFogSettings::kMaxVolumetricDistance, 1).empty();
         ResolveFogEffects(basicEffects, fogVolumesInView);
         std::erase_if(basicEffects, [&](const auto &effect) { return !m_graphicsQuality.Allows(effect.type); });
+        // Realtime GI: Off While Baked. Lightmapped surfaces already ignore DDGI and SSGI, which still cost their full
+        // update and trace; ambient volumes light moving and unlightmapped surfaces, fog and glass instead.
+        if (effectiveLighting.bakedLighting.active && effectiveLighting.bakedLighting.realtimeGiOff)
+            m_timingStats.realtimeGiSkippedForBake = std::erase_if(basicEffects, [](const auto &effect) {
+                return effect.type == BasicPostProcessEffectType::DDGI || effect.type == BasicPostProcessEffectType::SSGI;
+            }) > 0;
         // A Scene Composite without a debug view only copies the scene (SceneComposite.slang): leave it out, and with
         // it the normal, material and motion targets it would otherwise make the geometry pass write.
         std::erase_if(basicEffects, [](const auto &effect) {

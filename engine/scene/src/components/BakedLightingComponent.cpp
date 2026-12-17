@@ -145,6 +145,14 @@ namespace PlutoGE::scene
         Touch(false);
     }
 
+    void BakedLightingComponent::SetRealtimeGi(RealtimeGiMode mode)
+    {
+        if (mode == m_realtimeGi)
+            return;
+        m_realtimeGi = mode;
+        Touch(false);
+    }
+
     void BakedLightingComponent::SetBakeSettings(LightmapBakeSettings settings)
     {
         SanitizeLightmapBakeSettings(settings);
@@ -240,6 +248,8 @@ namespace PlutoGE::scene
             {"Mixed Shadows", PropertyType::Enum, std::to_string(static_cast<int>(m_mixedShadows)),
              {"All Realtime", "Moving Objects Only (Shadowmask)"}},
             {"Reflection Occlusion", PropertyType::Float, std::to_string(m_reflectionOcclusion)},
+            {"Realtime GI", PropertyType::Enum, std::to_string(static_cast<int>(m_realtimeGi)),
+             {"Alongside Bake", "Off While Baked"}},
             {"Texels Per Unit", PropertyType::Float, std::to_string(m_settings.texelsPerUnit)},
             {"Max Atlas Size", PropertyType::Int, std::to_string(m_settings.maxAtlasSize)},
             {"Chart Padding", PropertyType::Int, std::to_string(m_settings.padding)},
@@ -276,7 +286,7 @@ namespace PlutoGE::scene
         auto settings = m_settings;
         std::string atlasReference;
         std::optional<LightmapBakeOutput> bake;
-        bool sawLightingMode = false, sawMixedShadows = false, sawDirectionality = false;
+        bool sawLightingMode = false, sawMixedShadows = false, sawDirectionality = false, sawRealtimeGi = false;
         for (const auto &property : properties)
         {
             try
@@ -290,6 +300,11 @@ namespace PlutoGE::scene
                 {
                     sawMixedShadows = true;
                     SetMixedShadows(std::stoi(property.value) == 0 ? MixedShadowMode::Realtime : MixedShadowMode::Shadowmask);
+                }
+                else if (property.name == "Realtime GI")
+                {
+                    sawRealtimeGi = true;
+                    SetRealtimeGi(std::stoi(property.value) == 0 ? RealtimeGiMode::AlongsideBake : RealtimeGiMode::OffWhileBaked);
                 }
                 else if (property.name == "Texels Per Unit") settings.texelsPerUnit = std::stof(property.value);
                 else if (property.name == "Max Atlas Size") settings.maxAtlasSize = std::stoi(property.value);
@@ -322,6 +337,9 @@ namespace PlutoGE::scene
         // A complete property set without the setting was saved before it existed, when every caster was realtime.
         if (sawLightingMode && !sawMixedShadows)
             SetMixedShadows(MixedShadowMode::Realtime);
+        // And for realtime GI, which ran alongside every bake before the setting existed.
+        if (sawLightingMode && !sawRealtimeGi)
+            SetRealtimeGi(RealtimeGiMode::AlongsideBake);
         // Likewise for directional lightmaps: a rebake keeps the lighting the scene was saved with.
         if (sawLightingMode && !sawDirectionality)
             settings.directionality = render::LightmapDirectionality::None;

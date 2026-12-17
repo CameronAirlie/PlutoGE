@@ -614,6 +614,37 @@ namespace
         std::cout << "PASS lightmap scale\n";
     }
 
+    // A static ground plane kilometres wide (Bistro's 10 km "Floor") is capped and baked at lower density on its own;
+    // every other draw keeps the requested density, and the report names the capped draw.
+    void CheckOversizedDrawCapped()
+    {
+        ShadowScene shadow(render::LightBakeMode::Mixed);
+        shadow.floor->SetScale({40.0f, 0.5f, 20.0f});
+        auto ground = std::make_unique<scene::Entity>();
+        ground->SetName("Huge Ground");
+        ground->SetPosition({0.0f, -5.0f, 0.0f});
+        ground->SetScale({10000.0f, 0.1f, 10000.0f});
+        ground->AddComponent(new scene::MeshComponent({shadow.cube.get(), &shadow.material}))->SetStatic(true);
+        auto *groundEntity = shadow.scene.AddEntity(std::move(ground));
+        const auto result = scene::SceneBaker().Bake(shadow.scene, LightmapOnly());
+        Require(result.succeeded, "Bake with a huge ground plane failed");
+        Require(result.message.find("too large for the atlas") != std::string::npos &&
+                    result.message.find("Huge Ground") != std::string::npos,
+                "The capped ground plane is not reported: " + result.message);
+        const auto *bakedLighting = shadow.scene.GetBakedLighting();
+        const auto &atlas = *bakedLighting->GetBake().atlas;
+        Require(bakedLighting->FindRect(groundEntity->GetID(), 0).IsValid(), "The capped ground plane has no lightmap texels");
+        const auto rect = bakedLighting->FindRect(shadow.floor->GetID(), 0);
+        auto *mesh = shadow.floor->GetComponent<scene::MeshComponent>()->GetLightmapMesh();
+        const double texels = double(FaceUvArea(mesh->GetMeshData(), {0, 1, 0})) * rect.scale.x * rect.scale.y * atlas.width * atlas.height;
+        const double perMetre = std::sqrt(texels / (40.0 * 20.0));
+        const double requested = bakedLighting->GetBakeSettings().texelsPerUnit;
+        Require(perMetre > requested * 0.75 && perMetre < requested * 1.4,
+                "A huge ground plane lowered the floor to " + std::to_string(perMetre) + " texels per metre, not " +
+                    std::to_string(requested));
+        std::cout << "PASS oversized draw capped alone\n";
+    }
+
     void CheckUnusableTargetsReported()
     {
         // A static mesh without lightmap UVs is reported, not baked into other draws' texels.
@@ -696,6 +727,39 @@ namespace
         legacy.Deserialize({{"Lighting Mode", scene::PropertyType::Enum, "1"}});
         Require(legacy.GetMixedShadows() == scene::MixedShadowMode::Realtime, "Older scenes should load as All Realtime");
         std::cout << "PASS mixed shadows setting\n";
+    }
+
+    // Realtime GI: new Baked Lighting objects leave DDGI and SSGI off while baked, scenes saved before the setting keep
+    // them running, and the renderer turns them off only while a bake is active.
+    void CheckRealtimeGiSetting()
+    {
+        scene::BakedLightingComponent component;
+        Require(component.GetRealtimeGi() == scene::RealtimeGiMode::OffWhileBaked, "New scenes should leave realtime GI off while baked");
+        component.SetRealtimeGi(scene::RealtimeGiMode::AlongsideBake);
+        scene::BakedLightingComponent loaded;
+        loaded.Deserialize(component.Serialize());
+        Require(loaded.GetRealtimeGi() == scene::RealtimeGiMode::AlongsideBake, "Realtime GI: Alongside Bake does not persist");
+        component.SetRealtimeGi(scene::RealtimeGiMode::OffWhileBaked);
+        loaded.Deserialize(component.Serialize());
+        Require(loaded.GetRealtimeGi() == scene::RealtimeGiMode::OffWhileBaked, "Realtime GI: Off While Baked does not persist");
+        scene::BakedLightingComponent legacy;
+        legacy.Deserialize({{"Lighting Mode", scene::PropertyType::Enum, "1"}});
+        Require(legacy.GetRealtimeGi() == scene::RealtimeGiMode::AlongsideBake, "Older scenes should keep realtime GI running");
+
+        ShadowScene shadow(render::LightBakeMode::Mixed);
+        Require(scene::SceneBaker().Bake(shadow.scene, LightmapOnly()).succeeded, "Realtime GI bake failed");
+        auto *baked = shadow.scene.GetBakedLighting();
+        render::CameraData camera;
+        Require(render::BuildSceneLighting(camera, &shadow.scene).bakedLighting.realtimeGiOff,
+                "The renderer should turn realtime GI off in a baked scene");
+        baked->SetRealtimeGi(scene::RealtimeGiMode::AlongsideBake);
+        Require(!render::BuildSceneLighting(camera, &shadow.scene).bakedLighting.realtimeGiOff,
+                "Alongside Bake must keep realtime GI running");
+        baked->SetRealtimeGi(scene::RealtimeGiMode::OffWhileBaked);
+        baked->SetLightingMode(scene::SceneLightingMode::Realtime);
+        const auto realtime = render::BuildSceneLighting(camera, &shadow.scene).bakedLighting;
+        Require(!realtime.active && !realtime.realtimeGiOff, "A Realtime lighting mode must keep realtime GI running");
+        std::cout << "PASS realtime GI setting\n";
     }
 
     // The denoiser removes sampling noise from the open floor without washing out the box's contact occlusion: against
@@ -790,9 +854,11 @@ int main()
         CheckBakePersistence();
         CheckStretchedFloorDensity();
         CheckLightmapScale();
+        CheckOversizedDrawCapped();
         CheckBakeBvhMatchesBruteForce();
         CheckUnusableTargetsReported();
         CheckMixedShadowsSetting();
+        CheckRealtimeGiSetting();
         CheckShadowmaskBake();
         CheckDenoiserKeepsContactDetail();
     }

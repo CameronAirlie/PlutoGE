@@ -35,6 +35,17 @@ namespace PlutoGE::scene
         Shadowmask,
     };
 
+    // Whether realtime GI effects (DDGI, SSGI) still run while baked lighting is active. Serialized by value: append
+    // new modes only.
+    enum class RealtimeGiMode : std::uint8_t
+    {
+        // They run as in a realtime scene. Lightmapped surfaces keep their baked light; the effects light the rest.
+        AlongsideBake,
+        // They are left out of every view: lightmaps light static geometry and ambient volumes light everything else.
+        // On Bistro (docs/dev/static-lighting-plan.md) this saved 2.9 ms of an 8.8 ms frame.
+        OffWhileBaked,
+    };
+
     // How the lightmap bake samples. Saved with the scene, so every bake of it is reproducible.
     struct LightmapBakeSettings
     {
@@ -110,6 +121,8 @@ namespace PlutoGE::scene
         // ambient volume's Reflection Occlusion does for the surfaces it lights).
         float GetReflectionOcclusion() const { return m_reflectionOcclusion; }
         void SetReflectionOcclusion(float strength);
+        RealtimeGiMode GetRealtimeGi() const { return m_realtimeGi; }
+        void SetRealtimeGi(RealtimeGiMode mode);
         const LightmapBakeSettings &GetBakeSettings() const { return m_settings; }
         void SetBakeSettings(LightmapBakeSettings settings);
 
@@ -141,6 +154,8 @@ namespace PlutoGE::scene
         // New scenes default to shadowmask; scenes saved before the setting load as Realtime, as they rendered.
         MixedShadowMode m_mixedShadows = MixedShadowMode::Shadowmask;
         float m_reflectionOcclusion = 1.0f;
+        // New scenes leave realtime GI off while baked; scenes saved before the setting load as AlongsideBake.
+        RealtimeGiMode m_realtimeGi = RealtimeGiMode::OffWhileBaked;
         LightmapBakeSettings m_settings;
         LightmapBakeOutput m_bake;
         std::uint64_t m_revision = 0;

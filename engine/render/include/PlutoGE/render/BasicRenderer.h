@@ -1246,6 +1246,8 @@ namespace PlutoGE::render
             // lightmapped surfaces pick up the baked light's dominant direction.
             int directionalityLayer = -1;
             [[nodiscard]] bool HasDirectionality() const noexcept { return active && atlas && directionalityLayer >= 0; }
+            // Realtime GI: Off While Baked (scene::RealtimeGiMode): views leave DDGI and SSGI out while this is active.
+            bool realtimeGiOff = false;
             // The directional light is Baked: its light, shadows included, lives only in lightmaps and probes, so no
             // realtime pass (direct light, shadow maps, contact shadows, realtime GI) adds any of it.
             [[nodiscard]] bool DirectionalBaked() const noexcept

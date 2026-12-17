@@ -195,6 +195,9 @@ namespace PlutoGE::render
         // they left), and the pixels the realtime sun shadow was filtered over (zero when the pass was skipped).
         bool shadowmask = false;
         const char *shadowmaskStaticCastersKept = nullptr;
+        // The camera's DDGI or SSGI was left out because the scene's baked lighting asks for it (Realtime GI: Off
+        // While Baked).
+        bool realtimeGiSkippedForBake = false;
         std::uint64_t realtimeShadowPixels = 0;
         // Deferred capture reflections (BasicFrameStats::deferredCaptures): whether lightmapped surfaces left captures
         // to the pass, and the pixels it covered; and whether static surfaces read the exact shadow mask alone.

@@ -46,6 +46,10 @@ namespace PlutoGE::scene::lightmap
         render::PackPosition origin; // first texel inside the padding
         render::PackSize size;       // texels, padding excluded
         render::LightmapRect rect;
+        // Texels per metre this draw got: the layout's density times its Lightmap Scale, lower when it was capped.
+        float texelsPerUnit = 0.0f;
+        // The draw would have been wider than kMaxTargetAtlasFraction of the atlas, so its own density was lowered.
+        bool capped = false;
     };
 
     struct LightmapLayout
@@ -56,8 +60,12 @@ namespace PlutoGE::scene::lightmap
         std::vector<LightmapPlacement> placements; // parallel to the targets
     };
 
-    // Sizes every target from its world area at the requested density and packs them; lowers the density until the
-    // atlas fits maxAtlasSize.
+    // Largest share of the atlas's width or height one draw may take. A larger draw (a ground plane kilometres wide)
+    // is capped and loses density alone, instead of lowering every other draw's density until it fits.
+    inline constexpr float kMaxTargetAtlasFraction = 0.25f;
+
+    // Sizes every target from its world area at the requested density and packs them; caps draws wider than
+    // kMaxTargetAtlasFraction of maxAtlasSize, then lowers the density until the atlas fits maxAtlasSize.
     std::optional<LightmapLayout> LayoutTargets(const std::vector<LightmapTarget> &targets, const LightmapBakeSettings &settings);
 
     struct LightmapBakeInput

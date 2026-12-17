@@ -459,6 +459,8 @@ int main(int argc, char **argv) try
         std::cout << ", realtime shadow over " << stats.realtimeShadowPixels << " pixels, static casters "
                   << (stats.shadowmaskStaticCastersKept ? stats.shadowmaskStaticCastersKept : "baked only");
     std::cout << '\n';
+    if (stats.realtimeGiSkippedForBake)
+        std::cout << "Realtime GI: off while baked (DDGI and SSGI skipped)\n";
     std::cout << "Deferred capture reflections: "
               << (stats.deferredCaptures ? std::to_string(stats.deferredCapturePixels) + " pixels" : std::string("off"))
               << "; shadow mask alone on static surfaces: " << (stats.directionalShadowMaskOnly ? "yes" : "no") << '\n';

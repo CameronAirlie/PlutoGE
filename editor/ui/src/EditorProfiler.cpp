@@ -541,6 +541,8 @@ namespace PlutoGE::ui
                            : std::string("baked only")) << "\n";
         else
             report << "RHI shadowmask: off\n";
+        if (rhiScene.realtimeGiSkippedForBake)
+            report << "RHI realtime GI: off while baked (DDGI and SSGI skipped; Baked Lighting > Realtime GI)\n";
         report << "RHI deferred capture reflections: "
                << (rhiScene.deferredCaptures ? std::to_string(rhiScene.deferredCapturePixels) + " pixels" : std::string("off"))
                << "; shadow mask alone on static surfaces: " << (rhiScene.directionalShadowMaskOnly ? "yes" : "no") << "\n";

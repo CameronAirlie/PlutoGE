@@ -1,4 +1,6 @@
 #include "PlutoGE/scene/components/AmbientLightVolumeComponent.h"
+#include "PlutoGE/scene/components/AdaptiveProbeVolumeComponent.h"
+#include "PlutoGE/scene/AdaptiveProbeVolume.h"
 #include "PlutoGE/scene/SceneBaker.h"
 #include "bake/BakeKernel.h"
 #include "lightmap/LightmapBake.h"
@@ -24,6 +26,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <future>
 #include <iostream>
 #include <limits>
@@ -50,11 +53,15 @@ namespace PlutoGE::scene
         // `entity` the section file's ID.
         struct ProbeBakeRequest { EntityID entity; SceneBakeSettings settings; std::size_t section = 0; };
         struct ComponentVolume { std::size_t section = 0; EntityID entity = 0; BakedProbeVolume volume; };
+        // An Adaptive Probe Volume of the scene's own.
+        struct AdaptiveBakeRequest { EntityID entity = 0; SceneBakeSettings settings; AdaptiveProbeLayoutSettings layout; };
+        struct AdaptiveBakeOutput { EntityID entity = 0; AdaptiveProbeVolume volume; std::string message; };
 
         struct PreparedSceneBake
         {
             SceneBakeSettings settings;
             std::vector<ProbeBakeRequest> probeRequests;
+            std::vector<AdaptiveBakeRequest> adaptiveRequests;
             std::chrono::steady_clock::time_point bakeStartTime;
             std::vector<BakeLight> lights;
             std::vector<BakeTriangle> triangles;
@@ -96,10 +103,220 @@ namespace PlutoGE::scene
             bool shouldStoreProbeVolume = false;
             BakedProbeVolume probeVolume;
             std::vector<ComponentVolume> componentVolumes;
+            std::vector<AdaptiveBakeOutput> adaptiveVolumes;
             render::LightmapAtlas lightmapAtlas;
             std::vector<render::LightmapAtlas> sectionAtlases; // parallel to PreparedSceneBake::sections
             long long elapsedMs = 0;
         };
+
+        // What one probe bake reads; shared by grids (BuildProbeVolume) and adaptive volumes (BuildAdaptiveProbeVolume).
+        struct ProbeBakeContext
+        {
+            const std::vector<BakeLight> &lights;
+            const BakeLight *sun;
+            const std::vector<BakeTriangle> &triangles;
+            const BakeAccelerationStructure &acceleration;
+            const SceneBakeSettings &settings;
+            const std::unordered_map<render::Texture *, CpuTextureData> &textureCache;
+            const std::vector<glm::vec3> &environment;
+            const std::vector<glm::vec3> &probeDirections;
+            float clearance = 0.02f;
+            float maxRay = 1.0f;
+            bool liveSky = false;
+            const std::shared_ptr<std::atomic<bool>> &cancelRequested;
+        };
+
+        struct ProbeBakeSample
+        {
+            glm::vec3 position{0.0f}; // relocated
+            bool valid = false;
+            std::array<glm::vec3, 9> sh{};
+            std::array<float, 64> visibility{};
+            std::array<glm::vec3, 64> visibilityNormals{};
+            glm::vec4 skyVisibility{0.0f};
+            float sunVisibility = 1.0f;
+            glm::vec3 irradiance{0.0f};
+        };
+
+        // One probe at `probePosition`: relocation out of nearby surfaces, validity, the 8 x 8 visibility map, SH of the
+        // incoming light, sky and sun visibility and Baked lights' direct light. `inside` says whether the relocated probe
+        // still belongs to its volume.
+        ProbeBakeSample BakeProbe(const ProbeBakeContext &context, glm::vec3 probePosition,
+                                  const std::function<bool(glm::vec3)> &inside, std::size_t diagnosticsIndex)
+        {
+            const auto &[lights, sun, triangles, acceleration, settings, textureCache, environment, probeDirections,
+                         clearance, maxRay, liveSky, cancelRequested] = context;
+            ProbeBakeSample sample;
+            // Relocate near surfaces, then reject cells predominantly seeing back faces
+            // (inside closed solids). Never fill invalid cells with neighbouring light.
+            int backFaces = 0;
+            float closest = clearance;
+            glm::vec3 escape(0);
+            const auto placementDirections = GenerateSphereDirections(64);
+            for (const auto &direction : placementDirections) {
+                const auto hit = TraceScene(probePosition, direction, maxRay, triangles, acceleration, &textureCache);
+                if (!hit) continue;
+                const auto n = ComputeTriangleNormal(triangles[hit->triangleIndex]);
+                if (glm::dot(n, direction) > 0) ++backFaces;
+                else if (hit->distance < closest) { closest = hit->distance; escape = n * (clearance - closest); }
+            }
+            // Clearance must fit the local free space. In a narrow slot,
+            // moving away from one wall must not push a probe through the other.
+            const float escapeLength=glm::length(escape);
+            if (escapeLength>0.000001f) {
+                const auto opposite=TraceScene(probePosition,escape/escapeLength,escapeLength+clearance,
+                    triangles,acceleration,&textureCache);
+                if (opposite) escape*=std::min(1.0f,opposite->distance*.45f/escapeLength);
+            }
+            probePosition += escape;
+            bool valid = backFaces <= 16;
+            if (glm::length(escape) > 0) {
+                backFaces = 0;
+                for (const auto &direction : placementDirections) {
+                    const auto hit = TraceScene(probePosition, direction, maxRay, triangles, acceleration, &textureCache);
+                    if (hit && glm::dot(ComputeTriangleNormal(triangles[hit->triangleIndex]), direction) > 0) ++backFaces;
+                }
+                valid = backFaces <= 16;
+            }
+            valid = valid && inside(probePosition);
+            sample.position = probePosition;
+            sample.valid = valid;
+            if (!valid) return sample;
+            // Octahedral visibility is sampled independently from lighting quadrature.
+            for (int v = 0; v < 8; ++v) for (int u = 0; u < 8; ++u) {
+                glm::vec2 oct((u + 0.5f) / 4.0f - 1, (v + 0.5f) / 4.0f - 1);
+                glm::vec3 d(oct, 1 - std::abs(oct.x) - std::abs(oct.y));
+                if (d.z < 0) { d.x = (1 - std::abs(oct.y)) * (oct.x >= 0 ? 1 : -1); d.y = (1 - std::abs(oct.x)) * (oct.y >= 0 ? 1 : -1); }
+                d = glm::normalize(d);
+                const auto hit = TraceScene(probePosition, d, maxRay, triangles, acceleration, &textureCache);
+                sample.visibility[u + v * 8] = hit ? hit->distance : maxRay;
+                sample.visibilityNormals[u + v * 8] = hit ? ComputeTriangleNormal(triangles[hit->triangleIndex]) : glm::vec3(0);
+            }
+
+
+            glm::vec3 accumulatedIrradiance{0.0f};
+            glm::vec3 environmentSum(0),surfaceSum(0),emissionSum(0),incidentSum(0),albedoSum(0);
+            int surfaceHits=0;
+            std::size_t dominantTriangle=0; float dominantEnergy=0;
+            glm::vec3 dominantHit(0);
+            int escapeRays=0;
+            render::SkyVisibilityAccumulator skyVisibility;
+            float totalWeight = 0.0f;
+            std::size_t directionIndex = 0;
+            const auto accumulateSh = [&](glm::vec3 radiance, glm::vec3 direction) {
+                const float basis[] = {0.282095f, 0.488603f*direction.y, 0.488603f*direction.z, 0.488603f*direction.x,
+                    1.092548f*direction.x*direction.y, 1.092548f*direction.y*direction.z, 0.315392f*(3*direction.z*direction.z-1),
+                    1.092548f*direction.x*direction.z, 0.546274f*(direction.x*direction.x-direction.y*direction.y)};
+                for (int c = 0; c < 9; ++c)
+                    sample.sh[c] += radiance * (basis[c] * settings.probeBounceStrength *
+                        4.0f / static_cast<float>(probeDirections.size()) * (c == 0 ? 3.14159265f : c < 4 ? 2.0943951f : 0.78539816f));
+            };
+            for (const auto &direction : probeDirections)
+            {
+                if (IsBakeCancelled(cancelRequested))
+                {
+                    return sample;
+                }
+
+                const glm::vec3 environmentRadiance = directionIndex < environment.size() ? environment[directionIndex] : glm::vec3(0);
+                ++directionIndex;
+                const auto hit = TraceScene(probePosition, direction, std::numeric_limits<float>::max(), triangles, acceleration, &textureCache);
+                skyVisibility.Add(direction, !hit.has_value());
+                if (!hit.has_value()) {
+                    if (settings.logProbeDiagnostics) { environmentSum+=environmentRadiance*3.14159265f; ++escapeRays; }
+                    totalWeight += 1;
+                    if (liveSky) continue;
+                    accumulateSh(environmentRadiance * 3.14159265f, direction);
+                    accumulatedIrradiance += environmentRadiance * 3.14159265f * settings.probeBounceStrength;
+                    continue;
+                }
+
+                const auto &triangle = triangles[hit->triangleIndex];
+                const glm::vec3 hitPosition = triangle.worldPositions[0] * hit->barycentric.x + triangle.worldPositions[1] * hit->barycentric.y + triangle.worldPositions[2] * hit->barycentric.z;
+                const glm::vec3 hitGeometricNormal = ComputeTriangleNormal(triangle);
+                const glm::vec3 hitShadingNormal = ResolveInterpolatedNormal(triangle, hit->barycentric);
+                const float weight = glm::max(glm::dot(hitShadingNormal, -direction), 0.0f);
+                if (weight <= 0.0f)
+                {
+                    continue;
+                }
+
+                const float hitRayEpsilon = ResolveRayEpsilon(triangle);
+                const glm::vec3 directIrradiance = EvaluateStaticLightIrradiance(hitPosition, hitShadingNormal, hitGeometricNormal, hitRayEpsilon, lights, triangles, acceleration, textureCache, 1, true);
+                const auto albedo = SampleTriangleAlbedo(triangle, hit->barycentric, textureCache);
+                glm::vec3 radiance = directIrradiance * albedo + triangle.graphMaterial->emission * albedo * 3.14159265f;
+                if (triangle.graphMaterial->shaderGraphProgram)
+                {
+                    const auto surface = SampleBakeGraph(triangle, hit->barycentric);
+                    if (triangle.graphMaterial->shaderGraphProgram->data.header.y != 0) radiance = glm::vec3(surface.color) * 3.14159265f;
+                    radiance += surface.emission * 3.14159265f;
+                }
+                if (settings.logProbeDiagnostics) {
+                    const auto reflected=directIrradiance*albedo;
+                    surfaceSum+=reflected; emissionSum+=radiance-reflected;
+                    incidentSum+=directIrradiance; albedoSum+=albedo; ++surfaceHits;
+                    const float energy=glm::dot(radiance,glm::vec3(.2126f,.7152f,.0722f));
+                    if (energy>dominantEnergy) { dominantEnergy=energy; dominantTriangle=hit->triangleIndex; dominantHit=hitPosition; }
+                }
+                accumulateSh(radiance, direction);
+                accumulatedIrradiance += radiance * (weight * settings.probeBounceStrength);
+                totalWeight += weight;
+            }
+            // How much of the Mixed sun static geometry lets through: soft, like the lightmap's shadow mask.
+            if (sun)
+            {
+                const auto path = ResolveBakeLightPath(*sun, probePosition, clearance);
+                sample.sunVisibility = TraceBakeLightVisibility(*sun, probePosition, path, triangles,
+                    acceleration, textureCache, kSunVisibilitySamples, false);
+            }
+            // Baked lights have no realtime contribution, so dynamic objects take their direct light from the
+            // probes: each adds its irradiance from one direction, projected as accumulateSh projects a quadrature
+            // sample (E0 * Y(l) * A, with no bounce scale).
+            for (const auto &light : lights)
+            {
+                if (light.mode != render::LightBakeMode::Baked)
+                    continue;
+                const auto path = ResolveBakeLightPath(light, probePosition, clearance);
+                if (path.attenuation <= 0.0f)
+                    continue;
+                const float visibility = TraceBakeLightVisibility(light, probePosition, path, triangles, acceleration,
+                                                                  textureCache, 4, true);
+                const glm::vec3 irradiance = light.color * (light.intensity * path.attenuation * visibility);
+                if (irradiance == glm::vec3(0.0f))
+                    continue;
+                const auto &l = path.direction;
+                const float basis[] = {0.282095f, 0.488603f*l.y, 0.488603f*l.z, 0.488603f*l.x,
+                    1.092548f*l.x*l.y, 1.092548f*l.y*l.z, 0.315392f*(3*l.z*l.z-1), 1.092548f*l.x*l.z, 0.546274f*(l.x*l.x-l.y*l.y)};
+                for (int c = 0; c < 9; ++c)
+                    sample.sh[c] += irradiance * (basis[c] *
+                        (c == 0 ? 3.14159265f : c < 4 ? 2.0943951f : 0.78539816f));
+            }
+
+            if (totalWeight > 0.0f)
+            {
+                sample.irradiance = accumulatedIrradiance / totalWeight;
+            }
+            sample.skyVisibility = skyVisibility.Result();
+            if (settings.logProbeDiagnostics) {
+                const auto luminance=[](glm::vec3 value){ return glm::dot(value,glm::vec3(.2126f,.7152f,.0722f)); };
+                const auto factor=settings.probeBounceStrength/static_cast<float>(probeDirections.size());
+                std::ostringstream report;
+                report << "ProbeSource index=" << diagnosticsIndex << " position=" << probePosition.x << ',' << probePosition.y << ',' << probePosition.z
+                    << " sky=" << luminance(environmentSum)*factor << " reflected=" << luminance(surfaceSum)*factor
+                    << " emission=" << luminance(emissionSum)*factor << " escapeRays=" << escapeRays << '/' << probeDirections.size();
+                // Separates unlit hit points from black albedo when reflected light is zero.
+                if (surfaceHits>0) report << " surfaceHits=" << surfaceHits
+                    << " meanIncident=" << luminance(incidentSum)/surfaceHits << " meanAlbedo=" << luminance(albedoSum)/surfaceHits;
+                if (dominantEnergy>0) {
+                    const auto &source=triangles[dominantTriangle];
+                    report << " brightestSurface=" << (source.meshComponent && source.meshComponent->GetOwner() ? source.meshComponent->GetOwner()->GetName() : "terrain/foliage")
+                        << " material=" << (source.albedoTexture ? source.albedoTexture->GetFilePath() : "untextured")
+                        << " hit=" << dominantHit.x << ',' << dominantHit.y << ',' << dominantHit.z;
+                }
+                LogBakeMessage(report.str());
+            }
+            return sample;
+        }
 
         // `sun` is the Mixed directional light whose static shadows are baked (FindShadowMaskLight), or null: each
         // probe records how much of it reaches the probe, shadowmask's static shadow for surfaces without lightmaps.
@@ -169,6 +386,8 @@ namespace PlutoGE::scene
                 return static_cast<std::size_t>(x + probeVolume.resolution.x * (y + probeVolume.resolution.y * z));
             };
 
+            const ProbeBakeContext context{lights, sun, triangles, acceleration, settings, textureCache, environment,
+                                           probeDirections, clearance, maxRay, liveSky, cancelRequested};
             LogBakeMessage("Probe volume using " + std::to_string(workerCount) + " worker(s) across " + std::to_string(probeCount) + " cell(s).");
             ParallelFor(probeCount, workerCount, [&](std::size_t probeIndex, std::size_t workerIndex)
                         {
@@ -189,178 +408,89 @@ namespace PlutoGE::scene
                     (static_cast<float>(y) + 0.5f) / static_cast<float>(probeVolume.resolution.y),
                     (static_cast<float>(z) + 0.5f) / static_cast<float>(probeVolume.resolution.z));
                 glm::vec3 probePosition = probeVolume.GridToWorld(uvw);
-                // Relocate near surfaces, then reject cells predominantly seeing back faces
-                // (inside closed solids). Never fill invalid cells with neighbouring light.
-                int backFaces = 0;
-                float closest = clearance;
-                glm::vec3 escape(0);
-                const auto placementDirections = GenerateSphereDirections(64);
-                for (const auto &direction : placementDirections) {
-                    const auto hit = TraceScene(probePosition, direction, maxRay, triangles, acceleration, &textureCache);
-                    if (!hit) continue;
-                    const auto n = ComputeTriangleNormal(triangles[hit->triangleIndex]);
-                    if (glm::dot(n, direction) > 0) ++backFaces;
-                    else if (hit->distance < closest) { closest = hit->distance; escape = n * (clearance - closest); }
-                }
-                // Clearance must fit the local free space. In a narrow slot,
-                // moving away from one wall must not push a probe through the other.
-                const float escapeLength=glm::length(escape);
-                if (escapeLength>0.000001f) {
-                    const auto opposite=TraceScene(probePosition,escape/escapeLength,escapeLength+clearance,
-                        triangles,acceleration,&textureCache);
-                    if (opposite) escape*=std::min(1.0f,opposite->distance*.45f/escapeLength);
-                }
-                probePosition += escape;
-                bool valid = backFaces <= 16;
-                if (glm::length(escape) > 0) {
-                    backFaces = 0;
-                    for (const auto &direction : placementDirections) {
-                        const auto hit = TraceScene(probePosition, direction, maxRay, triangles, acceleration, &textureCache);
-                        if (hit && glm::dot(ComputeTriangleNormal(triangles[hit->triangleIndex]), direction) > 0) ++backFaces;
-                    }
-                    valid = backFaces <= 16;
-                }
-                const auto relocatedGridPosition=probeVolume.WorldToGrid(probePosition);
-                valid = valid && glm::all(glm::greaterThanEqual(relocatedGridPosition,glm::vec3(0))) &&
-                    glm::all(glm::lessThanEqual(relocatedGridPosition,glm::vec3(1)));
-                probeVolume.positions[probeIndex] = glm::vec4(probePosition, valid ? 1.0f : 0.0f);
-                if (!valid) return;
-                // Octahedral visibility is sampled independently from lighting quadrature.
-                for (int v = 0; v < 8; ++v) for (int u = 0; u < 8; ++u) {
-                    glm::vec2 oct((u + 0.5f) / 4.0f - 1, (v + 0.5f) / 4.0f - 1);
-                    glm::vec3 d(oct, 1 - std::abs(oct.x) - std::abs(oct.y));
-                    if (d.z < 0) { d.x = (1 - std::abs(oct.y)) * (oct.x >= 0 ? 1 : -1); d.y = (1 - std::abs(oct.x)) * (oct.y >= 0 ? 1 : -1); }
-                    d = glm::normalize(d);
-                    const auto hit = TraceScene(probePosition, d, maxRay, triangles, acceleration, &textureCache);
-                    probeVolume.visibility[probeIndex][u + v * 8] = hit ? hit->distance : maxRay;
-                    probeVolume.visibilityNormals[probeIndex][u + v * 8] = hit ? ComputeTriangleNormal(triangles[hit->triangleIndex]) : glm::vec3(0);
-                }
-
-
-                glm::vec3 accumulatedIrradiance{0.0f};
-                glm::vec3 environmentSum(0),surfaceSum(0),emissionSum(0),incidentSum(0),albedoSum(0);
-                int surfaceHits=0;
-                std::size_t dominantTriangle=0; float dominantEnergy=0;
-                glm::vec3 dominantHit(0);
-                int escapeRays=0;
-                render::SkyVisibilityAccumulator skyVisibility;
-                float totalWeight = 0.0f;
-                std::size_t directionIndex = 0;
-                const auto accumulateSh = [&](glm::vec3 radiance, glm::vec3 direction) {
-                    const float basis[] = {0.282095f, 0.488603f*direction.y, 0.488603f*direction.z, 0.488603f*direction.x,
-                        1.092548f*direction.x*direction.y, 1.092548f*direction.y*direction.z, 0.315392f*(3*direction.z*direction.z-1),
-                        1.092548f*direction.x*direction.z, 0.546274f*(direction.x*direction.x-direction.y*direction.y)};
-                    for (int c = 0; c < 9; ++c)
-                        probeVolume.sphericalHarmonics[probeIndex][c] += radiance * (basis[c] * settings.probeBounceStrength *
-                            4.0f / static_cast<float>(probeDirections.size()) * (c == 0 ? 3.14159265f : c < 4 ? 2.0943951f : 0.78539816f));
-                };
-                for (const auto &direction : probeDirections)
-                {
-                    if (IsBakeCancelled(cancelRequested))
-                    {
-                        return;
-                    }
-
-                    const glm::vec3 environmentRadiance = directionIndex < environment.size() ? environment[directionIndex] : glm::vec3(0);
-                    ++directionIndex;
-                    const auto hit = TraceScene(probePosition, direction, std::numeric_limits<float>::max(), triangles, acceleration, &textureCache);
-                    skyVisibility.Add(direction, !hit.has_value());
-                    if (!hit.has_value()) {
-                        if (settings.logProbeDiagnostics) { environmentSum+=environmentRadiance*3.14159265f; ++escapeRays; }
-                        totalWeight += 1;
-                        if (liveSky) continue;
-                        accumulateSh(environmentRadiance * 3.14159265f, direction);
-                        accumulatedIrradiance += environmentRadiance * 3.14159265f * settings.probeBounceStrength;
-                        continue;
-                    }
-
-                    const auto &triangle = triangles[hit->triangleIndex];
-                    const glm::vec3 hitPosition = triangle.worldPositions[0] * hit->barycentric.x + triangle.worldPositions[1] * hit->barycentric.y + triangle.worldPositions[2] * hit->barycentric.z;
-                    const glm::vec3 hitGeometricNormal = ComputeTriangleNormal(triangle);
-                    const glm::vec3 hitShadingNormal = ResolveInterpolatedNormal(triangle, hit->barycentric);
-                    const float weight = glm::max(glm::dot(hitShadingNormal, -direction), 0.0f);
-                    if (weight <= 0.0f)
-                    {
-                        continue;
-                    }
-
-                    const float hitRayEpsilon = ResolveRayEpsilon(triangle);
-                    const glm::vec3 directIrradiance = EvaluateStaticLightIrradiance(hitPosition, hitShadingNormal, hitGeometricNormal, hitRayEpsilon, lights, triangles, acceleration, textureCache, 1, true);
-                    const auto albedo = SampleTriangleAlbedo(triangle, hit->barycentric, textureCache);
-                    glm::vec3 radiance = directIrradiance * albedo + triangle.graphMaterial->emission * albedo * 3.14159265f;
-                    if (triangle.graphMaterial->shaderGraphProgram)
-                    {
-                        const auto surface = SampleBakeGraph(triangle, hit->barycentric);
-                        if (triangle.graphMaterial->shaderGraphProgram->data.header.y != 0) radiance = glm::vec3(surface.color) * 3.14159265f;
-                        radiance += surface.emission * 3.14159265f;
-                    }
-                    if (settings.logProbeDiagnostics) {
-                        const auto reflected=directIrradiance*albedo;
-                        surfaceSum+=reflected; emissionSum+=radiance-reflected;
-                        incidentSum+=directIrradiance; albedoSum+=albedo; ++surfaceHits;
-                        const float energy=glm::dot(radiance,glm::vec3(.2126f,.7152f,.0722f));
-                        if (energy>dominantEnergy) { dominantEnergy=energy; dominantTriangle=hit->triangleIndex; dominantHit=hitPosition; }
-                    }
-                    accumulateSh(radiance, direction);
-                    accumulatedIrradiance += radiance * (weight * settings.probeBounceStrength);
-                    totalWeight += weight;
-                }
-                // How much of the Mixed sun static geometry lets through: soft, like the lightmap's shadow mask.
-                if (sun)
-                {
-                    const auto path = ResolveBakeLightPath(*sun, probePosition, clearance);
-                    probeVolume.sunVisibility[probeIndex] = TraceBakeLightVisibility(*sun, probePosition, path, triangles,
-                        acceleration, textureCache, kSunVisibilitySamples, false);
-                }
-                // Baked lights have no realtime contribution, so dynamic objects take their direct light from the
-                // probes: each adds its irradiance from one direction, projected as accumulateSh projects a quadrature
-                // sample (E0 * Y(l) * A, with no bounce scale).
-                for (const auto &light : lights)
-                {
-                    if (light.mode != render::LightBakeMode::Baked)
-                        continue;
-                    const auto path = ResolveBakeLightPath(light, probePosition, clearance);
-                    if (path.attenuation <= 0.0f)
-                        continue;
-                    const float visibility = TraceBakeLightVisibility(light, probePosition, path, triangles, acceleration,
-                                                                      textureCache, 4, true);
-                    const glm::vec3 irradiance = light.color * (light.intensity * path.attenuation * visibility);
-                    if (irradiance == glm::vec3(0.0f))
-                        continue;
-                    const auto &l = path.direction;
-                    const float basis[] = {0.282095f, 0.488603f*l.y, 0.488603f*l.z, 0.488603f*l.x,
-                        1.092548f*l.x*l.y, 1.092548f*l.y*l.z, 0.315392f*(3*l.z*l.z-1), 1.092548f*l.x*l.z, 0.546274f*(l.x*l.x-l.y*l.y)};
-                    for (int c = 0; c < 9; ++c)
-                        probeVolume.sphericalHarmonics[probeIndex][c] += irradiance * (basis[c] *
-                            (c == 0 ? 3.14159265f : c < 4 ? 2.0943951f : 0.78539816f));
-                }
-
-                if (totalWeight > 0.0f)
-                {
-                    probeVolume.irradiance[flatten(x, y, z)] = accumulatedIrradiance / totalWeight;
-                }
-                probeVolume.skyVisibility[probeIndex] = skyVisibility.Result();
-                if (settings.logProbeDiagnostics) {
-                    const auto luminance=[](glm::vec3 value){ return glm::dot(value,glm::vec3(.2126f,.7152f,.0722f)); };
-                    const auto factor=settings.probeBounceStrength/static_cast<float>(probeDirections.size());
-                    std::ostringstream report;
-                    report << "ProbeSource index=" << probeIndex << " position=" << probePosition.x << ',' << probePosition.y << ',' << probePosition.z
-                        << " sky=" << luminance(environmentSum)*factor << " reflected=" << luminance(surfaceSum)*factor
-                        << " emission=" << luminance(emissionSum)*factor << " escapeRays=" << escapeRays << '/' << probeDirections.size();
-                    // Separates unlit hit points from black albedo when reflected light is zero.
-                    if (surfaceHits>0) report << " surfaceHits=" << surfaceHits
-                        << " meanIncident=" << luminance(incidentSum)/surfaceHits << " meanAlbedo=" << luminance(albedoSum)/surfaceHits;
-                    if (dominantEnergy>0) {
-                        const auto &source=triangles[dominantTriangle];
-                        report << " brightestSurface=" << (source.meshComponent && source.meshComponent->GetOwner() ? source.meshComponent->GetOwner()->GetName() : "terrain/foliage")
-                            << " material=" << (source.albedoTexture ? source.albedoTexture->GetFilePath() : "untextured")
-                            << " hit=" << dominantHit.x << ',' << dominantHit.y << ',' << dominantHit.z;
-                    }
-                    LogBakeMessage(report.str());
-                }
+                const auto sample = BakeProbe(context, probePosition, [&](glm::vec3 position) {
+                    const auto grid = probeVolume.WorldToGrid(position);
+                    return glm::all(glm::greaterThanEqual(grid, glm::vec3(0))) && glm::all(glm::lessThanEqual(grid, glm::vec3(1)));
+                }, probeIndex);
+                probeVolume.positions[probeIndex] = glm::vec4(sample.position, sample.valid ? 1.0f : 0.0f);
+                if (!sample.valid) return;
+                probeVolume.visibility[probeIndex] = sample.visibility;
+                probeVolume.visibilityNormals[probeIndex] = sample.visibilityNormals;
+                probeVolume.sphericalHarmonics[probeIndex] = sample.sh;
+                if (sun) probeVolume.sunVisibility[probeIndex] = sample.sunVisibility;
+                probeVolume.irradiance[flatten(x, y, z)] = sample.irradiance;
+                probeVolume.skyVisibility[probeIndex] = sample.skyVisibility;
                 });
 
             return probeVolume;
+        }
+
+        // An Adaptive Probe Volume: bricks planned around the static triangles (PlanAdaptiveProbeVolume), every probe
+        // baked as a grid probe is (BakeProbe), then stitched across changes of level.
+        AdaptiveBakeOutput BuildAdaptiveProbeVolume(const AdaptiveBakeRequest &request, const std::vector<BakeLight> &lights,
+                                                    const BakeLight *sun, const std::vector<BakeTriangle> &triangles,
+                                                    const BakeAccelerationStructure &acceleration,
+                                                    const std::unordered_map<render::Texture *, CpuTextureData> &textureCache,
+                                                    const std::vector<glm::vec3> &environment,
+                                                    const std::shared_ptr<std::atomic<bool>> &cancelRequested)
+        {
+            AdaptiveBakeOutput output;
+            output.entity = request.entity;
+            const auto &settings = request.settings;
+            if (triangles.empty() || settings.probeBounceStrength <= 0.0f)
+                return output;
+            const auto planStart = std::chrono::steady_clock::now();
+            std::vector<glm::vec3> corners;
+            corners.reserve(triangles.size() * 3);
+            for (const auto &triangle : triangles)
+                corners.insert(corners.end(), std::begin(triangle.worldPositions), std::end(triangle.worldPositions));
+            auto planned = PlanAdaptiveProbeVolume(request.layout, corners, &output.message);
+            LogBakeTiming("Adaptive probe layout", planStart);
+            if (!planned)
+                return output;
+            auto &volume = *planned;
+            LogBakeMessage("Adaptive probe volume: " + std::to_string(volume.ProbeCount()) + " probe(s) in " +
+                           std::to_string(volume.bricks.size()) + " brick(s), " + std::to_string(volume.levels) +
+                           " level(s), finest spacing " + std::to_string(volume.spacing) + ".");
+            const auto probeDirections = GenerateSphereDirections(std::clamp(settings.probeDirectionCount, 64, 4096));
+            const float clearance = std::clamp(settings.probeSurfaceClearance, 0.001f, std::min(0.05f, volume.spacing * 0.1f));
+            const float maxRay = glm::length(volume.size);
+            const bool liveSky = settings.probeLiveSky;
+            const ProbeBakeContext context{lights, sun, triangles, acceleration, settings, textureCache, environment,
+                                           probeDirections, clearance, maxRay, liveSky, cancelRequested};
+            volume.skyIrradianceScale = liveSky ? settings.probeBounceStrength * 3.14159265f : 0.0f;
+            volume.hasSkyVisibility = true;
+            volume.hasSunVisibility = sun != nullptr;
+            volume.sunVisibilityDirection = sun ? sun->direction : glm::vec3(0.0f);
+            // A relocated probe stays within a cell of the box.
+            const glm::vec3 low = volume.origin - volume.spacing, high = volume.origin + volume.size + volume.spacing;
+            const auto inside = [&](glm::vec3 position) {
+                return glm::all(glm::greaterThanEqual(position, low)) && glm::all(glm::lessThanEqual(position, high));
+            };
+            const auto bakeStart = std::chrono::steady_clock::now();
+            const std::size_t probeCount = volume.ProbeCount();
+            const std::size_t workerCount = ResolveBakeWorkerCount(probeCount, kMinProbeCellsPerBakeWorker);
+            ParallelFor(probeCount, workerCount, [&](std::size_t probeIndex, std::size_t)
+            {
+                if (IsBakeCancelled(cancelRequested))
+                    return;
+                const glm::vec3 lattice = volume.LatticePosition(volume.probeLattice[probeIndex]);
+                const auto sample = BakeProbe(context, lattice, inside, probeIndex);
+                AdaptiveProbe probe;
+                probe.valid = sample.valid;
+                probe.offset = sample.position - lattice;
+                probe.sh = sample.sh;
+                probe.skyVisibility = sample.skyVisibility;
+                probe.sunVisibility = sample.sunVisibility;
+                probe.distances = sample.visibility;
+                volume.SetProbe(probeIndex, probe); // each probe writes its own texels
+            });
+            LogBakeTiming("Adaptive probes", bakeStart);
+            if (IsBakeCancelled(cancelRequested))
+                return output;
+            StitchAdaptiveProbeVolume(volume);
+            output.volume = std::move(volume);
+            return output;
         }
 
         // The scene's Baked Lighting component, created (on a new "Baked Lighting" object) when the scene has none.
@@ -473,6 +603,9 @@ namespace PlutoGE::scene
                 for (const auto *volume:scene.GetAmbientLightVolumes())
                     if (std::find(directionCounts.begin(),directionCounts.end(),volume->GetDirectionCount())==directionCounts.end())
                         directionCounts.push_back(volume->GetDirectionCount());
+                for (const auto *volume:scene.GetAdaptiveProbeVolumes())
+                    if (std::find(directionCounts.begin(),directionCounts.end(),volume->GetDirectionCount())==directionCounts.end())
+                        directionCounts.push_back(volume->GetDirectionCount());
                 for (const auto count:directionCounts) {
                     auto &environment=preparedBake.probeEnvironments[count];
                     const auto directions=GenerateSphereDirections(count);
@@ -574,13 +707,32 @@ namespace PlutoGE::scene
                     local.probeLiveSky=volume->GetSkyLighting()==AmbientSkyLighting::Live && preparedBake.physicalSkyEnvironment;
                     preparedBake.probeRequests.push_back({volume->GetOwner()->GetID(),local,index+1});
                 }
-            const bool hasComponents=!scene.GetAmbientLightVolumes().empty() || sectionVolumes;
-            if ((settings.ambientVolumeEntity || (settings.probesOnly && settings.bakeProbeVolume && hasComponents)) && preparedBake.probeRequests.empty()) {
+            // Adaptive probe volumes of the scene's own (one is drawn: Scene::GetActiveAdaptiveProbeVolume).
+            const auto adaptiveVolumes = scene.GetAdaptiveProbeVolumes();
+            if (settings.bakeProbeVolume)
+                for (auto *volume : adaptiveVolumes) {
+                    if (!volume->IsEnabled() || !volume->GetOwner()->IsActive()) continue;
+                    if (settings.ambientVolumeEntity && volume->GetOwner()->GetID()!=settings.ambientVolumeEntity) continue;
+                    AdaptiveBakeRequest request;
+                    request.entity = volume->GetOwner()->GetID();
+                    request.settings = settings;
+                    request.settings.probeSurfaceClearance = volume->GetSurfaceClearance();
+                    request.settings.probeDirectionCount = volume->GetDirectionCount();
+                    request.settings.probeLiveSky = volume->GetSkyLighting()==AmbientSkyLighting::Live && preparedBake.physicalSkyEnvironment;
+                    volume->GetWorldBounds(request.layout.origin, request.layout.size);
+                    request.layout.spacing = volume->GetProbeSpacing();
+                    request.layout.levels = volume->GetDetailLevels();
+                    request.layout.probeBudget = static_cast<std::size_t>(volume->GetProbeBudget());
+                    preparedBake.adaptiveRequests.push_back(std::move(request));
+                }
+            const bool anyRequest = !preparedBake.probeRequests.empty() || !preparedBake.adaptiveRequests.empty();
+            const bool hasComponents=!scene.GetAmbientLightVolumes().empty() || sectionVolumes || !adaptiveVolumes.empty();
+            if ((settings.ambientVolumeEntity || (settings.probesOnly && settings.bakeProbeVolume && hasComponents)) && !anyRequest) {
                 outImmediateResult.message="Ambient volume is missing, disabled or inactive.";
                 return std::nullopt;
             }
-            preparedBake.shouldStoreProbeVolume = settings.bakeProbeVolume && (!hasComponents || !preparedBake.probeRequests.empty());
-            preparedBake.probeVolumesInactive = settings.bakeProbeVolume && hasComponents && preparedBake.probeRequests.empty();
+            preparedBake.shouldStoreProbeVolume = settings.bakeProbeVolume && (!hasComponents || anyRequest);
+            preparedBake.probeVolumesInactive = settings.bakeProbeVolume && hasComponents && !anyRequest;
             if (preparedBake.shouldStoreProbeVolume)
             {
                 LogBakeMessage("Baking probe volume for dynamic objects.");
@@ -632,19 +784,30 @@ namespace PlutoGE::scene
                         settings, preparedBake.albedoTextureCache,
                         environment!=preparedBake.probeEnvironments.end() ? environment->second : emptyEnvironment, cancelRequested);
                 };
-                if (preparedBake.probeRequests.empty()) output.probeVolume=bakeVolume(preparedBake.settings);
+                if (preparedBake.probeRequests.empty() && preparedBake.adaptiveRequests.empty())
+                    output.probeVolume=bakeVolume(preparedBake.settings);
                 else for (const auto &request:preparedBake.probeRequests) {
                     if (IsBakeCancelled(cancelRequested)) break;
                     auto volume=bakeVolume(request.settings);
                     if (output.componentVolumes.empty()) output.probeVolume=volume;
                     output.componentVolumes.push_back({request.section,request.entity,std::move(volume)});
                 }
+                for (const auto &request : preparedBake.adaptiveRequests) {
+                    if (IsBakeCancelled(cancelRequested)) break;
+                    const auto environment=preparedBake.probeEnvironments.find(std::clamp(request.settings.probeDirectionCount,64,4096));
+                    static const std::vector<glm::vec3> emptyEnvironment;
+                    const BakeLight *sun = preparedBake.shadowMaskLight >= 0
+                        ? &preparedBake.lights[static_cast<std::size_t>(preparedBake.shadowMaskLight)] : nullptr;
+                    output.adaptiveVolumes.push_back(BuildAdaptiveProbeVolume(request, preparedBake.lights, sun,
+                        preparedBake.triangles, preparedBake.acceleration, preparedBake.albedoTextureCache,
+                        environment!=preparedBake.probeEnvironments.end() ? environment->second : emptyEnvironment, cancelRequested));
+                }
                 LogBakeTiming("Probe volume", probeBakeStart);
                 if (IsBakeCancelled(cancelRequested))
                 {
                     output.cancelled = true;
                 }
-                else if (!output.probeVolume.IsValid())
+                else if (!output.probeVolume.IsValid() && output.adaptiveVolumes.empty())
                 {
                     LogBakeMessage("Probe volume bake produced no valid samples.");
                 }
@@ -749,7 +912,7 @@ namespace PlutoGE::scene
                 message << "Generated " << result.bakedProbeCount << " probe samples.";
             else if (preparedBake.probeVolumesInactive)
                 message << "No probes: the Ambient Light Volume is disabled or its object is inactive.";
-            else if (preparedBake.shouldStoreProbeVolume)
+            else if (preparedBake.shouldStoreProbeVolume && preparedBake.adaptiveRequests.empty())
                 message << "No probe samples were baked: every probe was inside geometry.";
             const auto &report = preparedBake.lightmapReport;
             result.warnings = !report.withoutUvs.empty() || !report.unusableUvs.empty();
@@ -821,6 +984,18 @@ namespace PlutoGE::scene
                 scene.SetBakedProbeVolume(output.probeVolume);
                 scene.GetAmbientLightVolumes().front()->Configure(preparedBake.settings.probeSpacing,
                     preparedBake.settings.probeSurfaceClearance,preparedBake.settings.maxProbeCount,preparedBake.settings.probeDirectionCount);
+            }
+
+            // The editor saves new adaptive volumes into the project and names their files (SaveBakedLightmaps).
+            int adaptiveProbeCount=0;
+            std::string adaptiveMessages;
+            for (const auto &adaptive : output.adaptiveVolumes) {
+                if (!adaptive.message.empty()) adaptiveMessages += " " + adaptive.message;
+                auto *entity=scene.FindEntityByID(adaptive.entity);
+                auto *component=entity ? entity->GetComponent<AdaptiveProbeVolumeComponent>() : nullptr;
+                if (!component || !adaptive.volume.IsValid()) continue;
+                adaptiveProbeCount+=static_cast<int>(adaptive.volume.ProbeCount());
+                component->SetBakedVolume(adaptive.volume);
             }
 
             int componentProbeCount=-1;
@@ -897,6 +1072,15 @@ namespace PlutoGE::scene
             }
             SceneBakeResult result = BuildBakeResult(preparedBake, output.probeVolume, output.elapsedMs, componentProbeCount,
                                                      lightmappedDraws);
+            if (!output.adaptiveVolumes.empty())
+            {
+                const auto rest = result.message.find_first_not_of(' ');
+                result.message = "Adaptive probes: " + std::to_string(adaptiveProbeCount) + "." + adaptiveMessages +
+                                 (rest == std::string::npos ? std::string() : " " + result.message.substr(rest));
+                result.warnings = result.warnings || !adaptiveMessages.empty();
+                if (adaptiveProbeCount > 0)
+                    result.succeeded = true;
+            }
             LogBakeTiming("Finalize", finalizationStart);
             LogBakeMessage(result.message);
             return result;

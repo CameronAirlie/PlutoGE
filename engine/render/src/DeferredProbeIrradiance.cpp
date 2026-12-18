@@ -18,7 +18,8 @@ namespace PlutoGE::render
         // Bindings declared by DiffuseProbeResolve.slang and SceneLightingParameters.slang.
         constexpr std::uint32_t SceneParametersSlot = 0, ResolveParametersSlot = 1, DepthSlot = 2, NormalSlot = 3,
                                 AlbedoSlot = 4, MaterialSlot = 5, ReducedSlot = 7, ReducedSkyVisibilitySlot = 8,
-                                EnvironmentSpecularSlot = 9, ProbeAtlasSlot = 31;
+                                EnvironmentSpecularSlot = 9, ProbeAtlasSlot = 31,
+                                AdaptiveIndexSlot = 28, AdaptiveDataSlot = 29;
 
         rhi::GraphicsPipelineDescriptor FullscreenPipeline(const DeferredProbeIrradiance::Shaders &shaders,
                                                            const rhi::GraphicsPipelineDescriptor::ShaderCode &fragment,
@@ -35,7 +36,9 @@ namespace PlutoGE::render
             descriptor.resourceBindings = {
                 {SceneParametersSlot, 0, SceneParametersSlot, rhi::ResourceBindingType::UniformBuffer, rhi::ShaderStageMask::Fragment},
                 {ResolveParametersSlot, 0, ResolveParametersSlot, rhi::ResourceBindingType::UniformBuffer, rhi::ShaderStageMask::Fragment},
-                {ProbeAtlasSlot, 0, ProbeAtlasSlot, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment}};
+                {ProbeAtlasSlot, 0, ProbeAtlasSlot, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment},
+                {AdaptiveIndexSlot, 0, AdaptiveIndexSlot, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment},
+                {AdaptiveDataSlot, 0, AdaptiveDataSlot, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment}};
             for (const auto slot : {DepthSlot, NormalSlot, AlbedoSlot, MaterialSlot, ReducedSlot})
                 descriptor.resourceBindings.push_back({slot, 0, slot, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment});
             if (reflections)
@@ -145,6 +148,8 @@ namespace PlutoGE::render
             commands.BindUniformBuffer(SceneParametersSlot, frame.sceneParameters);
             commands.BindUniformBuffer(ResolveParametersSlot, m_parameters.Get());
             commands.BindTexture(ProbeAtlasSlot, frame.probeAtlas, frame.probeSampler);
+            commands.BindTexture(AdaptiveIndexSlot, frame.adaptiveIndex, frame.indexSampler);
+            commands.BindTexture(AdaptiveDataSlot, frame.adaptiveData, frame.probeSampler);
             commands.BindTexture(DepthSlot, frame.depth, frame.screenSampler);
             commands.BindTexture(NormalSlot, frame.normal, frame.screenSampler);
             commands.BindTexture(AlbedoSlot, frame.albedo, frame.screenSampler);

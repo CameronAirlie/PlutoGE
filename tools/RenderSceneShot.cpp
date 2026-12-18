@@ -18,6 +18,8 @@
 #include "PlutoGE/scene/Entity.h"
 #include "PlutoGE/scene/Scene.h"
 #include "PlutoGE/scene/SceneBaker.h"
+#include "PlutoGE/scene/components/AdaptiveProbeVolumeComponent.h"
+#include "PlutoGE/scene/AdaptiveProbeVolume.h"
 #include "PlutoGE/scene/SceneSerializer.h"
 #include "PlutoGE/render/RenderSceneFrontend.h"
 #include "PlutoGE/scene/components/AnimationComponent.h"
@@ -37,6 +39,9 @@
 #include <vector>
 #include <fstream>
 #include <iostream>
+#include <chrono>
+#include <functional>
+#include <algorithm>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -45,7 +50,9 @@
 // size, optional particle pre-simulation, and it can bake ambient light volumes into a scene
 // copy. Managed scripts, physics, UI and audio do not run.
 //   PlutoGERenderSceneShot <project-root> <scene> <output.ppm> <camera-name> [--simulate seconds] [--time seconds] [--size WxH]
-//   PlutoGERenderSceneShot <project-root> <scene> --bake-ambient <output.plutoscene>
+//   PlutoGERenderSceneShot <project-root> <scene> --bake-ambient <output.plutoscene> [--fit-adaptive spacing [levels]]
+//     Adaptive probe volumes are written beside the output (<output>.plutoprobes); --fit-adaptive first adds one fitted
+//     to the static meshes (docs/ADAPTIVE_PROBE_VOLUMES.md), for trying one on a level without editing it.
 //   PlutoGERenderSceneShot <project-root> <scene> --bake-lighting <output.plutoscene>   (lightmaps + ambient volumes)
 //   PlutoGERenderSceneShot <project-root> <scene> <output.tga|ppm> --top-down <layout.plutomap> [--size N]
 // --top-down renders a north-up orthographic view of exactly the square a baked .plutomap covers,
@@ -128,8 +135,59 @@ int main(int argc, char **argv) try
         settings.bakeProbeVolume = true;
         settings.ambientVolumeEntity = 0;
         settings.probeBounceStrength = std::max(settings.probeBounceStrength, 1.0f);
+        if (argc > 6 && std::string_view(argv[5]) == "--fit-adaptive")
+        {
+            glm::vec3 low(std::numeric_limits<float>::max()), high(std::numeric_limits<float>::lowest());
+            const std::function<void(const scene::Entity *)> visit = [&](const scene::Entity *entity) {
+                if (const auto *meshComponent = entity->GetComponent<scene::MeshComponent>();
+                    meshComponent && meshComponent->IsStatic() && meshComponent->GetMesh())
+                {
+                    const auto transform = entity->GetWorldTransform();
+                    const auto &bounds = meshComponent->GetMesh()->GetBounds();
+                    const float scale = std::max({glm::length(glm::vec3(transform[0])), glm::length(glm::vec3(transform[1])),
+                                                  glm::length(glm::vec3(transform[2]))});
+                    const glm::vec3 center(transform * glm::vec4(bounds.center, 1.0f));
+                    low = glm::min(low, center - bounds.radius * scale);
+                    high = glm::max(high, center + bounds.radius * scale);
+                }
+                for (const auto *child : entity->GetChildren()) visit(child);
+            };
+            for (const auto *root : world->GetRootEntities()) visit(root);
+            if (glm::any(glm::greaterThan(low, high)))
+                throw std::runtime_error("--fit-adaptive: the scene has no static meshes");
+            auto entity = std::make_unique<scene::Entity>();
+            entity->SetName("Adaptive Probe Volume");
+            entity->SetPosition((low + high) * 0.5f);
+            auto *adaptive = entity->CreateComponent<scene::AdaptiveProbeVolumeComponent>();
+            adaptive->SetSize(high - low);
+            adaptive->Configure(std::stof(argv[6]), argc > 7 ? std::stoi(argv[7]) : 3,
+                                scene::AdaptiveProbeVolumeComponent::kDefaultBudget, 128, 0.02f);
+            world->AddEntity(std::move(entity));
+            std::cout << "Fitted an adaptive probe volume of " << (high - low).x << " x " << (high - low).y << " x "
+                      << (high - low).z << '\n';
+        }
+        const auto start = std::chrono::steady_clock::now();
         const auto result = scene::SceneBaker().Bake(*world, settings);
         std::cout << result.message << '\n';
+        std::cout << "Bake wall time: " << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() << " s\n";
+        {
+            const auto output = std::filesystem::absolute(argv[4]);
+            int count = 0;
+            for (auto *adaptive : world->GetAdaptiveProbeVolumes())
+            {
+                const auto &volume = adaptive->GetBakedVolume();
+                if (!volume) continue;
+                auto path = output;
+                path.replace_filename(output.stem().string() + (count++ ? "_" + std::to_string(count) : std::string()) +
+                                      scene::kAdaptiveProbeFileExtension);
+                if (!scene::WriteAdaptiveProbeFile(path, *volume, &error))
+                    throw std::runtime_error(error);
+                adaptive->SetDataReference(path.generic_string());
+                std::cout << "Saved adaptive probes " << path.string() << ": " << volume->ProbeCount() << " probes in "
+                          << volume->bricks.size() << " bricks, " << volume->levels << " level(s), finest spacing "
+                          << volume->spacing << ", " << double(volume->MemoryBytes()) / (1024.0 * 1024.0) << " MB\n";
+            }
+        }
         if (!scene::SceneSerializer::Save(*world, std::filesystem::absolute(argv[4]).string(), &error))
             throw std::runtime_error(error);
         std::cout << "Saved baked scene " << argv[4] << '\n';

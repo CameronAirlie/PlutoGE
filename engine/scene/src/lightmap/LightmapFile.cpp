@@ -165,6 +165,12 @@ namespace PlutoGE::scene
                           (name + kLightmapFileExtension);
         if (!WriteLightmapFile(path, atlas, error))
             return std::nullopt;
+        return RegisterBakedDataAsset(project, path, error);
+    }
+
+    std::optional<std::string> RegisterBakedDataAsset(assets::Project &project, const std::filesystem::path &path,
+                                                      std::string *error)
+    {
         // A stable identity sidecar on first write; rebakes keep the existing ID.
         assets::AssetMetadata metadata;
         const auto metadataPath = assets::GetAssetMetadataPath(path);

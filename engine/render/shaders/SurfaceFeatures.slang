@@ -10,7 +10,7 @@
 [vk::constant_id(0)] const bool kSurfaceLocalLights = true;
 // Reflection captures (iblParameters.x captures set).
 [vk::constant_id(1)] const bool kSurfaceReflectionCaptures = true;
-// Baked diffuse probe volumes (probeOrigin.w > 0).
+// Baked diffuse probe volumes (probeOrigin.w > 0) and the adaptive probe volume (adaptiveProbe[1].w > 0).
 [vk::constant_id(2)] const bool kSurfaceDiffuseVolumes = true;
 // Clear coat and sheen (clearCoatParameters.x > 0 or sheenParameters.rgb not black).
 [vk::constant_id(3)] const bool kSurfaceLayers = true;

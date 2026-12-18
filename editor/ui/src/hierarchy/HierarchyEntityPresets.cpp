@@ -7,6 +7,7 @@
 #include "PlutoGE/scene/Entity.h"
 #include "PlutoGE/scene/Scene.h"
 #include "PlutoGE/scene/components/AmbientLightVolumeComponent.h"
+#include "PlutoGE/scene/components/AdaptiveProbeVolumeComponent.h"
 #include "PlutoGE/scene/components/AudioEnvironmentVolumeComponent.h"
 #include "PlutoGE/scene/components/BakedLightingComponent.h"
 #include "PlutoGE/scene/components/CameraComponent.h"
@@ -387,6 +388,9 @@ namespace PlutoGE::ui
             Preset{.menuLabel = "Ambient Light Volume", .editLabel = "Create Ambient Light Volume", .separatorBefore = true,
                    .create = [](const EntityPresetContext &c) { return AddEntityWith<scene::AmbientLightVolumeComponent>(c, "Ambient Light Volume"); },
                    .category = kLight},
+            Preset{.menuLabel = "Adaptive Probe Volume", .editLabel = "Create Adaptive Probe Volume", .separatorBefore = false,
+                   .create = [](const EntityPresetContext &c) { return AddEntityWith<scene::AdaptiveProbeVolumeComponent>(c, "Adaptive Probe Volume"); },
+                   .category = kLight, .tooltip = "Ambient light for a whole level: probes dense near geometry, sparse in open air."},
             Preset{.menuLabel = "IBL Capture", .editLabel = "Create IBL Capture", .separatorBefore = false,
                    .create = [](const EntityPresetContext &c) { return AddEntityWith<scene::IblCaptureComponent>(c, "IBL Capture"); },
                    .category = kLight},

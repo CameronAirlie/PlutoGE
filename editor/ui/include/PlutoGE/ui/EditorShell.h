@@ -569,6 +569,8 @@ namespace PlutoGE::ui
         // Writes the scene's new lightmap atlas into the project (Assets/Lightmaps/<scene>.plutolightmap) and points the
         // Baked Lighting component at it.
         void SaveBakedLightmaps();
+        // Writes adaptive probe volume bakes not yet in a file to <project>/Lightmaps/<scene>_Probes.plutoprobes.
+        void SaveAdaptiveProbes();
         std::vector<scene::EntityID> m_pendingIblCaptureEntities;
         bool m_generateAmbientReflections = false;
         bool m_saveAfterAmbientCaptures = false;

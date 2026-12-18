@@ -8,6 +8,7 @@
 #include "PlutoGE/scene/Scene.h"
 #include "PlutoGE/scene/components/ActiveRagdollComponent.h"
 #include "PlutoGE/scene/components/AmbientLightVolumeComponent.h"
+#include "PlutoGE/scene/components/AdaptiveProbeVolumeComponent.h"
 #include "PlutoGE/scene/components/BakedLightingComponent.h"
 #include "PlutoGE/scene/components/AnimationComponent.h"
 #include "PlutoGE/scene/components/AudioEnvironmentVolumeComponent.h"
@@ -287,6 +288,7 @@ namespace PlutoGE::scene
         void RegisterEnvironment(ComponentRegistry &registry)
         {
             registry.Register<AmbientLightVolumeComponent>("AmbientLightVolumeComponent", "Ambient Light Volume");
+            registry.Register<AdaptiveProbeVolumeComponent>("AdaptiveProbeVolumeComponent", "Adaptive Probe Volume");
             registry.Register<BakedLightingComponent>("BakedLightingComponent", "Baked Lighting");
             registry.Register<IblCaptureComponent>("IblCaptureComponent", "IBL Capture Component");
             registry.Register<PhysicalSkyComponent>("PhysicalSkyComponent", "Physical Sky Component");
@@ -297,6 +299,7 @@ namespace PlutoGE::scene
             registry.Register<FogVolumeComponent>("FogVolumeComponent", "Fog Volume Component");
 
             registry.AddMenuItem<AmbientLightVolumeComponent>("Environment/Ambient Light Volume");
+            registry.AddMenuItem<AdaptiveProbeVolumeComponent>("Environment/Adaptive Probe Volume");
             registry.AddMenuItem<BakedLightingComponent>("Environment/Baked Lighting");
             registry.AddMenuItem<IblCaptureComponent>("Environment/IBL Capture");
             registry.AddMenuItem<PhysicalSkyComponent>("Environment/Physical Sky");

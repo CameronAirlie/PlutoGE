@@ -1,4 +1,5 @@
 #include "PlutoGE/scene/components/AmbientLightVolumeComponent.h"
+#include "PlutoGE/scene/components/AdaptiveProbeVolumeComponent.h"
 #include "PlutoGE/scene/components/SequencerComponent.h"
 #include "PlutoGE/scene/components/CameraRigComponent.h"
 #include "PlutoGE/scene/components/IKComponent.h"
@@ -2732,6 +2733,27 @@ namespace PlutoGE::ui
                             if (ImGui::Button("Bake Volume")) editorShell.RequestAmbientBake(entity->GetID());
                             ImGui::SameLine();
                             if (ImGui::Button("Clear Bake")) { volume->ClearBake(); editorShell.MarkSceneDirty(); }
+                        }
+                        else if (auto *adaptive = dynamic_cast<scene::AdaptiveProbeVolumeComponent *>(componentPtr)) {
+                            properties = adaptive->SerializeEditableProperties(); propertiesProvided = true;
+                            const auto &baked = adaptive->GetBakedVolume();
+                            ImGui::Text("Bake: %s", adaptive->HasUsableBake() ? "ready" : baked ? "bounds changed; rebake"
+                                : !adaptive->GetDataReference().empty() ? "file missing or unreadable" : "not baked");
+                            if (baked) {
+                                ImGui::Text("Probes: %zu in %zu brick(s), %d level(s)", baked->ProbeCount(), baked->bricks.size(), baked->levels);
+                                ImGui::Text("Finest spacing: %.3f, coarsest: %.3f", baked->spacing,
+                                            baked->spacing * std::pow(3.0f, float(baked->levels - 1)));
+                                ImGui::Text("GPU memory: %.1f MB", double(baked->MemoryBytes()) / (1024.0 * 1024.0));
+                                if (baked->spacing > adaptive->GetProbeSpacing() * 1.1f)
+                                    ImGui::TextWrapped("The probe budget dropped the finest level. Raise Probe Budget or shrink the box for more detail.");
+                                if (adaptive->GetDataReference().empty())
+                                    ImGui::TextWrapped("Not saved yet: save the scene inside a project to keep this bake.");
+                            }
+                            ImGui::TextWrapped("Probes are dense near static geometry and sparse in open air. Ambient Light Volumes "
+                                               "inside the box take precedence. Moving or resizing the box requires rebaking.");
+                            if (ImGui::Button("Bake Probes")) editorShell.RequestAmbientBake(entity->GetID());
+                            ImGui::SameLine();
+                            if (ImGui::Button("Clear Bake")) { adaptive->ClearBake(); editorShell.MarkSceneDirty(); }
                         }
                         else if (auto *bakedLighting = dynamic_cast<scene::BakedLightingComponent *>(componentPtr))
                         {

@@ -35,7 +35,9 @@ namespace PlutoGE::render
         {
             rhi::BufferHandle sceneParameters; // BasicLit's frame uniform block.
             rhi::TextureHandle probeAtlas;
-            rhi::SamplerHandle probeSampler, screenSampler;
+            // The adaptive probe volume's index (read with the nearest `indexSampler`) and data; fallbacks without one.
+            rhi::TextureHandle adaptiveIndex, adaptiveData;
+            rhi::SamplerHandle probeSampler, screenSampler, indexSampler;
             rhi::TextureHandle depth, normal, albedo, material, indirect, color;
             // Optional environment reflection (rgb, a sky share) to adjust.
             rhi::TextureHandle environmentSpecular;

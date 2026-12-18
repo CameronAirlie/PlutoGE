@@ -1267,6 +1267,15 @@ namespace PlutoGE::render
         int diffuseProbeHitPointRow = 0, diffuseProbeSummaryRow = 0;
         // Prepared atlases provide typed volume descriptors.
         bool diffuseProbeVolumesPrepared = false;
+        // The scene's adaptive probe volume (docs/ADAPTIVE_PROBE_VOLUMES.md): its lookup index (R32Uint) and probe data
+        // (RGBA16F), and the frame lanes AdaptiveProbeSampling.slang reads (adaptiveProbe[1].w 0: none). It fills the
+        // coverage the grid volumes above leave.
+        rhi::TextureHandle adaptiveProbeIndex, adaptiveProbeData;
+        std::array<glm::vec4, 4> adaptiveProbe{};
+        [[nodiscard]] bool HasAdaptiveProbeVolume() const noexcept
+        {
+            return adaptiveProbeIndex && adaptiveProbeData && adaptiveProbe[1].w > 0.0f;
+        }
         // A volume occludes sky reflections or a capture relights from volumes
         // (BakedEnvironment.slang); a deferred grid then needs the reflection target.
         bool diffuseProbeReflections = false;
@@ -2384,6 +2393,8 @@ namespace PlutoGE::render
         rhi::Texture m_fallbackTexture;
         rhi::Texture m_fallbackNormalTexture;
         rhi::Texture m_fallbackDataTexture;
+        // Bound at the adaptive probe index slot without a volume: the shaders declare an unsigned texture there.
+        rhi::Texture m_fallbackIndexTexture;
         rhi::Texture m_fallbackLightmapTexture; // a one-slice array for the lightmap atlas slot (and the capture slot)
         // Reflection captures (BasicLighting::iblCaptures), one per layer of an RGBA16F texture array of slots 2S x 6S,
         // copied in on the GPU (ICommandContext::CopyTextureToLayer) when a capture's atlas or revision changes.

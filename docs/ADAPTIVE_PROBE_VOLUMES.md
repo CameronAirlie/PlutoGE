@@ -1,0 +1,110 @@
+# Adaptive probe volumes
+
+An **Adaptive Probe Volume** gives a whole level baked ambient light from one component. Its probes are dense near
+static geometry and sparse in open air, so it covers terrain, buildings and the space between them without hand-placed
+[ambient probe grids](ambient-probe-grids.md). Moving objects, foliage and surfaces without lightmaps take their
+ambient light from it, as they do from grids. Everything in
+[baked environment lighting](BAKED_ENVIRONMENT_LIGHTING.md) works with it too: the live sky, sky reflection occlusion,
+capture relighting, and baked sun visibility for shadowmask.
+
+## Using it
+
+1. **Create > Light > Adaptive Probe Volume** (or add the component to any entity). The box is axis-aligned and centred
+   on the entity; set **Size** to cover the playable space. Rotation and scale are ignored.
+2. Click **Bake Probes** in its inspector, or bake the scene with **Scene > Lighting > Bake Lighting**. The bake is
+   saved to `Lightmaps/<scene>_Probes.plutoprobes` in the project and the scene names it in **Baked Data**.
+3. The inspector shows the probe count, the levels, the finest and coarsest spacing and the GPU memory.
+
+Ambient Light Volumes inside the box take precedence: place one where a room needs finer probes or a priority of its
+own, and the adaptive volume fills everything else. One adaptive volume is drawn per scene (the first one with a
+usable bake). Moving or resizing the box invalidates the bake; the inspector says `bounds changed; rebake`, and the
+box in the viewport turns orange.
+
+Settings:
+
+- **Probe Spacing** (default 1 m): the spacing next to geometry.
+- **Detail Levels** (1–4, default 3): each level up triples the spacing. With 3 levels and 1 m, open air gets 9 m.
+- **Probe Budget** (default 262144): the most probes the bake keeps. Over the budget it widens every level's spacing,
+  keeping the levels, just enough to fit, and says so in the bake report and inspector.
+- **Direction Count**, **Surface Clearance**: as for Ambient Light Volumes.
+- **Blend Distance** (default 2 m): the fade at the box's faces.
+- **Sky Lighting**, **Reflection Occlusion**: as for Ambient Light Volumes
+  ([baked environment lighting](BAKED_ENVIRONMENT_LIGHTING.md#using-it)).
+
+### Choosing spacing and budget
+
+Probes go where static triangles are, so a level's ground decides the count. A large terrain fills the bricks along
+its whole surface. Each brick holds 4 x 4 x 4 probes and keeps a layer at least three cells thick around the ground. A
+544 x 542 m outdoor map (ThirdPersonProject's Basin) fits the default budget at 4.2 m next to the ground (205,000
+probes, 43 MB). For finer probes there, raise the budget (about 220 bytes a probe) or cover the important area with a
+smaller box and a finer spacing. Interiors are cheap: an eight-room corridor at 0.5 m uses 38,000 probes and 8 MB.
+
+## How it works
+
+- **Layout** (`PlanAdaptiveProbeVolume`). The box is cut into top cells, each one brick of the coarsest level. A brick
+  spans 3 x 3 x 3 cells with probes on its corners and edges (4 x 4 x 4). A node is refined into 27 bricks of the next
+  level wherever a static triangle passes within one finest cell of it. Every probe sits on the finest lattice, so
+  bricks share their border probes and each is baked once.
+- **Bake** (`SceneBaker`). The same per-probe bake the grids use (`BakeProbe`): relocation out of geometry, L2 SH
+  irradiance, sky and sun visibility, and an 8 x 8 octahedral map of ray distances. Probes that cannot leave geometry
+  are invalid. Border probes next to a coarser brick then take the coarser brick's interpolated lighting
+  (`StitchAdaptiveProbeVolume`), so light is continuous across a change of level.
+- **Data** (about 220 bytes a probe). Each probe is 25 RGBA16F texels: nine SH coefficients, with sky and sun
+  visibility, the relocation offset and validity in their alpha, then the 64 distances. The `.plutoprobes` file holds
+  the bricks, each brick's 64 probe indices, and the texels.
+- **Lookup** (`AdaptiveProbeSampling.slang`). An R32Uint index: one word per top cell points at a block of entries,
+  3^depth per axis, each the brick index with its level in the top two bits. Bricks are aligned to their own size, so
+  the level places the brick without reading its record. Then the brick's eight probes around the receiver are
+  sampled as grid probes are: probes behind the receiver and occluded probes are rejected (distance-only visibility,
+  the grids' path without hit normals), and the rest are weighted trilinearly and by facing.
+- **Composition.** `sampleDiffuseGrid` composites the grid volumes first, most specific first; the adaptive volume
+  fills the coverage they leave, faded over its blend distance at the box's faces. `selectDiffuseVolume` reports it as
+  volume `PLUTO_AMBIENT_PROBE_VOLUMES`, so every path that tests for a volume (the deferred probe resolve, reflection
+  occlusion, capture relighting, shadowmask sun visibility) includes it.
+- **Residency.** The whole volume is uploaded when its bake changes and stays resident. Streamed sections do not page
+  its bricks.
+
+## Performance
+
+Vega 8 at 1080p, `PlutoGEVulkanRhiTests --adaptive-probe-bench` (the eight-room corridor; every probe valid and
+unoccluded, so every receiver runs the whole loop):
+
+| Path | Uniform grid, 0.5 m (12,348 probes) | Adaptive, 0.5 m, 3 levels (38,134 probes) |
+| --- | --- | --- |
+| Deferred probe resolve, trace | 1.83 ms | 2.03 ms |
+| Forward (no resolve), opaque pass | 13.9 ms | 14.1 ms |
+
+Bake: the layout and probes of Basin's 205,000 probes took about 18 s on 16 threads (128 directions), after the scene's
+geometry collection and BVH (38 s), which any bake pays.
+
+## Limits
+
+- One adaptive volume is drawn per scene. Several components can exist, but only the first usable one is drawn.
+- 2,097,152 probes at most. The renderer's textures take up to about 2.7 million probes and 67 million index words.
+- Volumetric fog does not read its sky visibility yet; fog inside an adaptive volume is lit as outside it.
+- The probe debug spheres show grid volumes only.
+- No hit normals: visibility uses the distance-only path, which is softer at wall edges than grids baked with normals.
+
+## Code map
+
+| Piece | Where |
+| --- | --- |
+| Layout, index, lookup, stitching, file | `engine/scene/include/PlutoGE/scene/AdaptiveProbeVolume.h`, `engine/scene/src/AdaptiveProbeVolume.cpp` |
+| Component | `engine/scene/.../components/AdaptiveProbeVolumeComponent.h/.cpp` |
+| Bake | `engine/scene/src/SceneBaker.cpp` (`BuildAdaptiveProbeVolume`, `BakeProbe`) |
+| Upload | `RhiSceneRenderer::UploadAdaptiveProbeVolume` |
+| Frame lanes, bindings 28 (index) and 29 (data) | `BasicLighting::adaptiveProbe*`, `BasicRenderer.cpp`, `DeferredProbeIrradiance.cpp` |
+| Shaders | `engine/render/shaders/AdaptiveProbeSampling.slang`, included by `AmbientProbeSampling.slang` |
+| Editor | Inspector (`InspectorPanel.cpp`), `EditorShell::SaveAdaptiveProbes`, viewport box (`ViewportPanel.cpp`) |
+| Headless bake | `PlutoGERenderSceneShot <project> <scene> --bake-ambient <out.plutoscene> [--fit-adaptive spacing [levels]]` |
+
+## Tests
+
+- `PlutoGEAdaptiveProbeVolumeTests`: layout around a floor, the lookup against brick bounds at 20,000 points, the
+  budget (widened just enough), packing, stitching, the file round trip, and a component loading its file back
+  (and keeping it in memory when re-deserialized with the same file).
+- `PlutoGEBakedLightingTests` (`CheckAdaptiveProbeBake`): a bake over a floor and a box under a Mixed sun: refined
+  levels, invalid probes inside the box, sun and sky visibility under it, and no grid fitted beside it.
+- `PlutoGEVulkanRhiTests --adaptive-probes` (also in `--ibl-only`): forward and deferred lighting against a CPU mirror
+  of the shader across a change of level, walls, invalid probes, grid precedence and disabling.
+- `PlutoGEVulkanRhiTests --adaptive-probe-bench`: the GPU cost above.

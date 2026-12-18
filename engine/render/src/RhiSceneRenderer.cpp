@@ -30,6 +30,8 @@
 #include "PlutoGE/scene/CameraTagFilter.h"
 #include "PlutoGE/scene/Scene.h"
 #include "PlutoGE/scene/components/BakedLightingComponent.h"
+#include "PlutoGE/scene/components/AdaptiveProbeVolumeComponent.h"
+#include "PlutoGE/scene/AdaptiveProbeVolume.h"
 #include "PlutoGE/scene/components/LightComponent.h"
 #include "PlutoGE/scene/components/ParticleSystemComponent.h"
 #include "RhiDetailGrass.h"
@@ -51,6 +53,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <iostream>
 #include "RhiTextureCompression.h"
 #include "RhiTextureStreaming.h"
 #include "PlutoGE/render/rhi/FormatInfo.h"
@@ -415,10 +418,84 @@ namespace PlutoGE::render
         m_iblCaptures.clear();
         m_diffuseProbeAtlas = {};
         m_diffuseProbeScene = nullptr;
+        m_adaptiveProbeIndex = {};
+        m_adaptiveProbeData = {};
+        m_adaptiveProbeSource.reset();
         m_meshes.clear();
         m_skinningCache = std::make_shared<SkinningCache>();
         m_reusedSkinningFrame.reset();
         m_borrowedSkinningCache = false;
+    }
+
+    void RhiSceneRenderer::UploadAdaptiveProbeVolume(const scene::Scene *scene, BasicLighting &lighting)
+    {
+        lighting.adaptiveProbeIndex = {};
+        lighting.adaptiveProbeData = {};
+        lighting.adaptiveProbe = {};
+        const auto *component = scene ? scene->GetActiveAdaptiveProbeVolume() : nullptr;
+        if (!component)
+            return;
+        const auto &volume = component->GetBakedVolume();
+        if (volume != m_adaptiveProbeSource)
+        {
+            m_adaptiveProbeSource = volume;
+            m_adaptiveProbeIndex = {};
+            m_adaptiveProbeData = {};
+            m_adaptiveProbeFailed = true;
+            // Index words and probes go in rows of at most 4096 (AdaptiveProbeSampling.slang), within the 16384 rows
+            // every Vulkan device samples.
+            constexpr std::uint32_t RowWidth = 4096, MaxRows = 16384;
+            const auto index = scene::BuildAdaptiveProbeIndex(*volume);
+            const std::size_t probes = volume->ProbeCount();
+            const std::size_t indexRows = (index.words.size() + RowWidth - 1) / RowWidth;
+            const std::uint32_t dataWidth = static_cast<std::uint32_t>(std::min<std::size_t>(probes, RowWidth));
+            const std::size_t dataRows = dataWidth ? (probes + dataWidth - 1) / dataWidth * scene::kAdaptiveProbeTexels : 0;
+            if (index.words.empty() || probes == 0 || indexRows > MaxRows || dataRows > MaxRows)
+            {
+                std::cerr << "Adaptive probe volume of " << probes
+                          << " probes does not fit the renderer's textures; it is not drawn.\n";
+                return;
+            }
+            const std::uint32_t indexWidth = static_cast<std::uint32_t>(std::min<std::size_t>(index.words.size(), RowWidth));
+            std::vector<std::uint32_t> words(index.words);
+            words.resize(indexRows * indexWidth, 0xFFFFFFFFu);
+            rhi::TextureDescriptor indexDescriptor{indexWidth, static_cast<std::uint32_t>(indexRows), rhi::Format::R32Uint,
+                                                   rhi::TextureUsage::Sampled, "Adaptive probe volume index"};
+            // A probe's texels form a column: x = probe % width, y = probe / width * texels + texel.
+            constexpr std::size_t Texels = scene::kAdaptiveProbeTexels;
+            std::vector<std::uint16_t> texels(static_cast<std::size_t>(dataWidth) * dataRows * 4, 0);
+            for (std::size_t probe = 0; probe < probes; ++probe)
+                for (std::size_t texel = 0; texel < Texels; ++texel)
+                {
+                    const std::size_t row = probe / dataWidth * Texels + texel;
+                    std::copy_n(volume->probeTexels.begin() + static_cast<std::ptrdiff_t>((probe * Texels + texel) * 4), 4,
+                                texels.begin() + static_cast<std::ptrdiff_t>((row * dataWidth + probe % dataWidth) * 4));
+                }
+            rhi::TextureDescriptor dataDescriptor{dataWidth, static_cast<std::uint32_t>(dataRows),
+                                                  rhi::Format::R16G16B16A16Float, rhi::TextureUsage::Sampled,
+                                                  "Adaptive probe volume data"};
+            m_adaptiveProbeIndex = rhi::Texture(*m_device, m_device->CreateTexture(indexDescriptor,
+                                                                                    std::as_bytes(std::span(words))));
+            m_adaptiveProbeData = rhi::Texture(*m_device, m_device->CreateTexture(dataDescriptor,
+                                                                                   std::as_bytes(std::span(texels))));
+            m_adaptiveProbeLanes[0] = glm::vec4(volume->origin, volume->spacing);
+            m_adaptiveProbeLanes[1] = glm::vec4(glm::vec3(volume->topResolution), static_cast<float>(volume->TopLattice()));
+            m_adaptiveProbeLanes[2] = glm::vec4(std::bit_cast<float>(dataWidth), std::bit_cast<float>(index.bricksBase),
+                                                0.0f, 0.0f);
+            m_adaptiveProbeFailed = false;
+        }
+        if (m_adaptiveProbeFailed || !m_adaptiveProbeIndex || !m_adaptiveProbeData)
+            return;
+        lighting.adaptiveProbeIndex = m_adaptiveProbeIndex.Get();
+        lighting.adaptiveProbeData = m_adaptiveProbeData.Get();
+        lighting.adaptiveProbe = m_adaptiveProbeLanes;
+        // As AmbientVolumeSky: the live sky only where the bake left it out, reflection occlusion only with visibility.
+        lighting.adaptiveProbe[2].z = volume->hasSkyVisibility && volume->skyIrradianceScale > 0.0f
+            ? volume->skyIrradianceScale : 0.0f;
+        lighting.adaptiveProbe[2].w = volume->hasSkyVisibility
+            ? std::clamp(component->GetReflectionOcclusion(), 0.0f, 1.0f) : 0.0f;
+        lighting.adaptiveProbe[3] = glm::vec4(volume->size, std::max(component->GetBlendDistance(), 0.0f));
+        lighting.diffuseProbeReflections = lighting.diffuseProbeReflections || lighting.adaptiveProbe[2].w > 0.0f;
     }
 
     void RhiSceneRenderer::Shutdown()
@@ -436,6 +513,9 @@ namespace PlutoGE::render
         m_iblCaptures.clear();
         m_diffuseProbeAtlas = {};
         m_diffuseProbeScene = nullptr;
+        m_adaptiveProbeIndex = {};
+        m_adaptiveProbeData = {};
+        m_adaptiveProbeSource.reset();
         m_meshes.clear();
         m_skinningCache = std::make_shared<SkinningCache>();
         m_reusedSkinningFrame.reset();
@@ -2474,6 +2554,7 @@ namespace PlutoGE::render
                 base += volume.irradiance.size();
             }
         }
+        UploadAdaptiveProbeVolume(effectiveLighting.localIblEnabled ? scene : nullptr, effectiveLighting);
         if (scene && effectiveLighting.localIblEnabled)
         {
             const auto &sceneCaptures = scene->GetIblCaptureVolumes();
@@ -2501,7 +2582,7 @@ namespace PlutoGE::render
                     capture.intensity, capture.blendDistance, static_cast<float>(cached.resolution), cached.irradiance,
                     capture.relightFromAmbient, capture.infiniteProjection, false, cached.serial};
                 effectiveLighting.diffuseProbeReflections = effectiveLighting.diffuseProbeReflections ||
-                    (capture.relightFromAmbient && !volumes.empty());
+                    (capture.relightFromAmbient && (!volumes.empty() || effectiveLighting.HasAdaptiveProbeVolume()));
             }
         }
         // Camera-relative lighting consumers (surface cascade selection,

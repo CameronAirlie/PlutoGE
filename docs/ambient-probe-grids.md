@@ -1,5 +1,8 @@
 # Ambient probe grids
 
+For a whole level, an [Adaptive Probe Volume](ADAPTIVE_PROBE_VOLUMES.md) places probes automatically, dense near
+geometry and sparse in open air. Grids inside it take precedence, so they remain the way to give a room finer probes.
+
 ## Sphere debug view
 
 Open **Window > Tools > Debug Drawing...** and enable **Diffuse probe spheres**

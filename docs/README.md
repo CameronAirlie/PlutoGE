@@ -64,7 +64,7 @@ Inspector. Other code blocks are explicitly identified as fragments.
 | Dust motes, pollen and other specks in the air around the camera | [Airborne particles](AIRBORNE_PARTICLES.md) |
 | Local lights and shadows | [Physical lights](physical-local-lights.md), [point shadow filtering](point-shadow-filtering.md), [light occlusion: light selection, traced and contact shadows](LIGHT_OCCLUSION.md), [IES light profiles](LIGHT_PROFILES.md) |
 | Surface lighting | [BRDF, area lights, specular occlusion, contact shadows, tone mapping](SURFACE_LIGHTING.md) |
-| Baked global illumination (low-end GPUs) | [Ambient probe grids](ambient-probe-grids.md), [live sky, reflection occlusion and capture relighting](BAKED_ENVIRONMENT_LIGHTING.md) |
+| Baked global illumination (low-end GPUs) | [Ambient probe grids](ambient-probe-grids.md), [adaptive probe volumes for whole levels](ADAPTIVE_PROBE_VOLUMES.md), [live sky, reflection occlusion and capture relighting](BAKED_ENVIRONMENT_LIGHTING.md) |
 | Dynamic global illumination | [DDGI probes](DDGI.md), [screen-space GI](SSGI.md) |
 | Reflections | [Reflection layers, ray-traced reflections, realtime captures](REFLECTIONS.md) |
 | Voxel scene (DDGI rays) | [Secondary bounce](vct-secondary-bounce.md) |

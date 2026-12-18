@@ -28,6 +28,7 @@
 namespace PlutoGE::scene
 {
     class Scene;
+    struct AdaptiveProbeVolume;
     struct Light;
     struct ParticleCpuData;
 }
@@ -664,6 +665,13 @@ namespace PlutoGE::render
       int m_lightmapSkyVisibilityLayer = -1;
       int m_lightmapDirectionalityLayer = -1;
       void UploadLightmapAtlas(const scene::Scene *scene, BasicLighting &lighting);
+      // The scene's adaptive probe volume (docs/ADAPTIVE_PROBE_VOLUMES.md): its index and probe data, uploaded whole
+      // when the bake changes (the level's volume stays resident).
+      void UploadAdaptiveProbeVolume(const scene::Scene *scene, BasicLighting &lighting);
+      rhi::Texture m_adaptiveProbeIndex, m_adaptiveProbeData;
+      std::shared_ptr<const scene::AdaptiveProbeVolume> m_adaptiveProbeSource;
+      std::array<glm::vec4, 4> m_adaptiveProbeLanes{};
+      bool m_adaptiveProbeFailed = false; // the current source does not fit the textures
       int m_diffuseProbeHitPointRow = 0, m_diffuseProbeSummaryRow = 0;
       const scene::Scene *m_diffuseProbeScene = nullptr;
       std::uint64_t m_diffuseProbeRevision = 0;

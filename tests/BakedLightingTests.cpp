@@ -17,6 +17,8 @@
 #include "PlutoGE/scene/SceneSerializer.h"
 #include "PlutoGE/scene/SceneStreaming.h"
 #include "PlutoGE/scene/components/AmbientLightVolumeComponent.h"
+#include "PlutoGE/scene/components/AdaptiveProbeVolumeComponent.h"
+#include "PlutoGE/scene/AdaptiveProbeVolume.h"
 #include "PlutoGE/scene/components/BakedLightingComponent.h"
 #include "PlutoGE/scene/components/LightComponent.h"
 #include "PlutoGE/scene/components/MeshComponent.h"
@@ -27,6 +29,7 @@
 #include <glm/gtc/packing.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -1364,6 +1367,53 @@ namespace
         std::cout << "PASS denoiser keeps contact detail\n";
     }
 
+    // An Adaptive Probe Volume baked over the shadow scene (docs/ADAPTIVE_PROBE_VOLUMES.md): refined toward the floor and
+    // the box, probes inside the box invalid, the Mixed sun's visibility baked (dark under the box), and no grid fitted.
+    void CheckAdaptiveProbeBake()
+    {
+        ShadowScene shadow(render::LightBakeMode::Mixed);
+        auto entity = std::make_unique<scene::Entity>();
+        entity->SetName("Adaptive Probes");
+        entity->SetPosition({0.0f, 2.0f, 0.0f});
+        auto *adaptive = entity->CreateComponent<scene::AdaptiveProbeVolumeComponent>();
+        adaptive->SetSize({12.0f, 4.0f, 12.0f});
+        adaptive->Configure(0.5f, 2, scene::AdaptiveProbeVolumeComponent::kDefaultBudget, 64, 0.02f);
+        shadow.scene.AddEntity(std::move(entity));
+        auto settings = scene::SceneBakeSettings::Final();
+        settings.bakeLightmaps = false;
+        settings.bakeProbeVolume = true;
+        settings.probesOnly = true;
+        const auto start = std::chrono::steady_clock::now();
+        const auto result = scene::SceneBaker().Bake(shadow.scene, settings);
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        Require(result.succeeded, "Adaptive probe bake failed: " + result.message);
+        Require(result.message.find("Adaptive probes:") != std::string::npos, "The bake report leaves out the adaptive probes");
+        Require(adaptive->HasUsableBake() && shadow.scene.GetActiveAdaptiveProbeVolume() == adaptive,
+                "The adaptive volume is not usable after its bake");
+        Require(shadow.scene.GetBakedProbeVolumes().empty(), "A grid volume was fitted beside the adaptive volume");
+        const auto &volume = *adaptive->GetBakedVolume();
+        Require(volume.levels == 2 && std::ranges::any_of(volume.bricks, [](const auto &brick) { return brick.level == 0; }),
+                "The adaptive bake did not refine toward the geometry");
+        Require(volume.hasSunVisibility, "The adaptive bake left out the Mixed sun's visibility");
+        const auto nearest = [&](glm::vec3 position) {
+            std::size_t best = 0;
+            for (std::size_t index = 1; index < volume.ProbeCount(); ++index)
+                if (glm::distance(volume.ProbePosition(index), position) < glm::distance(volume.ProbePosition(best), position))
+                    best = index;
+            return volume.GetProbe(best);
+        };
+        Require(!nearest({0.0f, 2.1f, 0.0f}).valid, "A probe inside the box is valid");
+        const auto under = nearest({0.0f, 0.6f, 0.0f});
+        const auto open = nearest({4.5f, 0.6f, 4.5f});
+        Require(under.valid && open.valid, "Probes beside the box are invalid");
+        Require(under.sunVisibility < 0.2f && open.sunVisibility > 0.8f,
+                "Adaptive probes' sun visibility ignores the box: " + std::to_string(under.sunVisibility) + " under, " +
+                std::to_string(open.sunVisibility) + " open");
+        Require(under.skyVisibility.w < open.skyVisibility.w, "Adaptive probes under the box see as much sky as open ones");
+        std::cout << "PASS adaptive probe bake: " << volume.ProbeCount() << " probes, " << volume.bricks.size()
+                  << " bricks, " << volume.MemoryBytes() / 1024 << " KB, " << seconds << " s\n";
+    }
+
 }
 
 int main()
@@ -1393,6 +1443,7 @@ int main()
         CheckRealtimeGiSetting();
         CheckShadowmaskBake();
         CheckDenoiserKeepsContactDetail();
+        CheckAdaptiveProbeBake();
     }
     catch (const std::exception &error)
     {

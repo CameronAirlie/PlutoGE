@@ -891,6 +891,10 @@ add_executable(PlutoGEBakedLightingTests BakedLightingTests.cpp)
 pluto_link_engine(PlutoGEBakedLightingTests)
 add_test(NAME PlutoGEBakedLightingTests COMMAND PlutoGEBakedLightingTests)
 
+add_executable(PlutoGEAdaptiveProbeVolumeTests AdaptiveProbeVolumeTests.cpp)
+pluto_link_engine(PlutoGEAdaptiveProbeVolumeTests)
+add_test(NAME PlutoGEAdaptiveProbeVolumeTests COMMAND PlutoGEAdaptiveProbeVolumeTests)
+
 add_executable(PlutoGELightmapLayerTests LightmapLayerTests.cpp)
 target_link_libraries(PlutoGELightmapLayerTests PRIVATE PlutoGE::Render)
 add_test(NAME PlutoGELightmapLayerTests COMMAND PlutoGELightmapLayerTests)

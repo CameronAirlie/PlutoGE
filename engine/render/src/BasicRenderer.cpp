@@ -342,9 +342,11 @@ namespace PlutoGE::render
             std::array<glm::vec4, 32> pointProfileRight{};
             // Reflection captures: x how many are set, y the capture texture array's slot resolution.
             glm::vec4 iblParameters{0.0f};
+            // The adaptive probe volume (AdaptiveProbeSampling.slang; BasicLighting::adaptiveProbe).
+            std::array<glm::vec4, 4> adaptiveProbe{};
         };
         static_assert(sizeof(BasicFrameParameters) ==
-                      5648 + 16 * 12 * PLUTO_MAX_IBL_CAPTURES + 16 * PLUTO_LIGHT_VISIBILITY_ID_ROWS +
+                      5712 + 16 * 12 * PLUTO_MAX_IBL_CAPTURES + 16 * PLUTO_LIGHT_VISIBILITY_ID_ROWS +
                           16 * PLUTO_SKY_LANE_COUNT + sizeof(CloudOcclusionParameters));
         // Vulkan guarantees uniform blocks of 16 KB.
         static_assert(sizeof(BasicFrameParameters) <= 16384, "Frame parameters must fit a guaranteed uniform block");
@@ -358,7 +360,7 @@ namespace PlutoGE::render
             if (frame.pointParameters.x > 0.0f) features |= SurfaceLocalLights;
             if (std::ranges::any_of(frame.iblSettings, [](const glm::vec4 &settings) { return settings.x >= 0.5f; }))
                 features |= SurfaceReflectionCaptures;
-            if (static_cast<int>(frame.probeOrigin.w) > 0) features |= SurfaceDiffuseVolumes;
+            if (static_cast<int>(frame.probeOrigin.w) > 0 || frame.adaptiveProbe[1].w > 0.0f) features |= SurfaceDiffuseVolumes;
             if (frame.bakedLighting.x > 0.5f) features |= SurfaceLightmap;
             if (frame.distantTerrainShadow.z > 0.0f || frame.distantCanopyShadow.z > 0.0f) features |= SurfaceDistantShadows;
             if (frame.shadowsEnabled != 0)
@@ -948,6 +950,8 @@ namespace PlutoGE::render
             descriptor.resourceBindings = {
                 {27,0,27,rhi::ResourceBindingType::SampledTexture,rhi::ShaderStageMask::Fragment},
                 {31,0,31,rhi::ResourceBindingType::SampledTexture,rhi::ShaderStageMask::Fragment},
+                {28,0,28,rhi::ResourceBindingType::SampledTexture,rhi::ShaderStageMask::Fragment},
+                {29,0,29,rhi::ResourceBindingType::SampledTexture,rhi::ShaderStageMask::Fragment},
                 {26,1,18,rhi::ResourceBindingType::SampledTexture,rhi::ShaderStageMask::Fragment},
                 {22,1,14,rhi::ResourceBindingType::SampledTexture,rhi::ShaderStageMask::AllGraphics},
                 {23,1,15,rhi::ResourceBindingType::SampledTexture,rhi::ShaderStageMask::AllGraphics},
@@ -2016,6 +2020,12 @@ namespace PlutoGE::render
             m_fallbackNormalTexture = rhi::Texture(device, device.CreateTexture({1, 1, rhi::Format::R8G8B8A8Unorm, rhi::TextureUsage::Sampled, "BasicRenderer neutral normal"}, Bytes(std::span(neutralNormal))));
             m_fallbackDataTexture = rhi::Texture(device, device.CreateTexture({1, 1, rhi::Format::R8G8B8A8Unorm, rhi::TextureUsage::Sampled, "BasicRenderer neutral material data"}, Bytes(std::span(neutralData))));
             {
+                const std::uint32_t noBrick = 0xFFFFFFFFu;
+                m_fallbackIndexTexture = rhi::Texture(device, device.CreateTexture(
+                    {1, 1, rhi::Format::R32Uint, rhi::TextureUsage::Sampled, "BasicRenderer no adaptive probes"},
+                    Bytes(std::span(&noBrick, 1))));
+            }
+            {
                 // Bound at the lightmap atlas slot without a bake: the shaders declare a texture array there.
                 rhi::TextureDescriptor lightmapFallback{1, 1, rhi::Format::R8G8B8A8Unorm, rhi::TextureUsage::Sampled, "BasicRenderer no lightmap"};
                 lightmapFallback.arrayLayers = 1;
@@ -2231,6 +2241,7 @@ namespace PlutoGE::render
         m_fallbackTexture.Reset();
         m_fallbackNormalTexture.Reset();
         m_fallbackDataTexture.Reset();
+        m_fallbackIndexTexture.Reset();
         m_fallbackLightmapTexture.Reset();
         m_geometryParameters.reset();
         m_shadowParameters.reset();
@@ -3418,6 +3429,8 @@ namespace PlutoGE::render
         StoreCameraCloudLighting(frameParameters.cloudOcclusion, lighting.cameraPosition, -lighting.directionalDirection);
         // Passes after the geometry (fog, DDGI, voxel lighting) take the same cloud state.
         m_frameCloudOcclusion = frameParameters.cloudOcclusion;
+        // The adaptive probe volume fills what the grid volumes leave (AdaptiveProbeSampling.slang).
+        const bool adaptiveProbes = lighting.HasAdaptiveProbeVolume();
         frameParameters.probeOrigin = glm::vec4(lighting.diffuseProbeOrigin, lighting.diffuseProbeAtlas ? lighting.diffuseProbeVolumeCount : 0);
         // Fog reads the volumes' sky visibility after the geometry (FogAmbientVolumes.slang).
         m_frameDiffuseProbeAtlas = lighting.diffuseProbeAtlas;
@@ -3425,8 +3438,8 @@ namespace PlutoGE::render
         frameParameters.probeResolution = glm::vec4(glm::vec3(lighting.diffuseProbeResolution), lighting.diffuseProbeAtlasWidth);
         // Opaque probe-grid irradiance moves to a screen-space resolve when the
         // layout provides every target it reads; otherwise BasicLit samples it.
-        const bool deferProbeIrradiance = m_deferredProbeIrradiance && lighting.diffuseProbeAtlas &&
-            lighting.diffuseProbeVolumeCount > 0 && geometryMode != GeometryDiagnosticMode::ReferenceProbeGrid &&
+        const bool deferProbeIrradiance = m_deferredProbeIrradiance &&
+            ((lighting.diffuseProbeAtlas && lighting.diffuseProbeVolumeCount > 0) || adaptiveProbes) && geometryMode != GeometryDiagnosticMode::ReferenceProbeGrid &&
             (geometryLayout == GeometryOutputLayout::SurfaceAllIndirect || geometryLayout == GeometryOutputLayout::SurfaceReflections);
         // The resolve also applies the grid's reflection terms when the layout writes the reflection it adjusts. Then
         // lightmapped surfaces defer those terms too, rather than sampling the whole grid per pixel in the forward pass.
@@ -3436,6 +3449,7 @@ namespace PlutoGE::render
             lighting.diffuseProbeVolumesPrepared ? 1.0f : 0.0f, lighting.diffuseProbeSummaryRow,
             deferProbeReflections ? 2.0f : deferProbeIrradiance ? 1.0f : 0.0f);
         frameParameters.probeVolumes = lighting.diffuseProbeVolumes;
+        if (adaptiveProbes) frameParameters.adaptiveProbe = lighting.adaptiveProbe;
         frameParameters.geometryParameters.x = debugView != PostProcessDebugView::None ? 1.0f : 0.0f;
         // Decals: with the coverage depth they draw into the decal buffer before surfaces shade (DecalBufferConfig.h),
         // so lighting, reflections and GI see them; without it they are composited over the lit image afterwards.
@@ -4859,6 +4873,8 @@ namespace PlutoGE::render
             commands.BindStorageBuffer(LightClusterGrid::MasksSlot, m_lightClusters->Masks());
             commands.BindStorageBuffer(LightClusterGrid::RecordsSlot, m_lightClusters->Records());
             commands.BindTexture(31, lighting.diffuseProbeAtlas ? lighting.diffuseProbeAtlas : m_fallbackTexture.Get(), m_vctVolumeSampler.Get());
+            commands.BindTexture(28, adaptiveProbes ? lighting.adaptiveProbeIndex : m_fallbackIndexTexture.Get(), m_shadowSampler.Get());
+            commands.BindTexture(29, adaptiveProbes ? lighting.adaptiveProbeData : m_fallbackTexture.Get(), m_vctVolumeSampler.Get());
             commands.BindTexture(LtcTableSlot, m_ltcTable.Get(), m_screenSampler.Get());
             commands.BindTexture(LightProfileSlot, m_lightProfiles->Texture(m_fallbackTexture.Get()), m_screenSampler.Get());
             commands.BindTexture(LightCookieSlot, m_lightCookies->Texture(m_fallbackTexture.Get()), m_screenSampler.Get());
@@ -5769,7 +5785,11 @@ namespace PlutoGE::render
         if (deferProbeIrradiance && !deferredProbeRegion.Empty())
             deferredEnvironmentSpecular = m_deferredProbeIrradiance->Record({
                 .sceneParameters = m_cameraBuffer.Get(),
-                .probeAtlas = lighting.diffuseProbeAtlas, .probeSampler = m_vctVolumeSampler.Get(), .screenSampler = m_screenSampler.Get(),
+                .probeAtlas = lighting.diffuseProbeAtlas ? lighting.diffuseProbeAtlas : m_fallbackTexture.Get(),
+                .adaptiveIndex = adaptiveProbes ? lighting.adaptiveProbeIndex : m_fallbackIndexTexture.Get(),
+                .adaptiveData = adaptiveProbes ? lighting.adaptiveProbeData : m_fallbackTexture.Get(),
+                .probeSampler = m_vctVolumeSampler.Get(), .screenSampler = m_screenSampler.Get(),
+                .indexSampler = m_shadowSampler.Get(),
                 .depth = m_depthTarget.Get(), .normal = m_normalTarget.Get(), .albedo = m_albedoTarget.Get(),
                 .material = m_materialTarget.Get(), .indirect = m_indirectTarget.Get(), .color = m_colorTarget.Get(),
                 .environmentSpecular = deferProbeReflections ? m_environmentSpecularTarget.Get() : rhi::TextureHandle{},

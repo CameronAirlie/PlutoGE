@@ -289,6 +289,8 @@ DiffuseGridSample sampleDiffuseVolume(float3 position, float3 normal, float3 rec
     return sample;
 }
 
+#include "AdaptiveProbeSampling.slang"
+
 float4 volumeOrigin(int index) { return probeAtlasParameters.y > 0.5 ? probeVolumes[index].origin : probeTexel(index, 0); }
 float4 volumeSize(int index) { return probeAtlasParameters.y > 0.5 ? probeVolumes[index].size : probeTexel(index, 1); }
 float4 volumeResolution(int index) { return probeAtlasParameters.y > 0.5 ? probeVolumes[index].resolutionBase : probeTexel(index, 2); }
@@ -311,14 +313,16 @@ float3 diffuseVolumeCoordinates(int index, float3 position)
 }
 
 // Volumes arrive most specific first (priority, then smallest volume). Returns
-// the first containing position, or -1. Cheap: bounds only.
+// the first containing position, PLUTO_AMBIENT_PROBE_VOLUMES for the adaptive
+// volume (AdaptiveProbeSampling.slang), which comes after every grid, or -1.
+// Cheap: bounds only.
 int selectDiffuseVolume(float3 position)
 {
     for (int i=0; i<int(probeOrigin.w); ++i) {
         const float3 uvw = diffuseVolumeCoordinates(i,position);
         if (all(uvw>=0) && all(uvw<=1)) return i;
     }
-    return -1;
+    return adaptiveVolumeContains(position) ? PLUTO_AMBIENT_PROBE_VOLUMES : -1;
 }
 
 // 1 deep inside a volume, falling to 0 at its faces over the blend distance.
@@ -370,6 +374,12 @@ float probeSunVisibility(float3 position, float3 receiverNormal)
         visibility += (sum > 0 ? share / sum : 1.0) * weight;
         coverage += weight;
     }
+    // The adaptive volume fills what the grids leave.
+    if (coverage < 0.999 && adaptiveVolumeContains(position)) {
+        const float weight = max(adaptiveVolumeEdgeWeight(adaptiveVolumeCoordinates(position)), 0.0001) * (1-coverage);
+        visibility += adaptiveProbeSunVisibility(position, receiverNormal) * weight;
+        coverage += weight;
+    }
     return visibility + (1.0 - min(coverage, 1.0));
 }
 
@@ -389,6 +399,16 @@ DiffuseGridSample sampleDiffuseGrid(float3 position, float3 normal, float3 recei
         result.irradiance += volume.irradiance * weight;
         result.skyVisibility += volume.skyVisibility * weight;
         coverage += weight;
+    }
+    // The adaptive volume fills what the grids leave (they override it where they are).
+    if (coverage < 0.999 && adaptiveVolumeContains(position)) {
+        const DiffuseGridSample volume = sampleAdaptiveVolume(position,normal,receiverNormal,positionError);
+        if (volume.coverage > 0) {
+            const float weight = max(adaptiveVolumeEdgeWeight(adaptiveVolumeCoordinates(position)), 0.0001) * (1-coverage);
+            result.irradiance += volume.irradiance * weight;
+            result.skyVisibility += volume.skyVisibility * weight;
+            coverage += weight;
+        }
     }
     if (coverage <= 0) return emptyDiffuseGridSample();
     result.irradiance /= coverage;

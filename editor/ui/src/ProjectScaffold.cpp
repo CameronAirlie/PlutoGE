@@ -346,6 +346,7 @@ namespace PlutoGE::ui
                "*.plutoclip filter=lfs diff=lfs merge=lfs -text\n"
                "*.plutomodelhierarchy filter=lfs diff=lfs merge=lfs -text\n"
                "*.plutolightmap filter=lfs diff=lfs merge=lfs -text\n"
+               "*.plutoprobes filter=lfs diff=lfs merge=lfs -text\n"
                "*.plutovolume filter=lfs diff=lfs merge=lfs -text\n"
                "\n"
                "# Pluto text assets are stored byte-for-byte: the .plutoproject index records each asset's on-disk\n"

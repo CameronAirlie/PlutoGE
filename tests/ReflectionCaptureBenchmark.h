@@ -2,6 +2,7 @@
 // GPU cost of reflection captures in an interior: a corridor of eight rooms with rough walls, a glossy floor and metal
 // pillars, drawn with no captures, four, one per room quadrant (32), and 32 overlapping soft-edged captures that all
 // cover every pixel (the per-pixel loop's worst case). Run with editors closed (docs/dev/static-lighting-plan.md).
+#include "BenchmarkCorridor.h"
 #include "PlutoGE/render/RhiSceneRenderer.h"
 #include "PlutoGE/render/Material.h"
 #include "PlutoGE/render/Mesh.h"
@@ -24,57 +25,12 @@ inline void BenchmarkReflectionCaptures(PlutoGE::render::rhi::IRenderDevice &dev
     using namespace render;
     const auto require = [](bool ok, const char *message) { if (!ok) throw std::runtime_error(message); };
     constexpr std::uint32_t width = 1920, height = 1080;
-    constexpr int rooms = 8;
-    constexpr float roomSize = 6.0f, roomHeight = 3.5f;
 
-    // A unit cube with outward faces; walls are thin scaled cubes, so both sides shade.
-    MeshConfig cubeConfig;
-    const glm::vec3 normals[] = {{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}};
-    for (const auto &n : normals)
-    {
-        const glm::vec3 u = std::abs(n.y) > .5f ? glm::vec3(1,0,0) : glm::vec3(0,1,0);
-        const glm::vec3 v = glm::cross(n, u);
-        const auto base = static_cast<std::uint32_t>(cubeConfig.data.vertices.size());
-        for (const auto &[a, b] : {std::pair{-1.0f,-1.0f}, std::pair{1.0f,-1.0f}, std::pair{1.0f,1.0f}, std::pair{-1.0f,1.0f}})
-        {
-            const glm::vec3 position = .5f * (n + a * u + b * v) + .5f;
-            MeshVertexData vertex{};
-            vertex.position = {position.x, position.y, position.z};
-            vertex.normal = {n.x, n.y, n.z};
-            vertex.uv = {a * .5f + .5f, b * .5f + .5f};
-            vertex.tangent = {u.x, u.y, u.z, 1};
-            cubeConfig.data.vertices.push_back(vertex);
-        }
-        for (const std::uint32_t i : {0u, 1u, 2u, 0u, 2u, 3u})
-            cubeConfig.data.indices.push_back(base + i); // u x v = n: counter-clockwise seen from outside
-    }
-    Mesh cube(cubeConfig);
-    Material floor({.castsShadow = false}), wall({.castsShadow = false}), pillar({.castsShadow = false});
-    floor.SetRoughness(.25f); floor.SetColor({.5f, .5f, .5f, 1});
-    wall.SetRoughness(.7f); wall.SetColor({.8f, .75f, .7f, 1});
-    pillar.SetMetallic(1); pillar.SetRoughness(.15f); pillar.SetColor({.9f, .9f, .9f, 1});
-    std::vector<RenderCommand> commands;
-    const auto box = [&](Material &material, glm::vec3 low, glm::vec3 high) {
-        RenderCommand command;
-        command.mesh = &cube; command.material = &material; command.castsShadow = false;
-        command.model = command.previousModel = glm::scale(glm::translate(glm::mat4(1), low), high - low);
-        command.worldBounds = command.previousWorldBounds = MeshBounds{(low + high) * .5f, glm::length(high - low) * .5f};
-        commands.push_back(command);
-    };
+    BenchmarkCorridor corridor;
+    constexpr int rooms = BenchmarkCorridor::rooms;
+    constexpr float roomSize = BenchmarkCorridor::roomSize, roomHeight = BenchmarkCorridor::roomHeight;
     const float length = rooms * roomSize;
-    box(floor, {-roomSize / 2, -.2f, -length}, {roomSize / 2, 0, 0});
-    box(wall, {-roomSize / 2, roomHeight, -length}, {roomSize / 2, roomHeight + .2f, 0});
-    box(wall, {-roomSize / 2 - .2f, 0, -length}, {-roomSize / 2, roomHeight, 0});
-    box(wall, {roomSize / 2, 0, -length}, {roomSize / 2 + .2f, roomHeight, 0});
-    for (int room = 0; room < rooms; ++room)
-    {
-        const float z = -room * roomSize;
-        // Door frames between rooms, and a metal pillar either side of each room.
-        box(wall, {-roomSize / 2, 0, z - roomSize - .1f}, {-1, roomHeight, z - roomSize + .1f});
-        box(wall, {1, 0, z - roomSize - .1f}, {roomSize / 2, roomHeight, z - roomSize + .1f});
-        box(pillar, {-2.2f, 0, z - 3.3f}, {-1.6f, roomHeight, z - 2.7f});
-        box(pillar, {1.6f, 0, z - 3.3f}, {2.2f, roomHeight, z - 2.7f});
-    }
+    const auto &commands = corridor.commands;
 
     // Distinct captures at the default 256 texels a face, so the blend cannot fold them together.
     std::vector<std::unique_ptr<Texture>> textures;

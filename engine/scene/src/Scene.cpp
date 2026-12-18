@@ -1,4 +1,5 @@
 #include "PlutoGE/scene/components/AmbientLightVolumeComponent.h"
+#include "PlutoGE/scene/components/AdaptiveProbeVolumeComponent.h"
 #include "PlutoGE/scene/components/BakedLightingComponent.h"
 #include "PlutoGE/platform/LoadingWork.h"
 #include "RuntimeComponentIndex.h"
@@ -2631,6 +2632,31 @@ namespace PlutoGE::scene
             visit(visit, root);
         return volumes;
     }
+    std::vector<AdaptiveProbeVolumeComponent *> Scene::GetAdaptiveProbeVolumes() const
+    {
+        std::vector<AdaptiveProbeVolumeComponent *> volumes;
+        const auto visit = [&](auto &&self, Entity *entity) -> void
+        {
+            if (!entity)
+                return;
+            if (auto *volume = entity->GetComponent<AdaptiveProbeVolumeComponent>())
+                volumes.push_back(volume);
+            for (auto *child : entity->GetChildren())
+                self(self, child);
+        };
+        for (auto *root : m_rootEntities)
+            visit(visit, root);
+        return volumes;
+    }
+
+    const AdaptiveProbeVolumeComponent *Scene::GetActiveAdaptiveProbeVolume() const
+    {
+        for (const auto *volume : GetAdaptiveProbeVolumes())
+            if (volume->HasUsableBake())
+                return volume;
+        return nullptr;
+    }
+
     std::vector<const BakedProbeVolume *> Scene::GetBakedProbeVolumes() const
     {
         // Shaders composite volumes front to back and keep only the first few, so

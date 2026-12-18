@@ -31,6 +31,7 @@ namespace PlutoGE::scene
     class UISystem;
     class Component;
     class AmbientLightVolumeComponent;
+    class AdaptiveProbeVolumeComponent;
     class BakedLightingComponent;
     class RuntimeComponentIndex;
     class AnimationPoseBatch;
@@ -428,6 +429,9 @@ namespace PlutoGE::scene
         void ClearEnvironmentMap();
         void SetEnvironmentIntensity(float intensity);
         const BakedProbeVolume &GetBakedProbeVolume() const;
+        std::vector<AdaptiveProbeVolumeComponent *> GetAdaptiveProbeVolumes() const;
+        // The adaptive probe volume the renderer draws: the first with a usable bake, or null. One per scene is drawn.
+        const AdaptiveProbeVolumeComponent *GetActiveAdaptiveProbeVolume() const;
         std::vector<AmbientLightVolumeComponent *> GetAmbientLightVolumes() const;
         std::vector<const BakedProbeVolume *> GetBakedProbeVolumes() const;
         bool HasBakedProbeVolume() const { return !GetBakedProbeVolumes().empty(); }

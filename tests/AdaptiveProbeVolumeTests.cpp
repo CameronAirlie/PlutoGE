@@ -1,0 +1,312 @@
+// Adaptive probe volumes (scene/AdaptiveProbeVolume.h): layout planning, the shaders' lookup stream, shared probes,
+// the probe budget, packing, stitching and the .plutoprobes file.
+#include "PlutoGE/scene/AdaptiveProbeVolume.h"
+#include "PlutoGE/scene/components/AdaptiveProbeVolumeComponent.h"
+
+#include <cmath>
+#include <filesystem>
+#include <iostream>
+#include <random>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace
+{
+    using namespace PlutoGE::scene;
+
+    void Require(bool condition, const std::string &message)
+    {
+        if (!condition)
+            throw std::runtime_error(message);
+    }
+
+    int Pow3(int exponent)
+    {
+        int value = 1;
+        for (int i = 0; i < exponent; ++i)
+            value *= 3;
+        return value;
+    }
+
+    // A floor of two triangles across the box at height y.
+    std::vector<glm::vec3> Floor(glm::vec3 low, glm::vec3 high, float y)
+    {
+        return {{low.x, y, low.z}, {high.x, y, low.z}, {high.x, y, high.z},
+                {low.x, y, low.z}, {high.x, y, high.z}, {low.x, y, high.z}};
+    }
+
+    AdaptiveProbeVolume PlanFloor(std::string *message = nullptr, std::size_t budget = 1u << 20)
+    {
+        AdaptiveProbeLayoutSettings settings;
+        settings.origin = {0, 0, 0};
+        settings.size = {54, 27, 54};
+        settings.spacing = 1;
+        settings.levels = 3;
+        settings.probeBudget = budget;
+        auto volume = PlanAdaptiveProbeVolume(settings, Floor({0, 0, 0}, {54, 0, 54}, 2.5f), message);
+        Require(volume.has_value(), "The floor volume was not planned");
+        return std::move(*volume);
+    }
+
+    bool BrickContains(const AdaptiveProbeBrick &brick, glm::vec3 lattice)
+    {
+        const float extent = static_cast<float>(Pow3(brick.level + 1));
+        return glm::all(glm::greaterThanEqual(lattice, glm::vec3(brick.lattice))) &&
+               glm::all(glm::lessThan(lattice, glm::vec3(brick.lattice) + extent));
+    }
+
+    void CheckLayout()
+    {
+        const auto volume = PlanFloor();
+        Require(volume.levels == 3 && volume.spacing == 1.0f && volume.topResolution == glm::ivec3(2, 1, 2),
+                "The plan does not keep the requested spacing and levels");
+        // Level-0 bricks fill the level-1 nodes the floor passes through (a refined node has all 27 children); the
+        // bricks far above it are coarse.
+        int fine = 0, coarse = 0;
+        for (const auto &brick : volume.bricks)
+        {
+            if (brick.level == 0)
+            {
+                ++fine;
+                Require(brick.lattice.y < 9, "A finest brick lies outside the nodes holding geometry");
+            }
+            if (brick.level == 2)
+                ++coarse;
+        }
+        Require(fine > 0 && coarse == 0, "Bricks at the floor are not the finest, or a top cell over it stayed whole");
+        Require(std::ranges::any_of(volume.bricks, [](const auto &brick) { return brick.level == 1 && brick.lattice.y >= 9; }),
+                "Open air above the floor is not coarser");
+        // Bricks tile the grid: their volumes add up to it.
+        long long covered = 0;
+        for (const auto &brick : volume.bricks)
+            covered += static_cast<long long>(Pow3(brick.level + 1)) * Pow3(brick.level + 1) * Pow3(brick.level + 1);
+        const glm::ivec3 units = volume.topResolution * volume.TopLattice();
+        Require(covered == static_cast<long long>(units.x) * units.y * units.z, "Bricks overlap or leave gaps");
+        // Neighbouring bricks share border probes, each lattice point is one probe.
+        Require(volume.ProbeCount() < volume.bricks.size() * 64, "Border probes are not shared");
+        for (std::size_t brick = 0; brick < volume.bricks.size(); ++brick)
+            for (int probe = 0; probe < 64; ++probe)
+            {
+                const auto &record = volume.bricks[brick];
+                const glm::ivec3 expected = record.lattice + glm::ivec3(probe % 4, probe / 4 % 4, probe / 16) * Pow3(record.level);
+                Require(volume.probeLattice[volume.brickProbes[brick * 64 + probe]] == expected,
+                        "A brick names a probe at another lattice point");
+            }
+        std::cout << "PASS layout: " << volume.bricks.size() << " bricks, " << volume.ProbeCount() << " probes\n";
+    }
+
+    void CheckLookup()
+    {
+        const auto volume = PlanFloor();
+        const auto index = BuildAdaptiveProbeIndex(volume);
+        Require(!index.words.empty() && index.bricksBase > 0, "No lookup stream");
+        std::mt19937 random(7);
+        std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+        const glm::vec3 size = volume.GridSize();
+        for (int sample = 0; sample < 20000; ++sample)
+        {
+            const glm::vec3 position = glm::vec3(unit(random), unit(random), unit(random)) * size * 0.9999f;
+            const auto cell = FindAdaptiveProbeCell(volume, index, position);
+            Require(cell.brick >= 0, "A point inside the volume finds no brick");
+            const auto &brick = volume.bricks[static_cast<std::size_t>(cell.brick)];
+            const glm::vec3 lattice = (position - volume.origin) / volume.spacing;
+            Require(BrickContains(brick, lattice), "The lookup finds a brick that does not contain the point");
+            // The cell and fraction reconstruct the point.
+            const glm::vec3 rebuilt = glm::vec3(brick.lattice) + (glm::vec3(cell.cell) + cell.fraction) * static_cast<float>(Pow3(brick.level));
+            Require(glm::length(rebuilt - lattice) < 0.001f, "The cell and fraction do not locate the point");
+        }
+        Require(FindAdaptiveProbeCell(volume, index, {-1, 1, 1}).brick < 0 &&
+                FindAdaptiveProbeCell(volume, index, {1, 1, size.z + 1}).brick < 0, "A point outside the volume finds a brick");
+        std::cout << "PASS lookup: 20000 points against brick bounds\n";
+    }
+
+    void CheckBudget()
+    {
+        std::string message;
+        const auto full = PlanFloor();
+        const auto volume = PlanFloor(&message, full.ProbeCount() / 4);
+        Require(volume.levels == full.levels && volume.spacing > full.spacing && volume.ProbeCount() <= full.ProbeCount() / 4,
+                "Over the budget the spacing does not widen");
+        // Widened just enough: a quarter of the probes takes about twice the spacing near a floor, not three times.
+        // Widened just enough: a tenth finer no longer fits.
+        AdaptiveProbeLayoutSettings finer;
+        finer.origin = {0, 0, 0};
+        finer.size = {54, 27, 54};
+        finer.spacing = volume.spacing * 0.9f;
+        finer.levels = volume.levels;
+        finer.probeBudget = 1u << 20;
+        const auto finerPlan = PlanAdaptiveProbeVolume(finer, Floor({0, 0, 0}, {54, 0, 54}, 2.5f));
+        Require(finerPlan && finerPlan->ProbeCount() > full.ProbeCount() / 4,
+                "Over the budget the spacing widens further than the budget needs");
+        Require(!message.empty(), "Coarsening is not reported");
+        std::cout << "PASS budget: " << message << "\n";
+    }
+
+    void CheckPacking()
+    {
+        auto volume = PlanFloor();
+        AdaptiveProbe probe;
+        probe.valid = true;
+        probe.offset = {0.01f, -0.02f, 0.0f};
+        for (int c = 0; c < 9; ++c)
+            probe.sh[c] = glm::vec3(0.5f * c, 1.0f + c, -0.25f * c);
+        probe.skyVisibility = {0.1f, -0.2f, 0.3f, 0.75f};
+        probe.sunVisibility = 0.5f;
+        for (int d = 0; d < 64; ++d)
+            probe.distances[d] = 0.5f + d * 0.25f;
+        volume.SetProbe(3, probe);
+        const auto read = volume.GetProbe(3);
+        Require(read.valid && glm::length(read.offset - probe.offset) < 1e-3f && read.sunVisibility == 0.5f &&
+                glm::length(read.skyVisibility - probe.skyVisibility) < 1e-3f, "Probe validity, offset or visibility do not round-trip");
+        for (int c = 0; c < 9; ++c)
+            Require(glm::length(read.sh[c] - probe.sh[c]) < 1e-2f, "SH do not round-trip");
+        for (int d = 0; d < 64; ++d)
+            Require(std::abs(read.distances[d] - probe.distances[d]) < 0.01f, "Distances do not round-trip");
+        Require(glm::length(volume.ProbePosition(3) - (volume.LatticePosition(volume.probeLattice[3]) + probe.offset)) < 1e-3f,
+                "The probe position is not its lattice point plus its offset");
+        std::cout << "PASS packing: " << volume.MemoryBytes() / volume.ProbeCount() << " bytes a probe\n";
+    }
+
+    void CheckStitching()
+    {
+        auto volume = PlanFloor();
+        // Probes of coarser bricks (including those a finest brick shares with them) carry a linear function of position;
+        // probes only finest bricks use, a constant that differs from it.
+        const auto linear = [](glm::vec3 lattice) { return 1.0f + 0.1f * lattice.x + 0.05f * lattice.y; };
+        std::vector<int> coarsestLevel(volume.ProbeCount(), -1);
+        for (std::size_t brick = 0; brick < volume.bricks.size(); ++brick)
+            for (int probe = 0; probe < 64; ++probe)
+            {
+                auto &level = coarsestLevel[volume.brickProbes[brick * 64 + probe]];
+                level = std::max(level, volume.bricks[brick].level);
+            }
+        for (std::size_t probe = 0; probe < volume.ProbeCount(); ++probe)
+        {
+            AdaptiveProbe value;
+            value.valid = true;
+            value.sh[0] = glm::vec3(coarsestLevel[probe] == 0 ? 100.0f : linear(glm::vec3(volume.probeLattice[probe])));
+            volume.SetProbe(probe, value);
+        }
+        StitchAdaptiveProbeVolume(volume);
+        // A level-0 brick's probes on a face against a coarser brick now continue the coarse function; its interior
+        // probes keep their own value.
+        const auto index = BuildAdaptiveProbeIndex(volume);
+        int stitched = 0, kept = 0;
+        for (std::size_t brick = 0; brick < volume.bricks.size(); ++brick)
+        {
+            const auto &record = volume.bricks[brick];
+            if (record.level != 0)
+                continue;
+            for (int axis = 0; axis < 3; ++axis)
+                for (int side = 0; side < 2; ++side)
+                {
+                    glm::vec3 across = glm::vec3(record.lattice) + 1.5f;
+                    across[axis] = static_cast<float>(record.lattice[axis]) + (side ? 3.5f : -0.5f);
+                    const auto neighbour = FindAdaptiveProbeCell(volume, index, volume.origin + across * volume.spacing);
+                    if (neighbour.brick < 0 || volume.bricks[static_cast<std::size_t>(neighbour.brick)].level == 0)
+                        continue;
+                    for (int b = 0; b < 4; ++b)
+                        for (int a = 0; a < 4; ++a)
+                        {
+                            glm::ivec3 ijk(0);
+                            ijk[axis] = side ? 3 : 0;
+                            ijk[(axis + 1) % 3] = a;
+                            ijk[(axis + 2) % 3] = b;
+                            const auto id = volume.brickProbes[brick * 64 + ijk.x + 4 * (ijk.y + 4 * ijk.z)];
+                            const float value = volume.GetProbe(id).sh[0].x;
+                            const float expected = linear(glm::vec3(volume.probeLattice[id]));
+                            if (std::abs(value - expected) > 0.02f * expected)
+                                throw std::runtime_error("A border probe against a coarser brick is not stitched: " +
+                                                         std::to_string(value) + " vs " + std::to_string(expected));
+                            ++stitched;
+                        }
+                }
+            const auto interior = volume.brickProbes[brick * 64 + 1 + 4 * (1 + 4 * 1)];
+            if (volume.GetProbe(interior).sh[0].x == 100.0f)
+                ++kept;
+        }
+        Require(stitched > 0, "No face against a coarser brick was found");
+        Require(kept > 0, "Stitching changed interior probes");
+        std::cout << "PASS stitching: " << stitched << " border probes\n";
+    }
+
+    void CheckFile()
+    {
+        auto volume = PlanFloor();
+        volume.skyIrradianceScale = 3.0f;
+        volume.hasSkyVisibility = true;
+        volume.hasSunVisibility = true;
+        volume.sunVisibilityDirection = {0, -1, 0};
+        AdaptiveProbe probe;
+        probe.valid = true;
+        probe.sh[4] = {1, 2, 3};
+        volume.SetProbe(volume.ProbeCount() - 1, probe);
+        const auto path = std::filesystem::temp_directory_path() / "PlutoGEAdaptiveProbeTest.plutoprobes";
+        std::string error;
+        Require(WriteAdaptiveProbeFile(path, volume, &error), "Write failed: " + error);
+        const auto read = ReadAdaptiveProbeFile(path, &error);
+        std::filesystem::remove(path);
+        Require(read.has_value(), "Read failed: " + error);
+        Require(read->origin == volume.origin && read->size == volume.size && read->spacing == volume.spacing &&
+                read->levels == volume.levels && read->topResolution == volume.topResolution &&
+                read->skyIrradianceScale == 3.0f && read->hasSkyVisibility && read->hasSunVisibility &&
+                read->sunVisibilityDirection == volume.sunVisibilityDirection, "The header does not round-trip");
+        Require(read->brickProbes == volume.brickProbes && read->probeTexels == volume.probeTexels &&
+                read->probeLattice == volume.probeLattice && read->bricks.size() == volume.bricks.size(),
+                "Bricks, probes or lattice points do not round-trip");
+        std::cout << "PASS file round trip\n";
+    }
+
+    // A scene that names its .plutoprobes file loads the probes back; re-deserializing with the same file (the inspector
+    // does on every edit) keeps the probes in memory rather than reading the file again.
+    void CheckComponentReload()
+    {
+        auto volume = PlanFloor();
+        const auto path = std::filesystem::temp_directory_path() / "PlutoGEAdaptiveProbeComponent.plutoprobes";
+        std::string error;
+        Require(WriteAdaptiveProbeFile(path, volume, &error), "Write failed: " + error);
+        AdaptiveProbeVolumeComponent saved;
+        saved.SetBakedVolume(volume);
+        Require(saved.GetDataReference().empty(), "A new bake keeps the old file's reference");
+        saved.SetDataReference(path.generic_string());
+        const auto properties = saved.Serialize();
+        AdaptiveProbeVolumeComponent loaded;
+        loaded.Deserialize(properties);
+        Require(loaded.GetBakedVolume() && loaded.GetBakedVolume()->ProbeCount() == volume.ProbeCount() &&
+                    loaded.GetBakedVolume()->probeTexels == volume.probeTexels,
+                "The component does not load its baked data file");
+        const auto *resident = loaded.GetBakedVolume().get();
+        const auto revision = loaded.GetRevision();
+        loaded.Deserialize(loaded.Serialize());
+        Require(loaded.GetBakedVolume().get() == resident && loaded.GetRevision() == revision,
+                "Re-deserializing with the same file reloads the probes");
+        std::filesystem::remove(path);
+        AdaptiveProbeVolumeComponent missing;
+        missing.Deserialize(properties);
+        Require(!missing.GetBakedVolume() && missing.GetDataReference() == path.generic_string(),
+                "A missing data file is not reported as unbaked with its reference kept");
+        std::cout << "PASS component reload\n";
+    }
+}
+
+int main()
+{
+    try
+    {
+        CheckLayout();
+        CheckLookup();
+        CheckBudget();
+        CheckPacking();
+        CheckStitching();
+        CheckFile();
+        CheckComponentReload();
+        std::cout << "All adaptive probe volume checks passed\n";
+        return 0;
+    }
+    catch (const std::exception &error)
+    {
+        std::cerr << "FAIL: " << error.what() << "\n";
+        return 1;
+    }
+}

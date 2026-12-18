@@ -75,6 +75,7 @@ add_library(PlutoGEScene
     src/SceneBaker.cpp
     src/bake/BakeKernel.cpp
     src/lightmap/LightmapFile.cpp
+    src/AdaptiveProbeVolume.cpp
     src/lightmap/LightProfileFile.cpp
     src/lightmap/LightmapBake.cpp
     src/components/BakedLightingComponent.cpp
@@ -107,6 +108,7 @@ add_library(PlutoGEScene
     src/components/FoliageProxyComponent.cpp
     src/components/IblCaptureComponent.cpp
     src/components/AmbientLightVolumeComponent.cpp
+    src/components/AdaptiveProbeVolumeComponent.cpp
     src/components/LightComponent.cpp
     src/components/PhysicalSkyComponent.cpp
     src/components/ParticleSystemComponent.cpp

@@ -66,6 +66,8 @@
 #include "PlutoGE/scripting/ScriptLogging.h"
 #include "PlutoGE/scene/SceneBaker.h"
 #include "PlutoGE/scene/LightmapFile.h"
+#include "PlutoGE/scene/AdaptiveProbeVolume.h"
+#include "PlutoGE/scene/components/AdaptiveProbeVolumeComponent.h"
 #include "PlutoGE/scene/components/BakedLightingComponent.h"
 #include "PlutoGE/scene/MapBake.h"
 #include "PlutoGE/scene/SceneSerializer.h"
@@ -168,6 +170,42 @@ namespace PlutoGE::ui
                 sectionName = "Section" + std::to_string(index + 1);
             if (const auto reference = save(*section.atlas, name + "_" + sectionName))
                 bakedLighting->SetSectionAtlasReference(index, *reference);
+        }
+        MarkSceneDirty();
+    }
+
+    void EditorShell::SaveAdaptiveProbes()
+    {
+        if (!m_scene)
+            return;
+        std::vector<scene::AdaptiveProbeVolumeComponent *> unsaved;
+        for (auto *volume : m_scene->GetAdaptiveProbeVolumes())
+            if (volume->GetBakedVolume() && volume->GetDataReference().empty())
+                unsaved.push_back(volume);
+        if (unsaved.empty())
+            return;
+        if (!m_project)
+        {
+            m_statusMessage += " Adaptive probes were not saved: no project is open.";
+            return;
+        }
+        const std::filesystem::path scenePath = m_scene->GetFilePath();
+        const std::string name = (scenePath.empty() ? std::string("Untitled") : scenePath.stem().string()) + "_Probes";
+        const auto volumes = m_scene->GetAdaptiveProbeVolumes();
+        for (auto *volume : unsaved)
+        {
+            // The scene's first volume takes the plain name; any other is told apart by its entity.
+            const std::string fileName = volume == volumes.front() ? name
+                : name + "_" + std::to_string(volume->GetOwner() ? volume->GetOwner()->GetID() : 0);
+            std::string error;
+            if (const auto reference = scene::SaveAdaptiveProbeAsset(*m_project, *volume->GetBakedVolume(), fileName,
+                                                                     "Lightmaps", &error))
+                volume->SetDataReference(*reference);
+            else
+            {
+                m_statusMessage += " Adaptive probes were not saved: " + error;
+                Log(ConsoleSeverity::Error, "Adaptive probes were not saved: " + error);
+            }
         }
         MarkSceneDirty();
     }
@@ -4306,6 +4344,8 @@ namespace PlutoGE::ui
                     "Lighting bake: " + bakeResult.message);
                 if (bakeResult.lightmappedDrawCount > 0)
                     SaveBakedLightmaps();
+                if (bakeResult.succeeded)
+                    SaveAdaptiveProbes();
 
                 if (bakeResult.succeeded && !m_engine.IsRuntimeRunning() && !m_scene->GetFilePath().empty())
                 {

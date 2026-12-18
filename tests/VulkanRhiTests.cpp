@@ -10,7 +10,9 @@
 #include "RayTracingChecks.h"
 #include "SurfaceCacheRenderingChecks.h"
 #include "IblRenderingChecks.h"
+#include "AdaptiveProbeRenderingChecks.h"
 #include "ReflectionCaptureBenchmark.h"
+#include "AdaptiveProbeBenchmark.h"
 #include "OrthographicUpscalerChecks.h"
 #include "CameraStackRenderingChecks.h"
 #include "RenderTextureRenderingChecks.h"
@@ -514,6 +516,18 @@ int main(int argc, char **argv)
                 CheckSsaoPerformance(renderer, device, extent);
             return 0;
         }
+        if (argc > 1 && std::string_view(argv[1]) == "--adaptive-probe-bench")
+        {
+            auto resolveShaders = shaders;
+            for (auto [package, name] : {std::pair{&resolveShaders.diffuseProbeTrace, "DiffuseProbeTrace"},
+                                         std::pair{&resolveShaders.diffuseProbeComposite, "DiffuseProbeComposite"},
+                                         std::pair{&resolveShaders.diffuseProbeTraceReflections, "DiffuseProbeTraceReflections"},
+                                         std::pair{&resolveShaders.diffuseProbeCompositeReflections, "DiffuseProbeCompositeReflections"}})
+                *package = {{.spirv = ReadSpirv((std::string(name) + ".vertex.spv").c_str())},
+                            {.spirv = ReadSpirv((std::string(name) + ".fragment.spv").c_str())}};
+            BenchmarkAdaptiveProbes(device, resolveShaders);
+            return 0;
+        }
         if (argc > 1 && std::string_view(argv[1]) == "--reflection-capture-bench")
         {
             BenchmarkReflectionCaptures(device, shaders);
@@ -547,7 +561,23 @@ int main(int argc, char **argv)
                             {.spirv = ReadSpirv((std::string(name) + ".fragment.spv").c_str())}};
             CheckBakedEnvironmentRendering(device, resolveShaders, [&](rhi::TextureHandle texture) {
                 return std::to_integer<unsigned>(device.ReadTextureRgba8(texture).at((16*32+16)*4+3)) / 255.0f; });
+            CheckAdaptiveProbeRendering(device, resolveShaders, [&](rhi::TextureHandle texture) {
+                return std::to_integer<unsigned>(device.ReadTextureRgba8(texture).at((16*32+16)*4+3)) / 255.0f; });
             CheckRealtimeReflectionCaptures(device, shaders);
+            return 0;
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "--adaptive-probes")
+        {
+            auto resolveShaders = shaders;
+            for (auto [package, name] : {std::pair{&resolveShaders.diffuseProbeTrace, "DiffuseProbeTrace"},
+                                         std::pair{&resolveShaders.diffuseProbeComposite, "DiffuseProbeComposite"},
+                                         std::pair{&resolveShaders.diffuseProbeTraceReflections, "DiffuseProbeTraceReflections"},
+                                         std::pair{&resolveShaders.diffuseProbeCompositeReflections, "DiffuseProbeCompositeReflections"}})
+                *package = {{.spirv = ReadSpirv((std::string(name) + ".vertex.spv").c_str())},
+                            {.spirv = ReadSpirv((std::string(name) + ".fragment.spv").c_str())}};
+            CheckAdaptiveProbeRendering(device, resolveShaders, [&](rhi::TextureHandle texture) {
+                return std::to_integer<unsigned>(device.ReadTextureRgba8(texture).at((16*32+16)*4+3)) / 255.0f; });
+            std::cout << "PASS adaptive probe volume rendering\n";
             return 0;
         }
         if (argc > 1 && std::string_view(argv[1]) == "--realtime-captures")

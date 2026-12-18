@@ -188,6 +188,7 @@ if (PLUTO_SLANGC_EXECUTABLE)
         if (MODULE MATCHES "^DiffuseProbe")
             list(APPEND material_dependencies "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SceneLightingParameters.slang"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/AmbientProbeSampling.slang"
+                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/AdaptiveProbeSampling.slang"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/BakedEnvironment.slang"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/SurfaceNormalMarks.slang"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DiffuseResponse.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/AmbientOcclusion.slang"
@@ -210,6 +211,7 @@ if (PLUTO_SLANGC_EXECUTABLE)
                 "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/LightClusterConfig.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/include/PlutoGE/render/LightVisibilityConfig.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/AmbientProbeSampling.slang"
+                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/AdaptiveProbeSampling.slang"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/BakedEnvironment.slang"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/DiffuseResponse.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/AmbientOcclusion.slang"
                 "${CMAKE_CURRENT_SOURCE_DIR}/shaders/EnvironmentBRDF.slang"

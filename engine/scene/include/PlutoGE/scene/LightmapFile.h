@@ -39,4 +39,8 @@ namespace PlutoGE::scene
     std::optional<std::string> SaveLightmapAsset(assets::Project &project, const render::LightmapAtlas &atlas,
                                                  const std::string &name, const std::string &folder = "Lightmaps",
                                                  std::string *error = nullptr);
+    // The registration half of SaveLightmapAsset for any baked data file already written into the project's asset
+    // directory: identity sidecar, asset entry, always included in builds. Returns its project:// reference.
+    std::optional<std::string> RegisterBakedDataAsset(assets::Project &project, const std::filesystem::path &path,
+                                                      std::string *error = nullptr);
 }

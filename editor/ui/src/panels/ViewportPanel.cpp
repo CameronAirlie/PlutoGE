@@ -1,4 +1,5 @@
 #include "PlutoGE/scene/components/AmbientLightVolumeComponent.h"
+#include "PlutoGE/scene/components/AdaptiveProbeVolumeComponent.h"
 #include "PlutoGE/core/CpuTrace.h"
 #include "PlutoGE/ui/TerrainLayerEditing.h"
 #include "PlutoGE/ui/TerrainHeightEditing.h"
@@ -899,6 +900,14 @@ namespace PlutoGE::ui
                 if (auto *volume=entity->GetComponent<scene::AmbientLightVolumeComponent>(); volume && volume->IsEnabled()) {
                     DrawWireBox(drawList,volume->GetVolumeTransform(),cameraData,viewportMin,viewportSize,
                         volume->HasUsableBake() ? IM_COL32(100,190,255,230) : IM_COL32(255,175,75,230),1.75f);
+                }
+
+                if (auto *adaptive=entity->GetComponent<scene::AdaptiveProbeVolumeComponent>(); adaptive && adaptive->IsEnabled()) {
+                    // Axis-aligned, centred on the owner (AdaptiveProbeVolumeComponent::GetWorldBounds).
+                    glm::vec3 origin, size;
+                    adaptive->GetWorldBounds(origin,size);
+                    DrawWireBox(drawList,glm::scale(glm::translate(glm::mat4(1.0f),origin+size*.5f),size),cameraData,viewportMin,
+                        viewportSize,adaptive->HasUsableBake() ? IM_COL32(100,190,255,230) : IM_COL32(255,175,75,230),1.75f);
                 }
 
                 if (auto *iblCaptureComponent = entity->GetComponent<scene::IblCaptureComponent>())

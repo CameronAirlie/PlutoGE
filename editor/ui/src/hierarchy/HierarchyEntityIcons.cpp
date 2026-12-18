@@ -3,6 +3,7 @@
 #include "PlutoGE/render/Mesh.h"
 #include "PlutoGE/scene/Entity.h"
 #include "PlutoGE/scene/components/AmbientLightVolumeComponent.h"
+#include "PlutoGE/scene/components/AdaptiveProbeVolumeComponent.h"
 #include "PlutoGE/scene/components/AudioEnvironmentVolumeComponent.h"
 #include "PlutoGE/scene/components/CameraComponent.h"
 #include "PlutoGE/scene/components/HeightFogComponent.h"
@@ -85,6 +86,7 @@ namespace PlutoGE::ui
             IconRule{&Has<scene::ParticleSystemComponent>, icons::ParticleSystemAsset},
             IconRule{&Has<scene::IblCaptureComponent>, icons::Contrast},
             IconRule{&Has<scene::AmbientLightVolumeComponent>, icons::EntityVolume},
+            IconRule{&Has<scene::AdaptiveProbeVolumeComponent>, icons::EntityVolume},
             IconRule{&Has<scene::AudioEnvironmentVolumeComponent>, icons::EntityVolume},
             IconRule{&Has<scene::FogVolumeComponent>, icons::EntityVolume},
             IconRule{&Has<scene::SoundEmitterComponent>, icons::AudioAsset},
@@ -115,7 +117,8 @@ namespace PlutoGE::ui
         constexpr std::array kViewportIconComponents{
             &Has<scene::CameraComponent>, &Has<scene::LightComponent>, &Has<scene::PhysicalSkyComponent>,
             &Has<scene::VolumetricCloudComponent>, &Has<scene::HeightFogComponent>, &Has<scene::IblCaptureComponent>,
-            &Has<scene::AmbientLightVolumeComponent>, &Has<scene::AudioEnvironmentVolumeComponent>,
+            &Has<scene::AmbientLightVolumeComponent>, &Has<scene::AdaptiveProbeVolumeComponent>,
+            &Has<scene::AudioEnvironmentVolumeComponent>,
             &Has<scene::FogVolumeComponent>,
             &Has<scene::SoundEmitterComponent>, &Has<scene::SoundListenerComponent>,
             &Has<scene::ParticleSystemComponent>, &Has<scene::DecalComponent>, &Has<scene::SplineComponent>,

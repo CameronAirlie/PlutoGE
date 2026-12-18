@@ -1,7 +1,8 @@
 # Static lighting plan: baked GI and probes for whole levels (2026-12-17)
 
-Status: Phase 0, Phase 1 (32 resident reflection captures from 256), Phase 2a (multi-page atlas) and Phase 2b
-(section-owned pages, with banded uploads and section volumes) done (results at the end). Next: Phase 3.
+Status: Phase 0, Phase 1 (32 resident reflection captures from 256), Phase 2a (multi-page atlas), Phase 2b
+(section-owned pages, with banded uploads and section volumes) and Phase 4 (sparse adaptive probe volume) done (results
+at the end). Next: Phase 3.
 
 PlutoGE already bakes lightmaps (Realtime/Mixed/Baked light modes, shadowmask, directional lightmaps, sky
 visibility), ambient probe volumes with a live sky, and reflection captures relit from those volumes
@@ -15,7 +16,7 @@ precomputed lighting: baked light where nothing moves, realtime work only for wh
 | --- | --- | --- |
 | ~~4 reflection captures per frame~~ (Phase 1: 32 resident, 256 per scene) | `float4 iblSettings[4]` (`SceneLightingParameters.slang`) | No capture per room or street in a city or interior level |
 | One lightmap atlas page (default 2048) | BAKED_LIGHTING.md "Limits" | Large scenes lower texel density to fit |
-| 8 probe volumes, uniform grids of at most 16384 cells | ambient-probe-grids.md | Dense city coverage means many hand-placed volumes |
+| ~~8 probe volumes, uniform grids of at most 16384 cells~~ (Phase 4: one adaptive volume per level, 2M probes) | ambient-probe-grids.md | Dense city coverage means many hand-placed volumes |
 | CPU baker | `bake/BakeKernel`, `lightmap/LightmapBake` | 21 s for RocketLeg (16 threads); minutes for a city |
 | Fixed sun | Shadow mask and bounce baked for one direction | No day cycle |
 | GI effects still run over baked scenes | DDGI/SSGI skip lightmapped pixels but keep their update cost | The performance case for baking is not collected |
@@ -59,7 +60,7 @@ precomputed lighting: baked light where nothing moves, realtime work only for wh
 - Tests: CPU and GPU bakes agree within noise, including the existing reference values (3/pi on open ground, the
   box occlusion check).
 
-### Phase 4: sparse adaptive probe volume (large)
+### Phase 4: sparse adaptive probe volume (large, done: see results)
 
 - Bricks placed automatically from static geometry, dense near surfaces and sparse in open air (as in UE's volumetric
   lightmaps or Unity's adaptive probe volumes).
@@ -243,3 +244,59 @@ Not verified:
 - A real interior level, or the editor by hand (Capture Budget now goes to 256; previews of captures outside the 32
   show red).
 - Memory on a level with many 256-texel captures: 192 MB for a full array, plus cached atlases.
+
+## Phase 4 results (2026-12-18)
+
+Design, as built (user's choices: compact per-probe data with distances only, and the whole level resident). User
+documentation: [ADAPTIVE_PROBE_VOLUMES.md](../ADAPTIVE_PROBE_VOLUMES.md).
+
+- **Component.** `AdaptiveProbeVolumeComponent`: an axis-aligned box with Probe Spacing, Detail Levels (1-4), Probe
+  Budget, the grids' bake settings, Blend Distance, Sky Lighting and Reflection Occlusion. The bake is stored in a
+  `.plutoprobes` file the scene references (`Baked Data`), saved by the editor after a bake like lightmap atlases.
+- **Bricks.** 4 x 4 x 4 probes spanning 3 x 3 x 3 cells; refinement factor 3; every probe on the finest lattice, so
+  shared border probes are baked once. Nodes refine where static triangles pass within one finest cell (a
+  triangle-box SAT test). Over budget, every level's spacing widens just enough to fit (a step from the measured
+  excess, then three bisection steps), keeping the levels. The first version dropped whole levels (spacing x3) and on
+  Basin fell back to a uniform 4.5 m grid.
+- **Probe data.** 25 RGBA16F texels (about 220 bytes with the index): L2 SH, sky and sun visibility, relocation offset
+  and validity in the SH texels' alpha, then 64 half-float ray distances. No hit normals: visibility is the grids'
+  distance-only path. The per-probe bake is the grids' `BakeProbe`, factored out of `BuildProbeVolume`.
+- **Stitching.** Border probes next to a coarser brick take that brick's interpolated SH and visibility, so light is
+  continuous across a change of level.
+- **GPU.** Index (R32Uint, binding 28) and data (RGBA16F, binding 29), uploaded whole when the bake changes; four frame
+  uniform lanes (`adaptiveProbe[4]`). Block entries carry the brick's level in their top two bits, and bricks are
+  aligned to their size, so the lookup is two dependent index reads and then the eight probe indices. Grids composite
+  first and override; the adaptive volume fills what they leave, in the forward path, the deferred probe resolve and
+  shadowmask sun visibility.
+
+Benchmark (Vega 8, 1080p, `--adaptive-probe-bench`, eight-room corridor, every probe valid and unoccluded):
+
+| Path | Grid, 0.5 m (12,348 probes) | Adaptive, 0.5 m, 3 levels (38,134 probes, 8 MB) |
+| --- | --- | --- |
+| Deferred probe resolve, trace | 1.83 ms | 2.03 ms (2.34 ms before the visibility rewrite) |
+| Forward opaque pass | 13.9 ms | 14.1 ms (16.1 ms before) |
+
+Visibility was 0.8 ms of the first version's 2.34 ms trace: per-texel octahedral wraps, normalizes and address
+divisions. The probe's address is now computed once, and the clamped cell's directions without wrapping.
+
+A real level (ThirdPersonProject Basin, fitted to its static meshes, 544 x 58 x 542 m, `RenderSceneShot --bake-ambient
+--fit-adaptive 0.5 3`): 205,480 probes in 6,785 bricks, 3 levels, the budget widening 0.5 m to 4.2 m (37.8 m coarsest),
+43 MB. Bake 54 s: geometry collection 12 s and BVH 26 s (shared by every bake), layout about 15 s over 32.7 million
+triangles (several budget attempts), probes 2.8 s. Ground-covering levels are where bricks cost most: each brick keeps a
+slab at least three cells thick around the terrain.
+
+Verified:
+- `PlutoGEAdaptiveProbeVolumeTests`; `PlutoGEBakedLightingTests` with the end-to-end bake; `PlutoGEVulkanRhiTests
+  --adaptive-probes` and `--ibl-only` (forward and deferred against a CPU mirror of the shader); the full
+  `PlutoGEVulkanRhiTests` run; the IBL capture, component registry, shadowmask and deferred capture suites (grid
+  bakes after the `BakeProbe` refactor).
+- The editor, runtime, server and RenderSceneShot build.
+
+Not verified:
+- `PlutoGEBakedEnvironmentLightingTests` (antivirus link lock).
+- The editor by hand: the inspector, Bake Probes, saving `.plutoprobes` after a bake, the viewport box. (Loading a
+  component's file back is tested in `PlutoGEAdaptiveProbeVolumeTests`.)
+- Basin's adaptive lighting on screen, or its GPU cost (only the corridor benchmark was timed).
+
+Left out: fog does not read the adaptive volume's sky visibility; probe debug spheres show grids only; bricks are not
+paged with streamed sections; the layout pass is single-threaded.

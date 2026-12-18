@@ -21,6 +21,7 @@ namespace PlutoGE::scene::lightmap
     struct LightmapTarget
     {
         LightmapKey key;
+        std::uint32_t group = 0; // bake::BakeTriangle::lightmapGroup: the atlas it goes into
         std::string name;
         std::vector<std::uint32_t> triangles;
         double worldArea = 0.0;
@@ -37,7 +38,7 @@ namespace PlutoGE::scene::lightmap
         std::vector<std::string> unusableUvs;
     };
 
-    // Groups static mesh triangles by draw (entity, submesh). Terrain and foliage triangles, and meshes whose Lightmap
+    // Groups static mesh triangles by draw (lightmap group, entity, submesh). Terrain and foliage triangles, and meshes whose Lightmap
     // Scale is 0, occlude and bounce light but are not lightmapped.
     std::vector<LightmapTarget> CollectTargets(const std::vector<bake::BakeTriangle> &triangles, LightmapTargetReport &report);
 

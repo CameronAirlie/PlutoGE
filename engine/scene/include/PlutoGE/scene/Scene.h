@@ -498,7 +498,8 @@ namespace PlutoGE::scene
         bool m_batchingAnimationPoses = false;
         bool m_parallelAnimation = true;
         friend class SceneStreaming;
-        void AdoptSectionEntities(Scene &source, std::uint64_t section);
+        // Returns the section file's entity IDs mapped to the fresh ones its entities were given.
+        std::unordered_map<EntityID, EntityID> AdoptSectionEntities(Scene &source, std::uint64_t section);
         void InvalidateSectionNavigation();
         bool m_sectionNavigationDirty = false;
         void UnloadSectionEntities(std::uint64_t section);

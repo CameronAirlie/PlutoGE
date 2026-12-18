@@ -619,10 +619,14 @@ namespace PlutoGE::render
       };
       std::unordered_map<const Texture *, CachedIblCapture> m_iblCaptures;
       rhi::Texture m_diffuseProbeAtlas;
-      // The scene's lightmap atlas (BakedLightingComponent), re-uploaded when its revision changes.
+      // The scene's resident lightmap pages (BakedLightingComponent::GetResidency), updated when its residency
+      // revision changes: slots whose serial changed are rewritten in place, or the texture is re-created.
       rhi::Texture m_lightmapAtlas;
       const scene::Scene *m_lightmapScene = nullptr;
       std::uint64_t m_lightmapRevision = 0;
+      glm::uvec2 m_lightmapSize{0};
+      std::vector<LightmapEncoding> m_lightmapLayers;
+      std::vector<std::uint64_t> m_lightmapSlotSerials; // per slot of m_lightmapAtlas: what it holds
       std::uint32_t m_lightmapLayerCount = 1;
       int m_lightmapSkyVisibilityLayer = -1;
       int m_lightmapDirectionalityLayer = -1;

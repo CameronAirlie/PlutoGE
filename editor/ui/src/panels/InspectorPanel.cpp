@@ -18,6 +18,7 @@
 #include "PlutoGE/ui/WindInspectors.h"
 #include "PlutoGE/ui/PropertyEditor.h"
 #include "PlutoGE/ui/AssetReferencePicker.h"
+#include "PlutoGE/ui/ListEditor.h"
 #include "PlutoGE/ui/ScriptAssetFieldPicker.h"
 #include "PlutoGE/ui/ScriptFieldEditor.h"
 #include "PlutoGE/ui/EditorShell.h"
@@ -2735,15 +2736,32 @@ namespace PlutoGE::ui
                         else if (auto *bakedLighting = dynamic_cast<scene::BakedLightingComponent *>(componentPtr))
                         {
                             properties = bakedLighting->SerializeEditableProperties();
+                            // Streamed Sections is drawn below as a list of scene pickers.
+                            std::erase_if(properties, [](const scene::Property &property) { return property.name == "Streamed Sections"; });
                             propertiesProvided = true;
                             const auto &bake = bakedLighting->GetBake();
                             if (bakedLighting->HasBake())
                             {
-                                ImGui::Text("Lightmaps: %zu draw(s) in %u page(s) of %ux%u (%.0f MB on the GPU)", bake.rects.size(),
-                                            bake.atlas->pages, bake.atlas->width, bake.atlas->height,
-                                            double(bake.atlas->PageValues() * bake.atlas->pages * bake.atlas->layers.size() * 2u) / (1024.0 * 1024.0));
+                                const auto megabytes = [](const render::LightmapAtlas &atlas) {
+                                    return double(atlas.PageValues() * atlas.pages * atlas.layers.size() * 2u) / (1024.0 * 1024.0);
+                                };
+                                if (bake.atlas)
+                                    ImGui::Text("Lightmaps: %zu draw(s) in %u page(s) of %ux%u (%.0f MB on the GPU)", bake.rects.size(),
+                                                bake.atlas->pages, bake.atlas->width, bake.atlas->height, megabytes(*bake.atlas));
+                                for (const auto &section : bake.sections)
+                                {
+                                    if (section.atlas)
+                                        ImGui::Text("Section %s: %zu draw(s) in %u page(s) (%.0f MB while loaded)", section.scene.c_str(),
+                                                    section.rects.size(), section.atlas->pages, megabytes(*section.atlas));
+                                    else
+                                        ImGui::Text("Section %s: %zu draw(s), loaded with the section", section.scene.c_str(),
+                                                    section.rects.size());
+                                }
                                 ImGui::Text("Sun shadow mask: %s", bake.hasShadowMask ? "baked" : "none (no Mixed directional light)");
-                                if (bake.atlasReference.empty())
+                                const bool unsaved = (bake.atlas && bake.atlasReference.empty()) ||
+                                                     std::any_of(bake.sections.begin(), bake.sections.end(),
+                                                                 [](const auto &section) { return section.atlasReference.empty(); });
+                                if (unsaved)
                                     ImGui::TextWrapped("Not saved yet: save the scene inside a project to keep this bake.");
                             }
                             else if (!bake.atlasReference.empty())
@@ -2753,7 +2771,7 @@ namespace PlutoGE::ui
                             {
                                 // Max Atlas Pages: what a page costs, and whether the last bake used every page allowed.
                                 const auto &settings = bakedLighting->GetBakeSettings();
-                                const bool full = bakedLighting->HasBake() && int(bake.atlas->pages) >= settings.maxPages &&
+                                const bool full = bakedLighting->HasBake() && bake.atlas && int(bake.atlas->pages) >= settings.maxPages &&
                                                   int(bake.atlas->width) >= settings.maxAtlasSize;
                                 if (full)
                                     ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "Every allowed page is full.");
@@ -2780,6 +2798,24 @@ namespace PlutoGE::ui
                                 ImGui::PopTextWrapPos();
                             }
                             ImGui::TextWrapped("Static meshes need lightmap UVs: authored, or Generate lightmap UVs in the model's import settings.");
+                            {
+                                // Scenes streamed in at runtime: baked with this one, each into pages that load with it.
+                                auto sections = bakedLighting->GetStreamedSections();
+                                const bool changed = RenderVectorEditor<std::string>("Streamed Sections", sections,
+                                    [&](std::size_t, std::string &reference) {
+                                        return RenderProjectAssetPicker("##Section", editorShell.GetProject(),
+                                                                        assets::ProjectAssetType::Scene, reference);
+                                    }, {.addLabel = "Add Section", .emptyLabel = "No streamed sections", .defaultOpen = false});
+                                ImGui::SetItemTooltip("Scenes this one loads at runtime (SceneManager.LoadAdditive). Bake Lighting lightmaps\n"
+                                                      "their static meshes with this scene's lights and sky, in pages that load and unload\n"
+                                                      "with each section.");
+                                if (changed)
+                                {
+                                    bakedLighting->SetStreamedSections(std::move(sections));
+                                    entity->AddPrefabOverride("Component:BakedLightingComponent:Streamed Sections");
+                                    editorShell.MarkSceneDirty();
+                                }
+                            }
                             if (ImGui::Button("Clear Lightmaps")) { bakedLighting->ClearBake(); editorShell.MarkSceneDirty(); }
                         }
                         else if (auto *iblCaptureComponent = dynamic_cast<scene::IblCaptureComponent *>(componentPtr))

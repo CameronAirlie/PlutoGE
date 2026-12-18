@@ -72,7 +72,30 @@ The atlas is saved to `Assets/Lightmaps/<scene>.plutolightmap`. The scene refere
 bake.
 
 Headless (CI or tools): `PlutoGERenderSceneShot <project> <scene> --bake-lighting <output.plutoscene>` bakes lightmaps
-and ambient volumes and writes the atlas beside the output scene.
+and ambient volumes and writes the atlas beside the output scene (each streamed section's as
+`<output>_<section>.plutolightmap`).
+
+### Streamed sections
+
+A level split into scenes that scripts stream in and out (`SceneManager.LoadAdditive`) bakes from its persistent scene:
+
+1. In the persistent scene's **Baked Lighting** object, add each section scene to **Streamed Sections**.
+2. **Bake Lighting** loads the sections for the bake. Their static meshes, lights and the scene's sky light each other
+   across section borders: a section's building shadows the street next to it, and a section's Mixed lamp lights its
+   neighbours' walls.
+3. The scene's own draws go into its atlas as before. Each section's draws go into an atlas of its own,
+   `Assets/Lightmaps/<scene>_<section>.plutolightmap`. The persistent scene stores them; the section scenes are not
+   changed.
+
+At runtime a section's atlas is read on the streaming worker with the section's scene and uploaded into free slots of
+the lightmap texture array when the section activates. Its slots are freed when it unloads. The scene's pages and
+other sections' pages never move, so nothing else re-uploads. A section loaded without a bake (not listed, or listed
+after the last bake) is lit by the ambient volumes, like moving objects. The console says why when a listed section's
+lightmaps do not load (the atlas missing, or larger than the bake's pages).
+
+A section baked with one persistent scene has that scene's lighting. Loaded into a scene that did not list it, it has no
+lightmaps. Section scenes may contain a Baked Lighting object of their own (for baking them standalone). It is ignored while they
+are streamed in: only the persistent scene's object counts.
 
 ### Lightmap UVs
 
@@ -128,6 +151,7 @@ Pixels are written by `BasicLit.slang` into the albedo target (`LightmapSampling
 | Bounces | 2 | Diffuse bounces. 1 is light reflected once off a surface. |
 | Bounce Strength | 1 | Scales every bounce. 1 is physically based. |
 | Denoise | on | Edge-stopping filtering of the gathered light and sky visibility within each draw: removes sampling noise, keeps contact occlusion (see below). |
+| Streamed Sections | none | Section scenes the bake lightmaps with this one, each into pages that load and unload with it (see [Streamed sections](#streamed-sections)). |
 | Directional Lightmaps | Dominant Direction | Keeps where each texel's light comes from, so normal maps and detail normals on lightmapped surfaces pick up the baked sun and bounce (see "Directional lightmaps" below). None bakes one value per texel. Scenes saved before the setting existed load as None. Costs a layer (8 bytes per texel) and one texture read per lightmapped pixel. |
 
 ## Realtime GI
@@ -202,6 +226,11 @@ UVs, or moving objects, need more than an ambient volume's coarse light.
   (`LightmapAtlas::pages`). One-page atlases are still written as version 2. Version 1 files load as one layer. New layer kinds append a `LightmapEncoding` and a slot in `LightmapLayerOrder`.
 - Rects are stored in the scene as compact text. Version 3 adds each rect's page (`LightmapRect::page`) and is
   written only when a rect is past page 0.
+- Section bakes are stored as "Lightmap Sections" text (version 1): the page size, then per section its scene and
+  atlas references and its rects. The rects are keyed by the entity IDs in the section's scene file. A streamed section's
+  entities get fresh IDs (`Scene::AdoptSectionEntities` returns the remap), and
+  `BakedLightingComponent::AttachSection` re-keys the rects to them. A bake whose scene has no static draws of its own
+  writes only the rect text's header (the shadow mask) and no atlas.
 - Ambient volumes store their probes as versioned text; version 4 adds the sun's visibility and its direction. Older
   versions still load, without it.
 - Meshes look their rect up when they rebuild render commands, and a new bake marks them dirty.
@@ -211,7 +240,13 @@ UVs, or moving objects, need more than an ambient volume's coarse light.
 - Each draw carries its rect (`RenderCommand::lightmap`, then `BasicDraw::lightmap`), which reaches the shader in its
   object constants: bound, streamed, or the bindless instance record.
 - The atlas is one RGBA16F texture array bound per pass (set 0 binding 42), one slice per page and layer
-  (`StackLightmapLayers`: slice = page × layers + layer). A rect's page travels in the integer part of its packed U
+  (slice = slot × layers + layer). `BakedLightingComponent::GetResidency` lists the slots: the scene's own pages first,
+  then each loaded section's (`LightmapResidency`). Every slot has the bake's page size (`LightmapBakeOutput::pageSize`,
+  the largest page of any of its atlases). A smaller page sits in a slot's top-left corner, and its rects are scaled to
+  match (`LightmapRectInSlot`), so texel centres stay put. Layers an atlas lacks read as neutral (`StackLightmapSlot`).
+  `RhiSceneRenderer` rewrites a slot in place (`IRenderDevice::UpdateTexture`, RGBA16F single-level arrays) when its
+  serial changes. It re-creates the texture only when the page size or layers change, or when the slots no longer fit
+  (or fill under half of it). A rect's page travels in the integer part of its packed U
   offset (`LightmapRect::Packed`), so draw records do not grow; the shader splits it off with `floor`. `BuildSceneLighting` decides whether baked
   lighting is active, the sun's mode and whether the mask applies.
 - `BasicLit.slang` (`LightmapSampling.slang`) uses the lightmap in place of the ambient grid and sky diffuse light,
@@ -275,9 +310,12 @@ cost of moving objects' realtime sun shadows.
 
 ## Limits and next steps
 
-- **Every page is resident.** Pages are not streamed: a large world's pages all sit in GPU memory while its scene is
-  loaded. Streamed sections keep using the scene's atlas; pages owned by streaming sections are a planned follow-up
-  (`docs/dev/static-lighting-plan.md`, Phase 2b). Lower distant meshes' Lightmap Scale to keep the page count down.
+- **Pages stream with sections only.** The persistent scene's own pages stay resident while it is loaded. Put level
+  geometry in streamed sections to page it ([Streamed sections](#streamed-sections)). A section's pages upload in
+  the frame it activates (up to about 96 MB a page with three layers at 2048), and the GPU waits for that copy.
+- **Section bakes belong to one persistent scene** and to the section files as they were baked: editing a section's
+  static meshes needs a rebake of the persistent scene.
+- **Ambient volumes are not streamed.** Moving objects in a section are lit by the persistent scene's volumes.
 - **Non-uniformly scaled imported meshes.** Built-in shapes refit their layout to their scale (above); imported meshes
   keep the layout unwrapped at import, so a stretched instance gets uneven texel density. Model them at size, or let
   their layout opt in through `MeshConfig::lightmapUvsFollowScale` (meshes without LODs or a skeleton).
@@ -317,6 +355,11 @@ cost of moving objects' realtime sun shadows.
     rect; with Max Atlas Pages 1 the density drops instead;
   - a paged bake: blocks on every page lit from above and dark underneath, rects and Max Atlas Pages persisting, older
     scenes loading as one page;
+  - the lightmap residency: pages in slots' top-left corners, neutral missing layers, rects moved to slots reading the
+    same texel centres;
+  - a streamed section bake: the section's block shadowing the scene's floor, its rects keyed by its file's entity
+    IDs in an atlas of its own, Streamed Sections and the section bake persisting, the atlas loading only with the
+    section, the loaded block's rect in the section's slots, and the slots freed on unload and reused on reload;
   - the Realtime GI setting: its default, persistence, older scenes loading as Alongside Bake, and when the renderer
     turns realtime GI off;
   - shadowmask: the probes' sun visibility under and beside a box, the renderer's decision and the editor's status
@@ -333,7 +376,9 @@ cost of moving objects' realtime sun shadows.
   moving quad through both debug views (`tests/LightmapDebugViewChecks.h`). It is also the only render check that
   samples a lightmap atlas, so it covers the atlas binding. It then renders three quads over a directional atlas: the
   one facing the way it was baked must match the plain lightmap, and the ones turned towards and away from the baked
-  light must brighten and darken. Last, three quads on a two-page atlas must each read their own page.
+  light must brighten and darken. Then three quads on a two-page atlas must each read their own page. Last, a
+  streamed section's page written into slot 1 in place must reach the quads whose rects were moved there, and leave
+  slot 0 unchanged.
 - `PlutoGELightmapLayerTests` (CPU) covers atlas validity, layer stacking (directionality and pages included), the
   packed rect's page and the directional response.
 - `PlutoGERenderSceneShot --bake-lighting`, then a render of the saved scene, checks lightmaps end to end.

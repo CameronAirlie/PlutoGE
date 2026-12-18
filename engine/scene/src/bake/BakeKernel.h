@@ -129,6 +129,9 @@ namespace PlutoGE::scene::bake
         // Mesh triangles: the submesh the triangle belongs to and its secondary (lightmap) UVs, unscaled.
         std::uint32_t submeshIndex = 0;
         glm::vec2 lightmapUvs[3]{};
+        // Which atlas the triangle's draw is lightmapped into: 0 the baked scene's own, n the scene's n-th streamed
+        // section (BakedLightingComponent::GetStreamedSections), whose entity IDs may repeat the scene's.
+        std::uint32_t lightmapGroup = 0;
         bool castsShadow = true;
         render::AlphaMode alphaMode = render::AlphaMode::Opaque;
         float alphaCutoff = 0.5f;

@@ -1,7 +1,7 @@
 # Static lighting plan: baked GI and probes for whole levels (2026-12-17)
 
-Status: Phase 0 done, Phase 2a (multi-page atlas) done (results at the end). Next: Phase 2b (section-owned pages) or
-Phase 3; Phase 1 needs an interior benchmark.
+Status: Phase 0, Phase 2a (multi-page atlas) and Phase 2b (section-owned pages) done (results at the end). Next:
+Phase 3, or Phase 1 once an interior benchmark exists.
 
 PlutoGE already bakes lightmaps (Realtime/Mixed/Baked light modes, shadowmask, directional lightmaps, sky
 visibility), ambient probe volumes with a live sky, and reflection captures relit from those volumes
@@ -45,9 +45,9 @@ precomputed lighting: baked light where nothing moves, realtime work only for wh
 
 - **2a (done):** float texture arrays in the RHI. `LightmapRect` gains a page index; `.plutolightmap` version 3 holds
   pages; Max Atlas Pages setting (default 4, older scenes 1). Every page stays resident.
-- **2b:** pages grouped by scene-streaming section, loaded and unloaded with their geometry, so texel density is never
-  lowered to fit. Blocker: streamed sections get fresh entity IDs, and rects are keyed by entity ID, so a section's
-  rects need a section-stable key (for example the entity's index in the section file) before they can live with it.
+- **2b (done):** pages grouped by scene-streaming section, loaded and unloaded with their geometry. The persistent
+  scene's Baked Lighting lists its Streamed Sections and bakes them with it. Each section gets an atlas of its own,
+  with rects keyed by the section file's entity IDs, re-keyed when the section loads.
 - Tests: file round trip, sampling the correct page, streaming a page in and out (2b).
 
 ### Phase 3: GPU baker (large)
@@ -139,3 +139,39 @@ Same Bistro copy, Max Atlas Pages 4, Realtime GI Off While Baked.
   page mix-ups.
 - Seven draws are now capped instead of three. The cap is a quarter of a page, and more draws pass it at 4 texels/m.
 - The file and GPU cost scale with pages × layers: three layers of 2048² RGBA16F is 96 MB a page.
+
+## Phase 2b results (2026-12-18)
+
+Design decisions:
+
+- **Who bakes a section: the persistent scene.** Its Baked Lighting lists Streamed Sections (scene references, a list
+  of scene pickers in the inspector). Bake Lighting loads each section, so their geometry and lights take part with the
+  scene's. Each section's draws go into an atlas of their own. The output lives in the persistent scene
+  ("Lightmap Sections") and the section files are never rewritten. A section's lighting depends on the scene around it,
+  so its bake belongs to that scene.
+- **The rect key is the section file's entity ID, not an index.** Entity IDs are already stable across saves of the
+  section file. Streaming already remaps them when it adopts a section, so `Scene::AdoptSectionEntities` now returns
+  that remap and `BakedLightingComponent::AttachSection` re-keys the section's rects with it. This removes the blocker
+  2a named without a new key scheme.
+- **Fixed slots in one texture array.** Shaders and draw records are unchanged. Every slot has the bake's page size
+  (the largest page of any atlas in it); smaller pages sit top-left with rects scaled to the slot. The scene's own
+  pages take the first slots and sections take the first free run, so loading or unloading a section never moves
+  other rects and never rebuilds other meshes' commands. The renderer rewrites only the changed slots
+  (`UpdateTexture` now takes RGBA16F single-level arrays) and re-creates the texture only when the slots outgrow it,
+  or fill under half of it.
+- **The atlas is read off the game thread.** `SceneStreaming::Load` finds the section's bake, and the worker that reads
+  the scene file reads the `.plutolightmap` too. Activation only attaches it and uploads the slots.
+
+Verified: `PlutoGEBakedLightingTests` (residency and streamed-section bake, including cross-section shadowing and slot
+reuse), `PlutoGEVulkanRhiTests --lightmap-debug-views` (a slot written in place on the GPU, read through moved rects),
+and the existing streaming, lightmap layer, shadowmask and linked-model persistence suites. Not yet tried in the editor
+by hand or on a real streamed level: no project streams sections yet, so there is no benchmark of upload hitches or
+memory saved.
+
+Open follow-ups:
+
+- The upload of a section's pages waits for the GPU in its activation frame (`UpdateTexture` is an immediate copy).
+  A large section (several 96 MB pages) should upload a band of rows per frame (`WriteTextureRows` takes no arrays
+  yet) before its draws sample it.
+- Ambient volumes stay with the persistent scene (Phase 4 would let sections carry their own bricks).
+- A section loaded into a scene that did not bake it has no lightmaps, and no warning.

@@ -469,26 +469,72 @@ namespace PlutoGE::render
             baked.atlas = {};
             return;
         }
-        if (!m_lightmapAtlas || m_lightmapScene != scene || m_lightmapRevision != component->GetRevision())
+        // Every page resident now, the scene's and its loaded streamed sections' (BakedLightingComponent::
+        // GetResidency), in one texture array: no binding per page or layer (LightmapSampling.slang
+        // lightmapLayerCoordinate). Sections streaming in and out rewrite only their own slots.
+        const auto &residency = component->GetResidency();
+        if (!residency.IsValid())
         {
-            const auto &atlas = *component->GetBake().atlas;
-            // One texture array for every page and layer (LightmapSampling.slang lightmapLayerCoordinate): no binding
-            // per page or layer.
-            const auto stacked = StackLightmapLayers(atlas);
-            rhi::TextureDescriptor descriptor;
-            descriptor.width = atlas.width;
-            descriptor.height = atlas.height;
-            descriptor.arrayLayers = stacked.SliceCount();
-            descriptor.format = rhi::Format::R16G16B16A16Float;
-            // No mips: charts are padded for bilinear reads at full resolution only.
-            descriptor.mipLevels = 1;
-            descriptor.debugName = "Lightmap atlas";
-            m_lightmapAtlas = rhi::Texture(*m_device, m_device->CreateTexture(descriptor, std::as_bytes(std::span(stacked.texels))));
-            m_lightmapLayerCount = stacked.layerCount;
-            m_lightmapSkyVisibilityLayer = stacked.skyVisibilityLayer;
-            m_lightmapDirectionalityLayer = stacked.directionalityLayer;
+            // Nothing resident (every lightmapped draw is in a section not loaded): no draw samples the atlas.
+            baked.atlas = {};
+            return;
+        }
+        const std::uint32_t layerCount = static_cast<std::uint32_t>(residency.layers.size());
+        const bool changed = !m_lightmapAtlas || m_lightmapScene != scene || m_lightmapRevision != component->GetResidencyRevision();
+        if (changed)
+        {
+            const bool sameShape = m_lightmapAtlas && m_lightmapScene == scene && m_lightmapSize == glm::uvec2(residency.width, residency.height) &&
+                                   m_lightmapLayers == residency.layers;
+            // Keep the texture while it holds every slot and at most twice as many: a section streaming out does not
+            // re-create it, a large one does.
+            const std::size_t slots = residency.slots.size();
+            bool rebuilt = !(sameShape && m_lightmapSlotSerials.size() >= slots && m_lightmapSlotSerials.size() <= std::max<std::size_t>(slots * 2, 1));
+            if (!rebuilt)
+            {
+                for (std::uint32_t slot = 0; slot < slots && !rebuilt; ++slot)
+                {
+                    const auto &resident = residency.slots[slot];
+                    if (!resident.atlas || m_lightmapSlotSerials[slot] == resident.serial)
+                        continue;
+                    const auto texels = StackLightmapSlot(residency, slot);
+                    const auto sliceBytes = residency.SliceValues() * sizeof(std::uint16_t);
+                    for (std::uint32_t layer = 0; layer < layerCount && !rebuilt; ++layer)
+                    {
+                        const auto bytes = std::as_bytes(std::span(texels)).subspan(sliceBytes * layer, sliceBytes);
+                        rebuilt = !m_device->UpdateTexture(m_lightmapAtlas.Get(),
+                            rhi::TextureRegion{0, 0, residency.width, residency.height, slot * layerCount + layer}, bytes);
+                    }
+                    m_lightmapSlotSerials[slot] = resident.serial;
+                }
+            }
+            if (rebuilt)
+            {
+                std::vector<std::uint16_t> texels;
+                texels.reserve(residency.SliceValues() * layerCount * slots);
+                m_lightmapSlotSerials.assign(slots, 0);
+                for (std::uint32_t slot = 0; slot < slots; ++slot)
+                {
+                    const auto slotTexels = StackLightmapSlot(residency, slot);
+                    texels.insert(texels.end(), slotTexels.begin(), slotTexels.end());
+                    m_lightmapSlotSerials[slot] = residency.slots[slot].serial;
+                }
+                rhi::TextureDescriptor descriptor;
+                descriptor.width = residency.width;
+                descriptor.height = residency.height;
+                descriptor.arrayLayers = layerCount * static_cast<std::uint32_t>(slots);
+                descriptor.format = rhi::Format::R16G16B16A16Float;
+                // No mips: charts are padded for bilinear reads at full resolution only.
+                descriptor.mipLevels = 1;
+                descriptor.debugName = "Lightmap atlas";
+                m_lightmapAtlas = rhi::Texture(*m_device, m_device->CreateTexture(descriptor, std::as_bytes(std::span(texels))));
+                m_lightmapSize = {residency.width, residency.height};
+                m_lightmapLayers = residency.layers;
+            }
+            m_lightmapLayerCount = layerCount;
+            m_lightmapSkyVisibilityLayer = residency.LayerIndex(LightmapEncoding::SkyVisibility);
+            m_lightmapDirectionalityLayer = residency.LayerIndex(LightmapEncoding::Directionality);
             m_lightmapScene = scene;
-            m_lightmapRevision = component->GetRevision();
+            m_lightmapRevision = component->GetResidencyRevision();
         }
         baked.atlas = m_lightmapAtlas.Get();
         baked.layerCount = m_lightmapLayerCount;

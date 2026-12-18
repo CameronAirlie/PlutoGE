@@ -2,6 +2,11 @@
 #include "PlutoGE/scene/SceneStreaming.h"
 #include "PlutoGE/scene/Scene.h"
 #include "PlutoGE/scene/SceneSerializer.h"
+#include "PlutoGE/scene/LightmapFile.h"
+#include "PlutoGE/scene/components/BakedLightingComponent.h"
+#include "PlutoGE/assets/AssetManager.h"
+#include "PlutoGE/core/Engine.h"
+#include <iostream>
 #include "PlutoGE/platform/ContentPack.h"
 #include <atomic>
 #include <fstream>
@@ -22,6 +27,13 @@ namespace PlutoGE::scene
             std::atomic<bool> done{false};
             std::atomic<std::uint64_t> bytes{0}, size{0};
             std::string data, error;
+            // The section's lightmaps, when the scene's bake covers it (BakedLightingComponent's Streamed Sections):
+            // read by the worker with the scene unless already in memory.
+            std::filesystem::path path;
+            std::string lightmapReference;
+            std::filesystem::path lightmapPath;
+            std::shared_ptr<const render::LightmapAtlas> lightmap;
+            std::string lightmapError;
             std::jthread worker; // Destroy/join before the data it references.
         };
         Scene &scene;
@@ -44,6 +56,16 @@ namespace PlutoGE::scene
         auto request = std::make_unique<Impl::Request>();
         request->activate = activateWhenReady;
         auto *raw = request.get();
+        raw->path = path;
+        if (const auto *baked = m_impl->scene.GetBakedLighting())
+            if (const int index = baked->FindSectionBake(path); index >= 0)
+            {
+                const auto &section = baked->GetBake().sections[std::size_t(index)];
+                raw->lightmapReference = section.atlasReference;
+                raw->lightmap = section.atlas;
+                if (!raw->lightmap && !section.atlasReference.empty())
+                    raw->lightmapPath = core::Engine::GetInstance().GetAssetManager().ResolveAssetPath(section.atlasReference);
+            }
         raw->worker = std::jthread([raw, path](std::stop_token stop)
         {
             try
@@ -67,6 +89,11 @@ namespace PlutoGE::scene
                     raw->bytes = offset;
                 }
                 if (stop.stop_requested()) std::string{}.swap(raw->data);
+                if (!stop.stop_requested() && !raw->lightmapPath.empty())
+                {
+                    if (auto atlas = ReadLightmapFile(raw->lightmapPath, &raw->lightmapError))
+                        raw->lightmap = std::make_shared<const render::LightmapAtlas>(std::move(*atlas));
+                }
             }
             catch (const std::exception &error) { raw->error = error.what(); std::string{}.swap(raw->data); }
             raw->done.store(true, std::memory_order_release);
@@ -108,6 +135,8 @@ namespace PlutoGE::scene
     {
         auto it = m_impl->requests.find(id);
         if (it == m_impl->requests.end() || it->second->state != SceneSectionState::Active) return false;
+        if (auto *baked = m_impl->scene.GetBakedLighting())
+            baked->DetachSection(id);
         m_impl->scene.UnloadSectionEntities(id);
         it->second->state = SceneSectionState::Unloaded;
         return true;
@@ -148,8 +177,23 @@ namespace PlutoGE::scene
                 });
                 if (unsupported) throw std::runtime_error("Scene section contains an unsupported component");
                 if (!section || !r.error.empty()) throw std::runtime_error(r.error.empty() ? "Invalid scene section" : r.error);
-                m_impl->scene.AdoptSectionEntities(*section, id);
+                const auto remap = m_impl->scene.AdoptSectionEntities(*section, id);
                 r.state = SceneSectionState::Active;
+                // The section's lightmaps; a section without them is lit by the ambient volumes like moving objects.
+                if (auto *baked = m_impl->scene.GetBakedLighting())
+                    if (const int index = baked->FindSectionBake(r.path); index >= 0)
+                    {
+                        std::string lightmapError = r.lightmapError;
+                        if (baked->GetBake().sections[std::size_t(index)].atlasReference != r.lightmapReference)
+                            lightmapError = "the bake changed while the section streamed in";
+                        else if (!r.lightmap && lightmapError.empty())
+                            lightmapError = "its lightmap atlas was never saved";
+                        if (!lightmapError.empty() || !r.lightmap ||
+                            !baked->AttachSection(id, std::size_t(index), r.lightmap, remap, &lightmapError))
+                            std::cerr << "Section lightmaps not loaded for " << r.path.generic_string() << ": " << lightmapError
+                                      << std::endl;
+                    }
+                r.lightmap.reset();
             }
             catch (const std::exception &error) { r.error = error.what(); r.state = SceneSectionState::Failed; }
             std::string{}.swap(r.data);
@@ -164,7 +208,12 @@ namespace PlutoGE::scene
         for (auto &[id, request] : m_impl->requests)
         {
             request->worker.request_stop();
-            if (request->state == SceneSectionState::Active) m_impl->scene.UnloadSectionEntities(id);
+            if (request->state == SceneSectionState::Active)
+            {
+                if (auto *baked = m_impl->scene.GetBakedLighting())
+                    baked->DetachSection(id);
+                m_impl->scene.UnloadSectionEntities(id);
+            }
         }
         m_impl->requests.clear();
         m_impl->generation = Impl::nextGeneration.fetch_add(1);

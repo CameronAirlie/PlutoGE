@@ -1676,7 +1676,7 @@ namespace PlutoGE::scene
         const auto it = m_sectionOwners.find(id);
         return it == m_sectionOwners.end() ? 0 : it->second;
     }
-    void Scene::AdoptSectionEntities(Scene &source, std::uint64_t section)
+    std::unordered_map<EntityID, EntityID> Scene::AdoptSectionEntities(Scene &source, std::uint64_t section)
     {
         if (&source == this || source.IsRuntimeStarted() || !section)
             throw std::runtime_error("Invalid section activation");
@@ -1764,6 +1764,7 @@ namespace PlutoGE::scene
         source.m_entitiesById.clear();
         InvalidatePhysicsQueryMembership();
         InvalidateSectionNavigation();
+        return remap;
     }
     void Scene::InvalidateSectionNavigation()
     {
@@ -2801,8 +2802,10 @@ namespace PlutoGE::scene
     BakedLightingComponent *Scene::GetBakedLighting() const
     {
         RefreshEnvironmentComponents();
+        // A streamed section's own Baked Lighting never replaces the scene's: the scene's bake covers its sections.
         for (auto *baked : m_bakedLighting)
-            if (baked->IsEnabled() && baked->GetOwner() && baked->GetOwner()->IsActive())
+            if (baked->IsEnabled() && baked->GetOwner() && baked->GetOwner()->IsActive() &&
+                !GetSectionOwner(baked->GetOwner()->GetID()))
                 return baked;
         return nullptr;
     }

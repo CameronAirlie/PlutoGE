@@ -93,18 +93,28 @@ int main(int argc, char **argv) try
     if (std::string_view(argv[3]) == "--bake-lighting")
     {
         // A full bake as the editor's Bake Lighting runs it: lightmaps and ambient volumes. The atlas is written beside
-        // the output scene (<output>.plutolightmap), which references it by path.
+        // the output scene (<output>.plutolightmap), which references it by path, and each streamed section's
+        // (<output>_<section>.plutolightmap).
         auto settings = scene::SceneBakeSettings::Final();
         const auto result = scene::SceneBaker().Bake(*world, settings);
         std::cout << result.message << '\n';
-        if (auto *baked = world->GetBakedLighting(); baked && baked->GetBake().atlas && result.lightmappedDrawCount > 0)
+        if (auto *baked = world->GetBakedLighting(); baked && result.lightmappedDrawCount > 0)
         {
-            auto atlasPath = std::filesystem::absolute(argv[4]);
-            atlasPath.replace_extension(scene::kLightmapFileExtension);
-            if (!scene::WriteLightmapFile(atlasPath, *baked->GetBake().atlas, &error))
-                throw std::runtime_error(error);
-            baked->SetAtlasReference(atlasPath.generic_string());
-            std::cout << "Saved lightmap atlas " << atlasPath.string() << '\n';
+            const auto output = std::filesystem::absolute(argv[4]);
+            const auto write = [&](const render::LightmapAtlas &atlas, const std::string &suffix) {
+                auto atlasPath = output;
+                atlasPath.replace_filename(output.stem().string() + suffix + scene::kLightmapFileExtension);
+                if (!scene::WriteLightmapFile(atlasPath, atlas, &error))
+                    throw std::runtime_error(error);
+                std::cout << "Saved lightmap atlas " << atlasPath.string() << '\n';
+                return atlasPath.generic_string();
+            };
+            if (baked->GetBake().atlas)
+                baked->SetAtlasReference(write(*baked->GetBake().atlas, ""));
+            // Streamed sections' atlases beside it: <output>_<section>.plutolightmap.
+            for (std::size_t index = 0; index < baked->GetBake().sections.size(); ++index)
+                if (const auto &section = baked->GetBake().sections[index]; section.atlas)
+                    baked->SetSectionAtlasReference(index, write(*section.atlas, "_" + std::filesystem::path(section.scene).stem().string()));
         }
         if (!scene::SceneSerializer::Save(*world, std::filesystem::absolute(argv[4]).string(), &error))
             throw std::runtime_error(error);

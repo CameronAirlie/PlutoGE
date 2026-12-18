@@ -9,8 +9,13 @@
 #include "PlutoGE/scene/BakedProbeVolume.h"
 #include "PlutoGE/scene/Entity.h"
 #include "PlutoGE/scene/LightmapFile.h"
+#include "PlutoGE/assets/AssetManager.h"
+#include "PlutoGE/assets/Project.h"
+#include "PlutoGE/core/Engine.h"
 #include "PlutoGE/scene/Scene.h"
 #include "PlutoGE/scene/SceneBaker.h"
+#include "PlutoGE/scene/SceneSerializer.h"
+#include "PlutoGE/scene/SceneStreaming.h"
 #include "PlutoGE/scene/components/BakedLightingComponent.h"
 #include "PlutoGE/scene/components/LightComponent.h"
 #include "PlutoGE/scene/components/MeshComponent.h"
@@ -30,6 +35,7 @@
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace PlutoGE;
@@ -410,6 +416,11 @@ namespace
             Require(rect.IsValid(), "The floor was not lightmapped");
             return uv2 * rect.scale + rect.offset;
         }
+    };
+
+    struct EntityIdPair
+    {
+        scene::EntityID file = 0;
     };
 
     scene::SceneBakeSettings LightmapOnly()
@@ -853,6 +864,179 @@ namespace
         std::cout << "PASS paged bake\n";
     }
 
+
+    // Streamed sections' pages share one texture array with the scene's (render::LightmapResidency): smaller pages
+    // sit at a slot's top-left with their rects scaled to it, and layers an atlas lacks read as neutral.
+    void CheckLightmapResidency()
+    {
+        render::LightmapAtlas small;
+        small.width = 2;
+        small.height = 3;
+        small.pages = 2;
+        small.layers.push_back({render::LightmapEncoding::IrradianceShadowMask, {}});
+        for (std::size_t value = 0; value < small.PageValues() * small.pages; ++value)
+            small.layers[0].texels.push_back(glm::packHalf1x16(float(value + 1)));
+        render::LightmapResidency residency;
+        residency.width = 4;
+        residency.height = 4;
+        residency.layers = {render::LightmapEncoding::IrradianceShadowMask, render::LightmapEncoding::Directionality};
+        residency.slots.resize(3);
+        residency.slots[2] = {std::make_shared<const render::LightmapAtlas>(small), 1, 7};
+        Require(residency.IsValid() && residency.LayerIndex(render::LightmapEncoding::Directionality) == 1 &&
+                    residency.LayerIndex(render::LightmapEncoding::SkyVisibility) == -1,
+                "Residency layers are not addressed by encoding");
+
+        const auto stacked = render::StackLightmapSlot(residency, 2);
+        Require(stacked.size() == residency.SliceValues() * 2, "A slot does not stack one slice per layer");
+        // Page 1's first texel at the slot's top-left; the texel right of the page's last column is empty.
+        Require(stacked[0] == small.layers[0].texels[small.PageValues()], "The page is not at the slot's top-left");
+        const std::size_t secondRow = 4 * 4; // one slot row of four RGBA texels
+        Require(stacked[secondRow] == small.layers[0].texels[small.PageValues() + 2 * 4], "Page rows are not slot rows");
+        Require(stacked[2 * 4] == 0, "Texels outside the page are not empty");
+        // The atlas has no directionality: its texels respond 1 at every normal.
+        const auto *direction = stacked.data() + residency.SliceValues();
+        const glm::vec4 neutral(glm::unpackHalf1x16(direction[0]), glm::unpackHalf1x16(direction[1]),
+                                glm::unpackHalf1x16(direction[2]), glm::unpackHalf1x16(direction[3]));
+        Require(std::abs(render::LightmapDirectionalResponse(neutral, glm::vec3(0, 1, 0)) - 1.0f) < 1e-6f &&
+                    std::abs(render::LightmapDirectionalResponse(neutral, glm::vec3(1, 0, 0)) - 1.0f) < 1e-6f,
+                "A missing directionality layer does not read as neutral");
+        Require(std::ranges::all_of(render::StackLightmapSlot(residency, 0), [](std::uint16_t v) { return v == 0; }),
+                "A free slot is not empty");
+
+        // A texel centre of the 2x3 page lands on the same texel centre of the 4x4 slot, two slots on.
+        render::LightmapRect rect{glm::vec2(0.5f, 1.0f / 3.0f), glm::vec2(0.5f, 1.0f / 3.0f), 1};
+        const auto moved = render::LightmapRectInSlot(rect, 2, 3, 4, 4, 2);
+        const glm::vec2 uv2(0.5f, 0.5f);
+        const glm::vec2 pageTexel = (uv2 * rect.scale + rect.offset) * glm::vec2(2.0f, 3.0f);
+        const glm::vec2 slotTexel = (uv2 * moved.scale + moved.offset) * glm::vec2(4.0f, 4.0f);
+        Require(moved.page == 3 && glm::length(pageTexel - slotTexel) < 1e-5f, "A rect moved to a slot reads other texels");
+        Require(render::LightmapRectInSlot(rect, 4, 4, 4, 4, 0) == rect, "A page of the slot's size changed its rects");
+        std::cout << "PASS lightmap residency\n";
+    }
+
+    // A scene and a streamed section baked together: the section's block shadows the scene's floor, the section's
+    // texels go into its own atlas keyed by its file's entity IDs, and the pages follow the section in and out.
+    void CheckStreamedSectionBake()
+    {
+        using assets::Project;
+        auto &assets = core::Engine::GetInstance().GetAssetManager();
+        const std::string cubeReference(Project::kBuiltinCubeMeshReference);
+        auto *cube = assets.LoadMeshAsset(cubeReference);
+        Require(cube && cube->HasLightmapUvs(), "The built-in cube has no lightmap UVs");
+        const auto directory = std::filesystem::temp_directory_path() / "PlutoGEBakedLightingTests";
+        std::filesystem::create_directories(directory);
+        const auto sectionPath = (directory / "section.plutoscene").generic_string();
+        EntityIdPair block;
+        {
+            scene::Scene section;
+            auto entity = std::make_unique<scene::Entity>();
+            entity->SetName("Section Block");
+            entity->SetPosition({3.0f, 2.0f, 3.0f});
+            entity->SetScale({1.5f, 1.5f, 1.5f});
+            auto *mesh = entity->CreateComponent<scene::MeshComponent>(scene::MeshComponentConfig{
+                .mesh = cube, .material = assets.LoadMaterialAsset(std::string(Project::kBuiltinDefaultShadedMaterialReference))});
+            mesh->SetMeshAssetReference(cubeReference);
+            mesh->SetStatic(true);
+            block.file = section.AddEntity(std::move(entity))->GetID();
+            std::string error;
+            Require(scene::SceneSerializer::Save(section, sectionPath, &error), "Section save failed: " + error);
+        }
+
+        ShadowScene shadow(render::LightBakeMode::Mixed);
+        auto bakedEntity = std::make_unique<scene::Entity>();
+        auto *component = bakedEntity->CreateComponent<scene::BakedLightingComponent>();
+        component->SetStreamedSections({sectionPath});
+        shadow.scene.AddEntity(std::move(bakedEntity));
+        const auto result = scene::SceneBaker().Bake(shadow.scene, LightmapOnly());
+        Require(result.succeeded && result.lightmappedDrawCount == 3, "Section bake failed: " + result.message);
+        Require(result.message.find("section") != std::string::npos, "The bake report does not name the section: " + result.message);
+        const auto &bake = component->GetBake();
+        Require(bake.atlas && bake.rects.size() == 2 && bake.sections.size() == 1, "The bake did not split the scene and its section");
+        const auto &sectionBake = bake.sections.front();
+        Require(sectionBake.scene == sectionPath && sectionBake.atlas && sectionBake.rects.size() == 1 &&
+                    sectionBake.rects.contains({block.file, 0}),
+                "The section's rects are not keyed by its file's entity IDs");
+        Require(bake.pageSize.x >= std::max(bake.atlas->width, sectionBake.atlas->width) &&
+                    bake.pageSize.y >= std::max(bake.atlas->height, sectionBake.atlas->height),
+                "The page size does not hold every atlas");
+        // The section's block shadows the scene's floor (its sun is straight down), and the block's top is sunlit.
+        const float underBlock = Channel(*bake.atlas, shadow.TopFace(*component, 0.8f, 0.2f), 3);
+        const float open = Channel(*bake.atlas, shadow.TopFace(*component, 0.2f, 0.8f), 3);
+        Require(underBlock < 0.05f && open > 0.95f, "The section's block does not shadow the scene's floor: " +
+                                                        std::to_string(underBlock) + " under it, " + std::to_string(open) + " in the open");
+        // Without the section loaded, the renderer holds only the scene's pages.
+        Require(component->GetResidency().slots.size() == bake.atlas->pages && component->GetAttachedSectionCount() == 0,
+                "Section pages are resident before the section loads");
+
+        // Saved and loaded again: the section's atlas stays on disk until the section streams in.
+        std::string error;
+        const auto ownPath = directory / "streamed.plutolightmap";
+        const auto sectionAtlasPath = directory / "streamed_section.plutolightmap";
+        Require(scene::WriteLightmapFile(ownPath, *bake.atlas, &error) &&
+                    scene::WriteLightmapFile(sectionAtlasPath, *sectionBake.atlas, &error), "Atlas write failed: " + error);
+        component->SetAtlasReference(ownPath.generic_string());
+        component->SetSectionAtlasReference(0, sectionAtlasPath.generic_string());
+        scene::Scene world;
+        auto worldEntity = std::make_unique<scene::Entity>();
+        auto *loaded = worldEntity->CreateComponent<scene::BakedLightingComponent>();
+        world.AddEntity(std::move(worldEntity));
+        loaded->Deserialize(component->Serialize());
+        Require(loaded->GetStreamedSections() == component->GetStreamedSections(), "Streamed Sections do not persist");
+        Require(loaded->HasBake() && loaded->GetBake().sections.size() == 1 && !loaded->GetBake().sections[0].atlas &&
+                    loaded->GetBake().sections[0].rects == sectionBake.rects && loaded->GetBake().pageSize == bake.pageSize,
+                "The section bake does not persist, or its atlas loads before the section");
+        Require(loaded->FindRect(shadow.floor->GetID(), 0).IsValid(), "The scene's own rects do not load");
+        Require(loaded->FindSectionBake(sectionPath) == 0 && loaded->FindSectionBake(directory / "other.plutoscene") == -1,
+                "The section bake is not found by its scene's path");
+
+        auto &streaming = world.GetStreaming();
+        const auto stream = [&]() {
+            const auto id = streaming.Load(sectionPath);
+            Require(id != 0, "Section request rejected");
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            while (streaming.Status(id).state != scene::SceneSectionState::Active)
+            {
+                Require(streaming.Status(id).state != scene::SceneSectionState::Failed, "Section load failed: " + streaming.Status(id).error);
+                Require(std::chrono::steady_clock::now() < deadline, "Section streaming timed out");
+                streaming.Pump();
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            return id;
+        };
+        const auto ownSlots = static_cast<std::uint32_t>(loaded->GetBake().atlas->pages);
+        const auto id = stream();
+        auto *loadedBlock = world.FindEntityByName("Section Block");
+        Require(loadedBlock && loadedBlock->GetID() != block.file, "The section did not load with fresh entity IDs");
+        const auto rect = loaded->FindRect(loadedBlock->GetID(), 0);
+        const auto &residency = loaded->GetResidency();
+        Require(loaded->GetAttachedSectionCount() == 1 && residency.slots.size() == ownSlots + sectionBake.atlas->pages,
+                "The section's pages did not join the residency");
+        Require(rect.IsValid() && rect.page == ownSlots + sectionBake.rects.at({block.file, 0}).page,
+                "The loaded block's rect is not in the section's slots");
+        Require(rect == render::LightmapRectInSlot(sectionBake.rects.at({block.file, 0}), sectionBake.atlas->width,
+                                                   sectionBake.atlas->height, residency.width, residency.height, ownSlots),
+                "The loaded block's rect is not scaled to the slot");
+        Require(render::StackLightmapSlot(residency, ownSlots)[0] == sectionBake.atlas->layers[0].texels[0],
+                "The section's slot does not hold its first page");
+        Require(loaded->FindRect(shadow.floor->GetID(), 0).page < ownSlots, "The scene's own rects moved");
+        const auto firstSerial = residency.slots[ownSlots].serial;
+
+        // Unloaded, its pages and rects go; loaded again, it takes the freed slots and is uploaded again.
+        Require(streaming.Unload(id), "Section unload failed");
+        Require(loaded->GetAttachedSectionCount() == 0 && loaded->GetResidency().slots.size() == ownSlots &&
+                    !loaded->FindRect(loadedBlock->GetID(), 0).IsValid(),
+                "The unloaded section's pages or rects remain");
+        world.Update(0);
+        stream();
+        auto *reloadedBlock = world.FindEntityByName("Section Block");
+        Require(reloadedBlock && loaded->FindRect(reloadedBlock->GetID(), 0).page == rect.page &&
+                    loaded->GetResidency().slots[ownSlots].serial != firstSerial,
+                "A reloaded section does not reuse its freed slots");
+        streaming.Reset();
+        Require(loaded->GetAttachedSectionCount() == 0, "Reset left section pages resident");
+        std::cout << "PASS streamed section bake\n";
+    }
+
     void CheckUnusableTargetsReported()
     {
         // A static mesh without lightmap UVs is reported, not baked into other draws' texels.
@@ -1065,6 +1249,8 @@ int main()
         CheckOversizedDrawCapped();
         CheckLayoutPages();
         CheckPagedBake();
+        CheckLightmapResidency();
+        CheckStreamedSectionBake();
         CheckBakeBvhMatchesBruteForce();
         CheckUnusableTargetsReported();
         CheckMixedShadowsSetting();

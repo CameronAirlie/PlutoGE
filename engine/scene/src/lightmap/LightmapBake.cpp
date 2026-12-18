@@ -12,6 +12,7 @@
 #include <cmath>
 #include <map>
 #include <numeric>
+#include <tuple>
 
 namespace PlutoGE::scene::lightmap
 {
@@ -455,16 +456,17 @@ namespace PlutoGE::scene::lightmap
 
     std::vector<LightmapTarget> CollectTargets(const std::vector<bake::BakeTriangle> &triangles, LightmapTargetReport &report)
     {
-        std::map<std::pair<EntityID, std::uint32_t>, std::size_t> lookup;
+        using DrawKey = std::tuple<std::uint32_t, EntityID, std::uint32_t>;
+        std::map<DrawKey, std::size_t> lookup;
         std::vector<LightmapTarget> targets;
-        std::map<std::pair<EntityID, std::uint32_t>, bool> rejected;
+        std::map<DrawKey, bool> rejected;
         for (std::uint32_t index = 0; index < triangles.size(); ++index)
         {
             const auto &triangle = triangles[index];
             const auto *mesh = triangle.meshComponent;
             if (!mesh || !mesh->GetOwner())
                 continue; // terrain and foliage
-            const std::pair<EntityID, std::uint32_t> key{mesh->GetOwner()->GetID(), triangle.submeshIndex};
+            const DrawKey key{triangle.lightmapGroup, mesh->GetOwner()->GetID(), triangle.submeshIndex};
             if (rejected.contains(key) || mesh->GetLightmapScale() <= 0.0f)
                 continue;
             auto found = lookup.find(key);
@@ -477,7 +479,8 @@ namespace PlutoGE::scene::lightmap
                     continue;
                 }
                 LightmapTarget target;
-                target.key = {key.first, key.second};
+                target.key = {std::get<1>(key), std::get<2>(key)};
+                target.group = triangle.lightmapGroup;
                 target.name = mesh->GetOwner()->GetName();
                 target.texelScale = mesh->GetLightmapScale();
                 target.uvMin = glm::vec2(std::numeric_limits<float>::max());
@@ -758,7 +761,7 @@ namespace PlutoGE::scene::lightmap
             if (texels[index].target >= 0)
                 covered.push_back(index);
         if (progress)
-            progress->totalTexels.store(covered.size(), std::memory_order_relaxed);
+            progress->totalTexels.fetch_add(covered.size(), std::memory_order_relaxed); // one atlas after another
 
         std::vector<DirectionalLight> direct(texelCount), indirect(texelCount);
         std::vector<float> mask(texelCount, 1.0f);

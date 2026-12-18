@@ -2,7 +2,9 @@
 // The Lightmap and Lightmap Coverage debug views (docs/BAKED_LIGHTING.md): three quads side by side, one lightmapped,
 // one static mesh missing from the bake (LightmapRect::staticReceiver) and one moving, read back through the display.
 // Then directional lightmaps (LightmapEncoding::Directionality): three lightmapped quads whose normals face the baked
-// light, away from it and the way they were baked. Then a two-page atlas: each quad reads its own page.
+// light, away from it and the way they were baked. Then a two-page atlas: each quad reads its own page. Then a
+// streamed section's page written into a slot of the array in place.
+#include "PlutoGE/render/BakedLighting.h"
 #include "PlutoGE/render/BasicRenderer.h"
 #include "PlutoGE/render/rhi/Resource.h"
 
@@ -203,4 +205,41 @@ void CheckLightmapDebugViews(PlutoGE::render::BasicRenderer &renderer, PlutoGE::
     require(paged[1].b > paged[1].g + 20 && paged[1].g > paged[1].r + 20,
             "a quad on page 0 should read page 0's blue radiance: " + describe(paged[1]));
     std::cout << "PASS lightmap pages: page 1 " << describe(paged[0]) << ", page 0 " << describe(paged[1]) << '\n';
+
+    // A streamed section's page written into its slot in place (IRenderDevice::UpdateTexture, as RhiSceneRenderer
+    // does when a section streams in): a 2x2 green page in the top-left of slot 1 of a two-slot 4x4 array, read by
+    // the outer quads through rects moved to the slot (LightmapRectInSlot). The middle quad keeps slot 0's blue.
+    LightmapAtlas sectionPage;
+    sectionPage.width = 2;
+    sectionPage.height = 2;
+    sectionPage.layers.push_back({LightmapEncoding::IrradianceShadowMask, {}});
+    for (int texel = 0; texel < 4; ++texel)
+        for (const float value : {0.1f, 0.6f, 0.1f, 1.0f})
+            sectionPage.layers[0].texels.push_back(glm::packHalf1x16(value));
+    LightmapResidency residency;
+    residency.width = 4;
+    residency.height = 4;
+    residency.layers = {LightmapEncoding::IrradianceShadowMask};
+    residency.slots.resize(2);
+    residency.slots[1] = {std::make_shared<const LightmapAtlas>(sectionPage), 0, 1};
+    const auto slot = StackLightmapSlot(residency, 1);
+    descriptor.debugName = "Streamed section lightmap atlas";
+    rhi::Texture slotAtlas(device, device.CreateTexture(descriptor, std::as_bytes(std::span(pagedTexels))));
+    require(device.UpdateTexture(slotAtlas.Get(), rhi::TextureRegion{0, 0, 4, 4, 1}, std::as_bytes(std::span(slot))),
+            "the device does not update a float lightmap slot in place");
+    LightmapRect sectionRect;
+    sectionRect.scale = {0.5f, 0.5f}; // the 2x2 page's inner texel centres, padding as a bake leaves it
+    sectionRect.offset = {0.25f, 0.25f};
+    for (const std::size_t index : {std::size_t(0), std::size_t(2)})
+    {
+        draws[index].lightmap = LightmapRectInSlot(sectionRect, 2, 2, 4, 4, 1);
+        draws[index].lightmap.staticReceiver = true;
+    }
+    lighting.bakedLighting.atlas = slotAtlas.Get();
+    const auto streamed = render(PostProcessDebugView::Lightmap);
+    for (const int index : {0, 2})
+        require(streamed[index].g > streamed[index].r + 40 && streamed[index].g > streamed[index].b + 40,
+                "a quad in a streamed section's slot should read its green page: " + describe(streamed[index]));
+    require(streamed[1].b > streamed[1].g + 20, "updating slot 1 changed slot 0: " + describe(streamed[1]));
+    std::cout << "PASS streamed lightmap slot: section " << describe(streamed[0]) << ", scene " << describe(streamed[1]) << '\n';
 }

@@ -11,6 +11,8 @@
 #include "PlutoGE/render/SkyIrradiance.h"
 #include "PlutoGE/scene/Entity.h"
 #include "PlutoGE/scene/Scene.h"
+#include "PlutoGE/scene/SceneSerializer.h"
+#include "PlutoGE/assets/AssetManager.h"
 #include "PlutoGE/scene/components/LightComponent.h"
 #include "PlutoGE/scene/components/PhysicalSkyComponent.h"
 #include "PlutoGE/scene/components/MeshComponent.h"
@@ -66,6 +68,17 @@ namespace PlutoGE::scene
             // Lightmap stage (lightmap/LightmapBake.h); no layout skips it.
             std::vector<lightmap::LightmapTarget> lightmapTargets;
             std::optional<lightmap::LightmapLayout> lightmapLayout;
+            // Streamed sections (BakedLightingComponent::GetStreamedSections), loaded for the bake: their geometry
+            // and lights take part like the scene's, and their draws go into atlases of their own. The scenes stay
+            // alive while the bake runs (triangles point at their meshes and textures).
+            struct SectionStage
+            {
+                std::string reference;
+                std::unique_ptr<Scene> scene;
+                std::vector<lightmap::LightmapTarget> targets;
+                std::optional<lightmap::LightmapLayout> layout;
+            };
+            std::vector<SectionStage> sections;
             lightmap::LightmapTargetReport lightmapReport;
             int shadowMaskLight = -1;
             // The stage ran (lightmaps were requested), whether or not anything could be lightmapped.
@@ -81,6 +94,7 @@ namespace PlutoGE::scene
             BakedProbeVolume probeVolume;
             std::vector<std::pair<EntityID, BakedProbeVolume>> componentVolumes;
             render::LightmapAtlas lightmapAtlas;
+            std::vector<render::LightmapAtlas> sectionAtlases; // parallel to PreparedSceneBake::sections
             long long elapsedMs = 0;
         };
 
@@ -380,16 +394,59 @@ namespace PlutoGE::scene
             const auto start = std::chrono::steady_clock::now();
             auto &bakedLighting = EnsureBakedLighting(scene);
             preparedBake.lightmapSettings = bakedLighting.GetBakeSettings();
-            preparedBake.lightmapTargets = lightmap::CollectTargets(preparedBake.triangles, preparedBake.lightmapReport);
-            preparedBake.lightmapLayout = lightmap::LayoutTargets(preparedBake.lightmapTargets, preparedBake.lightmapSettings);
-            if (!preparedBake.lightmapLayout)
-                preparedBake.lightmapTargets.clear();
+            auto targets = lightmap::CollectTargets(preparedBake.triangles, preparedBake.lightmapReport);
+            // Each section's draws are laid out on pages of their own, so they load and unload with it.
+            for (auto &target : targets)
+            {
+                if (target.group == 0)
+                    preparedBake.lightmapTargets.push_back(std::move(target));
+                else if (target.group <= preparedBake.sections.size())
+                    preparedBake.sections[target.group - 1].targets.push_back(std::move(target));
+            }
+            const auto layOut = [&](std::vector<lightmap::LightmapTarget> &stageTargets,
+                                    std::optional<lightmap::LightmapLayout> &layout, const std::string &name) {
+                layout = lightmap::LayoutTargets(stageTargets, preparedBake.lightmapSettings);
+                if (!layout)
+                {
+                    stageTargets.clear();
+                    return;
+                }
+                LogBakeMessage("Lightmaps" + name + ": " + std::to_string(stageTargets.size()) + " draw(s) in " +
+                               std::to_string(layout->pages) + " page(s) of " + std::to_string(layout->width) + "x" +
+                               std::to_string(layout->height) + " at " + std::to_string(layout->texelsPerUnit) +
+                               " texels per metre.");
+            };
+            layOut(preparedBake.lightmapTargets, preparedBake.lightmapLayout, "");
+            for (auto &section : preparedBake.sections)
+                layOut(section.targets, section.layout, " (" + section.reference + ")");
             LogBakeTiming("Lightmap layout", start);
-            if (preparedBake.lightmapLayout)
-                LogBakeMessage("Lightmaps: " + std::to_string(preparedBake.lightmapTargets.size()) + " draw(s) in " +
-                               std::to_string(preparedBake.lightmapLayout->pages) + " page(s) of " +
-                               std::to_string(preparedBake.lightmapLayout->width) + "x" + std::to_string(preparedBake.lightmapLayout->height) +
-                               " at " + std::to_string(preparedBake.lightmapLayout->texelsPerUnit) + " texels per metre.");
+        }
+
+        // Loads the scene's streamed sections for a lightmap bake. False, with the reason, when one cannot be loaded:
+        // a bake without it would leave its meshes unlit and its shadows out of the rest.
+        bool LoadStreamedSections(Scene &scene, PreparedSceneBake &preparedBake, std::string &error)
+        {
+            const auto *bakedLighting = scene.GetBakedLighting();
+            if (!bakedLighting)
+                return true;
+            auto &assets = core::Engine::GetInstance().GetAssetManager();
+            for (const auto &reference : bakedLighting->GetStreamedSections())
+            {
+                const auto path = assets.ResolveAssetPath(reference);
+                std::string loadError;
+                auto section = path.empty() ? nullptr : SceneSerializer::Load(path, &loadError);
+                if (!section)
+                {
+                    error = "Bake skipped: the streamed section " + reference + " could not be loaded" +
+                            (loadError.empty() ? std::string(".") : ": " + loadError);
+                    return false;
+                }
+                // As in the scene it streams into, stretched built-in shapes take lightmap UVs fitted to their scale
+                // (MeshComponent::GetLightmapMesh asks for a Baked Lighting component).
+                EnsureBakedLighting(*section);
+                preparedBake.sections.push_back({reference, std::move(section), {}, std::nullopt});
+            }
+            return true;
         }
 
         std::optional<PreparedSceneBake> PrepareSceneBake(Scene &scene, const SceneBakeSettings &settings, SceneBakeResult &outImmediateResult)
@@ -443,6 +500,24 @@ namespace PlutoGE::scene
                 EnsureBakedLighting(scene);
             const auto geometryCollectionStart = std::chrono::steady_clock::now();
             CollectStaticTriangles(scene, preparedBake.triangles);
+            if (settings.bakeLightmaps && !settings.probesOnly)
+            {
+                if (!LoadStreamedSections(scene, preparedBake, outImmediateResult.message))
+                    return std::nullopt;
+                for (std::size_t index = 0; index < preparedBake.sections.size(); ++index)
+                {
+                    const auto &section = *preparedBake.sections[index].scene;
+                    const auto first = preparedBake.triangles.size();
+                    CollectStaticTriangles(section, preparedBake.triangles);
+                    for (auto triangle = first; triangle < preparedBake.triangles.size(); ++triangle)
+                        preparedBake.triangles[triangle].lightmapGroup = static_cast<std::uint32_t>(index + 1);
+                    // The section's Mixed and Baked lights light the bake too (its lamps light the street around it).
+                    auto sectionLights = SnapshotStaticLights(section, settings.probesOnly);
+                    preparedBake.lights.insert(preparedBake.lights.end(), sectionLights.begin(), sectionLights.end());
+                }
+                if (!preparedBake.sections.empty())
+                    LogBakeMessage("Baking with " + std::to_string(preparedBake.sections.size()) + " streamed section(s).");
+            }
             LogBakeTiming("Collect geometry", geometryCollectionStart);
             LogBakeMessage("Collected " + std::to_string(preparedBake.triangles.size()) + " triangle(s).");
             if (preparedBake.triangles.empty())
@@ -494,7 +569,9 @@ namespace PlutoGE::scene
                 PrepareLightmapStage(scene, preparedBake);
                 preparedBake.lightmapStageRan = true;
             }
-            if (!preparedBake.shouldStoreProbeVolume && !preparedBake.lightmapLayout)
+            const bool anySectionLayout = std::any_of(preparedBake.sections.begin(), preparedBake.sections.end(),
+                                                      [](const auto &section) { return section.layout.has_value(); });
+            if (!preparedBake.shouldStoreProbeVolume && !preparedBake.lightmapLayout && !anySectionLayout)
             {
                 outImmediateResult.message = preparedBake.probeVolumesInactive
                     ? "Nothing to bake: the Ambient Light Volume is disabled or its object is inactive, and no static mesh can be lightmapped."
@@ -561,6 +638,25 @@ namespace PlutoGE::scene
                                                            cancelRequested, preparedBake.lightmapProgress.get());
                 LogBakeTiming("Lightmaps", lightmapStart);
             }
+            output.sectionAtlases.resize(preparedBake.sections.size());
+            for (std::size_t index = 0; index < preparedBake.sections.size() && !IsBakeCancelled(cancelRequested); ++index)
+            {
+                const auto &section = preparedBake.sections[index];
+                if (!section.layout)
+                    continue;
+                const auto lightmapStart = std::chrono::steady_clock::now();
+                lightmap::LightmapBakeInput input;
+                input.triangles = &preparedBake.triangles;
+                input.acceleration = &preparedBake.acceleration;
+                input.textures = &preparedBake.albedoTextureCache;
+                input.environment = &preparedBake.environment;
+                input.lights = &preparedBake.lights;
+                input.shadowMaskLight = preparedBake.shadowMaskLight;
+                input.settings = preparedBake.lightmapSettings;
+                output.sectionAtlases[index] = lightmap::BakeAtlas(section.targets, *section.layout, input, cancelRequested,
+                                                                   preparedBake.lightmapProgress.get());
+                LogBakeTiming("Lightmaps (" + section.reference + ")", lightmapStart);
+            }
             if (IsBakeCancelled(cancelRequested))
                 output.cancelled = true;
 
@@ -584,11 +680,44 @@ namespace PlutoGE::scene
 
             std::ostringstream message;
             message << std::setprecision(3); // densities read 17 and 0.78, not 17.0061 and 0.780004
+            // Every atlas the bake wrote: the scene's own, then each streamed section's.
+            struct AtlasStage
+            {
+                std::string name; // empty for the scene's own
+                const std::vector<lightmap::LightmapTarget> *targets;
+                const lightmap::LightmapLayout *layout;
+            };
+            std::vector<AtlasStage> stages;
             if (lightmappedDraws > 0)
-                message << "Lightmapped " << lightmappedDraws << " draw(s) in " << preparedBake.lightmapLayout->pages
-                        << " page(s) of " << preparedBake.lightmapLayout->width << "x"
-                        << preparedBake.lightmapLayout->height << " (" << preparedBake.lightmapLayout->texelsPerUnit
-                        << " texels/m). ";
+            {
+                if (preparedBake.lightmapLayout)
+                    stages.push_back({"", &preparedBake.lightmapTargets, &*preparedBake.lightmapLayout});
+                for (const auto &section : preparedBake.sections)
+                    if (section.layout)
+                        stages.push_back({section.reference, &section.targets, &*section.layout});
+            }
+            const auto describe = [&](const lightmap::LightmapLayout &layout) {
+                message << layout.pages << " page(s) of " << layout.width << "x" << layout.height << " ("
+                        << layout.texelsPerUnit << " texels/m)";
+            };
+            if (stages.size() == 1 && stages.front().name.empty())
+            {
+                message << "Lightmapped " << lightmappedDraws << " draw(s) in ";
+                describe(*stages.front().layout);
+                message << ". ";
+            }
+            else if (!stages.empty())
+            {
+                message << "Lightmapped " << lightmappedDraws << " draw(s):";
+                for (std::size_t index = 0; index < stages.size(); ++index)
+                {
+                    message << (index ? "; " : " ")
+                            << (stages[index].name.empty() ? std::string("the scene") : "section " + stages[index].name)
+                            << " " << stages[index].targets->size() << " in ";
+                    describe(*stages[index].layout);
+                }
+                message << ". ";
+            }
             if (result.bakedProbeCount > 0)
                 message << "Generated " << result.bakedProbeCount << " probe samples.";
             else if (preparedBake.probeVolumesInactive)
@@ -602,26 +731,27 @@ namespace PlutoGE::scene
                         << "); enable Generate lightmap UVs in their import settings.";
             if (!report.unusableUvs.empty())
                 message << " " << report.unusableUvs.size() << " have lightmap UVs outside 0..1 (first: " << report.unusableUvs.front() << ").";
-            if (lightmappedDraws > 0)
+            for (const auto &stage : stages)
             {
-                const auto &placements = preparedBake.lightmapLayout->placements;
+                const std::string where = stage.name.empty() ? std::string() : " in section " + stage.name;
+                const auto &placements = stage.layout->placements;
                 const auto capped = std::count_if(placements.begin(), placements.end(), [](const auto &p) { return p.capped; });
                 if (const auto first = std::find_if(placements.begin(), placements.end(), [](const auto &p) { return p.capped; });
                     first != placements.end())
                 {
                     result.warnings = true;
-                    message << " " << capped << " draw(s) too large for the atlas were baked at lower density (first: "
-                            << preparedBake.lightmapTargets[std::size_t(first - placements.begin())].name << ", "
+                    message << " " << capped << " draw(s)" << where << " too large for the atlas were baked at lower density (first: "
+                            << (*stage.targets)[std::size_t(first - placements.begin())].name << ", "
                             << first->texelsPerUnit << " texels/m); lower their Lightmap Scale, or set it to 0 for ground planes.";
                 }
-                // The whole scene lost density: say which setting buys it back, and its cost.
-                const auto &layout = *preparedBake.lightmapLayout;
+                // The whole atlas lost density: say which setting buys it back, and its cost.
+                const auto &layout = *stage.layout;
                 const auto &settings = preparedBake.lightmapSettings;
                 if (layout.texelsPerUnit < settings.texelsPerUnit * 0.999f)
                 {
                     result.warnings = true;
                     message << " Texels Per Unit was lowered from " << settings.texelsPerUnit << " to " << layout.texelsPerUnit
-                            << " to fit " << settings.maxPages << " page(s) of " << settings.maxAtlasSize << ": ";
+                            << where << " to fit " << settings.maxPages << " page(s) of " << settings.maxAtlasSize << ": ";
                     LightmapBakeSettings raised = settings;
                     raised.maxPages = settings.maxPages + 1;
                     SanitizeLightmapBakeSettings(raised);
@@ -674,22 +804,48 @@ namespace PlutoGE::scene
                 }
             }
             int lightmappedDraws = 0;
-            if (preparedBake.lightmapLayout && output.lightmapAtlas.IsValid())
+            const bool ownAtlas = preparedBake.lightmapLayout && output.lightmapAtlas.IsValid();
+            LightmapBakeOutput bake;
+            if (ownAtlas)
             {
-                LightmapBakeOutput bake;
                 bake.atlas = std::make_shared<const render::LightmapAtlas>(output.lightmapAtlas);
                 for (std::size_t index = 0; index < preparedBake.lightmapTargets.size(); ++index)
                     bake.rects[preparedBake.lightmapTargets[index].key] = preparedBake.lightmapLayout->placements[index].rect;
+                lightmappedDraws = static_cast<int>(preparedBake.lightmapTargets.size());
+            }
+            for (std::size_t index = 0; index < preparedBake.sections.size(); ++index)
+            {
+                const auto &stage = preparedBake.sections[index];
+                const auto &atlas = output.sectionAtlases[index];
+                if (!stage.layout || !atlas.IsValid())
+                    continue;
+                LightmapSectionBake section;
+                section.scene = stage.reference;
+                section.atlas = std::make_shared<const render::LightmapAtlas>(atlas);
+                for (std::size_t target = 0; target < stage.targets.size(); ++target)
+                    section.rects[stage.targets[target].key] = stage.layout->placements[target].rect;
+                lightmappedDraws += static_cast<int>(stage.targets.size());
+                bake.sections.push_back(std::move(section));
+            }
+            if (!bake.sections.empty())
+            {
+                // One page size for the scene's pages and every section's, whichever are loaded together.
+                if (bake.atlas)
+                    bake.pageSize = {bake.atlas->width, bake.atlas->height};
+                for (const auto &section : bake.sections)
+                    bake.pageSize = glm::max(bake.pageSize, glm::uvec2(section.atlas->width, section.atlas->height));
+            }
+            if (lightmappedDraws > 0)
+            {
                 if (preparedBake.shadowMaskLight >= 0)
                 {
                     bake.hasShadowMask = true;
                     bake.shadowMaskDirection = preparedBake.lights[static_cast<std::size_t>(preparedBake.shadowMaskLight)].direction;
                 }
-                // The atlas is saved by whoever owns the project (the editor), which then sets its reference.
+                // The atlases are saved by whoever owns the project (the editor), which then sets their references.
                 EnsureBakedLighting(scene).SetBake(std::move(bake));
-                lightmappedDraws = static_cast<int>(preparedBake.lightmapTargets.size());
             }
-            else if (preparedBake.lightmapStageRan && !preparedBake.lightmapLayout)
+            else if (preparedBake.lightmapStageRan)
             {
                 // Nothing is lightmappable any more: an older bake would describe geometry that has changed.
                 if (auto *bakedLighting = scene.GetBakedLighting(); bakedLighting && bakedLighting->HasBake())

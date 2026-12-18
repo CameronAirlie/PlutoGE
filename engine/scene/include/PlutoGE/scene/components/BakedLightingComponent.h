@@ -5,9 +5,11 @@
 #include "PlutoGE/scene/components/Component.h"
 
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace PlutoGE::scene
 {
@@ -86,17 +88,38 @@ namespace PlutoGE::scene
         }
     };
 
+    using LightmapRectMap = std::unordered_map<LightmapKey, render::LightmapRect, LightmapKeyHash>;
+    using SceneSectionID = std::uint64_t;
+
+    // A streamed section's share of a bake: its static draws' texels, in an atlas of its own that loads and unloads
+    // with the section (SceneStreaming). Rects are keyed by the entity IDs in the section's scene file; a loaded
+    // section's entities get fresh IDs, which BakedLightingComponent::AttachSection maps them to.
+    struct LightmapSectionBake
+    {
+        std::string scene;          // the section's scene, as Streamed Sections names it
+        std::string atlasReference; // the saved atlas; empty until the editor or a tool writes it
+        // In memory after a bake, until saved; otherwise read when the section streams in.
+        std::shared_ptr<const render::LightmapAtlas> atlas;
+        LightmapRectMap rects;
+    };
+
     // Everything one lightmap bake produced.
     struct LightmapBakeOutput
     {
+        // The scene's own static draws; null when every lightmapped draw is in a streamed section.
         std::shared_ptr<const render::LightmapAtlas> atlas;
         // The saved atlas (a project:// reference); empty until the editor or a tool writes it.
         std::string atlasReference;
-        std::unordered_map<LightmapKey, render::LightmapRect, LightmapKeyHash> rects;
+        LightmapRectMap rects;
         // The directional light whose static shadows the atlas' alpha holds, and its direction (towards the scene)
         // at bake time; zero when no Mixed directional light took part.
         glm::vec3 shadowMaskDirection{0.0f};
         bool hasShadowMask = false;
+        // Streamed sections baked with the scene (BakedLightingComponent's Streamed Sections).
+        std::vector<LightmapSectionBake> sections;
+        // The renderer's page size, the largest page of any atlas in the bake, so pages of the scene and of every
+        // section share one texture array whatever loads. Zero without sections: the scene's atlas' own size.
+        glm::uvec2 pageSize{0};
     };
 
     // The scene's baked lighting: the runtime lighting mode, the lightmap bake settings and the last bake's output
@@ -131,12 +154,19 @@ namespace PlutoGE::scene
         const LightmapBakeSettings &GetBakeSettings() const { return m_settings; }
         void SetBakeSettings(LightmapBakeSettings settings);
 
-        // A bake is loaded: an atlas and at least one rect.
+        // Scenes streamed into this one at runtime (SceneManager.LoadAdditive) whose static meshes the bake lightmaps,
+        // each in an atlas of its own. They light and shadow each other and this scene. References as the scripts
+        // load them (project:// or a project-relative path).
+        const std::vector<std::string> &GetStreamedSections() const { return m_streamedSections; }
+        void SetStreamedSections(std::vector<std::string> sections);
+
+        // A bake is loaded: an atlas and at least one rect, of this scene or of a streamed section.
         bool HasBake() const;
         // Baked lighting applies: the mode is Baked, a bake is loaded and the component is enabled and active.
         bool IsActive() const;
         const LightmapBakeOutput &GetBake() const { return m_bake; }
-        // The draw's rect, or an invalid one when it was not baked.
+        // The draw's rect in the renderer's texture array (GetResidency), or an invalid one when it was not baked or
+        // its section's pages are not loaded.
         render::LightmapRect FindRect(EntityID entity, std::uint32_t submesh) const;
         // Replaces the bake and marks every mesh in the scene to rebuild its render commands.
         void SetBake(LightmapBakeOutput bake);
@@ -144,16 +174,53 @@ namespace PlutoGE::scene
         // Names the file the bake's atlas was saved to (LightmapFile.h), so the scene saves the bake and loads it again.
         // The atlas and rects in memory are unchanged.
         void SetAtlasReference(std::string reference);
+        // The same for a streamed section's atlas (an index into GetBake().sections).
+        void SetSectionAtlasReference(std::size_t section, std::string reference);
         // Loads the atlas named by the bake's reference when it is not in memory (scene load). Returns false and
-        // leaves the bake without an atlas when the file is missing or unreadable.
+        // leaves the bake without an atlas when the file is missing or unreadable. Section atlases load with their
+        // sections.
         bool LoadAtlas(std::string *error = nullptr);
+
+        // Streamed sections at runtime (SceneStreaming). The bake of the section whose scene file is at `path` (as
+        // the asset manager resolves it), as an index into GetBake().sections, or -1.
+        int FindSectionBake(const std::filesystem::path &path) const;
+        // Gives a loaded section's static meshes their texels: `atlas` is the section bake's atlas, `remap` maps the
+        // section file's entity IDs to the loaded entities'. The pages take free slots of the residency; the scene's
+        // own pages and other sections' never move. False when the atlas does not fit the bake's page size.
+        bool AttachSection(SceneSectionID id, std::size_t sectionBake, std::shared_ptr<const render::LightmapAtlas> atlas,
+                           const std::unordered_map<EntityID, EntityID> &remap, std::string *error = nullptr);
+        // Frees an unloaded section's slots; its meshes are gone with it.
+        void DetachSection(SceneSectionID id);
+        std::size_t GetAttachedSectionCount() const { return m_attached.size(); }
+
+        // The pages the renderer holds now, and the revision that changes when they do.
+        const render::LightmapResidency &GetResidency() const { return m_residency; }
+        std::uint64_t GetResidencyRevision() const { return m_residencyRevision; }
 
         // Changes with the mode, the bake and the atlas; the renderer re-uploads the atlas when it changes.
         std::uint64_t GetRevision() const { return m_revision; }
 
     private:
+        struct AttachedSection
+        {
+            std::size_t bake = 0;
+            std::shared_ptr<const render::LightmapAtlas> atlas;
+            std::uint32_t firstSlot = 0;
+            std::uint32_t pages = 0;
+            std::vector<LightmapKey> keys; // the loaded entities' keys in m_sectionRects
+        };
+
         void Touch(bool bakeChanged);
         void MarkMeshesDirty() const;
+        void RebuildResidency();
+        void TouchResidency();
+        glm::uvec2 PageSize() const;
+
+        std::vector<std::string> m_streamedSections;
+        std::unordered_map<SceneSectionID, AttachedSection> m_attached;
+        LightmapRectMap m_sectionRects; // loaded sections' rects, keyed by their loaded entities, already in slots
+        render::LightmapResidency m_residency;
+        std::uint64_t m_residencyRevision = 0;
 
         SceneLightingMode m_mode = SceneLightingMode::Baked;
         // New scenes default to shadowmask; scenes saved before the setting load as Realtime, as they rendered.
@@ -166,6 +233,7 @@ namespace PlutoGE::scene
         std::uint64_t m_revision = 0;
         std::uint64_t m_bakeRevision = 0;
         HeavyPropertyCache m_rectText;
+        HeavyPropertyCache m_sectionText;
     };
 
     class Scene;

@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <glm/glm.hpp>
+#include <glm/gtc/packing.hpp>
+#include <memory>
 #include <vector>
 
 // Baked lighting vocabulary shared by the scene (authoring, baking) and the renderer (sampling): how a light takes
@@ -188,5 +190,103 @@ namespace PlutoGE::render
                 stacked.texels.insert(stacked.texels.end(), first, first + static_cast<std::ptrdiff_t>(pageValues));
             }
         return stacked;
+    }
+
+    // The texel an atlas without a layer reads as: no baked light; the whole sky visible; directionality whose
+    // response is 1 at every normal (LightmapDirectionalResponse with a zero direction and a 0.5 baked response).
+    [[nodiscard]] inline glm::vec4 NeutralLightmapTexel(LightmapEncoding encoding) noexcept
+    {
+        switch (encoding)
+        {
+        case LightmapEncoding::SkyVisibility: return {0.0f, 0.0f, 0.0f, 1.0f};
+        case LightmapEncoding::Directionality: return {0.0f, 0.0f, 0.0f, 0.5f};
+        default: return {0.0f, 0.0f, 0.0f, 1.0f};
+        }
+    }
+
+    // One slot of the renderer's lightmap texture array and the atlas page that fills it.
+    struct LightmapResidentPage
+    {
+        std::shared_ptr<const LightmapAtlas> atlas; // null: a free slot
+        std::uint32_t page = 0;
+        // Unique to this assignment of the slot, so the renderer uploads a slot only when what it holds changed.
+        std::uint64_t serial = 0;
+    };
+
+    // Every lightmap page resident now: the scene's own bake and those of the streamed sections loaded with it
+    // (BakedLightingComponent, docs/BAKED_LIGHTING.md "Streamed sections"). Slots are width x height texels; a smaller
+    // page sits at a slot's top-left corner and its draws' rects are scaled to the slot (LightmapRectInSlot). The
+    // renderer uploads one texture array slice per slot and layer: slice = slot * layers.size() + layer.
+    struct LightmapResidency
+    {
+        std::uint32_t width = 0;
+        std::uint32_t height = 0;
+        std::vector<LightmapEncoding> layers; // every slot's layers, in LightmapLayerOrder; IrradianceShadowMask first
+        std::vector<LightmapResidentPage> slots;
+
+        [[nodiscard]] int LayerIndex(LightmapEncoding encoding) const noexcept
+        {
+            for (std::size_t index = 0; index < layers.size(); ++index)
+                if (layers[index] == encoding)
+                    return static_cast<int>(index);
+            return -1;
+        }
+        [[nodiscard]] bool IsValid() const noexcept
+        {
+            return width > 0 && height > 0 && !layers.empty() && layers.front() == LightmapEncoding::IrradianceShadowMask &&
+                   !slots.empty();
+        }
+        // Half floats in one slice.
+        [[nodiscard]] std::size_t SliceValues() const noexcept { return std::size_t(width) * height * 4u; }
+    };
+
+    // A rect baked against a page of pageWidth x pageHeight texels, moved to a slot of the residency's size starting
+    // at `firstSlot`. The page's top-left texels stay where they were, so texel centres keep their positions.
+    [[nodiscard]] inline LightmapRect LightmapRectInSlot(LightmapRect rect, std::uint32_t pageWidth, std::uint32_t pageHeight,
+                                                         std::uint32_t slotWidth, std::uint32_t slotHeight,
+                                                         std::uint32_t firstSlot) noexcept
+    {
+        if (!rect.IsValid() || slotWidth == 0 || slotHeight == 0)
+            return rect;
+        const glm::vec2 ratio(float(pageWidth) / float(slotWidth), float(pageHeight) / float(slotHeight));
+        if (ratio != glm::vec2(1.0f))
+        {
+            rect.scale *= ratio;
+            rect.offset *= ratio;
+        }
+        rect.page += firstSlot;
+        return rect;
+    }
+
+    // One slot's slices, one per residency layer: the page's texels at the top-left, layers its atlas lacks neutral
+    // (NeutralLightmapTexel), and zero outside the page. A free slot is all zero.
+    [[nodiscard]] inline std::vector<std::uint16_t> StackLightmapSlot(const LightmapResidency &residency, std::uint32_t slot)
+    {
+        std::vector<std::uint16_t> texels(residency.SliceValues() * residency.layers.size(), 0);
+        if (slot >= residency.slots.size() || !residency.slots[slot].atlas)
+            return texels;
+        const auto &resident = residency.slots[slot];
+        const auto &atlas = *resident.atlas;
+        if (!atlas.IsValid() || resident.page >= atlas.pages || atlas.width > residency.width || atlas.height > residency.height)
+            return texels;
+        const std::size_t rowValues = std::size_t(atlas.width) * 4u;
+        for (std::size_t index = 0; index < residency.layers.size(); ++index)
+        {
+            auto *slice = texels.data() + residency.SliceValues() * index;
+            if (const auto *layer = atlas.Find(residency.layers[index]))
+            {
+                const auto *page = layer->texels.data() + atlas.PageValues() * resident.page;
+                for (std::uint32_t row = 0; row < atlas.height; ++row)
+                    std::copy_n(page + rowValues * row, rowValues, slice + std::size_t(residency.width) * 4u * row);
+                continue;
+            }
+            const glm::vec4 neutral = NeutralLightmapTexel(residency.layers[index]);
+            const std::uint16_t halves[4] = {glm::packHalf1x16(neutral.x), glm::packHalf1x16(neutral.y), glm::packHalf1x16(neutral.z),
+                                             glm::packHalf1x16(neutral.w)};
+            for (std::uint32_t row = 0; row < atlas.height; ++row)
+                for (std::uint32_t column = 0; column < atlas.width; ++column)
+                    std::copy_n(halves, 4, slice + (std::size_t(residency.width) * row + column) * 4u);
+        }
+        return texels;
     }
 }

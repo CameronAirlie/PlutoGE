@@ -135,27 +135,41 @@ namespace PlutoGE::ui
     void EditorShell::SaveBakedLightmaps()
     {
         auto *bakedLighting = m_scene ? m_scene->GetBakedLighting() : nullptr;
-        if (!bakedLighting || !bakedLighting->GetBake().atlas)
+        if (!bakedLighting || (!bakedLighting->GetBake().atlas && bakedLighting->GetBake().sections.empty()))
             return;
         if (!m_project)
         {
             m_statusMessage += " Lightmaps were not saved: no project is open.";
             return;
         }
-        // One atlas per scene, named after it, beside the project's other baked data.
+        // One atlas per scene, named after it, beside the project's other baked data; each streamed section's beside
+        // it, named after both (a section baked with another scene has other lighting).
         const std::filesystem::path scenePath = m_scene->GetFilePath();
         const std::string name = scenePath.empty() ? std::string("Untitled") : scenePath.stem().string();
-        std::string error;
-        if (const auto reference = scene::SaveLightmapAsset(*m_project, *bakedLighting->GetBake().atlas, name, "Lightmaps", &error))
+        const auto save = [&](const render::LightmapAtlas &atlas, const std::string &atlasName) -> std::optional<std::string>
         {
-            bakedLighting->SetAtlasReference(*reference);
-            MarkSceneDirty();
-        }
-        else
-        {
+            std::string error;
+            if (auto reference = scene::SaveLightmapAsset(*m_project, atlas, atlasName, "Lightmaps", &error))
+                return reference;
             m_statusMessage += " Lightmaps were not saved: " + error;
             Log(ConsoleSeverity::Error, "Lightmaps were not saved: " + error);
+            return std::nullopt;
+        };
+        if (const auto &atlas = bakedLighting->GetBake().atlas)
+            if (const auto reference = save(*atlas, name))
+                bakedLighting->SetAtlasReference(*reference);
+        for (std::size_t index = 0; index < bakedLighting->GetBake().sections.size(); ++index)
+        {
+            const auto &section = bakedLighting->GetBake().sections[index];
+            if (!section.atlas)
+                continue;
+            std::string sectionName = std::filesystem::path(section.scene).stem().string();
+            if (sectionName.empty())
+                sectionName = "Section" + std::to_string(index + 1);
+            if (const auto reference = save(*section.atlas, name + "_" + sectionName))
+                bakedLighting->SetSectionAtlasReference(index, *reference);
         }
+        MarkSceneDirty();
     }
 
     void EditorShell::GenerateAmbientReflectionCaptures()

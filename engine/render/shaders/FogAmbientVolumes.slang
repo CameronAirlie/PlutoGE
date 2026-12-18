@@ -4,10 +4,13 @@
 // and is lit by that share of the sky. Fog is a medium, not a surface: the share is the isotropic mean (no normal), and
 // the probes are interpolated without the surface visibility tests AmbientProbeSampling.slang makes for receivers.
 //
-// Requires FogLightingParameters.slang. Reads the probe atlas at binding 31, as BasicLit does. Volumes without sky
-// visibility, and atlases without typed descriptors, leave the fog as it was.
+// Requires FogLightingParameters.slang. Reads the probe atlas at binding 31, as BasicLit does, and the adaptive probe
+// volume's textures at 28 and 29 (AdaptiveProbeLookup.slang). Volumes without sky visibility, and atlases without
+// typed descriptors, leave the fog as it was (the renderer uploads an adaptive volume without it as open sky).
 #ifndef PLUTO_FOG_AMBIENT_VOLUMES
 #define PLUTO_FOG_AMBIENT_VOLUMES
+#define PLUTO_ADAPTIVE_PROBE_LANES fogAdaptiveProbe
+#include "AdaptiveProbeLookup.slang"
 [[vk::binding(31, 0)]] Sampler2D fogProbeAtlas : register(t31, space0);
 
 float4 fogProbeTexel(int index, int row)
@@ -16,12 +19,39 @@ float4 fogProbeTexel(int index, int row)
     return fogProbeAtlas.Load(int3(index % width, (index / width) * PLUTO_AMBIENT_PROBE_ROWS + row, 0));
 }
 
+// The adaptive volume's sky share at `position`, from its brick cell's probes; coverage 0 where no brick holds it.
+float2 fogAdaptiveSkyShare(float3 position)
+{
+    const float3 uvw = adaptiveVolumeCoordinates(position);
+    if (!adaptiveProbePresent() || any(uvw < 0.0) || any(uvw > 1.0))
+        return 0.0;
+    const AdaptiveProbeCell cell = findAdaptiveProbeCell(position);
+    if (cell.record == AdaptiveProbeNone)
+        return 0.0;
+    float share = 0.0;
+    float sum = 0.0;
+    [loop] for (int neighbour = 0; neighbour < 8; ++neighbour)
+    {
+        const int3 corner = int3(neighbour & 1, (neighbour >> 1) & 1, neighbour >> 2);
+        const int2 address = adaptiveProbeAddress(adaptiveCellProbe(cell, corner));
+        if (adaptiveProbeTexel(address, 8).w < 0.5) // a probe inside geometry
+            continue;
+        const float3 w = lerp(1.0 - cell.fraction, cell.fraction, float3(corner));
+        const float probeWeight = w.x * w.y * w.z;
+        // The share rides in the .w of the probe's first texel (scene/AdaptiveProbeVolume.h).
+        share += saturate(adaptiveProbeTexel(address, 0).w) * probeWeight;
+        sum += probeWeight;
+    }
+    return sum > 0.0 ? float2(share / sum, max(adaptiveVolumeEdgeWeight(uvw), 0.0001)) : 0.0;
+}
+
 // The share of the sky (0 none, 1 open sky) the fog at `position` sees, composited over overlapping volumes front to
-// back like sampleDiffuseGrid; 1 outside every volume with sky visibility.
+// back like sampleDiffuseGrid, the adaptive volume filling what the grids leave; 1 outside every volume with sky
+// visibility.
 float fogAmbientSkyVisibility(float3 position)
 {
-    const int count = int(fogProbeOrigin.w);
-    if (count <= 0 || fogProbeAtlasParameters.y < 0.5)
+    const int count = fogProbeAtlasParameters.y > 0.5 ? int(fogProbeOrigin.w) : 0;
+    if (count <= 0 && !adaptiveProbePresent())
         return 1.0;
     float visibility = 0.0;
     float coverage = 0.0;
@@ -68,6 +98,13 @@ float fogAmbientSkyVisibility(float3 position)
         if (sum <= 0.0)
             continue;
         visibility += (share / sum) * weight;
+        coverage += weight;
+    }
+    if (coverage < 0.999)
+    {
+        const float2 adaptive = fogAdaptiveSkyShare(position);
+        const float weight = adaptive.y * (1.0 - coverage);
+        visibility += adaptive.x * weight;
         coverage += weight;
     }
     return visibility + (1.0 - coverage);

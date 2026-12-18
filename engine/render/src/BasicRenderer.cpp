@@ -307,6 +307,9 @@ namespace PlutoGE::render
             glm::vec4 probeOrigin{}, probeSize{}, probeResolution{};
             glm::vec4 probeAtlasParameters{}; // Prepared hit-point row and volume descriptors present.
             std::array<AmbientProbeVolumeParameters, PLUTO_AMBIENT_PROBE_VOLUMES> probeVolumes{};
+            // The adaptive probe volume (AdaptiveProbeSampling.slang; BasicLighting::adaptiveProbe), next to the grids:
+            // fog's prefix of this block (FogLightingParameters.slang) ends with it.
+            std::array<glm::vec4, 4> adaptiveProbe{};
             glm::vec4 geometryParameters{}; // Preserve receiver shadow sampling for diagnostic outputs.
             glm::mat4 lightClusterProjection{1.0f}; // LightClusterShading
             glm::vec4 lightClusterDepth{0.0f};
@@ -342,8 +345,6 @@ namespace PlutoGE::render
             std::array<glm::vec4, 32> pointProfileRight{};
             // Reflection captures: x how many are set, y the capture texture array's slot resolution.
             glm::vec4 iblParameters{0.0f};
-            // The adaptive probe volume (AdaptiveProbeSampling.slang; BasicLighting::adaptiveProbe).
-            std::array<glm::vec4, 4> adaptiveProbe{};
         };
         static_assert(sizeof(BasicFrameParameters) ==
                       5712 + 16 * 12 * PLUTO_MAX_IBL_CAPTURES + 16 * PLUTO_LIGHT_VISIBILITY_ID_ROWS +
@@ -1457,6 +1458,10 @@ namespace PlutoGE::render
                          rhi::ShaderStageMask::Fragment});
                     postDescriptor.resourceBindings.push_back(
                         {31, 0, 31, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment});
+                    // The adaptive probe volume's index and data (AdaptiveProbeLookup.slang).
+                    for (std::uint32_t slot = 28; slot <= 29; ++slot)
+                        postDescriptor.resourceBindings.push_back(
+                            {slot, 0, slot, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::Fragment});
                     postDescriptor.resourceBindings.push_back(
                         {TerrainSunOcclusionSlot, 0, TerrainSunOcclusionSlot, rhi::ResourceBindingType::SampledTexture,
                          rhi::ShaderStageMask::Fragment});
@@ -3434,6 +3439,8 @@ namespace PlutoGE::render
         frameParameters.probeOrigin = glm::vec4(lighting.diffuseProbeOrigin, lighting.diffuseProbeAtlas ? lighting.diffuseProbeVolumeCount : 0);
         // Fog reads the volumes' sky visibility after the geometry (FogAmbientVolumes.slang).
         m_frameDiffuseProbeAtlas = lighting.diffuseProbeAtlas;
+        m_frameAdaptiveProbeIndex = lighting.HasAdaptiveProbeVolume() ? lighting.adaptiveProbeIndex : rhi::TextureHandle{};
+        m_frameAdaptiveProbeData = lighting.HasAdaptiveProbeVolume() ? lighting.adaptiveProbeData : rhi::TextureHandle{};
         frameParameters.probeSize = glm::vec4(lighting.diffuseProbeSize, 0);
         frameParameters.probeResolution = glm::vec4(glm::vec3(lighting.diffuseProbeResolution), lighting.diffuseProbeAtlasWidth);
         // Opaque probe-grid irradiance moves to a screen-space resolve when the
@@ -6739,6 +6746,10 @@ namespace PlutoGE::render
                                      m_shadowSampler.Get());
                 commands.BindTexture(15, m_cloudNoise->Texture(), m_cloudNoise->Sampler());
                 commands.BindTexture(31, m_frameDiffuseProbeAtlas ? m_frameDiffuseProbeAtlas : m_fallbackTexture.Get(),
+                                     m_vctVolumeSampler.Get());
+                commands.BindTexture(28, m_frameAdaptiveProbeIndex ? m_frameAdaptiveProbeIndex : m_fallbackIndexTexture.Get(),
+                                     m_shadowSampler.Get());
+                commands.BindTexture(29, m_frameAdaptiveProbeData ? m_frameAdaptiveProbeData : m_fallbackTexture.Get(),
                                      m_vctVolumeSampler.Get());
                 commands.BindUniformBuffer(PLUTO_FOG_MEDIA_SLOT, fogMediaBuffer);
                 // The DDGI probes' light (FogProbeLighting.slang); placeholders without a volume (no cascades in the

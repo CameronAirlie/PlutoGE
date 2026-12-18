@@ -886,6 +886,7 @@ int main(int argc, char **argv)
         if (argc > 1 && std::string_view(argv[1]) == "--fog-ambient-volumes")
         {
             CheckFogAmbientVolumes(renderer, device, [&](rhi::TextureHandle texture) { return device.ReadTextureRgba8(texture); });
+            CheckFogAdaptiveVolume(device, shaders);
             return 0;
         }
         if (argc > 1 && std::string_view(argv[1]) == "--distant-shadows")

@@ -5,7 +5,8 @@ static geometry and sparse in open air, so it covers terrain, buildings and the 
 [ambient probe grids](ambient-probe-grids.md). Moving objects, foliage and surfaces without lightmaps take their
 ambient light from it, as they do from grids. Everything in
 [baked environment lighting](BAKED_ENVIRONMENT_LIGHTING.md) works with it too: the live sky, sky reflection occlusion,
-capture relighting, and baked sun visibility for shadowmask.
+capture relighting, and baked sun visibility for shadowmask. Volumetric fog inside it takes the share of the sky its
+probes see, so fog in a cave or a closed hall does not glow with daylight (as in grids baked with sky visibility).
 
 ## Using it
 
@@ -81,7 +82,6 @@ geometry collection and BVH (38 s), which any bake pays.
 
 - One adaptive volume is drawn per scene. Several components can exist, but only the first usable one is drawn.
 - 2,097,152 probes at most. The renderer's textures take up to about 2.7 million probes and 67 million index words.
-- Volumetric fog does not read its sky visibility yet; fog inside an adaptive volume is lit as outside it.
 - No hit normals: visibility uses the distance-only path, which is softer at wall edges than grids baked with normals.
 
 ## Code map

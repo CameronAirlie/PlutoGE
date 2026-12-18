@@ -3,6 +3,7 @@
 #include "../include/PlutoGE/render/PhysicalSkyLayout.h"
 #include "CloudOcclusion.slang"
 #include "../include/PlutoGE/render/AmbientProbeConfig.h"
+#include "../include/PlutoGE/render/ReflectionCaptureConfig.h"
 
 // BasicRenderer's AmbientProbeVolumeParameters (SceneLightingParameters.slang's AmbientProbeVolumeParameters).
 struct FogAmbientProbeVolume
@@ -47,14 +48,17 @@ cbuffer FogLightingParameters : register(b7, space0)
     float4 fogPointSettings[32];
     float4 fogPointDirectionSpot[32];
     float4 fogPointParameters;
-    float4 fogIblOriginIntensity[4];
-    float4 fogIblSizeBlend[4];
-    float4 fogIblSettings[4];
-    float4 fogIblIrradiance[36];
+    // As sized in SceneLightingParameters.slang: a different size moves every field after them.
+    float4 fogIblOriginIntensity[PLUTO_MAX_IBL_CAPTURES];
+    float4 fogIblSizeBlend[PLUTO_MAX_IBL_CAPTURES];
+    float4 fogIblSettings[PLUTO_MAX_IBL_CAPTURES];
+    float4 fogIblIrradiance[PLUTO_MAX_IBL_CAPTURES * 9];
     // Baked ambient volumes (AmbientProbeSampling.slang's probeOrigin ... probeVolumes): fog reads their sky visibility.
     float4 fogProbeOrigin, fogProbeSize, fogProbeResolution;
     float4 fogProbeAtlasParameters;
     FogAmbientProbeVolume fogProbeVolumes[PLUTO_AMBIENT_PROBE_VOLUMES];
+    // The adaptive probe volume's lanes (AdaptiveProbeSampling.slang): fog reads its sky visibility too.
+    float4 fogAdaptiveProbe[4];
 };
 
 #endif

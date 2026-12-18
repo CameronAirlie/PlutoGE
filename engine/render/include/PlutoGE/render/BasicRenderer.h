@@ -2268,6 +2268,8 @@ namespace PlutoGE::render
         CloudOcclusionParameters m_frameCloudOcclusion{};
         // The frame's ambient volume atlas, which fog reads after the geometry (FogAmbientVolumes.slang).
         rhi::TextureHandle m_frameDiffuseProbeAtlas{};
+        // The adaptive probe volume's index and data, for fog (FogAmbientVolumes.slang); empty without one.
+        rhi::TextureHandle m_frameAdaptiveProbeIndex{}, m_frameAdaptiveProbeData{};
         // lighting with the directional light dimmed by the clouds over the camera, for GI ray sources.
         [[nodiscard]] BasicLighting CloudShadedGiLighting(const BasicLighting &lighting) const;
         // The sky lanes, the frame's sky settings and its atmosphere (SkyQuadrature.slang skyAtmosphere).

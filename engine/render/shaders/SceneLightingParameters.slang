@@ -54,6 +54,9 @@ cbuffer CameraParameters : register(b0, space0)
     float4 probeOrigin, probeSize, probeResolution;
     float4 probeAtlasParameters;
     AmbientProbeVolumeParameters probeVolumes[PLUTO_AMBIENT_PROBE_VOLUMES];
+    // The adaptive probe volume (AdaptiveProbeSampling.slang states the lanes); [1].w 0 without one. Next to the grids,
+    // within the prefix fog declares (FogLightingParameters.slang).
+    float4 adaptiveProbe[4];
     // x geometry diagnostics on; y lightmap debug view (1 Lightmap, 2 Lightmap Coverage); z decal buffer present
     // (DecalBufferConfig.h)
     float4 geometryParameters;
@@ -103,8 +106,6 @@ cbuffer CameraParameters : register(b0, space0)
     // Reflection captures: x how many (the capture arrays' entries in use), y the resolution of a slot of the capture
     // texture array (each capture's atlas sits in its slot's top-left corner); zw reserved.
     float4 iblParameters;
-    // The adaptive probe volume (AdaptiveProbeSampling.slang states the lanes); [1].w 0 without one.
-    float4 adaptiveProbe[4];
 };
 
 // Local light types, as BasicRenderer packs them into pointDirectionSpot.w: points, then spots, then rectangles.

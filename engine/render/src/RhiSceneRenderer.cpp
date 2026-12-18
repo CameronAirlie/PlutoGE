@@ -471,6 +471,15 @@ namespace PlutoGE::render
                     std::copy_n(volume->probeTexels.begin() + static_cast<std::ptrdiff_t>((probe * Texels + texel) * 4), 4,
                                 texels.begin() + static_cast<std::ptrdiff_t>((row * dataWidth + probe % dataWidth) * 4));
                 }
+            // Without baked sky visibility the probes read as open sky (share 1, no gradient), so fog keeps the frame's
+            // sky light (FogAmbientVolumes.slang). Surfaces ignore it: their live sky and occlusion lanes are 0 then.
+            if (!volume->hasSkyVisibility)
+                for (std::size_t probe = 0; probe < probes; ++probe)
+                    for (std::size_t texel = 0; texel < 4; ++texel)
+                    {
+                        const std::size_t row = probe / dataWidth * Texels + texel;
+                        texels[(row * dataWidth + probe % dataWidth) * 4 + 3] = texel == 0 ? 0x3C00 : 0; // half 1, 0
+                    }
             rhi::TextureDescriptor dataDescriptor{dataWidth, static_cast<std::uint32_t>(dataRows),
                                                   rhi::Format::R16G16B16A16Float, rhi::TextureUsage::Sampled,
                                                   "Adaptive probe volume data"};

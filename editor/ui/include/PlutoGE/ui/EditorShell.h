@@ -67,11 +67,13 @@ namespace PlutoGE::assetimport { class ModelImportTask; struct ModelImportResult
 namespace PlutoGE::scene
 {
     class IblCaptureComponent;
+    class BakedLightingComponent;
     class RenderTextureViewBuilder;
 }
 
 namespace PlutoGE::ui
 {
+    class Panel;
     class RmlDocumentEditorPanel;
     class AnimationGraphEditorPanel;
     class UIThemeEditorPanel;
@@ -205,8 +207,45 @@ namespace PlutoGE::ui
         [[nodiscard]] const scene::Scene *GetScene() const { return m_scene.get(); }
         [[nodiscard]] assets::Project *GetProject() { return m_project.get(); }
         [[nodiscard]] const assets::Project *GetProject() const { return m_project.get(); }
-        void RequestAmbientBake(scene::EntityID entity) { m_pendingAmbientBake = entity; }
-        scene::EntityID m_pendingAmbientBake = 0;
+        // Lighting bakes. Everything: lightmaps, probe volumes and automatic reflection captures. ProbesOnly: the probe
+        // volumes and captures, keeping the lightmaps. A volume entity limits a probe bake to that volume. Requests
+        // start next frame, so the panel can show that the bake is being prepared first.
+        enum class LightingBakeScope
+        {
+            Everything,
+            ProbesOnly,
+        };
+        struct LightingBakeProgress : scene::SceneBakeProgress
+        {
+            bool preparing = false; // gathering the scene, before the bake's thread starts
+        };
+        struct LightingBakeReport
+        {
+            scene::SceneBakeResult result;
+            std::chrono::system_clock::time_point finishedAt;
+            double seconds = 0.0;
+            bool cancelled = false;
+            std::uint64_t sceneRevision = 0; // the bake reported on the scene as it was then
+        };
+        void RequestLightingBake(LightingBakeScope scope, scene::EntityID volume = 0);
+        void RequestAmbientBake(scene::EntityID entity) { RequestLightingBake(LightingBakeScope::ProbesOnly, entity); }
+        void CancelLightingBake();
+        [[nodiscard]] bool IsLightingBakeBusy() const { return m_activeBakeTask || m_pendingLightingBake.has_value(); }
+        [[nodiscard]] LightingBakeProgress GetLightingBakeProgress() const;
+        [[nodiscard]] double GetLightingBakeElapsedSeconds() const;
+        // The last bake of this scene, or null. Cleared when another scene opens.
+        [[nodiscard]] const LightingBakeReport *GetLastLightingBake() const { return m_lastLightingBake ? &*m_lastLightingBake : nullptr; }
+        // The scene's Baked Lighting object, added when it has none.
+        scene::BakedLightingComponent &EnsureBakedLighting();
+        // Adds an Adaptive Probe Volume around the scene's static geometry and selects it.
+        scene::Entity *AddAdaptiveProbeVolumeFittedToScene();
+        [[nodiscard]] bool GetAutomaticReflectionCaptures() const { return m_autoAmbientReflections; }
+        void SetAutomaticReflectionCaptures(bool enabled);
+        [[nodiscard]] int GetAutomaticReflectionCaptureCount() const { return m_ambientReflectionCount; }
+        void SetAutomaticReflectionCaptureCount(int count);
+        // Removes the lightmaps and every probe volume's bake.
+        void ClearBakedLighting();
+        void OpenLightingPanel();
         void RequestIblCapture(scene::IblCaptureComponent *captureComponent);
         [[nodiscard]] bool IsRuntimeExportProject() const;
         bool CreateScriptAsset(std::string_view requestedName,
@@ -565,7 +604,20 @@ namespace PlutoGE::ui
         // Copied selection roots, in selection order, inside m_entityClipboardScene.
         std::vector<scene::EntityID> m_entityClipboardRootIds;
         std::unique_ptr<scene::SceneBakeTask> m_activeBakeTask;
-        scene::SceneBakeSettings m_customBakeSettings = scene::SceneBakeSettings::Final();
+        struct PendingLightingBake
+        {
+            LightingBakeScope scope = LightingBakeScope::Everything;
+            scene::EntityID volume = 0;
+            int framesWaited = 0;
+        };
+        std::optional<PendingLightingBake> m_pendingLightingBake;
+        LightingBakeScope m_activeBakeScope = LightingBakeScope::Everything;
+        std::chrono::steady_clock::time_point m_bakeStartedAt;
+        std::optional<LightingBakeReport> m_lastLightingBake;
+        Panel *m_lightingPanel = nullptr;
+        // Starts a requested bake (called from the frame loop); failures to start are reported like finished bakes.
+        void StartPendingLightingBake();
+        void FinishLightingBake();
         // Writes the scene's new lightmap atlas into the project (Assets/Lightmaps/<scene>.plutolightmap) and points the
         // Baked Lighting component at it.
         void SaveBakedLightmaps();

@@ -1499,6 +1499,87 @@ namespace
                   << paging.groups[0].probes.size() << " of " << volume.ProbeCount() << " probes paged\n";
     }
 
+    // The editor's "out of date" check: the fingerprint follows static meshes and baking lights, not realtime ones,
+    // and survives saving.
+    void CheckLightingFingerprint()
+    {
+        ShadowScene shadow(render::LightBakeMode::Mixed);
+        const auto original = scene::ComputeLightingFingerprint(shadow.scene);
+        Require(original != 0 && original == scene::ComputeLightingFingerprint(shadow.scene), "The lighting fingerprint is not stable");
+        shadow.floor->SetPosition({0.0f, 0.5f, 0.0f});
+        Require(scene::ComputeLightingFingerprint(shadow.scene) != original, "Moving a static mesh does not change the fingerprint");
+        shadow.floor->SetPosition({0.0f, 0.0f, 0.0f});
+        Require(scene::ComputeLightingFingerprint(shadow.scene) == original, "Moving a mesh back does not restore the fingerprint");
+        shadow.floor->SetPosition({0.0f, 0.0001f, 0.0f});
+        Require(scene::ComputeLightingFingerprint(shadow.scene) == original, "A sub-millimetre move changes the fingerprint");
+        shadow.floor->SetPosition({0.0f, 0.0f, 0.0f});
+        shadow.sun->GetLight().intensity = 5.0f;
+        Require(scene::ComputeLightingFingerprint(shadow.scene) != original, "A Mixed light's intensity does not change the fingerprint");
+        shadow.sun->GetLight().intensity = 3.0f;
+        shadow.floor->GetComponent<scene::MeshComponent>()->SetStatic(false);
+        Require(scene::ComputeLightingFingerprint(shadow.scene) != original, "A mesh leaving the bake does not change the fingerprint");
+        shadow.floor->GetComponent<scene::MeshComponent>()->SetStatic(true);
+        shadow.sun->SetBakeMode(render::LightBakeMode::Realtime);
+        const auto realtime = scene::ComputeLightingFingerprint(shadow.scene);
+        Require(realtime != original, "A light leaving the bake does not change the fingerprint");
+        shadow.sun->GetLight().intensity = 9.0f;
+        Require(scene::ComputeLightingFingerprint(shadow.scene) == realtime, "A Realtime light changes the fingerprint");
+        shadow.sun->GetLight().intensity = 3.0f;
+        shadow.sun->SetBakeMode(render::LightBakeMode::Mixed);
+
+        Require(scene::SceneBaker().Bake(shadow.scene, LightmapOnly()).succeeded, "Bake for the fingerprint failed");
+        auto *baked = shadow.scene.GetBakedLighting();
+        baked->SetBakeFingerprint(original);
+        const auto path = std::filesystem::temp_directory_path() / "PlutoGEBakedLightingTests" / "fingerprint.plutolightmap";
+        std::string error;
+        Require(scene::WriteLightmapFile(path, *baked->GetBake().atlas, &error), "Atlas write failed: " + error);
+        baked->SetAtlasReference(path.generic_string());
+        scene::BakedLightingComponent loaded;
+        loaded.Deserialize(baked->Serialize());
+        Require(loaded.HasBake() && loaded.GetBakeFingerprint() == original, "The bake fingerprint does not persist");
+        loaded.ClearBake();
+        Require(loaded.GetBakeFingerprint() == 0, "Clearing the bake keeps its fingerprint");
+        std::cout << "PASS lighting fingerprint\n";
+    }
+
+    void CheckQualityPresets()
+    {
+        Require(scene::GetLightmapQuality(scene::LightmapBakeSettings{}) == scene::LightmapQuality::Standard,
+                "Default bake settings are not the Standard preset");
+        for (const auto quality : {scene::LightmapQuality::Draft, scene::LightmapQuality::Standard, scene::LightmapQuality::High})
+        {
+            scene::LightmapBakeSettings settings;
+            settings.indirectSamples = 7;
+            scene::ApplyLightmapQuality(settings, quality);
+            Require(scene::GetLightmapQuality(settings) == quality, "A quality preset does not round-trip");
+        }
+        scene::LightmapBakeSettings custom;
+        custom.indirectSamples = 300;
+        Require(scene::GetLightmapQuality(custom) == scene::LightmapQuality::Custom, "Edited samples are not reported as Custom");
+        std::cout << "PASS lightmap quality presets\n";
+    }
+
+    // Issues name the objects they are about, for the Lighting panel's Select buttons.
+    void CheckBakeIssueEntities()
+    {
+        ShadowScene shadow(render::LightBakeMode::Mixed);
+        render::MeshConfig config;
+        std::unique_ptr<render::Mesh> source(render::Mesh::Cube());
+        config.data = source->GetMeshData();
+        std::unique_ptr<render::Mesh> withoutUvs(render::Mesh::FromConfig(config));
+        auto entity = std::make_unique<scene::Entity>();
+        entity->SetName("No UVs");
+        entity->SetPosition({6.0f, 1.0f, 0.0f});
+        entity->AddComponent(new scene::MeshComponent({withoutUvs.get(), &shadow.material}))->SetStatic(true);
+        const auto id = shadow.scene.AddEntity(std::move(entity))->GetID();
+        const auto result = scene::SceneBaker().Bake(shadow.scene, LightmapOnly());
+        Require(result.succeeded && result.warnings, "A bake with one mesh lacking UVs should succeed with a warning: " + result.message);
+        const auto found = std::find_if(result.issues.begin(), result.issues.end(),
+                                        [](const auto &issue) { return issue.kind == scene::SceneBakeIssue::Kind::MissingLightmapUvs; });
+        Require(found != result.issues.end(), "Missing lightmap UVs are not listed as an issue");
+        Require(found->entities == std::vector<std::uint32_t>{id}, "The missing-UV issue does not name the mesh's object");
+        std::cout << "PASS bake issues name their objects\n";
+    }
 }
 
 int main()
@@ -1530,6 +1611,9 @@ int main()
         CheckDenoiserKeepsContactDetail();
         CheckAdaptiveProbeBake();
         CheckAdaptiveProbeSectionBake();
+        CheckLightingFingerprint();
+        CheckQualityPresets();
+        CheckBakeIssueEntities();
     }
     catch (const std::exception &error)
     {

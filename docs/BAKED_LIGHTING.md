@@ -5,9 +5,9 @@ objects keep realtime lighting and cast realtime shadows. Three settings decide 
 
 | Setting | Where | Values |
 | --- | --- | --- |
-| **Lighting Mode** (per scene) | Scene > Lighting > Lighting Mode, or the scene's **Baked Lighting** object | **Realtime**: lightmaps are ignored and every light is realtime. **Baked**: static meshes use their lightmaps and each light follows its Mode. |
+| **Lighting Mode** (per scene) | The **Lighting** panel (Scene > Lighting > Lighting Panel...) | **Realtime**: lightmaps are ignored and every light is realtime. **Baked**: static meshes use their lightmaps and each light follows its Mode. |
 | **Mode** (per light) | Light inspector | **Realtime**, **Mixed** or **Baked** (below) |
-| **Mixed Shadows** (per scene) | Scene > Lighting > Mixed Shadows, or the **Baked Lighting** object | **Moving Objects Only (Shadowmask)** (new scenes) or **All Realtime** ([below](#mixed-shadows)) |
+| **Mixed Shadows** (per scene) | The **Lighting** panel's "Realtime shadows from Mixed lights" | **Moving Objects Only (Shadowmask)** (new scenes) or **All Realtime** ([below](#mixed-shadows)) |
 | **Static** (per mesh) | Mesh inspector | Static meshes with lightmap UVs are lightmapped; every static mesh occludes and bounces light in the bake. |
 | **Lightmap Scale** (per static mesh) | Mesh inspector | Texel density relative to the scene's Texels Per Unit (default 1). Lower it on large or distant scenery so the play space keeps its resolution. **0** leaves the mesh out of the lightmap: it still occludes and bounces light in the bake and takes its baked light from ambient volumes, like a moving object. With Mixed Shadows: Moving Objects Only, such a mesh outside any ambient volume has no static shadows: realtime ones appear only on screen tiles near moving objects, as flickering patches. Use 0 only for scenery that is never in shadow or is inside a volume. |
 
@@ -44,7 +44,7 @@ A Mixed sun shadows static geometry in one of two ways:
 | **All Realtime** | Realtime, sharpened by the bake beyond the realtime shadow distance | Realtime | Every pixel filters the realtime shadow every frame |
 
 New scenes use **Moving Objects Only**. Scenes saved before the setting existed load as **All Realtime**, so they look
-as they did. The Baked Lighting inspector and the Mixed Shadows menu say whether shadowmask is working, or what it is
+as they did. The Lighting panel lists it as an issue when shadowmask is not working, and says what it is
 waiting for: a bake, a Mixed sun that casts shadows, or a rebake after the sun turned.
 
 Trade-offs of **Moving Objects Only**:
@@ -63,13 +63,34 @@ Trade-offs of **Moving Objects Only**:
 2. Give static meshes lightmap UVs (below).
 3. Set each light's Mode. Add a **Physical Sky** for sky light, and an **Ambient Light Volume** around the playable
    space for moving objects.
-4. **Scene > Lighting > Bake Lighting.** The first bake adds a **Baked Lighting** object holding the settings. The status
-   bar shows progress (`Baking lightmaps: 42% ...`), then what was baked and anything skipped, for example meshes
-   without lightmap UVs.
+4. Click **Bake Lighting** in the **Lighting** panel (Window > Tools > Lighting, or Scene > Lighting > Lighting
+   Panel...), or press **Ctrl+Alt+B**. The first change or bake adds a **Baked Lighting** object holding the settings.
+   The panel shows the step, a progress bar and the time taken, with **Cancel Bake**; the scene saves when done.
 
 The atlas is saved to `Assets/Lightmaps/<scene>.plutolightmap`. The scene references it and builds always include it.
-**Scene > Lighting > Clear Baked Lighting** clears lightmaps and probes. **Bake Settings...** can turn lightmaps off for a
-bake.
+
+### The Lighting panel
+
+One place for everything a bake needs, top to bottom:
+
+- **Status**: *Not baked yet*, *Up to date*, or *Out of date* when a static mesh or a Mixed or Baked light moved or
+  changed since the last full bake, or a probe volume moved. Each state has an icon and words, not colour alone.
+  The bake button sits beside the **quality** choice: **Draft** (fast, noisy: for checking light placement),
+  **Standard**, or **High** (about four times longer). **Bake probes only** re-bakes the probe volumes and reflection
+  captures and keeps the lightmaps.
+- **Issues**, each with a button: meshes without lightmap UVs (**Select** them, or **Show Model** for its import
+  settings), Lighting set to Realtime while a bake exists (**Use Baked**), the atlas out of room (**Allow One More
+  Page**), and what keeps shadowmask from working.
+- **Scene**: Lighting Baked or Realtime; realtime shadows from Mixed lights for **moving objects only** (faster) or
+  **every object** (sharper); whether realtime GI stays on with the bake.
+- **What a bake includes**: how many meshes get lightmaps, the probe volumes (click one to select it), or a button
+  that adds an **Adaptive Probe Volume** fitted to the static geometry; automatic reflection captures and how many;
+  streamed sections.
+- **Lightmaps**: the resolution in texels per metre, with atlas size, pages, bounces and samples under **Advanced**.
+- **Baked data**: what the bake holds and costs, and **Clear Baked Lighting...** (asks first).
+
+Scene > Lighting keeps the shortcuts: **Bake Lighting**, **Bake Probes Only**, **Cancel Bake** and the panel. A probe
+volume's inspector has **Bake This Volume** to re-bake just that volume.
 
 Headless (CI or tools): `PlutoGERenderSceneShot <project> <scene> --bake-lighting <output.plutoscene>` bakes lightmaps
 and ambient volumes and writes the atlas beside the output scene (each streamed section's as

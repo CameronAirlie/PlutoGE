@@ -36,6 +36,9 @@ namespace PlutoGE::scene::lightmap
         // Static mesh draws skipped: no lightmap UVs, or UVs a bake cannot use (outside [0,1], no area).
         std::vector<std::string> withoutUvs;
         std::vector<std::string> unusableUvs;
+        // Their entities, for the scene's own draws (a streamed section's are not in the scene being baked).
+        std::vector<EntityID> withoutUvEntities;
+        std::vector<EntityID> unusableUvEntities;
     };
 
     // Groups static mesh triangles by draw (lightmap group, entity, submesh). Terrain and foliage triangles, and meshes whose Lightmap

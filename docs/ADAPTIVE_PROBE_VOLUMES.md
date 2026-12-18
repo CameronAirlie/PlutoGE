@@ -10,9 +10,10 @@ probes see, so fog in a cave or a closed hall does not glow with daylight (as in
 
 ## Using it
 
-1. **Create > Light > Adaptive Probe Volume** (or add the component to any entity). The box is axis-aligned and centred
+1. **Create > Light > Adaptive Probe Volume** (or add the component to any entity, or click **Add Adaptive Probe
+   Volume** in the Lighting panel, which sizes it to the static geometry). The box is axis-aligned and centred
    on the entity; set **Size** to cover the playable space. Rotation and scale are ignored.
-2. Click **Bake Probes** in its inspector, or bake the scene with **Scene > Lighting > Bake Lighting**. The bake is
+2. Click **Bake This Volume** in its inspector, or bake the scene with **Scene > Lighting > Bake Lighting**. The bake is
    saved to `Lightmaps/<scene>_Probes.plutoprobes` in the project and the scene names it in **Baked Data**.
 3. The inspector shows the probe count, the levels, the finest and coarsest spacing and the GPU memory.
 

@@ -476,6 +476,8 @@ namespace PlutoGE::scene::lightmap
                 {
                     rejected[key] = true;
                     report.withoutUvs.push_back(mesh->GetOwner()->GetName());
+                    if (triangle.lightmapGroup == 0)
+                        report.withoutUvEntities.push_back(mesh->GetOwner()->GetID());
                     continue;
                 }
                 LightmapTarget target;
@@ -506,7 +508,11 @@ namespace PlutoGE::scene::lightmap
                                 glm::all(glm::lessThanEqual(target.uvMax, glm::vec2(1.0f + tolerance))) &&
                                 glm::all(glm::greaterThan(target.uvMax - target.uvMin, glm::vec2(1.0e-6f)));
             if (!usable)
+            {
                 report.unusableUvs.push_back(target.name);
+                if (target.group == 0)
+                    report.unusableUvEntities.push_back(target.key.entity);
+            }
             return !usable;
         });
         return targets;

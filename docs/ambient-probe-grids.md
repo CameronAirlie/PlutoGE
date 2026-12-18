@@ -30,12 +30,12 @@ occlusion, screen-space reflections) see them like any other object.
 Create **Ambient Light Volume** from the hierarchy's Create menu, or add the
 component to an existing object in the inspector. Position, rotate or scale the object and edit
 **Size** to define its bounds; the viewport draws the box. The bake and probe interpolation follow the
-transformed box, including rotation and inherited parent transforms. **Bake Volume** bakes that
+transformed box, including rotation and inherited parent transforms. **Bake This Volume** bakes that
 component; **Clear Bake** clears only that component's data. Baked probes are stored
 on the component and travel with scene saves, entity copies and prefabs. Moving, rotating or
 resizing the box invalidates its old bake until rebaked.
 
-**Scene > Lighting > Bake Ambient Grid...** bakes all enabled, active volume components. If none
+**Scene > Lighting > Bake Probes Only** (or **Bake probes only** in the Lighting panel) bakes all enabled, active volume components. If none
 exist, the first bake creates an **Ambient Light Volume** object fitted to static
 geometry. Old scene-level grids are migrated into this component when loaded.
 Mark bake geometry **Static**. **Bake Lighting** also bakes lightmaps for static

@@ -117,6 +117,7 @@ add_library(PlutoGEEditorUI
     src/quality/QualityTierFields.cpp
     src/quality/QualityTierSession.cpp
     src/panels/QualitySettingsPanel.cpp
+    src/panels/LightingPanel.cpp
     src/panels/LoadingScreenEditorPanel.cpp
     src/panels/ShaderGraphEditorPanel.cpp
     src/panels/ProfilerTimeline.cpp

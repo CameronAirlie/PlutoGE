@@ -2730,7 +2730,10 @@ namespace PlutoGE::ui
                                     ImGui::TextWrapped("Sky: baked as it was when baking.");
                             }
                             ImGui::TextWrapped("Use a smaller volume and spacing for stairs and narrow passages. Moving or resizing the volume requires rebaking.");
-                            if (ImGui::Button("Bake Volume")) editorShell.RequestAmbientBake(entity->GetID());
+                            ImGui::BeginDisabled(editorShell.IsLightingBakeBusy());
+                            if (ImGui::Button("Bake This Volume")) editorShell.RequestAmbientBake(entity->GetID());
+                            ImGui::SetItemTooltip("Bakes only this volume's probes. Scene > Lighting > Bake Lighting bakes everything.");
+                            ImGui::EndDisabled();
                             ImGui::SameLine();
                             if (ImGui::Button("Clear Bake")) { volume->ClearBake(); editorShell.MarkSceneDirty(); }
                         }
@@ -2751,7 +2754,10 @@ namespace PlutoGE::ui
                             }
                             ImGui::TextWrapped("Probes are dense near static geometry and sparse in open air. Ambient Light Volumes "
                                                "inside the box take precedence. Moving or resizing the box requires rebaking.");
-                            if (ImGui::Button("Bake Probes")) editorShell.RequestAmbientBake(entity->GetID());
+                            ImGui::BeginDisabled(editorShell.IsLightingBakeBusy());
+                            if (ImGui::Button("Bake This Volume")) editorShell.RequestAmbientBake(entity->GetID());
+                            ImGui::SetItemTooltip("Bakes only this volume's probes. Scene > Lighting > Bake Lighting bakes everything.");
+                            ImGui::EndDisabled();
                             ImGui::SameLine();
                             if (ImGui::Button("Clear Bake")) { adaptive->ClearBake(); editorShell.MarkSceneDirty(); }
                         }
@@ -2791,37 +2797,11 @@ namespace PlutoGE::ui
                             else if (!bake.atlasReference.empty())
                                 ImGui::TextWrapped("Lightmap file missing or unreadable: %s. Rebake lighting.", bake.atlasReference.c_str());
                             else
-                                ImGui::TextUnformatted("Lightmaps: not baked (Scene > Lighting > Bake Lighting)");
-                            {
-                                // Max Atlas Pages: what a page costs, and whether the last bake used every page allowed.
-                                const auto &settings = bakedLighting->GetBakeSettings();
-                                const bool full = bakedLighting->HasBake() && bake.atlas && int(bake.atlas->pages) >= settings.maxPages &&
-                                                  int(bake.atlas->width) >= settings.maxAtlasSize;
-                                if (full)
-                                    ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "Every allowed page is full.");
-                                ImGui::TextWrapped("The bake adds pages of Max Atlas Size, up to Max Atlas Pages (%d now, about %d MB on the "
-                                                   "GPU each), before it lowers Texels Per Unit.%s",
-                                                   settings.maxPages, scene::LightmapPageMegabytes(settings),
-                                                   full ? " If the bake report says Texels Per Unit was lowered, raise Max Atlas Pages "
-                                                          "and rebake." : "");
-                            }
-                            ImGui::TextWrapped(bakedLighting->GetLightingMode() == scene::SceneLightingMode::Baked
-                                ? "Baked: static meshes use their lightmaps and each light follows its Mode. Mixed lights keep realtime "
-                                  "shadows for moving objects."
-                                : "Realtime: lightmaps are ignored and every light is realtime.");
-                            if (const auto *scene = entity->GetScene())
-                            {
-                                // Mixed Shadows: what it does now, or what it is waiting for.
-                                const auto status = scene::DescribeMixedShadows(*scene);
-                                ImGui::PushTextWrapPos(0.0f);
-                                if (status.warning)
-                                    ImGui::TextColored(GetEditorColor(EditorColor::Warning), "%s Mixed shadows: %s", icons::Info,
-                                                       status.message.c_str());
-                                else
-                                    ImGui::Text("Mixed shadows: %s", status.message.c_str());
-                                ImGui::PopTextWrapPos();
-                            }
-                            ImGui::TextWrapped("Static meshes need lightmap UVs: authored, or Generate lightmap UVs in the model's import settings.");
+                                ImGui::TextUnformatted("Lightmaps: not baked yet.");
+                            // Bake status, problems, quality and the scene's lighting choices live in the Lighting panel.
+                            if (ImGui::Button("Open Lighting Panel"))
+                                editorShell.OpenLightingPanel();
+                            ImGui::SetItemTooltip("Bake, see what is out of date, and set quality and lighting mode.");
                             {
                                 // Scenes streamed in at runtime: baked with this one, each into pages that load with it.
                                 auto sections = bakedLighting->GetStreamedSections();
@@ -2840,7 +2820,7 @@ namespace PlutoGE::ui
                                     editorShell.MarkSceneDirty();
                                 }
                             }
-                            if (ImGui::Button("Clear Lightmaps")) { bakedLighting->ClearBake(); editorShell.MarkSceneDirty(); }
+
                         }
                         else if (auto *iblCaptureComponent = dynamic_cast<scene::IblCaptureComponent *>(componentPtr))
                         {

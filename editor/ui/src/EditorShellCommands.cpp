@@ -72,6 +72,10 @@ namespace PlutoGE::ui
 
         add("view.gameViewportFullscreen", "Toggle Game Viewport Fullscreen", "View", ImGuiKey_F11);
 
+        add("lighting.bake", "Bake Lighting", "Lighting", CtrlAlt(ImGuiKey_B), Scope::Editor);
+        add("lighting.bakeProbes", "Bake Probes Only", "Lighting", ImGuiKey_None, Scope::Editor);
+        add("lighting.cancelBake", "Cancel Lighting Bake", "Lighting", ImGuiKey_None);
+
         add("build.build", "Build Project...", "Build", Ctrl(ImGuiKey_B));
         add("build.buildAndRun", "Build and Run Project...", "Build", CtrlShift(ImGuiKey_B));
         add("build.scripts", "Build Scripts", "Build", ImGuiKey_None);
@@ -123,6 +127,11 @@ namespace PlutoGE::ui
         }
         if (m_gameViewportPanel)
             m_commands.Bind("view.gameViewportFullscreen", [this] { m_gameViewportPanel->ToggleFullscreen(); });
+        m_commands.Bind("lighting.bake", [this] { RequestLightingBake(LightingBakeScope::Everything); },
+                        editing && m_scene && !IsLightingBakeBusy());
+        m_commands.Bind("lighting.bakeProbes", [this] { RequestLightingBake(LightingBakeScope::ProbesOnly); },
+                        editing && m_scene && !IsLightingBakeBusy());
+        m_commands.Bind("lighting.cancelBake", [this] { CancelLightingBake(); }, IsLightingBakeBusy());
         m_commands.Bind("build.scripts", [this] { BuildProjectScripts(); }, m_project && !IsRuntimeExportProject());
         m_commands.Bind("editor.commandPalette", [this] { m_openCommandPalette = true; });
         m_commands.Bind("editor.preferences", [this] { m_showPreferences = true; });

@@ -72,6 +72,17 @@ namespace PlutoGE::scene
         bool operator==(const LightmapBakeSettings &) const = default;
     };
     void SanitizeLightmapBakeSettings(LightmapBakeSettings &settings);
+    // Bake quality presets: how many rays a texel traces and how many bounces it gathers. Resolution, atlas limits and
+    // the rest are left as they are. Settings that match no preset read as Custom.
+    enum class LightmapQuality
+    {
+        Draft,    // fast and noisy: checking light placement
+        Standard, // the defaults
+        High,     // cleaner dim corners, about four times the bake time
+        Custom,
+    };
+    LightmapQuality GetLightmapQuality(const LightmapBakeSettings &settings);
+    void ApplyLightmapQuality(LightmapBakeSettings &settings, LightmapQuality quality);
     // GPU memory of one atlas page under these settings, in MiB (RGBA16F, one slice per layer the bake writes).
     int LightmapPageMegabytes(const LightmapBakeSettings &settings);
 
@@ -227,6 +238,11 @@ namespace PlutoGE::scene
         const render::LightmapResidency &GetResidency() const { return m_residency; }
         std::uint64_t GetResidencyRevision() const { return m_residencyRevision; }
 
+        // ComputeLightingFingerprint (SceneBaker.h) of the scene the bake was made from, or 0 when unknown (scenes baked
+        // before it was kept, or by tools that do not set it). Saved with the bake; a new or cleared bake resets it.
+        std::uint64_t GetBakeFingerprint() const { return m_bakeFingerprint; }
+        void SetBakeFingerprint(std::uint64_t fingerprint) { m_bakeFingerprint = fingerprint; }
+
         // Changes with the mode, the bake and the atlas; the renderer re-uploads the atlas when it changes.
         std::uint64_t GetRevision() const { return m_revision; }
 
@@ -252,6 +268,7 @@ namespace PlutoGE::scene
         std::vector<std::string> m_streamedSections;
         std::unordered_map<SceneSectionID, AttachedSection> m_attached;
         std::unordered_map<SceneSectionID, std::filesystem::path> m_loadedSections;
+        std::uint64_t m_bakeFingerprint = 0;
         std::uint64_t m_loadedSectionsRevision = 0;
         LightmapRectMap m_sectionRects; // loaded sections' rects, keyed by their loaded entities, already in slots
         render::LightmapResidency m_residency;

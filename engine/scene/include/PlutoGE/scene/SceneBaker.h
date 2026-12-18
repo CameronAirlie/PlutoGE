@@ -36,6 +36,33 @@ namespace PlutoGE::scene
         static SceneBakeSettings Final();
     };
 
+    // Something a bake reports for the user to act on, with the scene's objects it is about (empty when it is about
+    // the scene as a whole, or objects of streamed sections).
+    struct SceneBakeIssue
+    {
+        enum class Kind
+        {
+            MissingLightmapUvs,     // static meshes without lightmap UVs: lit like moving objects
+            UnusableLightmapUvs,    // lightmap UVs outside 0..1 or without area
+            OversizedDraws,         // draws too large for a page, baked at lower density
+            LightmapDensityLowered, // the whole atlas lost density to fit Max Atlas Pages
+            Probes,                 // probe volumes that baked nothing
+        };
+        Kind kind = Kind::Probes;
+        std::string message;
+        std::vector<std::uint32_t> entities;
+    };
+
+    // Where a running bake is: step `step` of `stepCount` (probes, then lightmaps), and how far through it, 0..1, or
+    // negative while unknown.
+    struct SceneBakeProgress
+    {
+        int step = 0;
+        int stepCount = 0;
+        std::string stage;
+        float fraction = -1.0f;
+    };
+
     struct SceneBakeResult
     {
         bool succeeded = false;
@@ -44,6 +71,8 @@ namespace PlutoGE::scene
         std::string message;
         // The message reports something to act on: meshes left out, draws capped, or density lowered to fit.
         bool warnings = false;
+        // The same, one entry each, for the editor to list (the message keeps them all as text).
+        std::vector<SceneBakeIssue> issues;
     };
 
     class SceneBakeTask
@@ -60,6 +89,7 @@ namespace PlutoGE::scene
         bool IsFinished() const;
         bool IsCancelled() const;
         std::string GetStatusMessage() const;
+        SceneBakeProgress GetProgress() const;
         SceneBakeResult Finalize(Scene &scene);
 
     private:
@@ -70,6 +100,13 @@ namespace PlutoGE::scene
 
         friend class SceneBaker;
     };
+
+    // A hash of what baked lighting depends on: static meshes (their mesh, transform, Lightmap Scale) and the lights
+    // that take part in baking (Mixed and Baked), as they are now. The editor stores it with a bake
+    // (BakedLightingComponent::SetBakeFingerprint) and compares, to say when the bake is out of date. Positions are
+    // rounded to a millimetre so a scene saved and loaded again hashes the same. Sky and material changes are not
+    // included.
+    std::uint64_t ComputeLightingFingerprint(const Scene &scene);
 
     class SceneBaker
     {

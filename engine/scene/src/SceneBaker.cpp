@@ -57,6 +57,15 @@ namespace PlutoGE::scene
         struct AdaptiveBakeRequest { EntityID entity = 0; SceneBakeSettings settings; AdaptiveProbeLayoutSettings layout; };
         struct AdaptiveBakeOutput { EntityID entity = 0; AdaptiveProbeVolume volume; std::string message; };
 
+        // Where the background bake is, for SceneBakeTask::GetProgress. Probe volumes bake one after another, each
+        // over all cores: the current volume's probes and how many volumes are done.
+        struct BakeStageProgress
+        {
+            enum Stage : int { Starting, Probes, Lightmaps };
+            std::atomic<int> stage{Starting};
+            std::atomic<std::size_t> volumesDone{0}, volumesTotal{0}, probesDone{0}, probesTotal{0};
+        };
+
         struct PreparedSceneBake
         {
             SceneBakeSettings settings;
@@ -95,6 +104,7 @@ namespace PlutoGE::scene
             bool lightmapStageRan = false;
             LightmapBakeSettings lightmapSettings;
             std::shared_ptr<lightmap::LightmapProgress> lightmapProgress = std::make_shared<lightmap::LightmapProgress>();
+            std::shared_ptr<BakeStageProgress> progress = std::make_shared<BakeStageProgress>();
         };
 
         struct BackgroundBakeOutput
@@ -326,7 +336,8 @@ namespace PlutoGE::scene
                                           const SceneBakeSettings &settings,
                                           const std::unordered_map<render::Texture *, CpuTextureData> &textureCache,
                                           const std::vector<glm::vec3> &environment,
-                                          const std::shared_ptr<std::atomic<bool>> &cancelRequested = {})
+                                          const std::shared_ptr<std::atomic<bool>> &cancelRequested = {},
+                                          BakeStageProgress *progress = nullptr)
         {
             BakedProbeVolume probeVolume;
             if (triangles.empty() || settings.probeDirectionCount <= 0 || settings.probeBounceStrength <= 0.0f)
@@ -389,9 +400,16 @@ namespace PlutoGE::scene
             const ProbeBakeContext context{lights, sun, triangles, acceleration, settings, textureCache, environment,
                                            probeDirections, clearance, maxRay, liveSky, cancelRequested};
             LogBakeMessage("Probe volume using " + std::to_string(workerCount) + " worker(s) across " + std::to_string(probeCount) + " cell(s).");
+            if (progress)
+            {
+                progress->probesDone = 0;
+                progress->probesTotal = probeCount;
+            }
             ParallelFor(probeCount, workerCount, [&](std::size_t probeIndex, std::size_t workerIndex)
                         {
                 static_cast<void>(workerIndex);
+                if (progress)
+                    progress->probesDone.fetch_add(1, std::memory_order_relaxed);
                 if (IsBakeCancelled(cancelRequested))
                 {
                     return;
@@ -433,7 +451,8 @@ namespace PlutoGE::scene
                                                     const std::unordered_map<render::Texture *, CpuTextureData> &textureCache,
                                                     const std::vector<glm::vec3> &environment,
                                                     const std::vector<std::string> &sectionReferences,
-                                                    const std::shared_ptr<std::atomic<bool>> &cancelRequested)
+                                                    const std::shared_ptr<std::atomic<bool>> &cancelRequested,
+                                                    BakeStageProgress *progress = nullptr)
         {
             AdaptiveBakeOutput output;
             output.entity = request.entity;
@@ -481,8 +500,15 @@ namespace PlutoGE::scene
             const auto bakeStart = std::chrono::steady_clock::now();
             const std::size_t probeCount = volume.ProbeCount();
             const std::size_t workerCount = ResolveBakeWorkerCount(probeCount, kMinProbeCellsPerBakeWorker);
+            if (progress)
+            {
+                progress->probesDone = 0;
+                progress->probesTotal = probeCount;
+            }
             ParallelFor(probeCount, workerCount, [&](std::size_t probeIndex, std::size_t)
             {
+                if (progress)
+                    progress->probesDone.fetch_add(1, std::memory_order_relaxed);
                 if (IsBakeCancelled(cancelRequested))
                     return;
                 const glm::vec3 lattice = volume.LatticePosition(volume.probeLattice[probeIndex]);
@@ -783,8 +809,11 @@ namespace PlutoGE::scene
             BackgroundBakeOutput output;
             output.shouldStoreProbeVolume = preparedBake.shouldStoreProbeVolume;
 
+            auto &progress = *preparedBake.progress;
             if (preparedBake.shouldStoreProbeVolume)
             {
+                progress.stage = BakeStageProgress::Probes;
+                progress.volumesTotal = std::max<std::size_t>(preparedBake.probeRequests.size() + preparedBake.adaptiveRequests.size(), 1);
                 const auto probeBakeStart = std::chrono::steady_clock::now();
                 const auto bakeVolume = [&](const SceneBakeSettings &settings) {
                     const auto environment=preparedBake.probeEnvironments.find(std::clamp(settings.probeDirectionCount,64,4096));
@@ -793,7 +822,8 @@ namespace PlutoGE::scene
                         ? &preparedBake.lights[static_cast<std::size_t>(preparedBake.shadowMaskLight)] : nullptr;
                     return BuildProbeVolume(preparedBake.lights, sun, preparedBake.triangles, preparedBake.acceleration,
                         settings, preparedBake.albedoTextureCache,
-                        environment!=preparedBake.probeEnvironments.end() ? environment->second : emptyEnvironment, cancelRequested);
+                        environment!=preparedBake.probeEnvironments.end() ? environment->second : emptyEnvironment, cancelRequested,
+                        &progress);
                 };
                 if (preparedBake.probeRequests.empty() && preparedBake.adaptiveRequests.empty())
                     output.probeVolume=bakeVolume(preparedBake.settings);
@@ -802,6 +832,7 @@ namespace PlutoGE::scene
                     auto volume=bakeVolume(request.settings);
                     if (output.componentVolumes.empty()) output.probeVolume=volume;
                     output.componentVolumes.push_back({request.section,request.entity,std::move(volume)});
+                    ++progress.volumesDone;
                 }
                 std::vector<std::string> sectionReferences;
                 for (const auto &section : preparedBake.sections) sectionReferences.push_back(section.reference);
@@ -814,7 +845,8 @@ namespace PlutoGE::scene
                     output.adaptiveVolumes.push_back(BuildAdaptiveProbeVolume(request, preparedBake.lights, sun,
                         preparedBake.triangles, preparedBake.acceleration, preparedBake.albedoTextureCache,
                         environment!=preparedBake.probeEnvironments.end() ? environment->second : emptyEnvironment,
-                        sectionReferences, cancelRequested));
+                        sectionReferences, cancelRequested, &progress));
+                    ++progress.volumesDone;
                 }
                 LogBakeTiming("Probe volume", probeBakeStart);
                 if (IsBakeCancelled(cancelRequested))
@@ -827,6 +859,8 @@ namespace PlutoGE::scene
                 }
             }
 
+            if (preparedBake.lightmapLayout || std::ranges::any_of(preparedBake.sections, [](const auto &section) { return section.layout.has_value(); }))
+                progress.stage = BakeStageProgress::Lightmaps;
             if (preparedBake.lightmapLayout && !IsBakeCancelled(cancelRequested))
             {
                 const auto lightmapStart = std::chrono::steady_clock::now();
@@ -922,19 +956,40 @@ namespace PlutoGE::scene
                 }
                 message << ". ";
             }
+            // Each finding goes in the message and, for the editor's list, in `issues`.
+            const auto issue = [&](SceneBakeIssue::Kind kind, const std::string &text, std::vector<std::uint32_t> entities = {}) {
+                result.issues.push_back({kind, text, std::move(entities)});
+            };
             if (result.bakedProbeCount > 0)
                 message << "Generated " << result.bakedProbeCount << " probe samples.";
             else if (preparedBake.probeVolumesInactive)
+            {
                 message << "No probes: the Ambient Light Volume is disabled or its object is inactive.";
+                issue(SceneBakeIssue::Kind::Probes, "No probes were baked: every probe volume is disabled or its object is inactive.");
+            }
             else if (preparedBake.shouldStoreProbeVolume && preparedBake.adaptiveRequests.empty())
+            {
                 message << "No probe samples were baked: every probe was inside geometry.";
+                issue(SceneBakeIssue::Kind::Probes, "No probes were baked: every probe was inside geometry.");
+            }
             const auto &report = preparedBake.lightmapReport;
             result.warnings = !report.withoutUvs.empty() || !report.unusableUvs.empty();
             if (!report.withoutUvs.empty())
+            {
                 message << " " << report.withoutUvs.size() << " static mesh(es) have no lightmap UVs (first: " << report.withoutUvs.front()
                         << "); enable Generate lightmap UVs in their import settings.";
+                issue(SceneBakeIssue::Kind::MissingLightmapUvs,
+                      std::to_string(report.withoutUvs.size()) + " static mesh(es) have no lightmap UVs and are lit like moving objects. "
+                      "Turn on Generate Lightmap UVs in the model's import settings.", report.withoutUvEntities);
+            }
             if (!report.unusableUvs.empty())
+            {
                 message << " " << report.unusableUvs.size() << " have lightmap UVs outside 0..1 (first: " << report.unusableUvs.front() << ").";
+                issue(SceneBakeIssue::Kind::UnusableLightmapUvs,
+                      std::to_string(report.unusableUvs.size()) + " static mesh(es) have lightmap UVs outside 0..1 or without area, "
+                      "so they were not lightmapped. Fix the model's second UV set, or turn on Generate Lightmap UVs.",
+                      report.unusableUvEntities);
+            }
             for (const auto &stage : stages)
             {
                 const std::string where = stage.name.empty() ? std::string() : " in section " + stage.name;
@@ -947,6 +1002,14 @@ namespace PlutoGE::scene
                     message << " " << capped << " draw(s)" << where << " too large for the atlas were baked at lower density (first: "
                             << (*stage.targets)[std::size_t(first - placements.begin())].name << ", "
                             << first->texelsPerUnit << " texels/m); lower their Lightmap Scale, or set it to 0 for ground planes.";
+                    std::vector<std::uint32_t> entities;
+                    if (stage.name.empty())
+                        for (std::size_t index = 0; index < placements.size(); ++index)
+                            if (placements[index].capped)
+                                entities.push_back((*stage.targets)[index].key.entity);
+                    issue(SceneBakeIssue::Kind::OversizedDraws,
+                          std::to_string(capped) + " mesh(es)" + where + " are too large for one lightmap page and were baked "
+                          "blurrier. Lower their Lightmap Scale, or set it to 0 for ground planes.", std::move(entities));
                 }
                 // The whole atlas lost density: say which setting buys it back, and its cost.
                 const auto &layout = *stage.layout;
@@ -962,6 +1025,12 @@ namespace PlutoGE::scene
                     if (raised.maxPages > settings.maxPages)
                         message << "raise Max Atlas Pages (about " << LightmapPageMegabytes(settings) << " MB on the GPU per page), or ";
                     message << "lower distant meshes' Lightmap Scale.";
+                    std::ostringstream text;
+                    text << std::setprecision(3) << "The lightmap resolution" << where << " was lowered from " << settings.texelsPerUnit
+                         << " to " << layout.texelsPerUnit << " texels per metre to fit " << settings.maxPages
+                         << " page(s). Allow more pages (about " << LightmapPageMegabytes(settings)
+                         << " MB each), or lower distant meshes' Lightmap Scale.";
+                    issue(SceneBakeIssue::Kind::LightmapDensityLowered, text.str());
                 }
             }
 
@@ -1310,6 +1379,61 @@ namespace PlutoGE::scene
         return "Bake running in background...";
     }
 
+    SceneBakeProgress SceneBakeTask::GetProgress() const
+    {
+        SceneBakeProgress result;
+        if (!m_impl || !m_impl->preparedBake)
+            return result;
+        const auto &prepared = *m_impl->preparedBake;
+        const bool probes = prepared.shouldStoreProbeVolume;
+        const bool lightmaps = prepared.lightmapLayout ||
+            std::ranges::any_of(prepared.sections, [](const auto &section) { return section.layout.has_value(); });
+        result.stepCount = (probes ? 1 : 0) + (lightmaps ? 1 : 0);
+        if (IsCancelled())
+        {
+            result.stage = "Cancelling";
+            return result;
+        }
+        if (m_impl->backgroundState->finished.load(std::memory_order_acquire))
+        {
+            result.stage = "Applying results";
+            result.step = result.stepCount;
+            return result;
+        }
+        const auto &progress = *prepared.progress;
+        switch (progress.stage.load(std::memory_order_relaxed))
+        {
+        case BakeStageProgress::Probes:
+        {
+            result.step = 1;
+            const auto total = std::max<std::size_t>(progress.volumesTotal.load(std::memory_order_relaxed), 1);
+            const auto done = std::min(progress.volumesDone.load(std::memory_order_relaxed), total);
+            const auto probesTotal = progress.probesTotal.load(std::memory_order_relaxed);
+            const double current = probesTotal && done < total
+                ? std::min(1.0, double(progress.probesDone.load(std::memory_order_relaxed)) / double(probesTotal)) : 0.0;
+            result.stage = total > 1 ? "Probes (volume " + std::to_string(std::min(done + 1, total)) + " of " + std::to_string(total) + ")"
+                                     : std::string("Probes");
+            result.fraction = static_cast<float>((double(done) + current) / double(total));
+            break;
+        }
+        case BakeStageProgress::Lightmaps:
+        {
+            result.step = probes ? 2 : 1;
+            result.stage = "Lightmaps";
+            const auto total = prepared.lightmapProgress->totalTexels.load(std::memory_order_relaxed);
+            if (total > 0)
+                result.fraction = std::min(1.0f, float(double(prepared.lightmapProgress->completedTexels.load(std::memory_order_relaxed)) /
+                                                       double(total)));
+            break;
+        }
+        default:
+            result.step = 1;
+            result.stage = "Starting";
+            break;
+        }
+        return result;
+    }
+
     SceneBakeResult SceneBakeTask::Finalize(Scene &scene)
     {
         if (!m_impl)
@@ -1448,5 +1572,66 @@ namespace PlutoGE::scene
         }
 
         return std::unique_ptr<SceneBakeTask>(new SceneBakeTask(std::move(impl)));
+    }
+}
+
+namespace PlutoGE::scene
+{
+    std::uint64_t ComputeLightingFingerprint(const Scene &scene)
+    {
+        // FNV-1a over rounded values: millimetres and thousandths survive a save and load unchanged.
+        std::uint64_t hash = 1469598103934665603ull;
+        const auto bytes = [&](const void *data, std::size_t size) {
+            const auto *byte = static_cast<const unsigned char *>(data);
+            for (std::size_t i = 0; i < size; ++i)
+                hash = (hash ^ byte[i]) * 1099511628211ull;
+        };
+        const auto integer = [&](std::int64_t value) { bytes(&value, sizeof(value)); };
+        const auto number = [&](float value) { integer(std::isfinite(value) ? std::llround(double(value) * 1000.0) : 0); };
+        const auto vector = [&](glm::vec3 value) { number(value.x); number(value.y); number(value.z); };
+        const auto text = [&](const std::string &value) { integer(std::int64_t(value.size())); bytes(value.data(), value.size()); };
+        const std::function<void(const Entity &)> visit = [&](const Entity &entity) {
+            if (entity.IsActive())
+            {
+                const glm::mat4 world = entity.GetWorldTransform();
+                if (const auto *mesh = entity.GetComponent<MeshComponent>(); mesh && mesh->IsEnabled() && mesh->IsStatic())
+                {
+                    integer(1);
+                    integer(entity.GetID());
+                    text(mesh->GetMeshAssetReference());
+                    number(mesh->GetLightmapScale());
+                    for (int column = 0; column < 4; ++column)
+                        vector(glm::vec3(world[column]));
+                }
+                if (const auto *light = entity.GetComponent<LightComponent>();
+                    light && light->IsEnabled() && light->GetBakeMode() != render::LightBakeMode::Realtime)
+                {
+                    const auto &config = light->GetLight();
+                    integer(2);
+                    integer(entity.GetID());
+                    integer(static_cast<int>(config.type));
+                    integer(static_cast<int>(config.bakeMode));
+                    vector(config.color);
+                    number(config.intensity);
+                    number(config.rangeLimit);
+                    number(config.spotCone.innerAngle);
+                    number(config.spotCone.outerAngle);
+                    number(config.sourceRadius);
+                    number(config.sourceLength);
+                    number(config.sourceWidth);
+                    number(config.sourceHeight);
+                    integer(config.castsShadows ? 1 : 0);
+                    vector(config.direction); // a sun turned by the time of day, not its transform
+                    vector(glm::vec3(world[3]));
+                    vector(glm::vec3(world[2]));
+                    vector(glm::vec3(world[1]));
+                }
+            }
+            for (const auto *child : entity.GetChildren())
+                visit(*child);
+        };
+        for (const auto *root : scene.GetRootEntities())
+            visit(*root);
+        return hash == 0 ? 1 : hash; // zero means "no fingerprint"
     }
 }

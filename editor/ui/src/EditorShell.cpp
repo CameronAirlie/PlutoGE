@@ -47,6 +47,7 @@
 #include "PlutoGE/ui/panels/PostProcessEditorPanel.h"
 #include "PlutoGE/ui/panels/UIThemeEditorPanel.h"
 #include "PlutoGE/ui/panels/QualitySettingsPanel.h"
+#include "PlutoGE/ui/panels/LightingPanel.h"
 #include "PlutoGE/ui/panels/LoadingScreenEditorPanel.h"
 #include "PlutoGE/ui/panels/RmlDocumentEditorPanel.h"
 #include "PlutoGE/ui/panels/MeshEditorPanel.h"
@@ -283,6 +284,237 @@ namespace PlutoGE::ui
         }
         (void)GetSelectedEntity();
         m_saveAfterAmbientCaptures = !layout.empty() || !kept.empty();
+    }
+
+    namespace
+    {
+        constexpr const char *kAutoReflectionCapturesKey = "Lighting.AutoReflectionCaptures";
+        constexpr const char *kReflectionCaptureCountKey = "Lighting.ReflectionCaptureCount";
+    }
+
+    void EditorShell::RequestLightingBake(LightingBakeScope scope, scene::EntityID volume)
+    {
+        if (!m_scene || IsLightingBakeBusy())
+            return;
+        if (m_engine.IsRuntimeRunning())
+        {
+            m_statusMessage = "Stop play mode to bake lighting.";
+            Log(ConsoleSeverity::Warning, m_statusMessage);
+            return;
+        }
+        m_pendingLightingBake = PendingLightingBake{scope, volume, 0};
+        m_bakeStartedAt = std::chrono::steady_clock::now();
+        m_statusMessage = "Preparing lighting bake...";
+    }
+
+    void EditorShell::StartPendingLightingBake()
+    {
+        // Wait one drawn frame, so the progress bar says "Preparing" before the scene is gathered on this thread.
+        if (!m_pendingLightingBake || m_pendingLightingBake->framesWaited++ < 1)
+            return;
+        const auto request = *m_pendingLightingBake;
+        m_pendingLightingBake.reset();
+        if (!m_scene)
+            return;
+
+        auto settings = scene::SceneBakeSettings::Final();
+        if (request.scope == LightingBakeScope::ProbesOnly)
+        {
+            settings.probesOnly = true;
+            settings.probeDirectionCount = (std::max)(settings.probeDirectionCount, 64);
+            settings.ambientVolumeEntity = request.volume;
+        }
+        m_activeBakeScope = request.scope;
+        m_generateAmbientReflections = settings.bakeProbeVolume && m_autoAmbientReflections;
+        m_bakeStartedAt = std::chrono::steady_clock::now();
+
+        scene::SceneBaker baker;
+        scene::SceneBakeResult immediate;
+        m_activeBakeTask = baker.BeginBake(*m_scene, settings, &immediate);
+        if (!m_activeBakeTask)
+        {
+            m_generateAmbientReflections = false;
+            m_statusMessage = immediate.message;
+            Log(ConsoleSeverity::Error, "Lighting bake: " + immediate.message);
+            m_lastLightingBake = LightingBakeReport{std::move(immediate), std::chrono::system_clock::now(), 0.0, false, m_sceneRevision};
+            return;
+        }
+        m_statusMessage = m_activeBakeTask->GetStatusMessage();
+        std::cout << m_statusMessage << std::endl;
+    }
+
+    void EditorShell::FinishLightingBake()
+    {
+        const bool cancelled = m_activeBakeTask->IsCancelled();
+        auto bakeResult = m_activeBakeTask->Finalize(*m_scene);
+        if (bakeResult.succeeded && m_generateAmbientReflections)
+            GenerateAmbientReflectionCaptures();
+        m_generateAmbientReflections = false;
+        m_statusMessage = bakeResult.message;
+        std::cout << bakeResult.message << std::endl;
+        // The status bar cuts long reports off; the Console keeps all of it.
+        Log(!bakeResult.succeeded ? (cancelled ? ConsoleSeverity::Info : ConsoleSeverity::Error)
+            : bakeResult.warnings ? ConsoleSeverity::Warning : ConsoleSeverity::Info,
+            "Lighting bake: " + bakeResult.message);
+        if (bakeResult.lightmappedDrawCount > 0)
+            SaveBakedLightmaps();
+        if (bakeResult.succeeded)
+        {
+            SaveAdaptiveProbes();
+            // A full bake is what the scene's lighting now matches; the Lighting panel compares against it.
+            if (m_activeBakeScope == LightingBakeScope::Everything)
+                if (auto *baked = m_scene->GetBakedLighting(); baked && baked->HasBake())
+                    baked->SetBakeFingerprint(scene::ComputeLightingFingerprint(*m_scene));
+        }
+
+        if (bakeResult.succeeded && !m_engine.IsRuntimeRunning() && !m_scene->GetFilePath().empty())
+        {
+            std::string errorMessage;
+            if (scene::SceneSerializer::Save(*m_scene, m_scene->GetFilePath(), &errorMessage))
+                m_statusMessage += " Saved scene.";
+            else if (!errorMessage.empty())
+                m_statusMessage += " " + errorMessage;
+        }
+        m_lastLightingBake = LightingBakeReport{std::move(bakeResult), std::chrono::system_clock::now(),
+                                                GetLightingBakeElapsedSeconds(), cancelled, m_sceneRevision};
+        m_activeBakeTask.reset();
+    }
+
+    void EditorShell::CancelLightingBake()
+    {
+        if (m_pendingLightingBake)
+        {
+            m_pendingLightingBake.reset();
+            m_statusMessage = "Bake cancelled.";
+        }
+        else if (m_activeBakeTask)
+        {
+            m_activeBakeTask->Cancel();
+            m_statusMessage = "Cancelling bake...";
+        }
+    }
+
+    EditorShell::LightingBakeProgress EditorShell::GetLightingBakeProgress() const
+    {
+        LightingBakeProgress progress;
+        if (m_activeBakeTask)
+            static_cast<scene::SceneBakeProgress &>(progress) = m_activeBakeTask->GetProgress();
+        else if (m_pendingLightingBake)
+        {
+            progress.preparing = true;
+            progress.stage = "Preparing";
+        }
+        return progress;
+    }
+
+    double EditorShell::GetLightingBakeElapsedSeconds() const
+    {
+        if (!IsLightingBakeBusy() && !m_lastLightingBake)
+            return 0.0;
+        return std::chrono::duration<double>(std::chrono::steady_clock::now() - m_bakeStartedAt).count();
+    }
+
+    scene::BakedLightingComponent &EditorShell::EnsureBakedLighting()
+    {
+        if (auto *existing = m_scene->GetBakedLighting())
+            return *existing;
+        auto entity = std::make_unique<scene::Entity>();
+        entity->SetName("Baked Lighting");
+        auto *component = entity->CreateComponent<scene::BakedLightingComponent>();
+        m_scene->AddEntity(std::move(entity));
+        MarkSceneDirty();
+        return *component;
+    }
+
+    scene::Entity *EditorShell::AddAdaptiveProbeVolumeFittedToScene()
+    {
+        if (!m_scene)
+            return nullptr;
+        // Static meshes' bounding spheres, in world space: the box the bake lights.
+        glm::vec3 minimum((std::numeric_limits<float>::max)()), maximum((std::numeric_limits<float>::lowest)());
+        std::function<void(scene::Entity *)> visit = [&](scene::Entity *entity) {
+            if (!entity->IsActive())
+                return;
+            if (const auto *mesh = entity->GetComponent<scene::MeshComponent>(); mesh && mesh->IsEnabled() && mesh->IsStatic() && mesh->GetMesh())
+            {
+                const auto &bounds = mesh->GetMesh()->GetBounds();
+                const glm::mat4 world = entity->GetWorldTransform();
+                const glm::vec3 centre(world * glm::vec4(bounds.center, 1.0f));
+                const float scale = (std::max)({glm::length(glm::vec3(world[0])), glm::length(glm::vec3(world[1])),
+                                                glm::length(glm::vec3(world[2]))});
+                minimum = (glm::min)(minimum, centre - glm::vec3(bounds.radius * scale));
+                maximum = (glm::max)(maximum, centre + glm::vec3(bounds.radius * scale));
+            }
+            for (auto *child : entity->GetChildren())
+                visit(child);
+        };
+        for (auto *root : m_scene->GetRootEntities())
+            visit(root);
+        if (minimum.x > maximum.x)
+        {
+            minimum = glm::vec3(-10.0f, 0.0f, -10.0f);
+            maximum = glm::vec3(10.0f, 10.0f, 10.0f);
+        }
+        const glm::vec3 size = (glm::max)((maximum - minimum) * 1.05f, glm::vec3(1.0f));
+        auto created = std::make_unique<scene::Entity>();
+        created->SetName("Adaptive Probe Volume");
+        created->SetLocalTransformMatrix(glm::translate(glm::mat4(1.0f), (minimum + maximum) * 0.5f));
+        created->CreateComponent<scene::AdaptiveProbeVolumeComponent>()->SetSize(size);
+        auto *entity = m_scene->AddEntity(std::move(created));
+        MarkSceneDirty();
+        SetSelectedEntities({entity->GetID()});
+        return entity;
+    }
+
+    void EditorShell::SetAutomaticReflectionCaptures(bool enabled)
+    {
+        m_autoAmbientReflections = enabled;
+        EditorSettings::Get().SetBool(kAutoReflectionCapturesKey, enabled);
+    }
+
+    void EditorShell::SetAutomaticReflectionCaptureCount(int count)
+    {
+        m_ambientReflectionCount = std::clamp(count, 0, scene::kMaxIblCaptureVolumes);
+        EditorSettings::Get().SetInt(kReflectionCaptureCountKey, m_ambientReflectionCount);
+    }
+
+    void EditorShell::ClearBakedLighting()
+    {
+        if (!m_scene || IsLightingBakeBusy())
+            return;
+        int cleared = 0;
+        if (m_scene->HasBakedProbeVolume())
+        {
+            m_scene->ClearBakedProbeVolume();
+            ++cleared;
+        }
+        if (auto *baked = m_scene->GetBakedLighting(); baked && baked->HasBake())
+        {
+            baked->ClearBake();
+            ++cleared;
+        }
+        for (auto *volume : m_scene->GetAmbientLightVolumes())
+            if (volume->GetBakedVolume().IsValid())
+            {
+                volume->ClearBake();
+                ++cleared;
+            }
+        for (auto *volume : m_scene->GetAdaptiveProbeVolumes())
+            if (volume->GetBakedVolume())
+            {
+                volume->ClearBake();
+                ++cleared;
+            }
+        m_lastLightingBake.reset();
+        MarkSceneDirty();
+        m_statusMessage = cleared ? "Cleared the baked lighting." : "No baked lighting to clear.";
+        Log(ConsoleSeverity::Info, m_statusMessage);
+    }
+
+    void EditorShell::OpenLightingPanel()
+    {
+        if (m_lightingPanel)
+            m_lightingPanel->Focus();
     }
 
     void EditorShell::RequestIblCapture(scene::IblCaptureComponent *captureComponent)
@@ -2624,6 +2856,8 @@ namespace PlutoGE::ui
         m_pendingIblCaptureEntities.clear();
         m_generateAmbientReflections = false;
         m_saveAfterAmbientCaptures = false;
+        m_pendingLightingBake.reset();
+        m_lastLightingBake.reset();
 
         // Keep the previous scene alive until Engine::SetScene has stopped its
         // runtime and switched the non-owning scene pointer.
@@ -4035,6 +4269,11 @@ namespace PlutoGE::ui
             });
         m_panelManager.AddPanel(qualitySettingsPanel);
 
+        m_lightingPanel = new LightingPanel(PanelConfig{"Lighting", false});
+        m_panelManager.AddPanel(m_lightingPanel);
+        m_autoAmbientReflections = EditorSettings::Get().GetBool(kAutoReflectionCapturesKey, true);
+        m_ambientReflectionCount = std::clamp(EditorSettings::Get().GetInt(kReflectionCaptureCountKey, 4), 0, scene::kMaxIblCaptureVolumes);
+
         auto loadingScreenEditorPanel = new LoadingScreenEditorPanel(PanelConfig{"Loading Screen Editor", false});
         m_panelManager.AddPanel(loadingScreenEditorPanel);
         m_rmlDocumentEditor = new RmlDocumentEditorPanel(PanelConfig{"UI Document Editor", false});
@@ -4096,7 +4335,6 @@ namespace PlutoGE::ui
         bool shouldOpenProjectSettingsPopup = false;
         enum class ProjectSettingsPage { General, Display, Rendering, Editor, Scripting, Build, Server };
         ProjectSettingsPage projectSettingsPage = ProjectSettingsPage::General;
-        bool shouldOpenBakeSceneCustomPopup = false;
 
         auto loadProjectSettingsDraft = [&]()
         {
@@ -4330,38 +4568,9 @@ namespace PlutoGE::ui
                 hasGameCameraData = true;
             }
 
-            const bool bakeTaskFinished = m_activeBakeTask && m_activeBakeTask->IsFinished();
-            if (bakeTaskFinished && m_scene)
-            {
-                const auto bakeResult = m_activeBakeTask->Finalize(*m_scene);
-                if (bakeResult.succeeded && m_generateAmbientReflections) GenerateAmbientReflectionCaptures();
-                m_generateAmbientReflections = false;
-                m_statusMessage = bakeResult.message;
-                std::cout << bakeResult.message << std::endl;
-                // The status bar cuts long reports off; the Console keeps all of it.
-                Log(!bakeResult.succeeded ? ConsoleSeverity::Error
-                    : bakeResult.warnings ? ConsoleSeverity::Warning : ConsoleSeverity::Info,
-                    "Lighting bake: " + bakeResult.message);
-                if (bakeResult.lightmappedDrawCount > 0)
-                    SaveBakedLightmaps();
-                if (bakeResult.succeeded)
-                    SaveAdaptiveProbes();
-
-                if (bakeResult.succeeded && !m_engine.IsRuntimeRunning() && !m_scene->GetFilePath().empty())
-                {
-                    std::string errorMessage;
-                    if (scene::SceneSerializer::Save(*m_scene, m_scene->GetFilePath(), &errorMessage))
-                    {
-                        m_statusMessage += " Saved scene.";
-                    }
-                    else if (!errorMessage.empty())
-                    {
-                        m_statusMessage += " " + errorMessage;
-                    }
-                }
-
-                m_activeBakeTask.reset();
-            }
+            StartPendingLightingBake();
+            if (m_activeBakeTask && m_activeBakeTask->IsFinished() && m_scene)
+                FinishLightingBake();
 
             const bool isBakeRunning = m_activeBakeTask && m_activeBakeTask->IsRunning();
             if (isBakeRunning)
@@ -4641,51 +4850,6 @@ namespace PlutoGE::ui
 
             m_commands.BeginFrame();
             BindEditorCommands(isRuntimeRunning, profilerPanel);
-
-            auto sanitizeBakeSettings = [](scene::SceneBakeSettings &settings)
-            {
-                settings.probeDirectionCount = std::clamp(settings.probeDirectionCount, 0, 4096);
-                settings.probeSpacing = std::clamp(settings.probeSpacing, 0.05f, 100.0f);
-                settings.probeSurfaceClearance = std::clamp(settings.probeSurfaceClearance, 0.001f, .1f);
-                settings.maxProbeCount = std::clamp(settings.maxProbeCount, 8, 16384);
-                settings.probeBounceStrength = (std::max)(settings.probeBounceStrength, 0.0f);
-            };
-
-            auto runBake = [&](const scene::SceneBakeSettings &requestedSettings)
-            {
-                if (!m_scene || m_activeBakeTask)
-                {
-                    return;
-                }
-
-                scene::SceneBakeSettings bakeSettings = requestedSettings;
-                sanitizeBakeSettings(bakeSettings);
-                m_generateAmbientReflections = bakeSettings.bakeProbeVolume && m_autoAmbientReflections;
-
-                scene::SceneBaker baker;
-                scene::SceneBakeResult immediateResult;
-                auto bakeTask = baker.BeginBake(*m_scene, bakeSettings, &immediateResult);
-                if (!bakeTask)
-                {
-                    m_generateAmbientReflections = false;
-                    m_statusMessage = immediateResult.message;
-                    std::cout << immediateResult.message << std::endl;
-                    return;
-                }
-
-                m_activeBakeTask = std::move(bakeTask);
-                m_statusMessage = m_activeBakeTask->GetStatusMessage();
-                std::cout << m_statusMessage << std::endl;
-            };
-
-            if (m_pendingAmbientBake && !m_activeBakeTask) {
-                auto settings=m_customBakeSettings;
-                settings.probesOnly=true; settings.bakeProbeVolume=true;
-                settings.ambientVolumeEntity=m_pendingAmbientBake;
-                settings.probeBounceStrength=(std::max)(settings.probeBounceStrength,1.0f);
-                m_pendingAmbientBake=0;
-                runBake(settings);
-            }
 
             // Title bar and main menu, tinted while playing so play mode is hard to miss.
             auto &titleBar = m_panelManager.GetTitleBar();
@@ -4996,6 +5160,7 @@ namespace PlutoGE::ui
                     {
                         panelToggle("Profiler", profilerPanel);
                         panelToggle("Quality Settings", qualitySettingsPanel);
+                        panelToggle("Lighting", m_lightingPanel);
                         ImGui::MenuItem("Viewport Bookmarks", nullptr, &m_showViewportBookmarks);
                         if (ImGui::MenuItem("Debug Drawing...")) OpenDebugDrawControls();
                         if (bool verifyUndo = m_sceneHistory.IsVerificationEnabled();
@@ -5026,106 +5191,38 @@ namespace PlutoGE::ui
 
                 if (ImGui::BeginMenu("Scene"))
                 {
-                    if (isBakeRunning)
-                    {
-                        if (ImGui::MenuItem("Cancel Bake"))
-                        {
-                            m_activeBakeTask->Cancel();
-                            m_statusMessage = "Cancelling bake...";
-                        }
-                        ImGui::Separator();
-                    }
                     ImGui::BeginDisabled(isBakeRunning);
                     if (ImGui::MenuItem("Update Prefab Instances in All Scenes", nullptr, false, m_project && !m_engine.IsRuntimeRunning()))
                         UpdatePrefabInstancesInAllScenes();
                     ImGui::SetItemTooltip("Rebuilds instances whose prefab changed in every scene file, keeping their overrides.\n"
                                           "Scenes update automatically when opened; use this before a build.");
                     ImGui::Separator();
+                    ImGui::EndDisabled();
+                    // Lighting stays usable during a bake: it is where the bake is cancelled.
                     if (ImGui::BeginMenu("Lighting", m_scene != nullptr))
                     {
-                        if (ImGui::MenuItem("Bake Lighting"))
-                            runBake(scene::SceneBakeSettings::Final());
-                        ImGui::SetItemTooltip("Bakes lightmaps for static meshes and the ambient light volumes for moving\n"
-                                              "objects, from Mixed and Baked lights and the sky.");
+                        const bool bakeBusy = IsLightingBakeBusy();
+                        if (bakeBusy)
                         {
-                            auto *bakedLighting = m_scene->GetBakedLighting();
-                            const bool baked = !bakedLighting || bakedLighting->GetLightingMode() == scene::SceneLightingMode::Baked;
-                            // The scene's Baked Lighting object, added by the first setting chosen here.
-                            const auto ensureBakedLighting = [&]() -> scene::BakedLightingComponent &
-                            {
-                                if (!bakedLighting)
-                                {
-                                    auto entity = std::make_unique<scene::Entity>();
-                                    entity->SetName("Baked Lighting");
-                                    bakedLighting = entity->CreateComponent<scene::BakedLightingComponent>();
-                                    m_scene->AddEntity(std::move(entity));
-                                }
-                                return *bakedLighting;
-                            };
-                            if (ImGui::BeginMenu("Lighting Mode"))
-                            {
-                                const auto setMode = [&](scene::SceneLightingMode mode)
-                                {
-                                    ensureBakedLighting().SetLightingMode(mode);
-                                    MarkSceneDirty();
-                                };
-                                if (ImGui::MenuItem("Realtime", nullptr, !baked))
-                                    setMode(scene::SceneLightingMode::Realtime);
-                                ImGui::SetItemTooltip("Every light is realtime and lightmaps are ignored. Use dynamic GI (DDGI, SSGI) for bounce light.");
-                                if (ImGui::MenuItem("Baked", nullptr, baked))
-                                    setMode(scene::SceneLightingMode::Baked);
-                                ImGui::SetItemTooltip("Static meshes use their lightmaps; each light follows its Mode (Realtime, Mixed or Baked).");
-                                ImGui::EndMenu();
-                            }
-                            if (ImGui::BeginMenu("Mixed Shadows"))
-                            {
-                                const bool shadowmask = !bakedLighting ||
-                                    bakedLighting->GetMixedShadows() == scene::MixedShadowMode::Shadowmask;
-                                const auto setShadows = [&](scene::MixedShadowMode mode)
-                                {
-                                    ensureBakedLighting().SetMixedShadows(mode);
-                                    MarkSceneDirty();
-                                };
-                                if (ImGui::MenuItem("Moving Objects Only (Shadowmask)", nullptr, shadowmask))
-                                    setShadows(scene::MixedShadowMode::Shadowmask);
-                                ImGui::SetItemTooltip("Faster. Static objects' shadows come from the bake; only moving objects\n"
-                                                      "cast realtime shadows from Mixed lights. Static shadows are as sharp\n"
-                                                      "as the lightmap (Texels Per Unit).");
-                                if (ImGui::MenuItem("All Realtime", nullptr, !shadowmask))
-                                    setShadows(scene::MixedShadowMode::Realtime);
-                                ImGui::SetItemTooltip("Every object casts realtime shadows from Mixed lights; the bake only adds\n"
-                                                      "static shadows beyond the realtime shadow distance.");
-                                ImGui::Separator();
-                                // What the choice does in this scene now, or what it waits for (a bake, the sun's Mode).
-                                const auto status = scene::DescribeMixedShadows(*m_scene);
-                                ImGui::PushTextWrapPos(ImGui::GetFontSize() * 24.0f);
-                                ImGui::TextDisabled("%s", status.message.c_str());
-                                ImGui::PopTextWrapPos();
-                                ImGui::EndMenu();
-                            }
+                            if (ImGui::MenuItem("Cancel Bake"))
+                                CancelLightingBake();
                         }
-                        if (ImGui::MenuItem("Bake Ambient Grid..."))
-                            shouldOpenBakeSceneCustomPopup = true;
+                        else
+                        {
+                            if (ImGui::MenuItem("Bake Lighting", m_commands.GetShortcutText("lighting.bake").c_str(), false, !m_engine.IsRuntimeRunning()))
+                                RequestLightingBake(LightingBakeScope::Everything);
+                            ImGui::SetItemTooltip("Bakes lightmaps, probe volumes and reflection captures, then saves the scene.");
+                            if (ImGui::MenuItem("Bake Probes Only", nullptr, false, !m_engine.IsRuntimeRunning()))
+                                RequestLightingBake(LightingBakeScope::ProbesOnly);
+                            ImGui::SetItemTooltip("Re-bakes the probes that light moving objects and keeps the lightmaps.");
+                        }
                         ImGui::Separator();
-                        if (ImGui::MenuItem("Bake Settings..."))
-                            shouldOpenBakeSceneCustomPopup = true;
-                        if (ImGui::MenuItem("Clear Baked Lighting"))
-                        {
-                            const bool hadProbeVolume = m_scene->HasBakedProbeVolume();
-                            m_scene->ClearBakedProbeVolume();
-                            auto *bakedLighting = m_scene->GetBakedLighting();
-                            const bool hadLightmaps = bakedLighting && bakedLighting->HasBake();
-                            if (bakedLighting)
-                                bakedLighting->ClearBake();
-                            MarkSceneDirty();
-                            m_statusMessage = hadProbeVolume || hadLightmaps
-                                ? std::string("Cleared ") + (hadLightmaps ? "the lightmaps" : "") + (hadProbeVolume && hadLightmaps ? " and " : "") +
-                                      (hadProbeVolume ? "the baked probe volume" : "") + "."
-                                : "No baked lighting to clear.";
-                            Log(ConsoleSeverity::Info, m_statusMessage);
-                        }
+                        if (ImGui::MenuItem("Lighting Panel..."))
+                            OpenLightingPanel();
+                        ImGui::SetItemTooltip("Bake status, problems to fix, quality and what the bake includes.");
                         ImGui::EndMenu();
                     }
+                    ImGui::BeginDisabled(isBakeRunning);
                     if (ImGui::MenuItem("Bake Top-Down Map", nullptr, false, m_scene != nullptr && hasProject))
                     {
                         // Outline map from solid box colliders, for minimaps (Gameplay.MapLayout).
@@ -5944,68 +6041,6 @@ namespace PlutoGE::ui
                 }
             }
 
-            if (shouldOpenBakeSceneCustomPopup)
-            {
-                ImGui::OpenPopup("Lighting Bake Settings");
-                shouldOpenBakeSceneCustomPopup = false;
-            }
-
-            if (ImGui::BeginPopupModal("Lighting Bake Settings", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
-            {
-                sanitizeBakeSettings(m_customBakeSettings);
-                ImGui::PushItemWidth(180.0f);
-
-                ImGui::SeparatorText("Probe Volume");
-                ImGui::Checkbox("Bake Probe Volume", &m_customBakeSettings.bakeProbeVolume);
-                ImGui::SetItemTooltip("Grid bounds follow static geometry. Solid cells are rejected; visibility limits interpolation through walls.");
-                ImGui::InputInt("Probe Directions", &m_customBakeSettings.probeDirectionCount);
-                ImGui::DragFloat("Probe Spacing", &m_customBakeSettings.probeSpacing, 0.05f, 0.05f, 100.0f);
-                ImGui::DragFloat("Surface Clearance", &m_customBakeSettings.probeSurfaceClearance, 0.01f, 0.01f, 2.0f);
-                ImGui::InputInt("Probe Budget", &m_customBakeSettings.maxProbeCount);
-                ImGui::SliderFloat("Probe Bounce Strength", &m_customBakeSettings.probeBounceStrength, 0.0f, 4.0f, "%.2f");
-
-                ImGui::SeparatorText("Lightmaps");
-                ImGui::Checkbox("Bake Lightmaps", &m_customBakeSettings.bakeLightmaps);
-                ImGui::SetItemTooltip("Static meshes with lightmap UVs get baked shadows and bounce light. Density, sampling and the\n"
-                                      "lighting mode are on the scene's Baked Lighting object (created by the first bake).");
-
-                ImGui::SeparatorText("Reflection Captures");
-                ImGui::Checkbox("Automatic Reflection Captures", &m_autoAmbientReflections);
-                ImGui::SliderInt("Capture Budget", &m_ambientReflectionCount, 0, scene::kMaxIblCaptureVolumes);
-                ImGui::SetItemTooltip("Automatic captures share the %d-volume budget with manual captures.", scene::kMaxIblCaptureVolumes);
-                ImGui::PopItemWidth();
-
-                sanitizeBakeSettings(m_customBakeSettings);
-
-                ImGui::Separator();
-                ImGui::BeginDisabled(isBakeRunning);
-                if (ImGui::Button("Bake Lighting"))
-                {
-                    runBake(m_customBakeSettings);
-                    ImGui::CloseCurrentPopup();
-                }
-                ImGui::SameLine();
-                if (ImGui::Button("Bake Ambient Grid Only")) {
-                    auto settings = m_customBakeSettings;
-                    settings.probesOnly = true;
-                    settings.bakeProbeVolume = true;
-                    settings.probeDirectionCount = (std::max)(settings.probeDirectionCount, 64);
-                    if (settings.probeBounceStrength <= 0) settings.probeBounceStrength = 1.0f;
-                    m_generateAmbientReflections = m_autoAmbientReflections;
-                    runBake(settings);
-                    if (!m_activeBakeTask) m_generateAmbientReflections = false;
-                    ImGui::CloseCurrentPopup();
-                }
-                ImGui::SetItemTooltip("Bakes the probe volume (and automatic reflection captures) from every enabled light, static or not.");
-                ImGui::EndDisabled();
-                ImGui::SameLine();
-                if (ImGui::Button("Close"))
-                {
-                    ImGui::CloseCurrentPopup();
-                }
-
-                ImGui::EndPopup();
-            }
 
             // Keep the editor responsive while a bake runs. Prepared bake data
             // retains pointers to scene components until finalization, so block

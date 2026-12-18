@@ -294,6 +294,41 @@ namespace PlutoGE::scene
         return static_cast<int>(std::ceil(bytes / (1024.0 * 1024.0))); // never "about 0 MB"
     }
 
+    namespace
+    {
+        struct QualityPreset
+        {
+            LightmapQuality quality;
+            int directShadowSamples, indirectSamples, skyVisibilitySamples, bounces;
+        };
+        constexpr QualityPreset kQualityPresets[] = {
+            {LightmapQuality::Draft, 4, 32, 16, 1},
+            {LightmapQuality::Standard, 16, 128, 64, 2},
+            {LightmapQuality::High, 32, 512, 128, 3},
+        };
+    }
+
+    LightmapQuality GetLightmapQuality(const LightmapBakeSettings &settings)
+    {
+        for (const auto &preset : kQualityPresets)
+            if (settings.directShadowSamples == preset.directShadowSamples && settings.indirectSamples == preset.indirectSamples &&
+                settings.skyVisibilitySamples == preset.skyVisibilitySamples && settings.bounces == preset.bounces)
+                return preset.quality;
+        return LightmapQuality::Custom;
+    }
+
+    void ApplyLightmapQuality(LightmapBakeSettings &settings, LightmapQuality quality)
+    {
+        for (const auto &preset : kQualityPresets)
+            if (preset.quality == quality)
+            {
+                settings.directShadowSamples = preset.directShadowSamples;
+                settings.indirectSamples = preset.indirectSamples;
+                settings.skyVisibilitySamples = preset.skyVisibilitySamples;
+                settings.bounces = preset.bounces;
+            }
+    }
+
     void SanitizeLightmapBakeSettings(LightmapBakeSettings &settings)
     {
         const auto finite = [](float value, float fallback) { return std::isfinite(value) ? value : fallback; };
@@ -386,6 +421,7 @@ namespace PlutoGE::scene
     void BakedLightingComponent::SetBake(LightmapBakeOutput bake)
     {
         m_bake = std::move(bake);
+        m_bakeFingerprint = 0;
         // Loaded sections' rects and pages belong to the previous bake; their meshes rebuild with the rest (Touch).
         m_attached.clear();
         m_sectionRects.clear();
@@ -762,6 +798,8 @@ namespace PlutoGE::scene
             return properties;
         if (ownSaved)
             properties.push_back({"Lightmap Atlas", PropertyType::String, m_bake.atlasReference});
+        if (m_bakeFingerprint != 0)
+            properties.push_back({"Bake Fingerprint", PropertyType::String, std::to_string(m_bakeFingerprint)});
         Property rects{"Lightmap Rects", PropertyType::String};
         rects.sharedValue = m_rectText.Get(m_bakeRevision, [this, ownSaved] { return EncodeRects(m_bake, ownSaved); });
         properties.push_back(std::move(rects));
@@ -782,6 +820,7 @@ namespace PlutoGE::scene
         std::optional<LightmapBakeOutput> sections;
         bool sawLightingMode = false, sawMixedShadows = false, sawDirectionality = false, sawRealtimeGi = false,
              sawMaxPages = false;
+        std::uint64_t fingerprint = 0;
         for (const auto &property : properties)
         {
             try
@@ -802,6 +841,7 @@ namespace PlutoGE::scene
                     SetRealtimeGi(std::stoi(property.value) == 0 ? RealtimeGiMode::AlongsideBake : RealtimeGiMode::OffWhileBaked);
                 }
                 else if (property.name == "Texels Per Unit") settings.texelsPerUnit = std::stof(property.value);
+                else if (property.name == "Bake Fingerprint") fingerprint = std::stoull(property.value);
                 else if (property.name == "Max Atlas Size") settings.maxAtlasSize = std::stoi(property.value);
                 else if (property.name == "Max Atlas Pages")
                 {
@@ -873,6 +913,7 @@ namespace PlutoGE::scene
                     if (previous.atlasReference == section.atlasReference && previous.scene == section.scene)
                         section.atlas = previous.atlas;
             SetBake(std::move(*bake));
+            SetBakeFingerprint(fingerprint);
             // Lighting without its atlas renders unlit by bakes: say so rather than fail the scene.
             std::string atlasError;
             if (!atlasReference.empty() && !LoadAtlas(&atlasError))
@@ -891,7 +932,7 @@ namespace PlutoGE::scene
         if (baked->GetLightingMode() != SceneLightingMode::Baked)
             return {false, false, "No effect while Lighting Mode is Realtime."};
         if (!baked->HasBake())
-            return {false, true, "Bake lighting (Scene > Lighting > Bake Lighting) to bake static shadows."};
+            return {false, true, "Bake lighting to bake static shadows."};
 
         // The renderer's sun: the first directional light.
         const Light *sun = nullptr;

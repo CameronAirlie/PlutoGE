@@ -71,8 +71,8 @@ unoccluded, so every receiver runs the whole loop):
 
 | Path | Uniform grid, 0.5 m (12,348 probes) | Adaptive, 0.5 m, 3 levels (38,134 probes) |
 | --- | --- | --- |
-| Deferred probe resolve, trace | 1.83 ms | 2.03 ms |
-| Forward (no resolve), opaque pass | 13.9 ms | 14.1 ms |
+| Deferred probe resolve, trace | 1.76 ms | 1.95 ms |
+| Forward (no resolve), opaque pass | 13.7 ms | 13.3 ms |
 
 Bake: the layout and probes of Basin's 205,000 probes took about 18 s on 16 threads (128 directions), after the scene's
 geometry collection and BVH (38 s), which any bake pays.
@@ -82,7 +82,6 @@ geometry collection and BVH (38 s), which any bake pays.
 - One adaptive volume is drawn per scene. Several components can exist, but only the first usable one is drawn.
 - 2,097,152 probes at most. The renderer's textures take up to about 2.7 million probes and 67 million index words.
 - Volumetric fog does not read its sky visibility yet; fog inside an adaptive volume is lit as outside it.
-- The probe debug spheres show grid volumes only.
 - No hit normals: visibility uses the distance-only path, which is softer at wall edges than grids baked with normals.
 
 ## Code map

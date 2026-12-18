@@ -96,7 +96,7 @@ inline void BenchmarkAdaptiveProbes(PlutoGE::render::rhi::IRenderDevice &device,
     lighting.ambientIntensity = .3f;
     lighting.directionalIntensity = 0;
     CameraData camera{glm::lookAt(glm::vec3(0, 1.6f, -1), glm::vec3(0, 1.4f, -20), glm::vec3(0, 1, 0)),
-                      glm::perspective(glm::radians(70.0f), float(width) / float(height), .1f, 200.0f)};
+                      glm::perspective(glm::radians(70.0f), float(width) / float(height), 200.0f, .1f), .1f, 200.0f};
 
     enum class Setup { None, Grid, Adaptive };
     for (int repeat = 0; repeat < 2; ++repeat)

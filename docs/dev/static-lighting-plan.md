@@ -220,15 +220,19 @@ Benchmark (Vega 8, 1080p, editors closed, `--reflection-capture-bench`, two repe
 
 | Setup | Opaque pass |
 | --- | --- |
-| No captures | 1.88 ms |
-| 4 captures (was 3.30 ms before the mask) | 2.88 ms |
-| 32 captures, room quadrants (9.12 ms before the mask) | 4.85 ms |
-| 32 overlapping, all covering, 3 m blends (worst case) | 30.5 ms |
+| No captures | 1.80 ms |
+| 4 captures | 3.41 ms |
+| 32 captures, room quadrants | 5.53 ms |
+| 32 overlapping, all covering, 3 m blends (worst case) | 21.2 ms |
+
+These are remeasured (2026-12-18, two repeats within 0.01 ms). The first figures (1.88, 2.88, 4.85 and 30.5 ms, and
+the before-the-mask 3.30 and 9.12 ms) came from a benchmark camera whose projection was not reverse-Z, so the depth
+test kept the farthest surfaces. Only the comparisons within that set hold.
 
 First frame with 32 new 256-texel captures: 0.32 s, against about 18.7 s for the CPU prefilter. 29 ms when they are
 cached.
 
-Not done, by measurement: per-tile/per-froxel lists. The mask brought 32 room captures to 2.9 ms over no captures.
+Not done, by measurement: per-tile/per-froxel lists. 32 room captures cost 3.7 ms over no captures.
 The remaining slow case is deep soft overlap, where every capture with weight needs a radiance sample, and tiling
 would not remove that. Clustering is the next step if a real level shows capture cost dominating.
 
@@ -273,8 +277,11 @@ Benchmark (Vega 8, 1080p, `--adaptive-probe-bench`, eight-room corridor, every p
 
 | Path | Grid, 0.5 m (12,348 probes) | Adaptive, 0.5 m, 3 levels (38,134 probes, 8 MB) |
 | --- | --- | --- |
-| Deferred probe resolve, trace | 1.83 ms | 2.03 ms (2.34 ms before the visibility rewrite) |
-| Forward opaque pass | 13.9 ms | 14.1 ms (16.1 ms before) |
+| Deferred probe resolve, trace | 1.76 ms | 1.95 ms |
+| Forward opaque pass | 13.7 ms | 13.3 ms |
+
+Remeasured after fixing the benchmark camera, which was not reverse-Z and drew the farthest surfaces. On that camera,
+the visibility rewrite took the trace from 2.34 to 2.03 ms and the forward pass from 16.1 to 14.1 ms.
 
 Visibility was 0.8 ms of the first version's 2.34 ms trace: per-texel octahedral wraps, normalizes and address
 divisions. The probe's address is now computed once, and the clamped cell's directions without wrapping.

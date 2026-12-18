@@ -7,8 +7,11 @@ geometry and sparse in open air. Grids inside it take precedence, so they remain
 
 Open **Window > Tools > Debug Drawing...** and enable **Diffuse probe spheres**
 and/or **Reflection capture spheres**. The Scene viewport draws depth-tested spheres:
-diffuse spheres evaluate that probe's stored SH in the sphere-normal direction;
-chrome spheres sample that capture's HDR cubemap. They bypass direct lighting and
+diffuse spheres evaluate that probe's stored SH in the sphere-normal direction,
+with the live sky added as the probe's surfaces receive it when the volume was baked
+with a live sky; chrome spheres sample that capture's HDR cubemap. The adaptive
+volume's probes get spheres too. The display limit takes the nearest probes in front
+of the camera. They bypass direct lighting and
 cross-volume blending so each source can be inspected independently, while retaining
 the viewport's normal exposure/tone mapping. Adjust sphere radii and reflection
 roughness in the same window. **Rejected probes (red)** shows cells excluded from
@@ -17,6 +20,10 @@ the bake. The diffuse display limit defaults to the nearest 512 eligible probes.
 These previews are editor-only, supported by both RHI backends, and excluded from
 Game view, capture/bake inputs, shadows, voxel GI and scene serialization. Walls
 occlude the spheres; move the editor camera inside the room to inspect its probes.
+Spheres still write depth, so screen-space effects (contact shadows, ambient
+occlusion, screen-space reflections) see them like any other object.
+`PlutoGERenderSceneShot ... --probe-debug <radius>` draws the same spheres offline
+(`render/AmbientProbeDebug.h`).
 
 ## Baking
 

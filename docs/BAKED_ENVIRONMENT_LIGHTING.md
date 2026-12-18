@@ -116,10 +116,10 @@ Cost on a Ryzen 5700G's Vega 8 at 1920 x 1080, opaque pass, in an interior corri
 
 | Captures | Opaque pass | First frame (atlases built) |
 | --- | --- | --- |
-| None | 1.88 ms | |
-| 4, two rooms each | 2.88 ms | |
-| 32, a quarter room each (0.5 m blends) | 4.85 ms | 0.32 s for 32 new 256-texel captures, 29 ms when cached |
-| 32 all covering every pixel, 3 m blends | 30.5 ms | |
+| None | 1.80 ms | |
+| 4, two rooms each | 3.41 ms | |
+| 32, a quarter room each (0.5 m blends) | 5.53 ms | 0.32 s for 32 new 256-texel captures, 29 ms when cached |
+| 32 all covering every pixel, 3 m blends | 21.2 ms | |
 
 Keep blend distances short where captures overlap. Every capture that still has weight at a point costs a radiance
 sample, so many deep, soft overlaps are the slow case. Memory: each resident slot is 2S x 6S RGBA16F, 6 MB at

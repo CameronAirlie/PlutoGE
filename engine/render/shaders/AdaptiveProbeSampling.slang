@@ -205,6 +205,29 @@ DiffuseGridSample sampleAdaptiveVolume(float3 position, float3 normal, float3 re
     return sample;
 }
 
+// The probe debug view (render/AmbientProbeDebug.h): one probe's own irradiance toward `normal`, the live sky included
+// as surfaces receive it, as cosine-weighted mean radiance.
+float3 adaptiveProbeDebugIrradiance(uint probe, float3 normal, float3 position)
+{
+    const int2 address = adaptiveProbeAddress(probe);
+    const float4 c0 = adaptiveProbeTexel(address, 0), c1 = adaptiveProbeTexel(address, 1);
+    const float4 c2 = adaptiveProbeTexel(address, 2), c3 = adaptiveProbeTexel(address, 3);
+    float3 light = c0.rgb * 0.282095;
+    light += c1.rgb * (0.488603 * normal.y);
+    light += c2.rgb * (0.488603 * normal.z);
+    light += c3.rgb * (0.488603 * normal.x);
+    light += adaptiveProbeTexel(address, 4).rgb * (1.092548 * normal.x * normal.y);
+    light += adaptiveProbeTexel(address, 5).rgb * (1.092548 * normal.y * normal.z);
+    light += adaptiveProbeTexel(address, 6).rgb * (0.315392 * (3 * normal.z * normal.z - 1));
+    light += adaptiveProbeTexel(address, 7).rgb * (1.092548 * normal.x * normal.z);
+    light += adaptiveProbeTexel(address, 8).rgb * (0.546274 * (normal.x * normal.x - normal.y * normal.y));
+    float3 irradiance = max(light, 0.0);
+    const float liveSky = adaptiveProbe[2].z;
+    if (liveSky > 0.0)
+        irradiance += liveSky * evaluateSkyVisibility(float4(c1.w, c2.w, c3.w, c0.w), normal) * liveSkyRadiance(normal, position);
+    return irradiance / 3.14159265358979;
+}
+
 // probeSunVisibility for the adaptive volume: plain trilinear over the probes in front of the receiver. 1 where no
 // brick holds the position.
 float adaptiveProbeSunVisibility(float3 position, float3 receiverNormal)

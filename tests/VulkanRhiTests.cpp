@@ -13,6 +13,7 @@
 #include "AdaptiveProbeRenderingChecks.h"
 #include "ReflectionCaptureBenchmark.h"
 #include "AdaptiveProbeBenchmark.h"
+#include "ProbeDebugRenderingChecks.h"
 #include "OrthographicUpscalerChecks.h"
 #include "CameraStackRenderingChecks.h"
 #include "RenderTextureRenderingChecks.h"
@@ -563,6 +564,7 @@ int main(int argc, char **argv)
                 return std::to_integer<unsigned>(device.ReadTextureRgba8(texture).at((16*32+16)*4+3)) / 255.0f; });
             CheckAdaptiveProbeRendering(device, resolveShaders, [&](rhi::TextureHandle texture) {
                 return std::to_integer<unsigned>(device.ReadTextureRgba8(texture).at((16*32+16)*4+3)) / 255.0f; });
+            CheckProbeDebugSpheres(device, resolveShaders);
             CheckRealtimeReflectionCaptures(device, shaders);
             return 0;
         }
@@ -578,6 +580,8 @@ int main(int argc, char **argv)
             CheckAdaptiveProbeRendering(device, resolveShaders, [&](rhi::TextureHandle texture) {
                 return std::to_integer<unsigned>(device.ReadTextureRgba8(texture).at((16*32+16)*4+3)) / 255.0f; });
             std::cout << "PASS adaptive probe volume rendering\n";
+            CheckProbeDebugSpheres(device, resolveShaders);
+            std::cout << "PASS probe debug spheres\n";
             return 0;
         }
         if (argc > 1 && std::string_view(argv[1]) == "--realtime-captures")

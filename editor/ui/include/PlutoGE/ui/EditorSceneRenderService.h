@@ -1,6 +1,7 @@
 #pragma once
 #include "PlutoGE/render/RenderCommandView.h"
 
+#include "PlutoGE/render/AmbientProbeDebug.h"
 #include "PlutoGE/render/Camera.h"
 #include "PlutoGE/render/NativeUIRenderer.h"
 #include "PlutoGE/render/RhiCameraStack.h"
@@ -120,8 +121,7 @@ namespace PlutoGE::ui
         render::rhi::TextureHandle m_viewportTexture;
         bool m_isVulkan = false;
         bool m_ambientProbeDebugEnabled = false;
-        std::unique_ptr<render::Mesh> m_probeDebugSphere;
-        std::unique_ptr<render::Material> m_probeDebugMaterial;
+        render::AmbientProbeDebug m_probeDebug;
         bool m_vulkanAvailable = false;
         std::uint64_t m_frameSequence = 0;
         render::rhi::TemporalUpscalerOptions m_upscalerOptions;

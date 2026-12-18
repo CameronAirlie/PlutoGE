@@ -4,6 +4,7 @@
 #include "PlutoGE/assets/AssetManager.h"
 #include "PlutoGE/assets/Json.h"
 #include "PlutoGE/assets/Project.h"
+#include "PlutoGE/render/AmbientProbeDebug.h"
 #include "PlutoGE/render/Camera.h"
 #include "PlutoGE/scene/MapBake.h"
 #include "PlutoGE/core/Engine.h"
@@ -66,7 +67,7 @@ int main(int argc, char **argv) try
 {
     using namespace PlutoGE;
     if (argc < 5)
-        throw std::invalid_argument("Usage: PlutoGERenderSceneShot <project-root> <scene> <output.ppm> <camera-name> [--simulate seconds] [--time seconds] [--size WxH] [--debug-view lightmap|lightmap-coverage] [--upscaler dlss|fsr2|fsr3] [--sequence N [--pan degrees] [--move x,y,z]]\n"
+        throw std::invalid_argument("Usage: PlutoGERenderSceneShot <project-root> <scene> <output.ppm> <camera-name> [--simulate seconds] [--time seconds] [--size WxH] [--debug-view lightmap|lightmap-coverage] [--probe-debug radius] [--upscaler dlss|fsr2|fsr3] [--sequence N [--pan degrees] [--move x,y,z]]\n"
                                     "       PlutoGERenderSceneShot <project-root> <scene> --bake-lighting <output.plutoscene>\n"
                                     "       PlutoGERenderSceneShot <project-root> <scene> --bake-ambient <output.plutoscene>\n"
                                     "       PlutoGERenderSceneShot <project-root> <scene> <output.tga|ppm> --top-down <layout.plutomap> [--size N]");
@@ -202,6 +203,7 @@ int main(int argc, char **argv) try
     int settleFrames = 16; // --frames: raise it for virtual shadow pages and DDGI to converge in large scenes
     render::rhi::TemporalUpscalerOptions upscaler; // --upscaler dlss|fsr2|fsr3: Quality mode, as a project's runtime upscaler
     unsigned width = 1280, height = 800;
+    float probeDebugRadius = 0; // --probe-debug radius: the editor's ambient probe spheres (render/AmbientProbeDebug.h)
     const bool topDown = std::string_view(argv[4]) == "--top-down";
     assets::JsonValue layout;
     if (topDown)
@@ -235,6 +237,7 @@ int main(int argc, char **argv) try
             else if (technology == "fsr3") upscaler.technology = render::rhi::TemporalUpscaler::Fsr3;
             else throw std::invalid_argument("--upscaler takes dlss, fsr2 or fsr3");
         }
+        else if (option == "--probe-debug" && argument + 1 < argc) probeDebugRadius = std::stof(argv[++argument]);
         else if (option == "--time" && argument + 1 < argc) shaderTime = std::stof(argv[++argument]);
         else if (option == "--pose" && argument + 1 < argc) poseSeconds = std::max(0.0f, std::stof(argv[++argument]));
         else if (option == "--debug-view" && argument + 1 < argc)
@@ -466,6 +469,14 @@ int main(int argc, char **argv) try
     {
         if (topDown || within(draw, draw.maxDrawDistance)) visible.push_back(draw);
         if (topDown || (draw.castsShadow && within(draw, draw.maxShadowDistance))) casters.push_back(draw);
+    }
+    render::AmbientProbeDebug probeDebug;
+    if (probeDebugRadius > 0)
+    {
+        const auto before = visible.size();
+        probeDebug.Append(*world, view.view, {.diffuse = true, .reflections = true, .rejected = true,
+                          .diffuseRadius = probeDebugRadius, .maxDiffuseSpheres = 2048}, visible);
+        std::cout << visible.size() - before << " probe debug spheres\n";
     }
     // A frozen clock: every frame shows the same pose, so temporal filters settle on it.
     render::SetShaderGraphTimeSeconds(shaderTime);

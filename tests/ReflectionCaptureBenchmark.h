@@ -56,7 +56,7 @@ inline void BenchmarkReflectionCaptures(PlutoGE::render::rhi::IRenderDevice &dev
     lighting.ambientIntensity = .3f;
     lighting.directionalIntensity = 0;
     CameraData camera{glm::lookAt(glm::vec3(0, 1.6f, -1), glm::vec3(0, 1.4f, -20), glm::vec3(0, 1, 0)),
-                      glm::perspective(glm::radians(70.0f), float(width) / float(height), .1f, 200.0f)};
+                      glm::perspective(glm::radians(70.0f), float(width) / float(height), 200.0f, .1f), .1f, 200.0f};
 
     struct Setup { const char *name; std::vector<scene::IblCaptureVolume> captures; };
     const auto capture = [&](int texture, glm::vec3 low, glm::vec3 high, float blend) {

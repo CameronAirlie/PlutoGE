@@ -302,6 +302,24 @@ float2 volumeSky(int index)
         : float2(probeTexel(index, 3).w, probeTexel(index, 4).w);
 }
 
+// The probe debug view (render/AmbientProbeDebug.h): grid probe `probe` (counted over the grids, without the metadata
+// columns) toward `normal`, its volume's live sky included as surfaces receive it, as cosine-weighted mean radiance.
+float3 gridProbeDebugIrradiance(int probe, float3 normal, float3 position)
+{
+    const int index = probe + int(probeOrigin.w);
+    const ProbeLighting light = evaluateProbeLighting(index, normal);
+    float3 irradiance = max(light.irradiance, 0.0);
+    for (int volume = 0; volume < int(probeOrigin.w); ++volume) {
+        const float4 resolution = volumeResolution(volume);
+        const int base = int(resolution.w);
+        if (index < base || index >= base + int(resolution.x * resolution.y * resolution.z)) continue;
+        const float liveSky = volumeSky(volume).x;
+        if (liveSky > 0.0) irradiance += liveSky * evaluateSkyVisibility(light.skyVisibility, normal) * liveSkyRadiance(normal, position);
+        break;
+    }
+    return irradiance / 3.14159265358979;
+}
+
 float3 diffuseVolumeCoordinates(int index, float3 position)
 {
     const float3 delta = position - volumeOrigin(index).xyz;

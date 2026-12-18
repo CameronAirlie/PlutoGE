@@ -2731,10 +2731,11 @@ FragmentOutput shadeFragment(VertexOutput input, bool frontFacing, SurfaceDeriva
         const float3 n = normalize(input.worldNormal);
         const int index = int(input.probeDebug.y);
         float3 color = float3(1,0.025,0.025);
-        if (input.probeDebug.x < 1.5 && probeOrigin.w > 0.5) {
-            color = evaluateProbeIrradiance(index + int(probeOrigin.w), n);
-            color = max(color,0.0)/PI;
-        }
+        // Modes and indices: render/AmbientProbeDebug.h.
+        if (input.probeDebug.x < 1.5 && probeOrigin.w > 0.5)
+            color = gridProbeDebugIrradiance(index, n, input.worldPosition);
+        else if (input.probeDebug.x > 3.5 && adaptiveProbePresent())
+            color = adaptiveProbeDebugIrradiance(uint(index), n, input.worldPosition);
         else if (input.probeDebug.x > 1.5 && input.probeDebug.x < 2.5 && index < iblCaptureCount() && iblSettings[index].x > 0.5) {
             const float3 centre = iblOriginIntensity[index].xyz+iblSizeBlend[index].xyz*0.5;
             color = iblRadiance(index,centre,reflect(-normalize(cameraPositionAmbient.xyz-input.worldPosition),n),roughness);

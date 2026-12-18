@@ -227,6 +227,7 @@ target_include_directories(PlutoGEVulkanRhiTests PRIVATE ${CMAKE_SOURCE_DIR}/eng
 # HdrOutputChecks.h feeds rhi/vulkan/SurfaceFormatSelection.h surface format lists.
 target_link_libraries(PlutoGEVulkanRhiTests PRIVATE volk)
 add_test(NAME PlutoGEVulkanRhiTests COMMAND PlutoGEVulkanRhiTests)
+add_test(NAME PlutoGEVulkanStreamedLightmapUploadTests COMMAND PlutoGEVulkanRhiTests --streamed-lightmap-upload)
 add_test(NAME PlutoGEVulkanFoliageTransmissionTests COMMAND PlutoGEVulkanRhiTests --foliage-transmission)
 add_test(NAME PlutoGEVulkanOpaqueShadowBatchingTests COMMAND PlutoGEVulkanRhiTests --opaque-shadow-batching)
 add_test(NAME PlutoGEVulkanCloudTransformTests COMMAND PlutoGEVulkanRhiTests --cloud-transforms)

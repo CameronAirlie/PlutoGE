@@ -6089,6 +6089,14 @@ namespace PlutoGE::render::rhi::vulkan
     bool VulkanDevice::WriteTextureRows(TextureHandle handle, std::uint32_t firstRow, std::uint32_t rowCount,
                                         std::span<const std::byte> rows)
     {
+        if (const auto *texture = m_impl->textures.Get(handle); texture && texture->arrayLayers > 1)
+            return false;
+        return WriteTextureLayerRows(handle, 0, firstRow, rowCount, rows);
+    }
+
+    bool VulkanDevice::WriteTextureLayerRows(TextureHandle handle, std::uint32_t layer, std::uint32_t firstRow,
+                                             std::uint32_t rowCount, std::span<const std::byte> rows)
+    {
         const auto valid = [&](const TextureResource &texture)
         {
             const auto &descriptor = texture.descriptor;
@@ -6096,7 +6104,7 @@ namespace PlutoGE::render::rhi::vulkan
             const bool uncompressed = descriptor.format == Format::R8G8B8A8Unorm || descriptor.format == Format::R8G8B8A8Srgb ||
                 descriptor.format == Format::R32Float || descriptor.format == Format::R32G32Float ||
                 descriptor.format == Format::R16G16Float || descriptor.format == Format::R16G16B16A16Float || descriptor.format == Format::R32G32B32A32Float;
-            return sampled && uncompressed && texture.mipLevels == 1 && descriptor.depth == 1 && texture.arrayLayers <= 1 &&
+            return sampled && uncompressed && texture.mipLevels == 1 && descriptor.depth == 1 && layer < std::max(texture.arrayLayers, 1u) &&
                    !descriptor.storage && rowCount > 0 && firstRow < descriptor.height && rowCount <= descriptor.height - firstRow &&
                    rows.size() == std::size_t(descriptor.width) * rowCount * BytesPerPixel(descriptor.format);
         };
@@ -6105,8 +6113,8 @@ namespace PlutoGE::render::rhi::vulkan
             const auto *texture = m_impl->textures.Get(handle);
             if (!texture || !valid(*texture))
                 return false;
-            Defer([this, handle, firstRow, rowCount, bytes = std::vector<std::byte>(rows.begin(), rows.end())]
-                  { WriteTextureRows(handle, firstRow, rowCount, bytes); });
+            Defer([this, handle, layer, firstRow, rowCount, bytes = std::vector<std::byte>(rows.begin(), rows.end())]
+                  { WriteTextureLayerRows(handle, layer, firstRow, rowCount, bytes); });
             return true;
         }
         std::lock_guard lock(m_impl->sharedMutex);
@@ -6122,7 +6130,7 @@ namespace PlutoGE::render::rhi::vulkan
         {
             m_impl->Transition(command, *texture, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                 VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
-            const VkBufferImageCopy copy{0, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+            const VkBufferImageCopy copy{0, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, layer, 1},
                 {0, static_cast<std::int32_t>(firstRow), 0}, {texture->descriptor.width, rowCount, 1}};
             vkCmdCopyBufferToImage(command, source, texture->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
             m_impl->Transition(command, *texture, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,

@@ -60,6 +60,7 @@
 #include "SourceTextureRefreshRenderingChecks.h"
 #include "TextureStreamingRenderingChecks.h"
 #include "MeshReplacementRenderingChecks.h"
+#include "StreamedLightmapUploadChecks.h"
 #include "ShaderGraphVariantChecks.h"
 #include "ShadowFilteringChecks.h"
 #include "OpaqueShadowBatchingChecks.h"
@@ -351,6 +352,11 @@ int main(int argc, char **argv)
         if (argc > 1 && std::string_view(argv[1]) == "--mesh-replacement")
         {
             CheckMeshReplacementRendering(device, shaders);
+            return 0;
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "--streamed-lightmap-upload")
+        {
+            CheckStreamedLightmapUpload(device, shaders);
             return 0;
         }
         BasicRenderer renderer;

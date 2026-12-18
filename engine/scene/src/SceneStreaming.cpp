@@ -4,6 +4,8 @@
 #include "PlutoGE/scene/SceneSerializer.h"
 #include "PlutoGE/scene/LightmapFile.h"
 #include "PlutoGE/scene/components/BakedLightingComponent.h"
+#include "PlutoGE/scene/components/MeshComponent.h"
+#include "PlutoGE/scene/Entity.h"
 #include "PlutoGE/assets/AssetManager.h"
 #include "PlutoGE/core/Engine.h"
 #include <iostream>
@@ -34,6 +36,8 @@ namespace PlutoGE::scene
             std::filesystem::path lightmapPath;
             std::shared_ptr<const render::LightmapAtlas> lightmap;
             std::string lightmapError;
+            bool lightmapReserved = false; // its pages hold slots (BakedLightingComponent::ReserveSection)
+            std::uint32_t lightmapWaitPumps = 0;
             std::jthread worker; // Destroy/join before the data it references.
         };
         Scene &scene;
@@ -62,8 +66,8 @@ namespace PlutoGE::scene
             {
                 const auto &section = baked->GetBake().sections[std::size_t(index)];
                 raw->lightmapReference = section.atlasReference;
-                raw->lightmap = section.atlas;
-                if (!raw->lightmap && !section.atlasReference.empty())
+                raw->lightmap = section.rects.empty() ? nullptr : section.atlas;
+                if (!raw->lightmap && !section.rects.empty() && !section.atlasReference.empty())
                     raw->lightmapPath = core::Engine::GetInstance().GetAssetManager().ResolveAssetPath(section.atlasReference);
             }
         raw->worker = std::jthread([raw, path](std::stop_token stop)
@@ -155,16 +159,55 @@ namespace PlutoGE::scene
         m_impl->requests.erase(it);
         return true;
     }
+    namespace
+    {
+        // How long a ready section waits for its lightmap pages to reach the GPU before it loads anyway (its static
+        // meshes then draw without lightmaps until they do): a renderer that stopped drawing the scene must not hold
+        // streaming up. The renderer writes about 16 MB of pages a frame, so a 2048 page of three layers takes 6.
+        constexpr std::uint32_t kLightmapWaitPumps = 120;
+
+        bool HasLightmappedMeshes(const Scene &section)
+        {
+            bool found = false;
+            const auto visit = [&](auto &&self, const Entity *entity) -> void {
+                if (!entity || found) return;
+                for (const auto *mesh : entity->GetComponents<MeshComponent>())
+                    found |= mesh->IsStatic() && mesh->GetLightmapScale() > 0.0f && mesh->GetMesh() != nullptr;
+                for (const auto *child : entity->GetChildren())
+                    self(self, child);
+            };
+            for (const auto *root : section.GetRootEntities())
+                visit(visit, root);
+            return found;
+        }
+    }
+
     void SceneStreaming::Pump()
     {
+        auto *baked = m_impl->scene.GetBakedLighting();
         bool activated = false;
         for (auto &[id, ptr] : m_impl->requests)
         {
             auto &r = *ptr;
             if (!r.done.load(std::memory_order_acquire)) continue;
-            if (r.state == SceneSectionState::Cancelled) { std::string{}.swap(r.data); continue; }
+            if (r.state == SceneSectionState::Cancelled)
+            {
+                std::string{}.swap(r.data);
+                if (std::exchange(r.lightmapReserved, false) && baked)
+                    baked->DetachSection(id);
+                continue;
+            }
             if (r.state == SceneSectionState::Reading) r.state = r.error.empty() ? SceneSectionState::Ready : SceneSectionState::Failed;
-            if (r.state != SceneSectionState::Ready || !r.activate || activated) continue;
+            if (r.state != SceneSectionState::Ready || !r.activate) continue;
+            // The section's lightmap pages go to the GPU before its entities load, so its static meshes never draw
+            // a frame without them (or with half-written pages). Reserving takes no activation turn.
+            if (!r.lightmapReserved && r.lightmap && baked && baked->IsActive())
+                if (const int index = baked->FindSectionBake(r.path);
+                    index >= 0 && baked->GetBake().sections[std::size_t(index)].atlasReference == r.lightmapReference)
+                    r.lightmapReserved = baked->ReserveSection(id, std::size_t(index), r.lightmap);
+            if (r.lightmapReserved && baked && !baked->IsSectionUploaded(id) && ++r.lightmapWaitPumps < kLightmapWaitPumps)
+                continue;
+            if (activated) continue;
             activated = true;
             try
             {
@@ -177,11 +220,25 @@ namespace PlutoGE::scene
                 });
                 if (unsupported) throw std::runtime_error("Scene section contains an unsupported component");
                 if (!section || !r.error.empty()) throw std::runtime_error(r.error.empty() ? "Invalid scene section" : r.error);
+                const bool lightmapped = baked && baked->IsActive() && HasLightmappedMeshes(*section);
                 const auto remap = m_impl->scene.AdoptSectionEntities(*section, id);
                 r.state = SceneSectionState::Active;
                 // The section's lightmaps; a section without them is lit by the ambient volumes like moving objects.
-                if (auto *baked = m_impl->scene.GetBakedLighting())
+                const int sectionBake = baked ? baked->FindSectionBake(r.path) : -1;
+                if (lightmapped && (sectionBake < 0 || baked->GetBake().sections[std::size_t(sectionBake)].rects.empty()))
+                    std::cerr << "Section lightmaps not loaded for " << r.path.generic_string()
+                              << ": the scene's bake does not cover it (add it to Baked Lighting's Streamed Sections and"
+                                 " bake lighting again); its static meshes are lit like moving objects"
+                              << std::endl;
+                if (baked)
                     if (const int index = baked->FindSectionBake(r.path); index >= 0)
+                    {
+                        // Its Ambient Light Volumes take the probes baked with the scene around them.
+                        baked->ApplySectionVolumes(std::size_t(index), remap);
+                    }
+                if (baked)
+                    if (const int index = baked->FindSectionBake(r.path);
+                        index >= 0 && !baked->GetBake().sections[std::size_t(index)].rects.empty())
                     {
                         std::string lightmapError = r.lightmapError;
                         if (baked->GetBake().sections[std::size_t(index)].atlasReference != r.lightmapReference)
@@ -190,14 +247,26 @@ namespace PlutoGE::scene
                             lightmapError = "its lightmap atlas was never saved";
                         if (!lightmapError.empty() || !r.lightmap ||
                             !baked->AttachSection(id, std::size_t(index), r.lightmap, remap, &lightmapError))
+                        {
+                            baked->DetachSection(id);
                             std::cerr << "Section lightmaps not loaded for " << r.path.generic_string() << ": " << lightmapError
                                       << std::endl;
+                        }
                     }
+                r.lightmapReserved = false;
                 r.lightmap.reset();
             }
-            catch (const std::exception &error) { r.error = error.what(); r.state = SceneSectionState::Failed; }
+            catch (const std::exception &error)
+            {
+                r.error = error.what();
+                r.state = SceneSectionState::Failed;
+                if (std::exchange(r.lightmapReserved, false) && baked)
+                    baked->DetachSection(id);
+            }
             std::string{}.swap(r.data);
         }
+        if (baked)
+            baked->PublishUploadedSections();
         std::erase_if(m_impl->requests, [](const auto &entry)
         {
             return entry.second->forget && entry.second->done.load(std::memory_order_acquire);
@@ -208,12 +277,10 @@ namespace PlutoGE::scene
         for (auto &[id, request] : m_impl->requests)
         {
             request->worker.request_stop();
+            if (auto *baked = m_impl->scene.GetBakedLighting())
+                baked->DetachSection(id); // an active section's pages, or a waiting one's reserved slots
             if (request->state == SceneSectionState::Active)
-            {
-                if (auto *baked = m_impl->scene.GetBakedLighting())
-                    baked->DetachSection(id);
                 m_impl->scene.UnloadSectionEntities(id);
-            }
         }
         m_impl->requests.clear();
         m_impl->generation = Impl::nextGeneration.fetch_add(1);

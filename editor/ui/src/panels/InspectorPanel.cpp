@@ -2753,14 +2753,16 @@ namespace PlutoGE::ui
                                     if (section.atlas)
                                         ImGui::Text("Section %s: %zu draw(s) in %u page(s) (%.0f MB while loaded)", section.scene.c_str(),
                                                     section.rects.size(), section.atlas->pages, megabytes(*section.atlas));
-                                    else
+                                    else if (!section.rects.empty())
                                         ImGui::Text("Section %s: %zu draw(s), loaded with the section", section.scene.c_str(),
                                                     section.rects.size());
+                                    if (!section.volumes.empty())
+                                        ImGui::Text("Section %s: %zu ambient volume(s)", section.scene.c_str(), section.volumes.size());
                                 }
                                 ImGui::Text("Sun shadow mask: %s", bake.hasShadowMask ? "baked" : "none (no Mixed directional light)");
                                 const bool unsaved = (bake.atlas && bake.atlasReference.empty()) ||
                                                      std::any_of(bake.sections.begin(), bake.sections.end(),
-                                                                 [](const auto &section) { return section.atlasReference.empty(); });
+                                                                 [](const auto &section) { return section.atlas && section.atlasReference.empty(); });
                                 if (unsaved)
                                     ImGui::TextWrapped("Not saved yet: save the scene inside a project to keep this bake.");
                             }

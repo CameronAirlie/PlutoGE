@@ -4,6 +4,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <atomic>
+#include <optional>
 #include <sstream>
 #include <iomanip>
 #include <limits>
@@ -184,6 +185,39 @@ namespace PlutoGE::scene
         properties.push_back(std::move(bake));
         return properties;
     }
+    std::string EncodeProbeVolume(const BakedProbeVolume &volume) { return EncodeBake(volume); }
+
+    std::optional<BakedProbeVolume> DecodeProbeVolume(std::string_view text) {
+        BakeReader in(text); BakedProbeVolume v; int version=0; bool directional=false,normals=false,sky=false,sun=false;
+        in >> version >> v.origin >> v.size;
+        if (version>=2) for (int axis=0;axis<3;++axis) in >> v.gridBasis[axis];
+        in >> v.resolution.x >> v.resolution.y >> v.resolution.z >> directional >> normals;
+        if (version>=3) in >> sky >> v.skyIrradianceScale;
+        if (version>=4) in >> sun >> v.sunVisibilityDirection;
+        const auto r=v.resolution;
+        if (!in || version<1 || version>4 || glm::any(glm::lessThan(r,glm::ivec3(1))) || glm::any(glm::greaterThan(r,glm::ivec3(128)))) return std::nullopt;
+        const std::size_t count=std::size_t(r.x)*r.y*r.z;
+        if (count>16384) return std::nullopt;
+        sky=sky && directional;
+        if (!sky || !std::isfinite(v.skyIrradianceScale)) v.skyIrradianceScale=0;
+        v.irradiance.resize(count);
+        if (directional) { v.positions.resize(count); v.sphericalHarmonics.resize(count); v.visibility.resize(count); if(normals) v.visibilityNormals.resize(count); }
+        if (sky) v.skyVisibility.resize(count);
+        sun=sun && directional;
+        if (sun) v.sunVisibility.resize(count);
+        for (std::size_t i=0;i<count;++i) {
+            in >> v.irradiance[i]; if (!directional) continue;
+            glm::vec3 position; in >> position; float valid=0; in >> valid; v.positions[i]=glm::vec4(position,valid);
+            for (auto &sh:v.sphericalHarmonics[i]) in >> sh;
+            for (float &d:v.visibility[i]) in >> d;
+            if (normals) for (auto &n:v.visibilityNormals[i]) in >> n;
+            if (sky) { glm::vec3 gradient; in >> gradient; float share=0; in >> share; v.skyVisibility[i]=glm::vec4(gradient,share); }
+            if (sun) in >> v.sunVisibility[i];
+        }
+        if (!in) return std::nullopt;
+        return v;
+    }
+
     void AmbientLightVolumeComponent::Deserialize(const std::vector<Property> &properties) {
         for (const auto &p:properties) {
             try {
@@ -197,33 +231,7 @@ namespace PlutoGE::scene
                 else if (p.name=="Sky Lighting") m_skyLighting=std::stoi(p.value)==1 ? AmbientSkyLighting::Baked : AmbientSkyLighting::Live;
                 else if (p.name=="Reflection Occlusion") SetReflectionOcclusion(std::stof(p.value));
                 else if (p.name=="Baked Data") {
-                    BakeReader in(p.Text()); BakedProbeVolume v; int version=0; bool directional=false,normals=false,sky=false,sun=false;
-                    in >> version >> v.origin >> v.size;
-                    if (version>=2) for (int axis=0;axis<3;++axis) in >> v.gridBasis[axis];
-                    in >> v.resolution.x >> v.resolution.y >> v.resolution.z >> directional >> normals;
-                    if (version>=3) in >> sky >> v.skyIrradianceScale;
-                    if (version>=4) in >> sun >> v.sunVisibilityDirection;
-                    const auto r=v.resolution;
-                    if (!in || version<1 || version>4 || glm::any(glm::lessThan(r,glm::ivec3(1))) || glm::any(glm::greaterThan(r,glm::ivec3(128)))) continue;
-                    const std::size_t count=std::size_t(r.x)*r.y*r.z;
-                    if (count>16384) continue;
-                    sky=sky && directional;
-                    if (!sky || !std::isfinite(v.skyIrradianceScale)) v.skyIrradianceScale=0;
-                    v.irradiance.resize(count);
-                    if (directional) { v.positions.resize(count); v.sphericalHarmonics.resize(count); v.visibility.resize(count); if(normals) v.visibilityNormals.resize(count); }
-                    if (sky) v.skyVisibility.resize(count);
-                    sun=sun && directional;
-                    if (sun) v.sunVisibility.resize(count);
-                    for (std::size_t i=0;i<count;++i) {
-                        in >> v.irradiance[i]; if (!directional) continue;
-                        glm::vec3 position; in >> position; float valid=0; in >> valid; v.positions[i]=glm::vec4(position,valid);
-                        for (auto &sh:v.sphericalHarmonics[i]) in >> sh;
-                        for (float &d:v.visibility[i]) in >> d;
-                        if (normals) for (auto &n:v.visibilityNormals[i]) in >> n;
-                        if (sky) { glm::vec3 gradient; in >> gradient; float share=0; in >> share; v.skyVisibility[i]=glm::vec4(gradient,share); }
-                        if (sun) in >> v.sunVisibility[i];
-                    }
-                    if (in) SetBakedVolume(std::move(v));
+                    if (auto volume=DecodeProbeVolume(p.Text())) SetBakedVolume(std::move(*volume));
                 }
             } catch (const std::exception &) { /* Keep the previous result on malformed data. */ }
         }

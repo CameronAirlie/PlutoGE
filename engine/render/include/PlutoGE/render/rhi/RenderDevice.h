@@ -299,6 +299,10 @@ namespace PlutoGE::render::rhi
         // swapped in once complete) instead of re-created in one frame. Returns false when the backend cannot.
         virtual bool WriteTextureRows(TextureHandle, std::uint32_t /*firstRow*/, std::uint32_t /*rowCount*/,
                                       std::span<const std::byte> /*rows*/) { return false; }
+        // WriteTextureRows into one layer of a single-level texture array (RGBA8 or RGBA16F): lightmap slots stream in
+        // a band per frame without re-creating the array or waiting for the GPU.
+        virtual bool WriteTextureLayerRows(TextureHandle, std::uint32_t /*layer*/, std::uint32_t /*firstRow*/,
+                                           std::uint32_t /*rowCount*/, std::span<const std::byte> /*rows*/) { return false; }
         virtual void DestroyBuffer(BufferHandle buffer) = 0;
         virtual void DestroyTexture(TextureHandle texture) = 0;
         // Synchronous offline HDR capture. Returns linear RGBA, preserving values above one.

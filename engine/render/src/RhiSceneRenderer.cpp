@@ -49,6 +49,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <bit>
 #include "RhiTextureCompression.h"
 #include "RhiTextureStreaming.h"
 #include "PlutoGE/render/rhi/FormatInfo.h"
@@ -489,26 +490,33 @@ namespace PlutoGE::render
             // re-create it, a large one does.
             const std::size_t slots = residency.slots.size();
             bool rebuilt = !(sameShape && m_lightmapSlotSerials.size() >= slots && m_lightmapSlotSerials.size() <= std::max<std::size_t>(slots * 2, 1));
-            if (!rebuilt)
+            // Changed slots are written from here on, a band per frame for sections' (WriteLightmapSlots).
+            m_lightmapSlotsPending = true;
+            if (rebuilt && m_lightmapRowWrites)
             {
-                for (std::uint32_t slot = 0; slot < slots && !rebuilt; ++slot)
-                {
-                    const auto &resident = residency.slots[slot];
-                    if (!resident.atlas || m_lightmapSlotSerials[slot] == resident.serial)
-                        continue;
-                    const auto texels = StackLightmapSlot(residency, slot);
-                    const auto sliceBytes = residency.SliceValues() * sizeof(std::uint16_t);
-                    for (std::uint32_t layer = 0; layer < layerCount && !rebuilt; ++layer)
-                    {
-                        const auto bytes = std::as_bytes(std::span(texels)).subspan(sliceBytes * layer, sliceBytes);
-                        rebuilt = !m_device->UpdateTexture(m_lightmapAtlas.Get(),
-                            rhi::TextureRegion{0, 0, residency.width, residency.height, slot * layerCount + layer}, bytes);
-                    }
-                    m_lightmapSlotSerials[slot] = resident.serial;
-                }
+                // Grown (a section streamed in) or shrunk: a new texture with room to spare, every slot written into it
+                // again. Slots the old texture held completely are in use, so they are written whole this frame; the
+                // new ones, which nothing reads yet, a band at a time.
+                m_lightmapHeldSerials = sameShape ? std::move(m_lightmapSlotSerials) : std::vector<std::uint64_t>{};
+                const std::size_t capacity = std::min<std::size_t>(std::bit_ceil(std::max<std::size_t>(slots, 1)),
+                                                                   LightmapUploadLedger::kSlots);
+                m_lightmapSlotSerials.assign(std::max(capacity, slots), 0);
+                rhi::TextureDescriptor descriptor;
+                descriptor.width = residency.width;
+                descriptor.height = residency.height;
+                descriptor.arrayLayers = layerCount * static_cast<std::uint32_t>(m_lightmapSlotSerials.size());
+                descriptor.format = rhi::Format::R16G16B16A16Float;
+                // No mips: charts are padded for bilinear reads at full resolution only.
+                descriptor.mipLevels = 1;
+                descriptor.debugName = "Lightmap atlas";
+                m_lightmapAtlas = rhi::Texture(*m_device, m_device->CreateTexture(descriptor));
+                m_lightmapSize = {residency.width, residency.height};
+                m_lightmapLayers = residency.layers;
+                m_lightmapUpload = {};
             }
-            if (rebuilt)
+            else if (rebuilt)
             {
+                // A backend that cannot write slots in place: every slot in the new texture's initial data.
                 std::vector<std::uint16_t> texels;
                 texels.reserve(residency.SliceValues() * layerCount * slots);
                 m_lightmapSlotSerials.assign(slots, 0);
@@ -523,12 +531,17 @@ namespace PlutoGE::render
                 descriptor.height = residency.height;
                 descriptor.arrayLayers = layerCount * static_cast<std::uint32_t>(slots);
                 descriptor.format = rhi::Format::R16G16B16A16Float;
-                // No mips: charts are padded for bilinear reads at full resolution only.
                 descriptor.mipLevels = 1;
                 descriptor.debugName = "Lightmap atlas";
                 m_lightmapAtlas = rhi::Texture(*m_device, m_device->CreateTexture(descriptor, std::as_bytes(std::span(texels))));
                 m_lightmapSize = {residency.width, residency.height};
                 m_lightmapLayers = residency.layers;
+                m_lightmapUpload = {};
+                m_lightmapSlotsPending = false;
+                // Created with every slot's texels: frames from now on read them (the upload is ordered before them).
+                if (residency.uploads)
+                    for (std::uint32_t slot = 0; slot < slots; ++slot)
+                        residency.uploads->MarkUploaded(slot, residency.slots[slot].serial);
             }
             m_lightmapLayerCount = layerCount;
             m_lightmapSkyVisibilityLayer = residency.LayerIndex(LightmapEncoding::SkyVisibility);
@@ -536,10 +549,83 @@ namespace PlutoGE::render
             m_lightmapScene = scene;
             m_lightmapRevision = component->GetResidencyRevision();
         }
+        if (m_lightmapSlotsPending && !WriteLightmapSlots(residency))
+        {
+            // The backend cannot write slots in place: the texture is re-created with every slot next frame (this
+            // one keeps the old texture bound; draws reading a changed slot are a frame late).
+            m_lightmapRowWrites = false;
+            m_lightmapSlotSerials.clear();
+            m_lightmapRevision = 0;
+            m_lightmapSlotsPending = false;
+        }
         baked.atlas = m_lightmapAtlas.Get();
         baked.layerCount = m_lightmapLayerCount;
         baked.skyVisibilityLayer = m_lightmapSkyVisibilityLayer;
         baked.directionalityLayer = m_lightmapDirectionalityLayer;
+    }
+
+    // Writes the slots whose pages changed, without waiting for the GPU (WriteTextureLayerRows): frames already submitted
+    // read the old texels, later ones the new. The scene's own pages are written whole at once, since their draws
+    // already use them; a streamed section's a band of rows per frame (about 16 MB), so a large section does not stall
+    // the frame it loads in. Its draws use the slot only once it is complete: the ledger tells the scene, which loads the
+    // section's entities, or gives them their rects, then (BakedLightingComponent::IsSectionUploaded). False when the
+    // backend cannot write rows of an array.
+    bool RhiSceneRenderer::WriteLightmapSlots(const LightmapResidency &residency)
+    {
+        constexpr std::size_t kBandBytes = std::size_t(16) << 20;
+        const std::uint32_t layerCount = static_cast<std::uint32_t>(residency.layers.size());
+        const std::size_t rowBytes = std::size_t(residency.width) * 4u * sizeof(std::uint16_t);
+        std::size_t budget = kBandBytes;
+        for (std::uint32_t slot = 0; slot < residency.slots.size() && slot < m_lightmapSlotSerials.size(); ++slot)
+        {
+            const auto &resident = residency.slots[slot];
+            if (m_lightmapSlotSerials[slot] == resident.serial)
+                continue;
+            if (!resident.atlas)
+            {
+                // A free slot: no rect points into it, whatever it still holds.
+                m_lightmapSlotSerials[slot] = resident.serial;
+                continue;
+            }
+            const bool whole = slot < residency.ownSlots ||
+                               (slot < m_lightmapHeldSerials.size() && m_lightmapHeldSerials[slot] == resident.serial);
+            if (!whole && budget == 0)
+                return true;
+            auto &upload = m_lightmapUpload;
+            if (upload.slot != slot || upload.serial != resident.serial)
+                upload = {slot, resident.serial, 0, 0};
+            while (upload.layer < layerCount && (whole || budget > 0))
+            {
+                const std::uint32_t rows = whole ? residency.height - upload.row
+                    : std::min<std::uint32_t>(residency.height - upload.row,
+                                              static_cast<std::uint32_t>(std::max<std::size_t>(1, budget / rowBytes)));
+                m_lightmapRows.resize(std::size_t(residency.width) * 4u * rows);
+                LightmapSlotRows(residency, slot, upload.layer, upload.row, rows, m_lightmapRows.data());
+                if (!m_device->WriteTextureLayerRows(m_lightmapAtlas.Get(), slot * layerCount + upload.layer, upload.row, rows,
+                                                     std::as_bytes(std::span(m_lightmapRows))))
+                    return false;
+                // Slots in use are written whole whatever the budget; it paces only the streamed bands.
+                if (!whole)
+                    budget -= std::min(budget, rows * rowBytes);
+                upload.row += rows;
+                if (upload.row == residency.height)
+                {
+                    upload.row = 0;
+                    ++upload.layer;
+                }
+            }
+            if (upload.layer < layerCount)
+                return true; // out of budget mid-slot: next frame carries on
+            m_lightmapSlotSerials[slot] = resident.serial;
+            upload = {};
+            if (residency.uploads)
+                residency.uploads->MarkUploaded(slot, resident.serial);
+        }
+        m_lightmapSlotsPending = false;
+        m_lightmapHeldSerials.clear();
+        if (m_lightmapRows.capacity() > (std::size_t(4) << 20))
+            std::vector<std::uint16_t>{}.swap(m_lightmapRows);
+        return true;
     }
 
     std::optional<RhiSceneRenderer::PreparedFrame> RhiSceneRenderer::PrepareView(std::uint32_t width, std::uint32_t height, const CameraData &cameraData,

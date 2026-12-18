@@ -1,7 +1,7 @@
 # Static lighting plan: baked GI and probes for whole levels (2026-12-17)
 
-Status: Phase 0, Phase 2a (multi-page atlas) and Phase 2b (section-owned pages) done (results at the end). Next:
-Phase 3, or Phase 1 once an interior benchmark exists.
+Status: Phase 0, Phase 2a (multi-page atlas) and Phase 2b (section-owned pages, with banded uploads and section
+volumes) done (results at the end). Next: Phase 3, or Phase 1 once an interior benchmark exists.
 
 PlutoGE already bakes lightmaps (Realtime/Mixed/Baked light modes, shadowmask, directional lightmaps, sky
 visibility), ambient probe volumes with a live sky, and reflection captures relit from those volumes
@@ -168,10 +168,24 @@ and the existing streaming, lightmap layer, shadowmask and linked-model persiste
 by hand or on a real streamed level: no project streams sections yet, so there is no benchmark of upload hitches or
 memory saved.
 
-Open follow-ups:
+Follow-ups, done the same day:
 
-- The upload of a section's pages waits for the GPU in its activation frame (`UpdateTexture` is an immediate copy).
-  A large section (several 96 MB pages) should upload a band of rows per frame (`WriteTextureRows` takes no arrays
-  yet) before its draws sample it.
-- Ambient volumes stay with the persistent scene (Phase 4 would let sections carry their own bricks).
-- A section loaded into a scene that did not bake it has no lightmaps, and no warning.
+- **Upload without a stall.** `IRenderDevice::WriteTextureLayerRows` writes rows of one array slice without waiting
+  for the GPU. `RhiSceneRenderer::WriteLightmapSlots` writes a section's new slots about 16 MB per frame, and the
+  scene's own or already-visible slots whole. A grown texture is created empty with spare slots, so the first section
+  no longer copies every page in one frame. Draws must never read a half-written slot: the renderer marks finished
+  slots in a `LightmapUploadLedger` shared through the residency, and `SceneStreaming` keeps the section in Ready
+  (pages reserved, `BakedLightingComponent::ReserveSection`) until they are all uploaded, then loads its entities with
+  their rects. Fallbacks: nothing waits without a renderer (server, tests); after 120 frames the section loads anyway
+  and its rects publish when the upload completes (`PublishUploadedSections`). Verified by
+  `PlutoGEVulkanStreamedLightmapUploadTests` (real frames: a 32 MB slot takes two) and the ledger checks in
+  `PlutoGEBakedLightingTests`.
+- **Section volumes.** Ambient Light Volumes inside section files are baked with the level and stored in "Lightmap
+  Sections" (version 2) by file entity ID; `ApplySectionVolumes` gives them their probes as the section loads. A bake
+  of the ambient volumes alone now loads the sections too, so the persistent scene's volumes see their geometry. This
+  is uniform volumes, not Phase 4's paged bricks: the probes stay in memory with the persistent scene, and sections'
+  volumes count towards the renderer's eight.
+- **Warning.** A section whose static meshes the active bake does not cover logs why it has no lightmaps.
+
+Still open: a real streamed level to measure activation delay and memory saved; two renderers on one scene share the
+ledger (the slower may read a slot a few frames early).

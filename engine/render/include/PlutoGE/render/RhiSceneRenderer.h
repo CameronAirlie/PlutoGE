@@ -342,6 +342,8 @@ namespace PlutoGE::render
             m_temporalFrameIndex = 0;
             m_previousTemporalJitterNdc = glm::vec2(0.0f);
         }
+        // The texture array holding the scene's resident lightmap pages (GetResidency's slots), for tests.
+        [[nodiscard]] rhi::TextureHandle GetLightmapAtlasTexture() const { return m_lightmapAtlas.Get(); }
         bool Render(std::uint32_t width, std::uint32_t height, const CameraData &cameraData,
                     const BasicLighting &lighting, RenderCommandView commands,
                     RenderCommandView shadowCommands,
@@ -626,7 +628,20 @@ namespace PlutoGE::render
       std::uint64_t m_lightmapRevision = 0;
       glm::uvec2 m_lightmapSize{0};
       std::vector<LightmapEncoding> m_lightmapLayers;
-      std::vector<std::uint64_t> m_lightmapSlotSerials; // per slot of m_lightmapAtlas: what it holds
+      std::vector<std::uint64_t> m_lightmapSlotSerials; // per slot of m_lightmapAtlas: what it holds, completely
+      // The slot being written a band of rows per frame (a streamed section's), and how far it has got.
+      struct LightmapSlotUpload
+      {
+          std::uint32_t slot = 0;
+          std::uint64_t serial = 0;
+          std::uint32_t layer = 0;
+          std::uint32_t row = 0;
+      } m_lightmapUpload;
+      bool m_lightmapSlotsPending = false;
+      bool m_lightmapRowWrites = true; // the device writes rows of array slices (WriteTextureLayerRows)
+      std::vector<std::uint64_t> m_lightmapHeldSerials; // what the texture before a re-creation held: written whole
+      std::vector<std::uint16_t> m_lightmapRows;
+      bool WriteLightmapSlots(const LightmapResidency &residency);
       std::uint32_t m_lightmapLayerCount = 1;
       int m_lightmapSkyVisibilityLayer = -1;
       int m_lightmapDirectionalityLayer = -1;

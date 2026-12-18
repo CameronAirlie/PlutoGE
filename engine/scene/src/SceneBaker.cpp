@@ -46,7 +46,10 @@ namespace PlutoGE::scene
         // Shadow rays per probe toward the Mixed sun: soft, as its probe shadow is interpolated between probes anyway.
         constexpr int kSunVisibilitySamples = 16;
 
-        struct ProbeBakeRequest { EntityID entity; SceneBakeSettings settings; };
+        // `section`: 0 for the scene's own volumes, otherwise the index into PreparedSceneBake::sections plus one, with
+        // `entity` the section file's ID.
+        struct ProbeBakeRequest { EntityID entity; SceneBakeSettings settings; std::size_t section = 0; };
+        struct ComponentVolume { std::size_t section = 0; EntityID entity = 0; BakedProbeVolume volume; };
 
         struct PreparedSceneBake
         {
@@ -92,7 +95,7 @@ namespace PlutoGE::scene
             bool cancelled = false;
             bool shouldStoreProbeVolume = false;
             BakedProbeVolume probeVolume;
-            std::vector<std::pair<EntityID, BakedProbeVolume>> componentVolumes;
+            std::vector<ComponentVolume> componentVolumes;
             render::LightmapAtlas lightmapAtlas;
             std::vector<render::LightmapAtlas> sectionAtlases; // parallel to PreparedSceneBake::sections
             long long elapsedMs = 0;
@@ -500,7 +503,8 @@ namespace PlutoGE::scene
                 EnsureBakedLighting(scene);
             const auto geometryCollectionStart = std::chrono::steady_clock::now();
             CollectStaticTriangles(scene, preparedBake.triangles);
-            if (settings.bakeLightmaps && !settings.probesOnly)
+            // Sections light and shadow probes too: a bake of the ambient volumes alone loads them as well.
+            if ((settings.bakeLightmaps && !settings.probesOnly) || settings.bakeProbeVolume)
             {
                 if (!LoadStreamedSections(scene, preparedBake, outImmediateResult.message))
                     return std::nullopt;
@@ -547,7 +551,30 @@ namespace PlutoGE::scene
                 local.probeLiveSky=volume->GetSkyLighting()==AmbientSkyLighting::Live && preparedBake.physicalSkyEnvironment;
                 preparedBake.probeRequests.push_back({volume->GetOwner()->GetID(),local});
             }
-            const bool hasComponents=!scene.GetAmbientLightVolumes().empty();
+            // Volumes in streamed sections, unless one volume of the scene's own is being baked. Each direction count
+            // needs its sky samples, as the scene's volumes' got above.
+            for (const auto &section : preparedBake.sections)
+                for (const auto *volume : section.scene->GetAmbientLightVolumes())
+                    if (settings.bakeProbeVolume && !preparedBake.probeEnvironments.contains(volume->GetDirectionCount())) {
+                        auto &environment=preparedBake.probeEnvironments[volume->GetDirectionCount()];
+                        for (auto d : GenerateSphereDirections(volume->GetDirectionCount()))
+                            environment.push_back(preparedBake.environment.Radiance(d));
+                    }
+            bool sectionVolumes=false;
+            for (std::size_t index=0; index<preparedBake.sections.size(); ++index)
+                for (auto *volume : preparedBake.sections[index].scene->GetAmbientLightVolumes()) {
+                    sectionVolumes=true;
+                    if (settings.ambientVolumeEntity || !volume->IsEnabled() || !volume->GetOwner()->IsActive()) continue;
+                    auto local=settings;
+                    const auto layout=volume->GetGridLayout();
+                    if (std::abs(glm::determinant(layout.gridBasis))<.000001f) continue;
+                    local.probeVolumeOrigin=layout.origin; local.probeVolumeSize=layout.size; local.probeGridBasis=layout.gridBasis;
+                    local.probeSpacing=volume->GetProbeSpacing(); local.probeSurfaceClearance=volume->GetSurfaceClearance();
+                    local.maxProbeCount=volume->GetProbeBudget(); local.probeDirectionCount=volume->GetDirectionCount();
+                    local.probeLiveSky=volume->GetSkyLighting()==AmbientSkyLighting::Live && preparedBake.physicalSkyEnvironment;
+                    preparedBake.probeRequests.push_back({volume->GetOwner()->GetID(),local,index+1});
+                }
+            const bool hasComponents=!scene.GetAmbientLightVolumes().empty() || sectionVolumes;
             if ((settings.ambientVolumeEntity || (settings.probesOnly && settings.bakeProbeVolume && hasComponents)) && preparedBake.probeRequests.empty()) {
                 outImmediateResult.message="Ambient volume is missing, disabled or inactive.";
                 return std::nullopt;
@@ -610,7 +637,7 @@ namespace PlutoGE::scene
                     if (IsBakeCancelled(cancelRequested)) break;
                     auto volume=bakeVolume(request.settings);
                     if (output.componentVolumes.empty()) output.probeVolume=volume;
-                    output.componentVolumes.emplace_back(request.entity,std::move(volume));
+                    output.componentVolumes.push_back({request.section,request.entity,std::move(volume)});
                 }
                 LogBakeTiming("Probe volume", probeBakeStart);
                 if (IsBakeCancelled(cancelRequested))
@@ -785,7 +812,8 @@ namespace PlutoGE::scene
             }
 
             if (!output.componentVolumes.empty()) {
-                for (const auto &[id,volume]:output.componentVolumes) {
+                for (const auto &[section,id,volume]:output.componentVolumes) {
+                    if (section!=0) continue; // stored with the scene's Baked Lighting below
                     if (auto *entity=scene.FindEntityByID(id))
                         if (auto *component=entity->GetComponent<AmbientLightVolumeComponent>()) component->SetBakedVolume(volume);
                 }
@@ -798,7 +826,7 @@ namespace PlutoGE::scene
             int componentProbeCount=-1;
             if (!output.componentVolumes.empty()) {
                 componentProbeCount=0;
-                for (const auto &[id,volume]:output.componentVolumes) {
+                for (const auto &[section,id,volume]:output.componentVolumes) {
                     if (!volume.IsValid()) continue;
                     componentProbeCount+=volume.HasDirectionalData() ? static_cast<int>(std::count_if(volume.positions.begin(),volume.positions.end(),[](const auto &p){return p.w>.5f;})) : static_cast<int>(volume.irradiance.size());
                 }
@@ -833,7 +861,8 @@ namespace PlutoGE::scene
                 if (bake.atlas)
                     bake.pageSize = {bake.atlas->width, bake.atlas->height};
                 for (const auto &section : bake.sections)
-                    bake.pageSize = glm::max(bake.pageSize, glm::uvec2(section.atlas->width, section.atlas->height));
+                    if (section.atlas)
+                        bake.pageSize = glm::max(bake.pageSize, glm::uvec2(section.atlas->width, section.atlas->height));
             }
             if (lightmappedDraws > 0)
             {
@@ -850,6 +879,21 @@ namespace PlutoGE::scene
                 // Nothing is lightmappable any more: an older bake would describe geometry that has changed.
                 if (auto *bakedLighting = scene.GetBakedLighting(); bakedLighting && bakedLighting->HasBake())
                     bakedLighting->ClearBake();
+            }
+            // Streamed sections' volumes are kept with this scene's bake, as their lightmaps are: section files are never
+            // rewritten. A bake of every volume replaces each loaded section's, a bake of one volume touches none.
+            if (preparedBake.shouldStoreProbeVolume && !preparedBake.settings.ambientVolumeEntity && !preparedBake.sections.empty() &&
+                !output.cancelled)
+            {
+                auto &bakedLighting = EnsureBakedLighting(scene);
+                for (std::size_t index = 0; index < preparedBake.sections.size(); ++index)
+                {
+                    std::map<EntityID, std::shared_ptr<const BakedProbeVolume>> volumes;
+                    for (const auto &[section, id, volume] : output.componentVolumes)
+                        if (section == index + 1 && volume.IsValid())
+                            volumes[id] = std::make_shared<const BakedProbeVolume>(volume);
+                    bakedLighting.SetSectionVolumes(preparedBake.sections[index].reference, std::move(volumes));
+                }
             }
             SceneBakeResult result = BuildBakeResult(preparedBake, output.probeVolume, output.elapsedMs, componentProbeCount,
                                                      lightmappedDraws);

@@ -1,11 +1,13 @@
 #pragma once
 
 #include "PlutoGE/render/BakedLighting.h"
+#include "PlutoGE/scene/BakedProbeVolume.h"
 #include "PlutoGE/scene/HeavyPropertyCache.h"
 #include "PlutoGE/scene/components/Component.h"
 
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -101,6 +103,9 @@ namespace PlutoGE::scene
         // In memory after a bake, until saved; otherwise read when the section streams in.
         std::shared_ptr<const render::LightmapAtlas> atlas;
         LightmapRectMap rects;
+        // The section's Ambient Light Volumes, baked with the scene around them, by the section file's entity IDs. They
+        // replace whatever bake the section file holds when it streams in (ApplySectionVolumes).
+        std::map<EntityID, std::shared_ptr<const BakedProbeVolume>> volumes;
     };
 
     // Everything one lightmap bake produced.
@@ -160,7 +165,8 @@ namespace PlutoGE::scene
         const std::vector<std::string> &GetStreamedSections() const { return m_streamedSections; }
         void SetStreamedSections(std::vector<std::string> sections);
 
-        // A bake is loaded: an atlas and at least one rect, of this scene or of a streamed section.
+        // A bake is loaded: an atlas and at least one rect, of this scene or of a streamed section (volumes alone do not
+        // count).
         bool HasBake() const;
         // Baked lighting applies: the mode is Baked, a bake is loaded and the component is enabled and active.
         bool IsActive() const;
@@ -184,12 +190,29 @@ namespace PlutoGE::scene
         // Streamed sections at runtime (SceneStreaming). The bake of the section whose scene file is at `path` (as
         // the asset manager resolves it), as an index into GetBake().sections, or -1.
         int FindSectionBake(const std::filesystem::path &path) const;
-        // Gives a loaded section's static meshes their texels: `atlas` is the section bake's atlas, `remap` maps the
-        // section file's entity IDs to the loaded entities'. The pages take free slots of the residency; the scene's
-        // own pages and other sections' never move. False when the atlas does not fit the bake's page size.
+        // Puts a section's pages in free slots of the residency before its entities load, so the renderer can upload
+        // them while the section waits (SceneStreaming): `atlas` is the section bake's atlas. The scene's own pages and
+        // other sections' never move. False when the atlas does not fit the bake's page size or too many are loaded.
+        bool ReserveSection(SceneSectionID id, std::size_t sectionBake, std::shared_ptr<const render::LightmapAtlas> atlas,
+                            std::string *error = nullptr);
+        // Whether a renderer has every slot of the section's pages (render::LightmapUploadLedger). True for a section
+        // with no pages, and while nothing renders the scene or baked lighting is not active: nothing waits then.
+        bool IsSectionUploaded(SceneSectionID id) const;
+        // Gives a loaded section's static meshes their texels: `remap` maps the section file's entity IDs to the
+        // loaded entities'. Reserves the section's slots unless ReserveSection already has, with the same atlas. The
+        // rects apply once the slots are uploaded (PublishUploadedSections), at once when they already are.
         bool AttachSection(SceneSectionID id, std::size_t sectionBake, std::shared_ptr<const render::LightmapAtlas> atlas,
                            const std::unordered_map<EntityID, EntityID> &remap, std::string *error = nullptr);
-        // Frees an unloaded section's slots; its meshes are gone with it.
+        // Applies the rects of attached sections whose slots the renderer has since uploaded and rebuilds their meshes'
+        // render commands. SceneStreaming::Pump calls it every frame.
+        void PublishUploadedSections();
+        // Gives a loaded section's Ambient Light Volumes their probes from this scene's bake (`remap` as for
+        // AttachSection). Returns how many were applied.
+        std::size_t ApplySectionVolumes(std::size_t sectionBake, const std::unordered_map<EntityID, EntityID> &remap) const;
+        // Replaces the volumes a bake of ambient volumes alone produced for the section whose scene is `scene` (a
+        // Streamed Sections reference), keeping its lightmaps; an entry is added for a section without them.
+        void SetSectionVolumes(const std::string &scene, std::map<EntityID, std::shared_ptr<const BakedProbeVolume>> volumes);
+        // Frees an unloaded (or cancelled) section's slots; its meshes are gone with it.
         void DetachSection(SceneSectionID id);
         std::size_t GetAttachedSectionCount() const { return m_attached.size(); }
 
@@ -207,12 +230,15 @@ namespace PlutoGE::scene
             std::shared_ptr<const render::LightmapAtlas> atlas;
             std::uint32_t firstSlot = 0;
             std::uint32_t pages = 0;
-            std::vector<LightmapKey> keys; // the loaded entities' keys in m_sectionRects
+            // The loaded entities' rects, already in slots; in m_sectionRects once published (uploaded).
+            std::vector<std::pair<LightmapKey, render::LightmapRect>> rects;
+            bool published = false;
         };
 
         void Touch(bool bakeChanged);
         void MarkMeshesDirty() const;
         void RebuildResidency();
+        void PublishSection(AttachedSection &section);
         void TouchResidency();
         glm::uvec2 PageSize() const;
 
@@ -220,6 +246,7 @@ namespace PlutoGE::scene
         std::unordered_map<SceneSectionID, AttachedSection> m_attached;
         LightmapRectMap m_sectionRects; // loaded sections' rects, keyed by their loaded entities, already in slots
         render::LightmapResidency m_residency;
+        std::shared_ptr<render::LightmapUploadLedger> m_uploads = std::make_shared<render::LightmapUploadLedger>();
         std::uint64_t m_residencyRevision = 0;
 
         SceneLightingMode m_mode = SceneLightingMode::Baked;

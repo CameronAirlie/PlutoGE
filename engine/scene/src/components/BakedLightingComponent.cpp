@@ -7,6 +7,7 @@
 #include "PlutoGE/scene/LightmapFile.h"
 #include "PlutoGE/scene/BakedProbeVolume.h"
 #include "PlutoGE/scene/Scene.h"
+#include "PlutoGE/scene/components/AmbientLightVolumeComponent.h"
 #include "PlutoGE/scene/components/LightComponent.h"
 #include "PlutoGE/scene/components/MeshComponent.h"
 
@@ -130,9 +131,17 @@ namespace PlutoGE::scene
         }
 
         // "Lightmap Sections": "<version> <pageWidth> <pageHeight> <count>", then per section "<scene> <atlas>
-        // <rectCount> {entity submesh scale.xy offset.xy page}...", strings as "<byte length> <bytes>". Version 1 rects
-        // address the UV layouts of rect text version 2. Only saved sections are written: an unsaved atlas would not load.
-        constexpr int kSectionTextVersion = 1;
+        // <rectCount> {entity submesh scale.xy offset.xy page}...", strings as "<byte length> <bytes>"; version 2 then
+        // "<volumeCount> {entity <probe volume text>}..." (EncodeProbeVolume). Rects address the UV layouts of rect text
+        // version 2. A section is written when its atlas is saved (an unsaved atlas would not load: its rects are left
+        // out without one) or it has volumes. Version 1 remains readable.
+        constexpr int kSectionTextVersion = 2;
+        constexpr std::size_t kMaxSectionVolumes = 64;
+
+        bool PersistsSection(const LightmapSectionBake &section)
+        {
+            return !section.atlasReference.empty() || !section.volumes.empty();
+        }
         constexpr std::size_t kMaxSections = 4096;
 
         void AppendString(std::string &text, const std::string &value)
@@ -151,18 +160,19 @@ namespace PlutoGE::scene
                 if constexpr (std::is_floating_point_v<decltype(value)>) AppendNumber(text, static_cast<float>(value));
                 else AppendNumber(text, static_cast<std::uint64_t>(value));
             };
-            const auto saved = std::count_if(bake.sections.begin(), bake.sections.end(),
-                                             [](const auto &section) { return !section.atlasReference.empty(); });
+            const auto saved = std::count_if(bake.sections.begin(), bake.sections.end(), PersistsSection);
             number(kSectionTextVersion);
             number(bake.pageSize.x); number(bake.pageSize.y);
             number(static_cast<std::size_t>(saved));
             for (const auto &section : bake.sections)
             {
-                if (section.atlasReference.empty())
+                if (!PersistsSection(section))
                     continue;
                 AppendString(text, section.scene);
                 AppendString(text, section.atlasReference);
-                std::vector<std::pair<LightmapKey, render::LightmapRect>> rects(section.rects.begin(), section.rects.end());
+                std::vector<std::pair<LightmapKey, render::LightmapRect>> rects;
+                if (!section.atlasReference.empty())
+                    rects.assign(section.rects.begin(), section.rects.end());
                 std::sort(rects.begin(), rects.end(), [](const auto &a, const auto &b) {
                     return a.first.entity != b.first.entity ? a.first.entity < b.first.entity : a.first.submesh < b.first.submesh;
                 });
@@ -172,6 +182,12 @@ namespace PlutoGE::scene
                     number(key.entity); number(key.submesh);
                     number(rect.scale.x); number(rect.scale.y); number(rect.offset.x); number(rect.offset.y);
                     number(rect.page);
+                }
+                number(section.volumes.size());
+                for (const auto &[entity, volume] : section.volumes)
+                {
+                    number(entity);
+                    AppendString(text, volume ? EncodeProbeVolume(*volume) : std::string());
                 }
             }
             return text;
@@ -183,7 +199,7 @@ namespace PlutoGE::scene
             int version = 0;
             std::size_t count = 0;
             in >> version >> bake.pageSize.x >> bake.pageSize.y >> count;
-            if (!in || version != kSectionTextVersion || count > kMaxSections || bake.pageSize.x > kMaxLightmapAtlasSize ||
+            if (!in || (version != 1 && version != kSectionTextVersion) || count > kMaxSections || bake.pageSize.x > kMaxLightmapAtlasSize ||
                 bake.pageSize.y > kMaxLightmapAtlasSize)
                 return false;
             bake.sections.clear();
@@ -205,6 +221,22 @@ namespace PlutoGE::scene
                         return false;
                     if (rect.IsValid())
                         section.rects[key] = rect;
+                }
+                std::size_t volumeCount = 0;
+                if (version >= 2)
+                    in >> volumeCount;
+                if (!in || volumeCount > kMaxSectionVolumes)
+                    return false;
+                for (std::size_t volumeIndex = 0; volumeIndex < volumeCount; ++volumeIndex)
+                {
+                    EntityID entity = 0;
+                    std::string volumeText;
+                    in >> entity;
+                    in.String(volumeText);
+                    if (!in)
+                        return false;
+                    if (auto volume = DecodeProbeVolume(volumeText))
+                        section.volumes[entity] = std::make_shared<const BakedProbeVolume>(std::move(*volume));
                 }
                 bake.sections.push_back(std::move(section));
             }
@@ -328,7 +360,9 @@ namespace PlutoGE::scene
 
     bool BakedLightingComponent::HasBake() const
     {
-        return (m_bake.atlas && m_bake.atlas->IsValid() && !m_bake.rects.empty()) || !m_bake.sections.empty();
+        // A section with volumes alone does not make the scene's lighting baked.
+        return (m_bake.atlas && m_bake.atlas->IsValid() && !m_bake.rects.empty()) ||
+               std::any_of(m_bake.sections.begin(), m_bake.sections.end(), [](const auto &section) { return !section.rects.empty(); });
     }
 
     bool BakedLightingComponent::IsActive() const
@@ -386,6 +420,7 @@ namespace PlutoGE::scene
         render::LightmapResidency residency;
         residency.width = size.x;
         residency.height = size.y;
+        residency.uploads = m_uploads;
         const auto addLayers = [&](const render::LightmapAtlas &atlas) {
             for (const auto &layer : atlas.layers)
                 if (residency.LayerIndex(layer.encoding) < 0)
@@ -420,6 +455,7 @@ namespace PlutoGE::scene
                               m_residency.slots[slot].page == page;
             resident.serial = same ? m_residency.slots[slot].serial : nextSlotSerial.fetch_add(1);
         };
+        residency.ownSlots = ownPages;
         for (std::uint32_t page = 0; page < ownPages; ++page)
             place(page, m_bake.atlas, page);
         for (const auto &[id, attached] : m_attached)
@@ -474,9 +510,8 @@ namespace PlutoGE::scene
         return -1;
     }
 
-    bool BakedLightingComponent::AttachSection(SceneSectionID id, std::size_t sectionBake,
-                                               std::shared_ptr<const render::LightmapAtlas> atlas,
-                                               const std::unordered_map<EntityID, EntityID> &remap, std::string *error)
+    bool BakedLightingComponent::ReserveSection(SceneSectionID id, std::size_t sectionBake,
+                                                std::shared_ptr<const render::LightmapAtlas> atlas, std::string *error)
     {
         const auto fail = [error](std::string message) {
             if (error) *error = std::move(message);
@@ -484,6 +519,9 @@ namespace PlutoGE::scene
         };
         if (sectionBake >= m_bake.sections.size() || !atlas || !atlas->IsValid())
             return fail("No lightmap atlas for the section");
+        if (const auto found = m_attached.find(id);
+            found != m_attached.end() && found->second.bake == sectionBake && found->second.atlas == atlas)
+            return true;
         const auto size = PageSize();
         if (atlas->width > size.x || atlas->height > size.y)
             return fail("The section's lightmap pages (" + std::to_string(atlas->width) + "x" + std::to_string(atlas->height) +
@@ -506,7 +544,7 @@ namespace PlutoGE::scene
             if (used[first + run]) { first += run + 1; run = 0; }
             else ++run;
         }
-        if (first + atlas->pages > render::kMaxLightmapPages * 4u)
+        if (first + atlas->pages > render::LightmapUploadLedger::kSlots)
             return fail("Too many lightmap pages are loaded");
 
         AttachedSection attached;
@@ -514,27 +552,119 @@ namespace PlutoGE::scene
         attached.atlas = std::move(atlas);
         attached.firstSlot = first;
         attached.pages = attached.atlas->pages;
-        auto *scene = GetOwner() ? GetOwner()->GetScene() : nullptr;
+        m_attached.emplace(id, std::move(attached));
+        RebuildResidency();
+        return true;
+    }
+
+    bool BakedLightingComponent::IsSectionUploaded(SceneSectionID id) const
+    {
+        const auto found = m_attached.find(id);
+        if (found == m_attached.end() || !IsActive() || !m_uploads->hasRenderer.load(std::memory_order_acquire))
+            return true;
+        const auto &section = found->second;
+        for (std::uint32_t page = 0; page < section.pages; ++page)
+        {
+            const std::uint32_t slot = section.firstSlot + page;
+            if (slot >= m_residency.slots.size() || !m_uploads->IsUploaded(slot, m_residency.slots[slot].serial))
+                return false;
+        }
+        return true;
+    }
+
+    bool BakedLightingComponent::AttachSection(SceneSectionID id, std::size_t sectionBake,
+                                               std::shared_ptr<const render::LightmapAtlas> atlas,
+                                               const std::unordered_map<EntityID, EntityID> &remap, std::string *error)
+    {
+        if (!ReserveSection(id, sectionBake, std::move(atlas), error))
+            return false;
+        auto &attached = m_attached.at(id);
+        for (const auto &[key, rect] : attached.rects)
+            m_sectionRects.erase(key);
+        attached.rects.clear();
+        attached.published = false;
+        const auto size = PageSize();
         for (const auto &[key, rect] : m_bake.sections[sectionBake].rects)
         {
             const auto loaded = remap.find(key.entity);
             if (loaded == remap.end() || rect.page >= attached.pages)
                 continue;
-            const LightmapKey loadedKey{loaded->second, key.submesh};
-            m_sectionRects[loadedKey] = render::LightmapRectInSlot(rect, attached.atlas->width, attached.atlas->height,
-                                                                   size.x, size.y, first);
-            attached.keys.push_back(loadedKey);
+            attached.rects.emplace_back(LightmapKey{loaded->second, key.submesh},
+                                        render::LightmapRectInSlot(rect, attached.atlas->width, attached.atlas->height, size.x,
+                                                                   size.y, attached.firstSlot));
         }
-        m_attached.emplace(id, std::move(attached));
-        RebuildResidency();
-        // The section's meshes may have built their render commands before their rects existed.
-        if (scene)
-            for (const auto &[from, to] : remap)
-                if (auto *entity = scene->FindEntityByID(to))
-                    for (auto *mesh : entity->GetComponents<MeshComponent>())
-                        if (mesh->IsStatic())
-                            mesh->NotifyBakedLightingChanged();
+        // Until its slots are uploaded the section's static meshes draw without lightmaps, as moving objects do;
+        // SceneStreaming waits for the upload before loading the entities, so that is rare.
+        if (IsSectionUploaded(id))
+            PublishSection(attached);
         return true;
+    }
+
+    void BakedLightingComponent::PublishSection(AttachedSection &section)
+    {
+        section.published = true;
+        for (const auto &[key, rect] : section.rects)
+            m_sectionRects[key] = rect;
+        // The section's meshes may have built their render commands before their rects existed.
+        auto *scene = GetOwner() ? GetOwner()->GetScene() : nullptr;
+        if (!scene)
+            return;
+        EntityID last = 0;
+        for (const auto &[key, rect] : section.rects)
+        {
+            if (key.entity == last)
+                continue;
+            last = key.entity;
+            if (auto *entity = scene->FindEntityByID(key.entity))
+                for (auto *mesh : entity->GetComponents<MeshComponent>())
+                    if (mesh->IsStatic())
+                        mesh->NotifyBakedLightingChanged();
+        }
+    }
+
+    void BakedLightingComponent::PublishUploadedSections()
+    {
+        for (auto &[id, section] : m_attached)
+            if (!section.published && !section.rects.empty() && IsSectionUploaded(id))
+                PublishSection(section);
+    }
+
+    std::size_t BakedLightingComponent::ApplySectionVolumes(std::size_t sectionBake,
+                                                            const std::unordered_map<EntityID, EntityID> &remap) const
+    {
+        auto *scene = GetOwner() ? GetOwner()->GetScene() : nullptr;
+        if (!scene || sectionBake >= m_bake.sections.size())
+            return 0;
+        std::size_t applied = 0;
+        for (const auto &[file, volume] : m_bake.sections[sectionBake].volumes)
+        {
+            const auto loaded = remap.find(file);
+            auto *entity = loaded != remap.end() ? scene->FindEntityByID(loaded->second) : nullptr;
+            auto *component = entity ? entity->GetComponent<AmbientLightVolumeComponent>() : nullptr;
+            if (!component || !volume)
+                continue;
+            component->SetBakedVolume(*volume);
+            ++applied;
+        }
+        return applied;
+    }
+
+    void BakedLightingComponent::SetSectionVolumes(const std::string &sceneReference,
+                                                   std::map<EntityID, std::shared_ptr<const BakedProbeVolume>> volumes)
+    {
+        auto found = std::find_if(m_bake.sections.begin(), m_bake.sections.end(),
+                                  [&](const auto &section) { return section.scene == sceneReference; });
+        if (found == m_bake.sections.end())
+        {
+            if (volumes.empty())
+                return;
+            LightmapSectionBake section;
+            section.scene = sceneReference;
+            found = m_bake.sections.insert(m_bake.sections.end(), std::move(section));
+        }
+        found->volumes = std::move(volumes);
+        // Saved data changes; loaded volumes keep what they were given until their section streams in again.
+        m_bakeRevision = nextRevision.fetch_add(1);
     }
 
     void BakedLightingComponent::DetachSection(SceneSectionID id)
@@ -542,7 +672,7 @@ namespace PlutoGE::scene
         const auto found = m_attached.find(id);
         if (found == m_attached.end())
             return;
-        for (const auto &key : found->second.keys)
+        for (const auto &[key, rect] : found->second.rects)
             m_sectionRects.erase(key);
         m_attached.erase(found);
         RebuildResidency();
@@ -611,8 +741,7 @@ namespace PlutoGE::scene
         auto properties = SerializeEditableProperties();
         // Only saved atlases are written: a bake whose files were never written would load without its texels.
         const bool ownSaved = !m_bake.atlasReference.empty() && !m_bake.rects.empty();
-        const bool sectionsSaved = std::any_of(m_bake.sections.begin(), m_bake.sections.end(),
-                                               [](const auto &section) { return !section.atlasReference.empty(); });
+        const bool sectionsSaved = std::any_of(m_bake.sections.begin(), m_bake.sections.end(), PersistsSection);
         if (!ownSaved && !sectionsSaved)
             return properties;
         if (ownSaved)

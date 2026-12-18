@@ -3,6 +3,9 @@
 #include "PlutoGE/scene/BakedProbeVolume.h"
 #include "PlutoGE/scene/HeavyPropertyCache.h"
 #include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
 
 namespace PlutoGE::scene
 {
@@ -76,4 +79,9 @@ namespace PlutoGE::scene
         BakedProbeVolume m_baked;
         HeavyPropertyCache m_bakeText;
     };
+
+    // A volume's bake as the component saves it ("Baked Data"), for bakes kept elsewhere (a streamed section's volumes,
+    // stored with the scene that baked them: BakedLightingComponent). Decoding fails on malformed or oversized data.
+    std::string EncodeProbeVolume(const BakedProbeVolume &volume);
+    std::optional<BakedProbeVolume> DecodeProbeVolume(std::string_view text);
 }

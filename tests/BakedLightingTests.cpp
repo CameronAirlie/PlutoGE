@@ -16,6 +16,7 @@
 #include "PlutoGE/scene/SceneBaker.h"
 #include "PlutoGE/scene/SceneSerializer.h"
 #include "PlutoGE/scene/SceneStreaming.h"
+#include "PlutoGE/scene/components/AmbientLightVolumeComponent.h"
 #include "PlutoGE/scene/components/BakedLightingComponent.h"
 #include "PlutoGE/scene/components/LightComponent.h"
 #include "PlutoGE/scene/components/MeshComponent.h"
@@ -1034,7 +1035,141 @@ namespace
                 "A reloaded section does not reuse its freed slots");
         streaming.Reset();
         Require(loaded->GetAttachedSectionCount() == 0, "Reset left section pages resident");
+        world.Update(0);
+
+        // With a renderer drawing the scene (it marks slots in the ledger as it uploads them, RhiSceneRenderer::
+        // WriteLightmapSlots), a section's pages are reserved and uploaded before its entities load.
+        auto ledger = loaded->GetResidency().uploads;
+        Require(ledger != nullptr, "The residency has no upload ledger");
+        ledger->MarkUploaded(0, loaded->GetResidency().slots[0].serial);
+        const auto waiting = streaming.Load(sectionPath);
+        Require(waiting != 0, "Section request rejected");
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (loaded->GetAttachedSectionCount() == 0)
+        {
+            Require(streaming.Status(waiting).state != scene::SceneSectionState::Failed, "Section load failed");
+            Require(std::chrono::steady_clock::now() < deadline, "The section's pages were never reserved");
+            streaming.Pump();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        for (int pump = 0; pump < 10; ++pump)
+            streaming.Pump();
+        Require(streaming.Status(waiting).state == scene::SceneSectionState::Ready && !world.FindEntityByName("Section Block") &&
+                    !loaded->IsSectionUploaded(waiting) && loaded->GetResidency().slots.size() == ownSlots + sectionBake.atlas->pages,
+                "A section loaded before its reserved pages were uploaded");
+        for (std::uint32_t slot = ownSlots; slot < loaded->GetResidency().slots.size(); ++slot)
+            ledger->MarkUploaded(slot, loaded->GetResidency().slots[slot].serial);
+        streaming.Pump();
+        auto *uploadedBlock = world.FindEntityByName("Section Block");
+        Require(streaming.Status(waiting).state == scene::SceneSectionState::Active && uploadedBlock &&
+                    loaded->FindRect(uploadedBlock->GetID(), 0).page == ownSlots,
+                "A section whose pages were uploaded did not load with its rects");
+
+        // Rects attached before their slots are uploaded (a renderer too slow for the wait) apply once they are.
+        const auto uploadedId = uploadedBlock->GetID();
+        Require(streaming.Unload(waiting), "Section unload failed");
+        const scene::SceneSectionID direct = 1000;
+        const std::unordered_map<scene::EntityID, scene::EntityID> remap{{block.file, uploadedId}};
+        Require(loaded->AttachSection(direct, 0, sectionBake.atlas, remap), "Direct attach failed");
+        Require(!loaded->FindRect(uploadedId, 0).IsValid(), "Rects applied before their slots were uploaded");
+        loaded->PublishUploadedSections();
+        Require(!loaded->FindRect(uploadedId, 0).IsValid(), "Rects published before their slots were uploaded");
+        for (std::uint32_t slot = ownSlots; slot < loaded->GetResidency().slots.size(); ++slot)
+            ledger->MarkUploaded(slot, loaded->GetResidency().slots[slot].serial);
+        loaded->PublishUploadedSections();
+        Require(loaded->FindRect(uploadedId, 0).IsValid(), "Uploaded rects were not published");
+        loaded->DetachSection(direct);
+        Require(!loaded->FindRect(uploadedId, 0).IsValid() && loaded->GetAttachedSectionCount() == 0,
+                "A detached section's rects remain");
         std::cout << "PASS streamed section bake\n";
+    }
+
+    void CheckStreamedSectionVolumes()
+    {
+        // An Ambient Light Volume inside a streamed section is baked with the level (probes only, and with lightmaps),
+        // stored in the persistent scene by the section file's entity ID, and given to the loaded volume on streaming.
+        using assets::Project;
+        auto &assets = core::Engine::GetInstance().GetAssetManager();
+        const std::string cubeReference(Project::kBuiltinCubeMeshReference);
+        auto *cube = assets.LoadMeshAsset(cubeReference);
+        const auto directory = std::filesystem::temp_directory_path() / "PlutoGEBakedLightingTests";
+        std::filesystem::create_directories(directory);
+        const auto sectionPath = (directory / "volume_section.plutoscene").generic_string();
+        scene::EntityID volumeFile = 0;
+        {
+            scene::Scene section;
+            auto block = std::make_unique<scene::Entity>();
+            block->SetName("Section Block");
+            block->SetPosition({3.0f, 2.0f, 3.0f});
+            auto *mesh = block->CreateComponent<scene::MeshComponent>(scene::MeshComponentConfig{
+                .mesh = cube, .material = assets.LoadMaterialAsset(std::string(Project::kBuiltinDefaultShadedMaterialReference))});
+            mesh->SetMeshAssetReference(cubeReference);
+            mesh->SetStatic(true);
+            section.AddEntity(std::move(block));
+            auto entity = std::make_unique<scene::Entity>();
+            entity->SetName("Section Volume");
+            entity->SetPosition({3.0f, 2.0f, 3.0f});
+            auto *volume = entity->CreateComponent<scene::AmbientLightVolumeComponent>();
+            volume->SetSize({4.0f, 4.0f, 4.0f});
+            volume->Configure(2.0f, 0.02f, 8, 64);
+            volumeFile = section.AddEntity(std::move(entity))->GetID();
+            std::string error;
+            Require(scene::SceneSerializer::Save(section, sectionPath, &error), "Section save failed: " + error);
+        }
+
+        ShadowScene shadow(render::LightBakeMode::Mixed);
+        auto bakedEntity = std::make_unique<scene::Entity>();
+        auto *component = bakedEntity->CreateComponent<scene::BakedLightingComponent>();
+        component->SetStreamedSections({sectionPath});
+        shadow.scene.AddEntity(std::move(bakedEntity));
+        auto probesOnly = scene::SceneBakeSettings::Final();
+        probesOnly.bakeLightmaps = false;
+        probesOnly.probesOnly = true;
+        probesOnly.bakeProbeVolume = true;
+        auto result = scene::SceneBaker().Bake(shadow.scene, probesOnly);
+        Require(result.succeeded, "Section volume bake failed: " + result.message);
+        Require(component->GetBake().sections.size() == 1 && component->GetBake().sections[0].volumes.contains(volumeFile) &&
+                    component->GetBake().sections[0].volumes.at(volumeFile)->IsValid() && !component->HasBake(),
+                "A probes-only bake did not keep the section's volume, keyed by its file's entity ID, without lightmaps");
+        const auto baked = *component->GetBake().sections[0].volumes.at(volumeFile);
+
+        // Persisted with the scene, and given to the volume when its section streams in.
+        scene::Scene world;
+        auto worldEntity = std::make_unique<scene::Entity>();
+        auto *loaded = worldEntity->CreateComponent<scene::BakedLightingComponent>();
+        world.AddEntity(std::move(worldEntity));
+        loaded->Deserialize(component->Serialize());
+        Require(loaded->GetBake().sections.size() == 1 && loaded->GetBake().sections[0].volumes.contains(volumeFile),
+                "The section's volume does not persist");
+        const auto &persisted = *loaded->GetBake().sections[0].volumes.at(volumeFile);
+        Require(persisted.resolution == baked.resolution && persisted.irradiance.size() == baked.irradiance.size() &&
+                    std::abs(persisted.irradiance[0].x - baked.irradiance[0].x) < 1e-3f,
+                "The section's volume changed in the save");
+        auto &streaming = world.GetStreaming();
+        const auto id = streaming.Load(sectionPath);
+        Require(id != 0, "Section request rejected");
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (streaming.Status(id).state != scene::SceneSectionState::Active)
+        {
+            Require(streaming.Status(id).state != scene::SceneSectionState::Failed, "Section load failed: " + streaming.Status(id).error);
+            Require(std::chrono::steady_clock::now() < deadline, "Section streaming timed out");
+            streaming.Pump();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        auto *volumeEntity = world.FindEntityByName("Section Volume");
+        auto *volume = volumeEntity ? volumeEntity->GetComponent<scene::AmbientLightVolumeComponent>() : nullptr;
+        Require(volume && volume->HasUsableBake() && volume->GetBakedVolume().resolution == baked.resolution,
+                "The streamed section's volume did not take its baked probes");
+        Require(world.GetBakedProbeVolumes().size() == 1, "The streamed volume does not light the scene");
+        streaming.Reset();
+
+        // A bake of lightmaps and probes keeps both for the section.
+        result = scene::SceneBaker().Bake(shadow.scene, scene::SceneBakeSettings::Final());
+        Require(result.succeeded, "Full bake failed: " + result.message);
+        Require(component->GetBake().sections.size() == 1 && !component->GetBake().sections[0].rects.empty() &&
+                    component->GetBake().sections[0].volumes.contains(volumeFile),
+                "A full bake lost the section's lightmaps or volume");
+        std::cout << "PASS streamed section volumes\n";
     }
 
     void CheckUnusableTargetsReported()
@@ -1251,6 +1386,7 @@ int main()
         CheckPagedBake();
         CheckLightmapResidency();
         CheckStreamedSectionBake();
+        CheckStreamedSectionVolumes();
         CheckBakeBvhMatchesBruteForce();
         CheckUnusableTargetsReported();
         CheckMixedShadowsSetting();

@@ -206,8 +206,8 @@ void CheckLightmapDebugViews(PlutoGE::render::BasicRenderer &renderer, PlutoGE::
             "a quad on page 0 should read page 0's blue radiance: " + describe(paged[1]));
     std::cout << "PASS lightmap pages: page 1 " << describe(paged[0]) << ", page 0 " << describe(paged[1]) << '\n';
 
-    // A streamed section's page written into its slot in place (IRenderDevice::UpdateTexture, as RhiSceneRenderer
-    // does when a section streams in): a 2x2 green page in the top-left of slot 1 of a two-slot 4x4 array, read by
+    // A streamed section's page written into its slot in place, two bands of rows (IRenderDevice::WriteTextureLayerRows,
+    // as RhiSceneRenderer::WriteLightmapSlots does when a section streams in): a 2x2 green page in the top-left of slot 1 of a two-slot 4x4 array, read by
     // the outer quads through rects moved to the slot (LightmapRectInSlot). The middle quad keeps slot 0's blue.
     LightmapAtlas sectionPage;
     sectionPage.width = 2;
@@ -225,8 +225,12 @@ void CheckLightmapDebugViews(PlutoGE::render::BasicRenderer &renderer, PlutoGE::
     const auto slot = StackLightmapSlot(residency, 1);
     descriptor.debugName = "Streamed section lightmap atlas";
     rhi::Texture slotAtlas(device, device.CreateTexture(descriptor, std::as_bytes(std::span(pagedTexels))));
-    require(device.UpdateTexture(slotAtlas.Get(), rhi::TextureRegion{0, 0, 4, 4, 1}, std::as_bytes(std::span(slot))),
-            "the device does not update a float lightmap slot in place");
+    const auto slotBytes = std::as_bytes(std::span(slot));
+    require(device.WriteTextureLayerRows(slotAtlas.Get(), 1, 0, 1, slotBytes.first(slotBytes.size() / 4)) &&
+                device.WriteTextureLayerRows(slotAtlas.Get(), 1, 1, 3, slotBytes.subspan(slotBytes.size() / 4)),
+            "the device does not write rows of a float lightmap slot in place");
+    require(!device.WriteTextureLayerRows(slotAtlas.Get(), 2, 0, 1, slotBytes.first(slotBytes.size() / 4)),
+            "the device wrote rows past the array's last layer");
     LightmapRect sectionRect;
     sectionRect.scale = {0.5f, 0.5f}; // the 2x2 page's inner texel centres, padding as a bake leaves it
     sectionRect.offset = {0.25f, 0.25f};

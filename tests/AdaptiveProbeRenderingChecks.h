@@ -6,6 +6,9 @@
 #include "IblRenderingChecks.h"
 #include "PlutoGE/scene/AdaptiveProbeVolume.h"
 #include "PlutoGE/scene/components/AdaptiveProbeVolumeComponent.h"
+#include "PlutoGE/scene/components/BakedLightingComponent.h"
+#include "PlutoGE/core/Engine.h"
+#include "PlutoGE/assets/AssetManager.h"
 
 inline void CheckAdaptiveProbeRendering(PlutoGE::render::rhi::IRenderDevice &device,
                                         PlutoGE::render::BasicRendererShaderPackage shaders,
@@ -134,6 +137,7 @@ inline void CheckAdaptiveProbeRendering(PlutoGE::render::rhi::IRenderDevice &dev
     adaptive->SetBlendDistance(0);
     scene.AddEntity(std::move(entity));
 
+    float columnSign = 1.0f, rowSign = 1.0f;
     const auto paths = {BasicPostProcessInput::None, BasicPostProcessInput::Indirect | BasicPostProcessInput::Albedo};
     for (const auto inputs : paths)
     {
@@ -145,8 +149,8 @@ inline void CheckAdaptiveProbeRendering(PlutoGE::render::rhi::IRenderDevice &dev
         require(center(reference).g > .2f, "The grid reference is unlit" + path);
         // Which way the image's rows and columns run: the field rises with x and y.
         const auto green = [](const std::vector<float> &pixels, int x, int y) { return pixels[(y * Size + x) * 4 + 1]; };
-        const float columnSign = green(reference, 1, Size / 2) > green(reference, Size - 2, Size / 2) ? -1.0f : 1.0f;
-        const float rowSign = green(reference, Size / 2, 1) > green(reference, Size / 2, Size - 2) ? -1.0f : 1.0f;
+        columnSign = green(reference, 1, Size / 2) > green(reference, Size - 2, Size / 2) ? -1.0f : 1.0f;
+        rowSign = green(reference, Size / 2, 1) > green(reference, Size / 2, Size - 2) ? -1.0f : 1.0f;
         scene.ClearBakedProbeVolume();
         require(glm::length(center(image())) < .01f, "The scene is lit without a volume" + path);
 
@@ -217,5 +221,102 @@ inline void CheckAdaptiveProbeRendering(PlutoGE::render::rhi::IRenderDevice &dev
         adaptive->SetEnabled(true);
     }
     lighting.requiredGeometryInputs = BasicPostProcessInput::None;
+
+    // Streamed-section paging (AdaptiveProbeTextures): the same triangle as a streamed section's. Its bricks are drawn
+    // only while the section is loaded, the fallback brick they refine while it is not. A curved field, which the two
+    // states interpolate differently: each image must match the shader's interpolation over that state's bricks.
+    {
+        const std::vector<std::int32_t> owners = {0};
+        const auto sectioned = scene::PlanAdaptiveProbeVolume(settings, corners, &message, owners);
+        require(sectioned && sectioned->groups.size() == 1 &&
+                    std::ranges::any_of(sectioned->bricks, [](const scene::AdaptiveProbeBrick &brick) { return brick.fallback; }),
+                "The sectioned adaptive test volume has no section group or fallback brick");
+        const auto curve = [](glm::vec3 p) { return glm::vec3(0, 1 + 2 * (p.x + 1.4f) * (p.x + 1.4f) + .2f * p.y, 0) / .282095f; };
+        auto volume = *sectioned;
+        const std::string reference = "Sections/AdaptivePagingTest.plutoscene";
+        volume.sections = {reference};
+        volume.probeTexels.assign(volume.ProbeCount() * scene::kAdaptiveProbeTexels * 4, 0);
+        for (std::size_t index = 0; index < volume.ProbeCount(); ++index)
+        {
+            scene::AdaptiveProbe probe;
+            probe.valid = true;
+            probe.distances.fill(100.0f);
+            probe.sh[0] = curve(volume.ProbePosition(index));
+            volume.SetProbe(index, probe);
+        }
+        const auto loadedIndex = scene::BuildAdaptiveProbeIndex(volume);
+        auto unloadedIndex = loadedIndex;
+        for (std::size_t brick = 0; brick < volume.bricks.size(); ++brick)
+            if (volume.bricks[brick].fallback)
+                for (const auto entry : scene::AdaptiveProbeBrickEntries(volume, loadedIndex, brick))
+                    unloadedIndex.words[entry] = scene::AdaptiveProbeEntryWord(volume, brick);
+        // As `mirror` above, over the given state's index.
+        const auto expected = [&](const scene::AdaptiveProbeIndex &index, glm::vec3 position) {
+            const glm::vec3 normal(0, 0, -1);
+            const auto cell = scene::FindAdaptiveProbeCell(volume, index, position);
+            require(cell.brick >= 0, "A receiver point lies in no brick of the sectioned volume");
+            const int level = volume.bricks[static_cast<std::size_t>(cell.brick)].level;
+            const float bias = std::min(.002f, volume.spacing * std::pow(3.0f, static_cast<float>(level)) * .01f);
+            float value = 0.0f, sum = 0.0f;
+            for (int neighbour = 0; neighbour < 8; ++neighbour)
+            {
+                const glm::ivec3 corner(neighbour & 1, (neighbour >> 1) & 1, neighbour >> 2);
+                const glm::ivec3 ijk = cell.cell + corner;
+                const auto probe = volume.brickProbes[static_cast<std::size_t>(cell.brick) * 64 + ijk.x + 4 * (ijk.y + 4 * ijk.z)];
+                const glm::vec3 probePosition = volume.ProbePosition(probe);
+                if (glm::dot(normal, probePosition - position) < -bias) continue;
+                const glm::vec3 direction = glm::normalize(position + normal * bias - probePosition);
+                const glm::vec3 w = glm::mix(1.0f - cell.fraction, cell.fraction, glm::vec3(corner));
+                const float weight = w.x * w.y * w.z * std::max(.05f, glm::dot(normal, -direction));
+                value += curve(probePosition).g * .282095f * weight;
+                sum += weight;
+            }
+            return value / std::max(sum, 1e-5f);
+        };
+        auto bakedEntity = std::make_unique<scene::Entity>();
+        auto *baked = bakedEntity->CreateComponent<scene::BakedLightingComponent>();
+        scene.AddEntity(std::move(bakedEntity));
+        adaptive->SetBakedVolume(constant);
+        const auto unit = image();
+        const auto green = [](const std::vector<float> &pixels, int x, int y) { return pixels[(y * Size + x) * 4 + 1]; };
+        float stateDifference = 0.0f;
+        const auto check = [&](const std::vector<float> &pixels, const scene::AdaptiveProbeIndex &index, const std::string &state) {
+            for (int y = 0; y < Size; ++y)
+                for (int x = 0; x < Size; ++x)
+                {
+                    const glm::vec3 position(columnSign * ((x + .5f) / Size * 2 - 1), rowSign * ((y + .5f) / Size * 2 - 1), .5f);
+                    const float want = green(unit, x, y) * expected(index, position);
+                    const float other = green(unit, x, y) * expected(&index == &loadedIndex ? unloadedIndex : loadedIndex, position);
+                    stateDifference = std::max(stateDifference, std::abs(want - other) / std::max(want, .01f));
+                    if (std::abs(green(pixels, x, y) - want) / std::max(want, .01f) > .02f)
+                        throw std::runtime_error("The " + state + " adaptive volume differs from the shader's reference at pixel " +
+                                                 std::to_string(x) + "," + std::to_string(y) + ": " +
+                                                 std::to_string(green(pixels, x, y)) + " against " + std::to_string(want));
+                }
+        };
+        adaptive->SetBakedVolume(volume);
+        const auto unloaded = image();
+        const auto &textures = renderer.GetAdaptiveProbeTextures();
+        const auto creations = textures.CreationCount();
+        const auto residentPages = textures.UsedPages();
+        check(unloaded, unloadedIndex, "section-unloaded");
+        auto &assets = core::Engine::GetInstance().GetAssetManager();
+        baked->NoteSectionLoaded(7, assets.ResolveAssetPath(reference));
+        require(baked->IsStreamedSectionLoaded(reference), "The noted section does not read as loaded");
+        const auto loaded = image();
+        check(loaded, loadedIndex, "section-loaded");
+        require(textures.UsedPages() > residentPages, "Loading the section paged in no probes");
+        baked->DetachSection(7);
+        const auto again = image();
+        float drift = 0.0f;
+        for (std::size_t i = 0; i < again.size(); ++i)
+            drift = std::max(drift, std::abs(again[i] - unloaded[i]));
+        require(drift < 1e-4f, "Unloading the section does not restore the fallback lighting");
+        require(textures.UsedPages() == residentPages, "Unloading the section kept its pages");
+        require(textures.CreationCount() == creations, "Paging re-created the adaptive probe textures");
+        require(stateDifference > .05f, "The loaded and unloaded states light the receiver alike: the test proves nothing");
+        std::cout << "PASS adaptive section paging: " << volume.ProbeCount() << " probes, " << residentPages << " resident page(s), "
+                  << "states differ by up to " << stateDifference * 100 << "%\n";
+    }
     renderer.Shutdown();
 }

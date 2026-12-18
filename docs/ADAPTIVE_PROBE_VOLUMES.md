@@ -45,14 +45,16 @@ smaller box and a finer spacing. Interiors are cheap: an eight-room corridor at 
 - **Layout** (`PlanAdaptiveProbeVolume`). The box is cut into top cells, each one brick of the coarsest level. A brick
   spans 3 x 3 x 3 cells with probes on its corners and edges (4 x 4 x 4). A node is refined into 27 bricks of the next
   level wherever a static triangle passes within one finest cell of it. Every probe sits on the finest lattice, so
-  bricks share their border probes and each is baked once.
+  bricks share their border probes and each is baked once. The triangle pass runs on all cores, and shared probes are
+  found with a flat hash table (a 200,000-triangle, 2-million-probe plan: about 160 ms, down from about 750 ms).
 - **Bake** (`SceneBaker`). The same per-probe bake the grids use (`BakeProbe`): relocation out of geometry, L2 SH
   irradiance, sky and sun visibility, and an 8 x 8 octahedral map of ray distances. Probes that cannot leave geometry
   are invalid. Border probes next to a coarser brick then take the coarser brick's interpolated lighting
   (`StitchAdaptiveProbeVolume`), so light is continuous across a change of level.
 - **Data** (about 220 bytes a probe). Each probe is 25 RGBA16F texels: nine SH coefficients, with sky and sun
-  visibility, the relocation offset and validity in their alpha, then the 64 distances. The `.plutoprobes` file holds
-  the bricks, each brick's 64 probe indices, and the texels.
+  visibility, the relocation offset and validity in their alpha, then the 64 distances. The `.plutoprobes` file
+  (version 2) holds the bricks, each brick's 64 probe indices, the texels, and the streamed-section groups below.
+  Version 1 files still load, with every brick resident.
 - **Lookup** (`AdaptiveProbeSampling.slang`). An R32Uint index: one word per top cell points at a block of entries,
   3^depth per axis, each the brick index with its level in the top two bits. Bricks are aligned to their own size, so
   the level places the brick without reading its record. Then the brick's eight probes around the receiver are
@@ -62,8 +64,20 @@ smaller box and a finer spacing. Interiors are cheap: an eight-room corridor at 
   fills the coverage they leave, faded over its blend distance at the box's faces. `selectDiffuseVolume` reports it as
   volume `PLUTO_AMBIENT_PROBE_VOLUMES`, so every path that tests for a volume (the deferred probe resolve, reflection
   occlusion, capture relighting, shadowmask sun visibility) includes it.
-- **Residency.** The whole volume is uploaded when its bake changes and stays resident. Streamed sections do not page
-  its bricks.
+- **Streamed sections.** The bake plans the layout around every triangle, the scene's own and its Streamed Sections'.
+  A node refined only for sections' geometry becomes a *fallback brick* of those sections' group. The bricks refining
+  it belong to the group. The group's probes are drawn while one of its sections is loaded, the fallback brick while
+  none is. A node with the scene's own geometry in it stays resident, even if sections add geometry there too. Probes
+  shared with resident or fallback bricks are resident; the rest page with the group (`BuildAdaptiveProbePaging`).
+- **Residency** (`AdaptiveProbeTextures`). Resident probes fill the first pages of the data texture. A page is
+  `dataWidth` probes, one band of 25 rows; with groups the width is the narrowest that fits every probe at once,
+  256 to 4096. When a section streams in, its group's probes take free pages, its bricks' records get their slots, and
+  its index entries switch from the fallback brick to its bricks. All of it is written in place
+  (`WriteTextureRows`), after the frames in flight. Unloading frees the pages and puts the fallback entries back. The
+  data texture keeps room for the largest group, or a quarter of all groups, beyond the loaded ones; when the free
+  pages still run out, both textures are created again with the loaded groups packed. Loaded sections are tracked by
+  `BakedLightingComponent::NoteSectionLoaded` and `DetachSection`, which `SceneStreaming` calls. The CPU copy of the
+  volume stays whole.
 
 ## Performance
 
@@ -83,6 +97,10 @@ geometry collection and BVH (38 s), which any bake pays.
 - One adaptive volume is drawn per scene. Several components can exist, but only the first usable one is drawn.
 - 2,097,152 probes at most. The renderer's textures take up to about 2.7 million probes and 67 million index words.
 - No hit normals: visibility uses the distance-only path, which is softer at wall edges than grids baked with normals.
+- While a section is unloaded, its fallback brick is not stitched to its neighbours, so a change of level there can
+  show a faint seam. The fallback brick's probes were baked with the section's geometry present.
+- Paging saves GPU memory only. The CPU keeps every probe of the level.
+- The probe debug view skips probes of unloaded sections, but they still count toward its sphere limit.
 
 ## Code map
 
@@ -91,7 +109,7 @@ geometry collection and BVH (38 s), which any bake pays.
 | Layout, index, lookup, stitching, file | `engine/scene/include/PlutoGE/scene/AdaptiveProbeVolume.h`, `engine/scene/src/AdaptiveProbeVolume.cpp` |
 | Component | `engine/scene/.../components/AdaptiveProbeVolumeComponent.h/.cpp` |
 | Bake | `engine/scene/src/SceneBaker.cpp` (`BuildAdaptiveProbeVolume`, `BakeProbe`) |
-| Upload | `RhiSceneRenderer::UploadAdaptiveProbeVolume` |
+| Upload and section paging | `engine/render/.../AdaptiveProbeTextures.h/.cpp`, `RhiSceneRenderer::RefreshAdaptiveProbeVolume` |
 | Frame lanes, bindings 28 (index) and 29 (data) | `BasicLighting::adaptiveProbe*`, `BasicRenderer.cpp`, `DeferredProbeIrradiance.cpp` |
 | Shaders | `engine/render/shaders/AdaptiveProbeSampling.slang`, included by `AmbientProbeSampling.slang` |
 | Editor | Inspector (`InspectorPanel.cpp`), `EditorShell::SaveAdaptiveProbes`, viewport box (`ViewportPanel.cpp`) |
@@ -101,9 +119,14 @@ geometry collection and BVH (38 s), which any bake pays.
 
 - `PlutoGEAdaptiveProbeVolumeTests`: layout around a floor, the lookup against brick bounds at 20,000 points, the
   budget (widened just enough), packing, stitching, the file round trip, and a component loading its file back
-  (and keeping it in memory when re-deserialized with the same file).
+  (and keeping it in memory when re-deserialized with the same file). `CheckSections` covers section groups: fallback
+  levels, group bricks inside their fallback, matching index entries, probe paging classes, plans without sections,
+  and the version 2 file.
 - `PlutoGEBakedLightingTests` (`CheckAdaptiveProbeBake`): a bake over a floor and a box under a Mixed sun: refined
   levels, invalid probes inside the box, sun and sky visibility under it, and no grid fitted beside it.
+  `CheckAdaptiveProbeSectionBake` bakes with a streamed section and streams it in and out.
 - `PlutoGEVulkanRhiTests --adaptive-probes` (also in `--ibl-only`): forward and deferred lighting against a CPU mirror
-  of the shader across a change of level, walls, invalid probes, grid precedence and disabling.
+  of the shader across a change of level, walls, invalid probes, grid precedence and disabling. Then section paging:
+  with a curved light field, the image before, during and after a section load must match the shader's interpolation
+  over that state's bricks. The textures must not be re-created, and pages must be freed on unload.
 - `PlutoGEVulkanRhiTests --adaptive-probe-bench`: the GPU cost above.

@@ -6,10 +6,13 @@
 #include <glm/gtc/packing.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <fstream>
 #include <functional>
+#include <map>
+#include <thread>
 #include <numeric>
 #include <unordered_map>
 #include <unordered_set>
@@ -19,7 +22,7 @@ namespace PlutoGE::scene
     namespace
     {
         constexpr std::array<char, 8> kMagic{'P', 'L', 'P', 'R', 'B', 0, 0, 0};
-        constexpr std::uint32_t kFileVersion = 1;
+        constexpr std::uint32_t kFileVersion = 2;
         constexpr int kMaxLatticeUnits = (1 << 21) - 1;
 
         void Fail(std::string *error, std::string message)
@@ -78,73 +81,166 @@ namespace PlutoGE::scene
             return std::abs(glm::dot(normal, v0)) <= radius;
         }
 
+        // Who placed geometry in a brick or node: the scene itself and/or streamed sections (sorted).
+        struct Owners
+        {
+            bool persistent = false;
+            std::vector<std::int32_t> sections;
+
+            bool Has(std::int32_t owner) const
+            {
+                return owner < 0 ? persistent : std::ranges::binary_search(sections, owner);
+            }
+            void Add(std::int32_t owner)
+            {
+                if (owner < 0)
+                {
+                    persistent = true;
+                    return;
+                }
+                const auto at = std::ranges::lower_bound(sections, owner);
+                if (at == sections.end() || *at != owner)
+                    sections.insert(at, owner);
+            }
+            void Merge(const Owners &other)
+            {
+                persistent = persistent || other.persistent;
+                for (const auto owner : other.sections)
+                    Add(owner);
+            }
+        };
+        using Occupancy = std::unordered_map<std::uint64_t, Owners>;
+
+        glm::ivec3 Unkey(std::uint64_t key)
+        {
+            return {static_cast<int>(key & 0x1FFFFF), static_cast<int>((key >> 21) & 0x1FFFFF),
+                    static_cast<int>((key >> 42) & 0x1FFFFF)};
+        }
+
+        // Level-0 bricks a triangle passes within one finest cell of, with the owners of those triangles. The
+        // separating-axis tests run over all cores: each worker takes a slice of the triangles and the slices merge.
+        Occupancy OccupiedBricks(const AdaptiveProbeVolume &volume, std::span<const glm::vec3> corners,
+                                 std::span<const std::int32_t> sections)
+        {
+            const glm::ivec3 units = volume.topResolution * volume.TopLattice();
+            const float brickWorld = kAdaptiveProbeBrickCells * volume.spacing;
+            const glm::ivec3 level0Bricks = units / kAdaptiveProbeBrickCells;
+            const float margin = volume.spacing;
+            const std::size_t triangles = corners.size() / 3;
+            const auto mark = [&](std::size_t first, std::size_t last, Occupancy &occupied)
+            {
+                for (std::size_t triangle = first; triangle < last; ++triangle)
+                {
+                    const glm::vec3 *points = &corners[triangle * 3];
+                    const std::int32_t owner = triangle < sections.size() ? sections[triangle] : -1;
+                    const glm::vec3 low = glm::min(points[0], glm::min(points[1], points[2])) - margin - volume.origin;
+                    const glm::vec3 high = glm::max(points[0], glm::max(points[1], points[2])) + margin - volume.origin;
+                    const glm::ivec3 lowBrick = glm::max(glm::ivec3(glm::floor(low / brickWorld)), glm::ivec3(0));
+                    const glm::ivec3 highBrick = glm::min(glm::ivec3(glm::floor(high / brickWorld)), level0Bricks - 1);
+                    if (glm::any(glm::lessThan(highBrick, lowBrick)))
+                        continue;
+                    const glm::vec3 half(brickWorld * 0.5f + margin);
+                    for (int z = lowBrick.z; z <= highBrick.z; ++z)
+                        for (int y = lowBrick.y; y <= highBrick.y; ++y)
+                            for (int x = lowBrick.x; x <= highBrick.x; ++x)
+                            {
+                                const glm::ivec3 brick(x, y, z);
+                                const auto found = occupied.find(Key(brick));
+                                if (found != occupied.end() && found->second.Has(owner))
+                                    continue;
+                                const glm::vec3 centre = volume.origin + (glm::vec3(brick) + 0.5f) * brickWorld;
+                                if (TriangleOverlapsBox(centre, half, points))
+                                    occupied[Key(brick)].Add(owner);
+                            }
+                }
+            };
+            // Slices of at least 4096 triangles: below that a thread costs more than it saves.
+            const std::size_t workers = std::clamp<std::size_t>(triangles / 4096, 1,
+                                                                std::max(1u, std::thread::hardware_concurrency()));
+            std::vector<Occupancy> slices(workers);
+            {
+                std::vector<std::jthread> threads;
+                for (std::size_t worker = 1; worker < workers; ++worker)
+                    threads.emplace_back([&, worker] {
+                        mark(triangles * worker / workers, triangles * (worker + 1) / workers, slices[worker]);
+                    });
+                mark(0, triangles / workers, slices[0]);
+            }
+            for (std::size_t worker = 1; worker < workers; ++worker)
+                for (auto &[key, owners] : slices[worker])
+                    slices[0][key].Merge(owners);
+            return std::move(slices[0]);
+        }
+
         // Builds the bricks and probe lattice points of one attempt; false when the lattice is too large to address.
-        bool BuildLayout(AdaptiveProbeVolume &volume, std::span<const glm::vec3> corners)
+        bool BuildLayout(AdaptiveProbeVolume &volume, std::span<const glm::vec3> corners, std::span<const std::int32_t> sections)
         {
             const int topLattice = volume.TopLattice();
             const glm::ivec3 units = volume.topResolution * topLattice;
             if (glm::any(glm::greaterThan(units, glm::ivec3(kMaxLatticeUnits))))
                 return false;
-            // Level-0 bricks a triangle passes within one finest cell of.
-            const float brickWorld = kAdaptiveProbeBrickCells * volume.spacing;
-            const glm::ivec3 level0Bricks = units / kAdaptiveProbeBrickCells;
-            const float margin = volume.spacing;
-            std::vector<std::unordered_set<std::uint64_t>> occupied(static_cast<std::size_t>(volume.levels));
-            for (std::size_t triangle = 0; triangle + 2 < corners.size(); triangle += 3)
-            {
-                const glm::vec3 *points = &corners[triangle];
-                const glm::vec3 low = glm::min(points[0], glm::min(points[1], points[2])) - margin - volume.origin;
-                const glm::vec3 high = glm::max(points[0], glm::max(points[1], points[2])) + margin - volume.origin;
-                const glm::ivec3 first = glm::max(glm::ivec3(glm::floor(low / brickWorld)), glm::ivec3(0));
-                const glm::ivec3 last = glm::min(glm::ivec3(glm::floor(high / brickWorld)), level0Bricks - 1);
-                if (glm::any(glm::lessThan(last, first)))
-                    continue;
-                const glm::vec3 half(brickWorld * 0.5f + margin);
-                for (int z = first.z; z <= last.z; ++z)
-                    for (int y = first.y; y <= last.y; ++y)
-                        for (int x = first.x; x <= last.x; ++x)
-                        {
-                            const glm::ivec3 brick(x, y, z);
-                            if (occupied[0].contains(Key(brick)))
-                                continue;
-                            const glm::vec3 centre = volume.origin + (glm::vec3(brick) + 0.5f) * brickWorld;
-                            if (TriangleOverlapsBox(centre, half, points))
-                                occupied[0].insert(Key(brick));
-                        }
-            }
-            // A node of level l (in level-l brick units) holds geometry when a level-0 brick inside it does.
+            const bool sectioned = std::ranges::any_of(sections, [](std::int32_t owner) { return owner >= 0; });
+            std::vector<Occupancy> occupied(static_cast<std::size_t>(volume.levels));
+            occupied[0] = OccupiedBricks(volume, corners, sections);
+            // A node of level l (in level-l brick units) holds the geometry of the level-0 bricks inside it.
             for (int level = 1; level < volume.levels; ++level)
             {
                 const int scale = Pow3(level);
-                for (const auto key : occupied[0])
-                {
-                    const glm::ivec3 brick(static_cast<int>(key & 0x1FFFFF), static_cast<int>((key >> 21) & 0x1FFFFF),
-                                           static_cast<int>((key >> 42) & 0x1FFFFF));
-                    occupied[static_cast<std::size_t>(level)].insert(Key(brick / scale));
-                }
+                auto &nodes = occupied[static_cast<std::size_t>(level)];
+                for (const auto &[key, owners] : occupied[0])
+                    nodes[Key(Unkey(key) / scale)].Merge(owners);
             }
             volume.bricks.clear();
-            const std::function<void(int, glm::ivec3)> visit = [&](int level, glm::ivec3 node)
+            volume.groups.clear();
+            std::map<std::vector<std::int32_t>, std::int32_t> groups;
+            const auto groupOf = [&](const std::vector<std::int32_t> &owners) {
+                const auto [found, added] = groups.try_emplace(owners, static_cast<std::int32_t>(volume.groups.size()));
+                if (added)
+                    volume.groups.push_back({std::vector<std::uint32_t>(owners.begin(), owners.end())});
+                return found->second;
+            };
+            // `group` is that of the fallback brick above (-1: none). A node refined for streamed sections' geometry
+            // alone is a fallback brick of their group, and the bricks refining it belong to the group.
+            const std::function<void(int, glm::ivec3, std::int32_t)> visit = [&](int level, glm::ivec3 node, std::int32_t group)
             {
-                if (level > 0 && occupied[static_cast<std::size_t>(level)].contains(Key(node)))
+                const Owners *owners = nullptr;
+                if (level > 0)
+                    if (const auto found = occupied[static_cast<std::size_t>(level)].find(Key(node));
+                        found != occupied[static_cast<std::size_t>(level)].end())
+                        owners = &found->second;
+                const glm::ivec3 lattice = node * Pow3(level + 1);
+                if (owners && sectioned && group < 0 && !owners->persistent)
+                {
+                    group = groupOf(owners->sections);
+                    volume.bricks.push_back({lattice, level, group, true});
+                }
+                if (owners)
                 {
                     for (int z = 0; z < 3; ++z)
                         for (int y = 0; y < 3; ++y)
                             for (int x = 0; x < 3; ++x)
-                                visit(level - 1, node * 3 + glm::ivec3(x, y, z));
+                                visit(level - 1, node * 3 + glm::ivec3(x, y, z), group);
                     return;
                 }
-                volume.bricks.push_back({node * Pow3(level + 1), level});
+                volume.bricks.push_back({lattice, level, group, false});
             };
             for (int z = 0; z < volume.topResolution.z; ++z)
                 for (int y = 0; y < volume.topResolution.y; ++y)
                     for (int x = 0; x < volume.topResolution.x; ++x)
-                        visit(volume.levels - 1, {x, y, z});
-            // Shared lattice points are one probe.
-            std::unordered_map<std::uint64_t, std::uint32_t> probes;
-            probes.reserve(volume.bricks.size() * 27);
+                        visit(volume.levels - 1, {x, y, z}, -1);
+            // Shared lattice points are one probe: an open-addressed table of lattice keys with room for every brick's
+            // 64 points, so it never fills (bricks share most of theirs: it stays under half full). About four times
+            // faster than a node-based map at millions of probes.
+            std::size_t capacity = 64;
+            while (capacity < volume.bricks.size() * 64)
+                capacity *= 2;
+            constexpr std::uint64_t EmptyKey = ~std::uint64_t(0);
+            std::vector<std::uint64_t> keys(capacity, EmptyKey);
+            std::vector<std::uint32_t> values(capacity);
+            const int shift = 64 - std::countr_zero(capacity);
             volume.brickProbes.resize(volume.bricks.size() * 64);
             volume.probeLattice.clear();
+            volume.probeLattice.reserve(volume.bricks.size() * 30);
             for (std::size_t brick = 0; brick < volume.bricks.size(); ++brick)
             {
                 const auto &record = volume.bricks[brick];
@@ -154,13 +250,47 @@ namespace PlutoGE::scene
                         for (int i = 0; i < 4; ++i)
                         {
                             const glm::ivec3 lattice = record.lattice + glm::ivec3(i, j, k) * cell;
-                            const auto [found, added] = probes.try_emplace(Key(lattice), static_cast<std::uint32_t>(volume.probeLattice.size()));
-                            if (added)
+                            const std::uint64_t key = Key(lattice);
+                            std::size_t slot = static_cast<std::size_t>((key * 0x9E3779B97F4A7C15ull) >> shift);
+                            while (keys[slot] != key && keys[slot] != EmptyKey)
+                                slot = (slot + 1) & (capacity - 1);
+                            if (keys[slot] == EmptyKey)
+                            {
+                                keys[slot] = key;
+                                values[slot] = static_cast<std::uint32_t>(volume.probeLattice.size());
                                 volume.probeLattice.push_back(lattice);
-                            volume.brickProbes[brick * 64 + i + 4 * (j + 4 * k)] = found->second;
+                            }
+                            volume.brickProbes[brick * 64 + i + 4 * (j + 4 * k)] = values[slot];
                         }
             }
             return true;
+        }
+
+        // Calls `visit` with each entry word (an index into `words`, the top cells' words already written) the brick covers.
+        template <typename Visit>
+        void ForEachBrickEntry(const AdaptiveProbeVolume &volume, const std::vector<std::uint32_t> &words, std::size_t brick,
+                               Visit &&visit)
+        {
+            const int topLattice = volume.TopLattice();
+            const glm::ivec3 resolution = volume.topResolution;
+            const auto &record = volume.bricks[brick];
+            const glm::ivec3 topCell = glm::clamp(record.lattice / topLattice, glm::ivec3(0), resolution - 1);
+            const std::size_t top = static_cast<std::size_t>(topCell.x) +
+                resolution.x * (static_cast<std::size_t>(topCell.y) + resolution.y * topCell.z);
+            const int depth = static_cast<int>(words[top] & 3u);
+            const std::size_t block = words[top] >> 2;
+            const int n = Pow3(depth);
+            const int entry = topLattice / n;
+            const glm::ivec3 topOrigin = (record.lattice / topLattice) * topLattice;
+            const glm::ivec3 first = (record.lattice - topOrigin) / entry;
+            const int span = std::max(Pow3(record.level + 1) / entry, 1);
+            for (int z = 0; z < span; ++z)
+                for (int y = 0; y < span; ++y)
+                    for (int x = 0; x < span; ++x)
+                    {
+                        const glm::ivec3 e = first + glm::ivec3(x, y, z);
+                        visit(block + static_cast<std::size_t>(e.x) + n * (static_cast<std::size_t>(e.y) + n * e.z));
+                    }
         }
 
         // Trilinear lighting of brick `brick` at lattice point `lattice` over its valid probes; false without one.
@@ -214,7 +344,10 @@ namespace PlutoGE::scene
             probeLattice.size() > kAdaptiveProbeMaxCount ||
             probeTexels.size() != probeLattice.size() * kAdaptiveProbeTexels * 4)
             return false;
-        return std::ranges::all_of(brickProbes, [&](std::uint32_t probe) { return probe < probeLattice.size(); });
+        const bool bricksValid = std::ranges::all_of(bricks, [&](const AdaptiveProbeBrick &brick) {
+            return brick.group >= -1 && brick.group < static_cast<std::int32_t>(groups.size()) && (!brick.fallback || brick.group >= 0);
+        });
+        return bricksValid && std::ranges::all_of(brickProbes, [&](std::uint32_t probe) { return probe < probeLattice.size(); });
     }
 
     AdaptiveProbe AdaptiveProbeVolume::GetProbe(std::size_t index) const
@@ -265,7 +398,8 @@ namespace PlutoGE::scene
     }
 
     std::optional<AdaptiveProbeVolume> PlanAdaptiveProbeVolume(const AdaptiveProbeLayoutSettings &settings,
-                                                               std::span<const glm::vec3> triangleCorners, std::string *message)
+                                                               std::span<const glm::vec3> triangleCorners, std::string *message,
+                                                               std::span<const std::int32_t> triangleSections)
     {
         AdaptiveProbeVolume volume;
         volume.origin = settings.origin;
@@ -280,7 +414,7 @@ namespace PlutoGE::scene
             candidate.spacing = spacing;
             const float topWorld = static_cast<float>(candidate.TopLattice()) * spacing;
             candidate.topResolution = glm::max(glm::ivec3(glm::ceil(size / topWorld)), glm::ivec3(1));
-            const bool built = BuildLayout(candidate, triangleCorners);
+            const bool built = BuildLayout(candidate, triangleCorners, triangleSections);
             count = built ? candidate.ProbeCount() : 0;
             if (!built || count > budget)
                 return std::nullopt;
@@ -356,25 +490,10 @@ namespace PlutoGE::scene
             return {};
         index.words.resize(offset, 0xFFFFFFFFu);
         for (std::size_t brick = 0; brick < volume.bricks.size(); ++brick)
-        {
-            const auto &record = volume.bricks[brick];
-            const std::size_t top = topIndex(record.lattice);
-            const int depth = static_cast<int>(index.words[top] & 3u);
-            const std::size_t block = index.words[top] >> 2;
-            const int n = Pow3(depth);
-            const int entry = topLattice / n;
-            const glm::ivec3 topOrigin = (record.lattice / topLattice) * topLattice;
-            const glm::ivec3 first = (record.lattice - topOrigin) / entry;
-            const int span = std::max(Pow3(record.level + 1) / entry, 1);
-            for (int z = 0; z < span; ++z)
-                for (int y = 0; y < span; ++y)
-                    for (int x = 0; x < span; ++x)
-                    {
-                        const glm::ivec3 e = first + glm::ivec3(x, y, z);
-                        index.words[block + static_cast<std::size_t>(e.x) + n * (static_cast<std::size_t>(e.y) + n * e.z)] =
-                            static_cast<std::uint32_t>(brick) | (static_cast<std::uint32_t>(record.level) << 30);
-                    }
-        }
+            if (!volume.bricks[brick].fallback)
+                ForEachBrickEntry(volume, index.words, brick, [&](std::size_t entry) {
+                    index.words[entry] = AdaptiveProbeEntryWord(volume, brick);
+                });
         index.bricksBase = static_cast<std::uint32_t>(index.words.size());
         index.words.reserve(index.words.size() + volume.bricks.size() * kAdaptiveProbeBrickRecord);
         for (std::size_t brick = 0; brick < volume.bricks.size(); ++brick)
@@ -388,6 +507,42 @@ namespace PlutoGE::scene
                                volume.brickProbes.begin() + static_cast<std::ptrdiff_t>(brick * 64 + 64));
         }
         return index;
+    }
+
+    std::vector<std::uint32_t> AdaptiveProbeBrickEntries(const AdaptiveProbeVolume &volume, const AdaptiveProbeIndex &index,
+                                                         std::size_t brick)
+    {
+        std::vector<std::uint32_t> entries;
+        if (brick < volume.bricks.size() && !index.words.empty())
+            ForEachBrickEntry(volume, index.words, brick, [&](std::size_t entry) {
+                entries.push_back(static_cast<std::uint32_t>(entry));
+            });
+        return entries;
+    }
+
+    AdaptiveProbePaging BuildAdaptiveProbePaging(const AdaptiveProbeVolume &volume)
+    {
+        AdaptiveProbePaging paging;
+        paging.groups.resize(volume.groups.size());
+        // Per probe: -2 unused so far, -1 always resident, otherwise the one group whose loaded bricks use it.
+        std::vector<std::int32_t> owner(volume.ProbeCount(), -2);
+        for (std::size_t brick = 0; brick < volume.bricks.size(); ++brick)
+        {
+            const auto &record = volume.bricks[brick];
+            const bool paged = record.group >= 0 && !record.fallback;
+            if (record.group >= 0 && static_cast<std::size_t>(record.group) < paging.groups.size())
+                (record.fallback ? paging.groups[record.group].fallbacks : paging.groups[record.group].bricks)
+                    .push_back(static_cast<std::uint32_t>(brick));
+            for (std::size_t probe = 0; probe < 64; ++probe)
+            {
+                auto &probeOwner = owner[volume.brickProbes[brick * 64 + probe]];
+                const std::int32_t wanted = paged ? record.group : -1;
+                probeOwner = probeOwner == -2 || probeOwner == wanted ? wanted : -1;
+            }
+        }
+        for (std::size_t probe = 0; probe < owner.size(); ++probe)
+            (owner[probe] >= 0 ? paging.groups[owner[probe]].probes : paging.residentProbes).push_back(static_cast<std::uint32_t>(probe));
+        return paging;
     }
 
     AdaptiveProbeCell FindAdaptiveProbeCell(const AdaptiveProbeVolume &volume, const AdaptiveProbeIndex &index,
@@ -472,7 +627,11 @@ namespace PlutoGE::scene
 
     bool WriteAdaptiveProbeFile(const std::filesystem::path &path, const AdaptiveProbeVolume &volume, std::string *error)
     {
-        if (!volume.IsValid())
+        const bool groupsNamed = std::ranges::all_of(volume.groups, [&](const AdaptiveProbeGroup &group) {
+            return !group.sections.empty() &&
+                   std::ranges::all_of(group.sections, [&](std::uint32_t section) { return section < volume.sections.size(); });
+        });
+        if (!volume.IsValid() || !groupsNamed)
         {
             Fail(error, "Invalid adaptive probe volume.");
             return false;
@@ -506,6 +665,24 @@ namespace PlutoGE::scene
                        static_cast<std::streamsize>(volume.brickProbes.size() * sizeof(std::uint32_t)));
             file.write(reinterpret_cast<const char *>(volume.probeTexels.data()),
                        static_cast<std::streamsize>(volume.probeTexels.size() * sizeof(std::uint16_t)));
+            put(static_cast<std::uint32_t>(volume.sections.size()));
+            for (const auto &section : volume.sections)
+            {
+                put(static_cast<std::uint32_t>(section.size()));
+                file.write(section.data(), static_cast<std::streamsize>(section.size()));
+            }
+            put(static_cast<std::uint32_t>(volume.groups.size()));
+            for (const auto &group : volume.groups)
+            {
+                put(static_cast<std::uint32_t>(group.sections.size()));
+                for (const auto section : group.sections)
+                    put(section);
+            }
+            for (const auto &brick : volume.bricks)
+            {
+                put(static_cast<std::int32_t>(brick.group));
+                put(static_cast<std::uint32_t>(brick.fallback ? 1u : 0u));
+            }
             if (!file)
             {
                 Fail(error, "Could not write " + temporary.string());
@@ -541,7 +718,7 @@ namespace PlutoGE::scene
         std::uint32_t version = 0;
         file.read(magic.data(), magic.size());
         get(version);
-        if (!file || magic != kMagic || version != kFileVersion)
+        if (!file || magic != kMagic || version < 1 || version > kFileVersion)
         {
             Fail(error, path.string() + " is not an adaptive probe volume of a supported version.");
             return std::nullopt;
@@ -582,6 +759,66 @@ namespace PlutoGE::scene
         volume.probeTexels.resize(static_cast<std::size_t>(probes) * kAdaptiveProbeTexels * 4);
         file.read(reinterpret_cast<char *>(volume.probeTexels.data()),
                   static_cast<std::streamsize>(volume.probeTexels.size() * sizeof(std::uint16_t)));
+        if (version >= 2)
+        {
+            // Streamed sections, their groups and each brick's group.
+            std::uint32_t sections = 0, groups = 0;
+            get(sections);
+            if (!file || sections > bricks)
+            {
+                Fail(error, path.string() + " has an unsupported section list.");
+                return std::nullopt;
+            }
+            volume.sections.resize(sections);
+            for (auto &section : volume.sections)
+            {
+                std::uint32_t length = 0;
+                get(length);
+                if (!file || length > 4096)
+                {
+                    Fail(error, path.string() + " has an unsupported section name.");
+                    return std::nullopt;
+                }
+                section.resize(length);
+                file.read(section.data(), length);
+            }
+            get(groups);
+            if (!file || groups > bricks)
+            {
+                Fail(error, path.string() + " has an unsupported group list.");
+                return std::nullopt;
+            }
+            volume.groups.resize(groups);
+            for (auto &group : volume.groups)
+            {
+                std::uint32_t count = 0;
+                get(count);
+                if (!file || count == 0 || count > sections)
+                {
+                    Fail(error, path.string() + " has an unsupported group.");
+                    return std::nullopt;
+                }
+                group.sections.resize(count);
+                for (auto &section : group.sections)
+                {
+                    get(section);
+                    if (section >= sections)
+                    {
+                        Fail(error, path.string() + " has a group naming a missing section.");
+                        return std::nullopt;
+                    }
+                }
+            }
+            for (auto &brick : volume.bricks)
+            {
+                std::int32_t group = -1;
+                std::uint32_t flags = 0;
+                get(group);
+                get(flags);
+                brick.group = group;
+                brick.fallback = (flags & 1u) != 0;
+            }
+        }
         if (!file)
         {
             Fail(error, path.string() + " is truncated.");

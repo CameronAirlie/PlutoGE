@@ -305,5 +305,16 @@ Not verified:
   component's file back is tested in `PlutoGEAdaptiveProbeVolumeTests`.)
 - Basin's adaptive lighting on screen, or its GPU cost (only the corridor benchmark was timed).
 
-Left out: fog does not read the adaptive volume's sky visibility; probe debug spheres show grids only; bricks are not
-paged with streamed sections; the layout pass is single-threaded.
+Follow-ups, all done:
+- Fog reads the adaptive volume's sky visibility (ab38ac58). That work also fixed fog's frame prefix, misread since
+  Phase 1 raised the capture count.
+- Probe debug spheres show adaptive probes, include the live sky, and spend their limit only on probes in front of the
+  camera (b63d8bf1).
+- Bricks page with streamed sections. A node refined only for sections' geometry becomes a fallback brick, drawn while
+  none of its sections is loaded. The bricks refining it page in with a section (`AdaptiveProbeTextures`: free pages,
+  rewritten records and index entries, no re-creation). The `.plutoprobes` format is now version 2. Both textures were
+  also created with a full mip chain they never read; they now have one level.
+- The layout's triangle pass runs on all cores, and shared probes are found with a flat hash table. A
+  200,000-triangle, 2-million-probe plan went from about 750 to about 160 ms: the probe table from 440 to 116 ms, the
+  triangle pass from 52 to 35 ms on mesh-ordered triangles. On randomly ordered triangles the threaded pass is slower,
+  because merging the workers' maps costs more than it saves.

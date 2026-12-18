@@ -432,6 +432,7 @@ namespace PlutoGE::scene
                                                     const BakeAccelerationStructure &acceleration,
                                                     const std::unordered_map<render::Texture *, CpuTextureData> &textureCache,
                                                     const std::vector<glm::vec3> &environment,
+                                                    const std::vector<std::string> &sectionReferences,
                                                     const std::shared_ptr<std::atomic<bool>> &cancelRequested)
         {
             AdaptiveBakeOutput output;
@@ -442,16 +443,26 @@ namespace PlutoGE::scene
             const auto planStart = std::chrono::steady_clock::now();
             std::vector<glm::vec3> corners;
             corners.reserve(triangles.size() * 3);
+            // A streamed section's triangles (lightmapGroup: its index + 1) refine bricks that page with it.
+            std::vector<std::int32_t> owners;
+            owners.reserve(triangles.size());
             for (const auto &triangle : triangles)
+            {
                 corners.insert(corners.end(), std::begin(triangle.worldPositions), std::end(triangle.worldPositions));
-            auto planned = PlanAdaptiveProbeVolume(request.layout, corners, &output.message);
+                owners.push_back(triangle.lightmapGroup > 0 && triangle.lightmapGroup <= sectionReferences.size()
+                    ? static_cast<std::int32_t>(triangle.lightmapGroup - 1) : -1);
+            }
+            auto planned = PlanAdaptiveProbeVolume(request.layout, corners, &output.message, owners);
             LogBakeTiming("Adaptive probe layout", planStart);
             if (!planned)
                 return output;
             auto &volume = *planned;
+            if (!volume.groups.empty())
+                volume.sections = sectionReferences;
             LogBakeMessage("Adaptive probe volume: " + std::to_string(volume.ProbeCount()) + " probe(s) in " +
                            std::to_string(volume.bricks.size()) + " brick(s), " + std::to_string(volume.levels) +
-                           " level(s), finest spacing " + std::to_string(volume.spacing) + ".");
+                           " level(s), finest spacing " + std::to_string(volume.spacing) + ", " +
+                           std::to_string(volume.groups.size()) + " streamed section group(s).");
             const auto probeDirections = GenerateSphereDirections(std::clamp(settings.probeDirectionCount, 64, 4096));
             const float clearance = std::clamp(settings.probeSurfaceClearance, 0.001f, std::min(0.05f, volume.spacing * 0.1f));
             const float maxRay = glm::length(volume.size);
@@ -792,6 +803,8 @@ namespace PlutoGE::scene
                     if (output.componentVolumes.empty()) output.probeVolume=volume;
                     output.componentVolumes.push_back({request.section,request.entity,std::move(volume)});
                 }
+                std::vector<std::string> sectionReferences;
+                for (const auto &section : preparedBake.sections) sectionReferences.push_back(section.reference);
                 for (const auto &request : preparedBake.adaptiveRequests) {
                     if (IsBakeCancelled(cancelRequested)) break;
                     const auto environment=preparedBake.probeEnvironments.find(std::clamp(request.settings.probeDirectionCount,64,4096));
@@ -800,7 +813,8 @@ namespace PlutoGE::scene
                         ? &preparedBake.lights[static_cast<std::size_t>(preparedBake.shadowMaskLight)] : nullptr;
                     output.adaptiveVolumes.push_back(BuildAdaptiveProbeVolume(request, preparedBake.lights, sun,
                         preparedBake.triangles, preparedBake.acceleration, preparedBake.albedoTextureCache,
-                        environment!=preparedBake.probeEnvironments.end() ? environment->second : emptyEnvironment, cancelRequested));
+                        environment!=preparedBake.probeEnvironments.end() ? environment->second : emptyEnvironment,
+                        sectionReferences, cancelRequested));
                 }
                 LogBakeTiming("Probe volume", probeBakeStart);
                 if (IsBakeCancelled(cancelRequested))

@@ -6130,7 +6130,7 @@ namespace PlutoGE::render::rhi::vulkan
             const auto &descriptor = texture.descriptor;
             const bool sampled = descriptor.usage == TextureUsage::Sampled || descriptor.sampled;
             const bool uncompressed = descriptor.format == Format::R8G8B8A8Unorm || descriptor.format == Format::R8G8B8A8Srgb ||
-                descriptor.format == Format::R32Float || descriptor.format == Format::R32G32Float ||
+                descriptor.format == Format::R32Float || descriptor.format == Format::R32Uint || descriptor.format == Format::R32G32Float ||
                 descriptor.format == Format::R16G16Float || descriptor.format == Format::R16G16B16A16Float || descriptor.format == Format::R32G32B32A32Float;
             return sampled && uncompressed && texture.mipLevels == 1 && descriptor.depth == 1 && layer < std::max(texture.arrayLayers, 1u) &&
                    !descriptor.storage && rowCount > 0 && firstRow < descriptor.height && rowCount <= descriptor.height - firstRow &&

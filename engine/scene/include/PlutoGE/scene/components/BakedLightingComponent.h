@@ -215,6 +215,13 @@ namespace PlutoGE::scene
         // Frees an unloaded (or cancelled) section's slots; its meshes are gone with it.
         void DetachSection(SceneSectionID id);
         std::size_t GetAttachedSectionCount() const { return m_attached.size(); }
+        // Streamed sections loaded now, by their scene file (SceneStreaming notes each as it activates; DetachSection
+        // forgets it). The adaptive probe volume draws the bricks of loaded sections (AdaptiveProbeVolume.h).
+        void NoteSectionLoaded(SceneSectionID id, std::filesystem::path path);
+        // Whether the section a Streamed Sections reference names is loaded.
+        bool IsStreamedSectionLoaded(const std::string &reference) const;
+        // Changes when a section is loaded or unloaded.
+        std::uint64_t GetLoadedSectionsRevision() const { return m_loadedSectionsRevision; }
 
         // The pages the renderer holds now, and the revision that changes when they do.
         const render::LightmapResidency &GetResidency() const { return m_residency; }
@@ -244,6 +251,8 @@ namespace PlutoGE::scene
 
         std::vector<std::string> m_streamedSections;
         std::unordered_map<SceneSectionID, AttachedSection> m_attached;
+        std::unordered_map<SceneSectionID, std::filesystem::path> m_loadedSections;
+        std::uint64_t m_loadedSectionsRevision = 0;
         LightmapRectMap m_sectionRects; // loaded sections' rects, keyed by their loaded entities, already in slots
         render::LightmapResidency m_residency;
         std::shared_ptr<render::LightmapUploadLedger> m_uploads = std::make_shared<render::LightmapUploadLedger>();

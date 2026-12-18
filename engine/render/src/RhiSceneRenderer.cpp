@@ -418,13 +418,52 @@ namespace PlutoGE::render
         m_iblCaptures.clear();
         m_diffuseProbeAtlas = {};
         m_diffuseProbeScene = nullptr;
-        m_adaptiveProbeIndex = {};
-        m_adaptiveProbeData = {};
+        m_adaptiveProbes.Reset();
         m_adaptiveProbeSource.reset();
+        m_adaptiveProbeSections = nullptr;
         m_meshes.clear();
         m_skinningCache = std::make_shared<SkinningCache>();
         m_reusedSkinningFrame.reset();
         m_borrowedSkinningCache = false;
+    }
+
+    void RhiSceneRenderer::RefreshAdaptiveProbeVolume(const scene::Scene *scene)
+    {
+        const auto *component = scene ? scene->GetActiveAdaptiveProbeVolume() : nullptr;
+        const auto volume = component ? component->GetBakedVolume() : nullptr;
+        if (!volume || !m_device)
+            return;
+        // Which of the volume's streamed-section groups have a section loaded, asked only when the loaded sections or
+        // the bake change.
+        const auto *baked = scene->GetBakedLighting();
+        const std::uint64_t revision = baked ? baked->GetLoadedSectionsRevision() : 0;
+        const bool sourceChanged = volume != m_adaptiveProbeSource;
+        if (!sourceChanged && baked == m_adaptiveProbeSections && revision == m_adaptiveProbeSectionsRevision)
+            return;
+        m_adaptiveProbeSections = baked;
+        m_adaptiveProbeSectionsRevision = revision;
+        std::vector<bool> loaded(volume->groups.size(), false);
+        if (baked)
+            for (std::size_t group = 0; group < loaded.size(); ++group)
+                for (const auto section : volume->groups[group].sections)
+                    if (section < volume->sections.size() && baked->IsStreamedSectionLoaded(volume->sections[section]))
+                    {
+                        loaded[group] = true;
+                        break;
+                    }
+        if (sourceChanged)
+        {
+            m_adaptiveProbeSource = volume;
+            m_adaptiveProbeFailed = !m_adaptiveProbes.Upload(*m_device, volume, loaded);
+        }
+        else if (!m_adaptiveProbeFailed)
+            m_adaptiveProbeFailed = !m_adaptiveProbes.Update(*m_device, loaded);
+        if (m_adaptiveProbeFailed)
+            return;
+        m_adaptiveProbeLanes[0] = glm::vec4(volume->origin, volume->spacing);
+        m_adaptiveProbeLanes[1] = glm::vec4(glm::vec3(volume->topResolution), static_cast<float>(volume->TopLattice()));
+        m_adaptiveProbeLanes[2] = glm::vec4(std::bit_cast<float>(m_adaptiveProbes.DataWidth()),
+                                            std::bit_cast<float>(m_adaptiveProbes.BricksBase()), 0.0f, 0.0f);
     }
 
     void RhiSceneRenderer::UploadAdaptiveProbeVolume(const scene::Scene *scene, BasicLighting &lighting)
@@ -436,67 +475,11 @@ namespace PlutoGE::render
         if (!component)
             return;
         const auto &volume = component->GetBakedVolume();
-        if (volume != m_adaptiveProbeSource)
-        {
-            m_adaptiveProbeSource = volume;
-            m_adaptiveProbeIndex = {};
-            m_adaptiveProbeData = {};
-            m_adaptiveProbeFailed = true;
-            // Index words and probes go in rows of at most 4096 (AdaptiveProbeSampling.slang), within the 16384 rows
-            // every Vulkan device samples.
-            constexpr std::uint32_t RowWidth = 4096, MaxRows = 16384;
-            const auto index = scene::BuildAdaptiveProbeIndex(*volume);
-            const std::size_t probes = volume->ProbeCount();
-            const std::size_t indexRows = (index.words.size() + RowWidth - 1) / RowWidth;
-            const std::uint32_t dataWidth = static_cast<std::uint32_t>(std::min<std::size_t>(probes, RowWidth));
-            const std::size_t dataRows = dataWidth ? (probes + dataWidth - 1) / dataWidth * scene::kAdaptiveProbeTexels : 0;
-            if (index.words.empty() || probes == 0 || indexRows > MaxRows || dataRows > MaxRows)
-            {
-                std::cerr << "Adaptive probe volume of " << probes
-                          << " probes does not fit the renderer's textures; it is not drawn.\n";
-                return;
-            }
-            const std::uint32_t indexWidth = static_cast<std::uint32_t>(std::min<std::size_t>(index.words.size(), RowWidth));
-            std::vector<std::uint32_t> words(index.words);
-            words.resize(indexRows * indexWidth, 0xFFFFFFFFu);
-            rhi::TextureDescriptor indexDescriptor{indexWidth, static_cast<std::uint32_t>(indexRows), rhi::Format::R32Uint,
-                                                   rhi::TextureUsage::Sampled, "Adaptive probe volume index"};
-            // A probe's texels form a column: x = probe % width, y = probe / width * texels + texel.
-            constexpr std::size_t Texels = scene::kAdaptiveProbeTexels;
-            std::vector<std::uint16_t> texels(static_cast<std::size_t>(dataWidth) * dataRows * 4, 0);
-            for (std::size_t probe = 0; probe < probes; ++probe)
-                for (std::size_t texel = 0; texel < Texels; ++texel)
-                {
-                    const std::size_t row = probe / dataWidth * Texels + texel;
-                    std::copy_n(volume->probeTexels.begin() + static_cast<std::ptrdiff_t>((probe * Texels + texel) * 4), 4,
-                                texels.begin() + static_cast<std::ptrdiff_t>((row * dataWidth + probe % dataWidth) * 4));
-                }
-            // Without baked sky visibility the probes read as open sky (share 1, no gradient), so fog keeps the frame's
-            // sky light (FogAmbientVolumes.slang). Surfaces ignore it: their live sky and occlusion lanes are 0 then.
-            if (!volume->hasSkyVisibility)
-                for (std::size_t probe = 0; probe < probes; ++probe)
-                    for (std::size_t texel = 0; texel < 4; ++texel)
-                    {
-                        const std::size_t row = probe / dataWidth * Texels + texel;
-                        texels[(row * dataWidth + probe % dataWidth) * 4 + 3] = texel == 0 ? 0x3C00 : 0; // half 1, 0
-                    }
-            rhi::TextureDescriptor dataDescriptor{dataWidth, static_cast<std::uint32_t>(dataRows),
-                                                  rhi::Format::R16G16B16A16Float, rhi::TextureUsage::Sampled,
-                                                  "Adaptive probe volume data"};
-            m_adaptiveProbeIndex = rhi::Texture(*m_device, m_device->CreateTexture(indexDescriptor,
-                                                                                    std::as_bytes(std::span(words))));
-            m_adaptiveProbeData = rhi::Texture(*m_device, m_device->CreateTexture(dataDescriptor,
-                                                                                   std::as_bytes(std::span(texels))));
-            m_adaptiveProbeLanes[0] = glm::vec4(volume->origin, volume->spacing);
-            m_adaptiveProbeLanes[1] = glm::vec4(glm::vec3(volume->topResolution), static_cast<float>(volume->TopLattice()));
-            m_adaptiveProbeLanes[2] = glm::vec4(std::bit_cast<float>(dataWidth), std::bit_cast<float>(index.bricksBase),
-                                                0.0f, 0.0f);
-            m_adaptiveProbeFailed = false;
-        }
-        if (m_adaptiveProbeFailed || !m_adaptiveProbeIndex || !m_adaptiveProbeData)
+        RefreshAdaptiveProbeVolume(scene);
+        if (!volume || volume != m_adaptiveProbeSource || m_adaptiveProbeFailed || !m_adaptiveProbes.Ready())
             return;
-        lighting.adaptiveProbeIndex = m_adaptiveProbeIndex.Get();
-        lighting.adaptiveProbeData = m_adaptiveProbeData.Get();
+        lighting.adaptiveProbeIndex = m_adaptiveProbes.Index();
+        lighting.adaptiveProbeData = m_adaptiveProbes.Data();
         lighting.adaptiveProbe = m_adaptiveProbeLanes;
         // As AmbientVolumeSky: the live sky only where the bake left it out, reflection occlusion only with visibility.
         lighting.adaptiveProbe[2].z = volume->hasSkyVisibility && volume->skyIrradianceScale > 0.0f
@@ -522,9 +505,9 @@ namespace PlutoGE::render
         m_iblCaptures.clear();
         m_diffuseProbeAtlas = {};
         m_diffuseProbeScene = nullptr;
-        m_adaptiveProbeIndex = {};
-        m_adaptiveProbeData = {};
+        m_adaptiveProbes.Reset();
         m_adaptiveProbeSource.reset();
+        m_adaptiveProbeSections = nullptr;
         m_meshes.clear();
         m_skinningCache = std::make_shared<SkinningCache>();
         m_reusedSkinningFrame.reset();
@@ -2110,6 +2093,15 @@ namespace PlutoGE::render
                     const int resident = sceneIndex < m_residentCaptureIndices.size() ? m_residentCaptureIndices[sceneIndex] : -1;
                     draw.probeDebug.y = resident >= 0 ? static_cast<float>(resident) : static_cast<float>(PLUTO_MAX_IBL_CAPTURES);
                 }
+                // Adaptive probes name their probe; the shaders read its data slot, and a probe of a streamed section that
+                // is not loaded has none (RefreshAdaptiveProbeVolume ran for this frame).
+                if (command.probeDebug.x > 3.5f)
+                {
+                    const auto slot = m_adaptiveProbes.Slot(static_cast<std::uint32_t>(std::max(command.probeDebug.y, 0.0f)));
+                    if (slot == AdaptiveProbeTextures::NoSlot)
+                        continue;
+                    draw.probeDebug.y = static_cast<float>(slot);
+                }
                 draw.lightmap = command.lightmap;
                 if (command.probeDebug.x > 0) draw.contributesToGi = false;
                 draw.castsShadow = draw.castsShadow && command.castsShadow;
@@ -3453,6 +3445,7 @@ namespace PlutoGE::render
         // Then the captures this frame holds, and the GPU prefilter of baked ones whose atlas is missing or stale, in the
         // same recording ahead of the frame's copies into its capture array.
         SelectResidentCaptures(scene, cameraData, lighting);
+        RefreshAdaptiveProbeVolume(lighting.localIblEnabled ? scene : nullptr);
         if (m_bakedCapturePrefilter && scene)
         {
             bool prefiltering = false;

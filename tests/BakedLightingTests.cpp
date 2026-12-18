@@ -1414,6 +1414,91 @@ namespace
                   << " bricks, " << volume.MemoryBytes() / 1024 << " KB, " << seconds << " s\n";
     }
 
+    void CheckAdaptiveProbeSectionBake()
+    {
+        // A streamed section's geometry refines bricks of the level's adaptive volume that page with the section: the
+        // bake names the section, and streaming it in and out is what the renderer asks about.
+        using assets::Project;
+        auto &assets = core::Engine::GetInstance().GetAssetManager();
+        const std::string cubeReference(Project::kBuiltinCubeMeshReference);
+        auto *cube = assets.LoadMeshAsset(cubeReference);
+        const auto directory = std::filesystem::temp_directory_path() / "PlutoGEBakedLightingTests";
+        std::filesystem::create_directories(directory);
+        const auto sectionPath = (directory / "adaptive_section.plutoscene").generic_string();
+        {
+            // A ledge high in the volume's far corner, in a top cell the floor and box do not reach.
+            scene::Scene section;
+            auto block = std::make_unique<scene::Entity>();
+            block->SetName("Section Ledge");
+            block->SetPosition({5.25f, 6.5f, -5.25f});
+            block->SetScale(glm::vec3(0.5f));
+            auto *mesh = block->CreateComponent<scene::MeshComponent>(scene::MeshComponentConfig{
+                .mesh = cube, .material = assets.LoadMaterialAsset(std::string(Project::kBuiltinDefaultShadedMaterialReference))});
+            mesh->SetMeshAssetReference(cubeReference);
+            mesh->SetStatic(true);
+            section.AddEntity(std::move(block));
+            std::string error;
+            Require(scene::SceneSerializer::Save(section, sectionPath, &error), "Section save failed: " + error);
+        }
+        ShadowScene shadow(render::LightBakeMode::Mixed);
+        auto bakedEntity = std::make_unique<scene::Entity>();
+        auto *component = bakedEntity->CreateComponent<scene::BakedLightingComponent>();
+        component->SetStreamedSections({sectionPath});
+        shadow.scene.AddEntity(std::move(bakedEntity));
+        auto entity = std::make_unique<scene::Entity>();
+        entity->SetPosition({0.0f, 4.0f, 0.0f});
+        auto *adaptive = entity->CreateComponent<scene::AdaptiveProbeVolumeComponent>();
+        adaptive->SetSize({12.0f, 8.0f, 12.0f});
+        adaptive->Configure(0.5f, 2, scene::AdaptiveProbeVolumeComponent::kDefaultBudget, 64, 0.02f);
+        shadow.scene.AddEntity(std::move(entity));
+        auto settings = scene::SceneBakeSettings::Final();
+        settings.bakeLightmaps = false;
+        settings.bakeProbeVolume = true;
+        settings.probesOnly = true;
+        const auto result = scene::SceneBaker().Bake(shadow.scene, settings);
+        Require(result.succeeded && adaptive->HasUsableBake(), "Sectioned adaptive bake failed: " + result.message);
+        const auto &volume = *adaptive->GetBakedVolume();
+        Require(volume.sections == std::vector<std::string>{sectionPath} && volume.groups.size() == 1 &&
+                    volume.groups[0].sections == std::vector<std::uint32_t>{0},
+                "The adaptive bake does not name the streamed section's group: " + std::to_string(volume.groups.size()) +
+                    " group(s), " + std::to_string(volume.sections.size()) + " section(s); " + result.message);
+        const auto paging = scene::BuildAdaptiveProbePaging(volume);
+        Require(!paging.groups[0].bricks.empty() && !paging.groups[0].fallbacks.empty() && !paging.groups[0].probes.empty(),
+                "The section's group has no bricks, fallback or probes");
+        for (const auto brick : paging.groups[0].bricks)
+        {
+            const glm::vec3 low = volume.LatticePosition(volume.bricks[brick].lattice);
+            Require(low.x >= 2.9f && low.z < -1.4f && low.y >= 4.4f, "A brick far from the section's ledge pages with it");
+        }
+
+        // At runtime: streaming the section in and out is what the renderer pages by.
+        scene::Scene world;
+        auto worldEntity = std::make_unique<scene::Entity>();
+        auto *loaded = worldEntity->CreateComponent<scene::BakedLightingComponent>();
+        world.AddEntity(std::move(worldEntity));
+        loaded->Deserialize(component->Serialize());
+        Require(!loaded->IsStreamedSectionLoaded(sectionPath), "An unloaded section reads as loaded");
+        auto &streaming = world.GetStreaming();
+        const auto id = streaming.Load(sectionPath);
+        Require(id != 0, "Section request rejected");
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (streaming.Status(id).state != scene::SceneSectionState::Active)
+        {
+            Require(streaming.Status(id).state != scene::SceneSectionState::Failed, "Section load failed: " + streaming.Status(id).error);
+            Require(std::chrono::steady_clock::now() < deadline, "Section streaming timed out");
+            streaming.Pump();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        const auto revision = loaded->GetLoadedSectionsRevision();
+        Require(loaded->IsStreamedSectionLoaded(sectionPath) && revision != 0, "A streamed-in section does not read as loaded");
+        Require(streaming.Unload(id), "Section unload failed");
+        Require(!loaded->IsStreamedSectionLoaded(sectionPath) && loaded->GetLoadedSectionsRevision() != revision,
+                "An unloaded section still reads as loaded");
+        streaming.Reset();
+        std::cout << "PASS adaptive probe section bake: " << paging.groups[0].bricks.size() << " section bricks, "
+                  << paging.groups[0].probes.size() << " of " << volume.ProbeCount() << " probes paged\n";
+    }
+
 }
 
 int main()
@@ -1444,6 +1529,7 @@ int main()
         CheckShadowmaskBake();
         CheckDenoiserKeepsContactDetail();
         CheckAdaptiveProbeBake();
+        CheckAdaptiveProbeSectionBake();
     }
     catch (const std::exception &error)
     {

@@ -88,6 +88,7 @@ add_library(PlutoGERender
     src/SkinningLodLayout.cpp
     src/RhiSceneRenderer.cpp
     src/AmbientProbeDebug.cpp
+    src/AdaptiveProbeTextures.cpp
     src/RhiTerrainLayerCache.cpp
     src/RhiCameraStack.cpp
     src/RhiRenderTextureRenderer.cpp

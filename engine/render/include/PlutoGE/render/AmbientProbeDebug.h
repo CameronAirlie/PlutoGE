@@ -5,7 +5,8 @@
 // RenderCommand::probeDebug set: BasicLit.slang shades them from the probe data and they stay out of GI and shadows.
 //
 // probeDebug.x: 1 grid probe (y: its index over the scene's grids, in GetBakedProbeVolumes order), 2 reflection capture
-// (y: scene capture index), 3 rejected probe (red), 4 adaptive probe (y: its index in the active adaptive volume).
+// (y: scene capture index), 3 rejected probe (red), 4 adaptive probe (y: its index in the active adaptive volume; the
+// renderer maps it to the probe's data slot and skips probes of streamed sections that are not loaded).
 #include "PlutoGE/render/Material.h"
 #include "PlutoGE/render/Mesh.h"
 #include "PlutoGE/render/RenderCommand.h"

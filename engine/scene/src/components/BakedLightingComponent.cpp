@@ -667,8 +667,24 @@ namespace PlutoGE::scene
         m_bakeRevision = nextRevision.fetch_add(1);
     }
 
+    void BakedLightingComponent::NoteSectionLoaded(SceneSectionID id, std::filesystem::path path)
+    {
+        m_loadedSections[id] = std::move(path);
+        ++m_loadedSectionsRevision;
+    }
+
+    bool BakedLightingComponent::IsStreamedSectionLoaded(const std::string &reference) const
+    {
+        if (m_loadedSections.empty() || reference.empty())
+            return false;
+        const auto path = core::Engine::GetInstance().GetAssetManager().ResolveAssetPath(reference);
+        return std::ranges::any_of(m_loadedSections, [&](const auto &entry) { return SameScenePath(entry.second, path); });
+    }
+
     void BakedLightingComponent::DetachSection(SceneSectionID id)
     {
+        if (m_loadedSections.erase(id))
+            ++m_loadedSectionsRevision;
         const auto found = m_attached.find(id);
         if (found == m_attached.end())
             return;

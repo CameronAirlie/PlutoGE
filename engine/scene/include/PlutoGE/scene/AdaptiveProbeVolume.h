@@ -11,6 +11,10 @@
 // Each probe keeps what a grid probe keeps (BakedProbeVolume), compactly: nine RGB SH coefficients, sky and sun
 // visibility, its offset from the lattice point after relocation, validity, and its 8 x 8 octahedral ray distances,
 // all as half floats. Visibility uses distances only (the grids' path for bakes without hit normals).
+//
+// Streamed sections. Bricks refined only for a streamed section's geometry belong to that section's group and are
+// resident only while it is loaded. The node they refine stays in the volume as a fallback brick, drawn while none of
+// the group's sections is (AdaptiveProbePaging; the renderer swaps the index entries and pages the probes).
 #include <glm/glm.hpp>
 
 #include <array>
@@ -47,6 +51,16 @@ namespace PlutoGE::scene
     {
         glm::ivec3 lattice{0}; // its first probe, in finest-lattice units
         int level = 0;
+        // -1: always resident. Otherwise an index into AdaptiveProbeVolume::groups: with `fallback` the brick is drawn
+        // while none of the group's sections is loaded, without it while one is.
+        std::int32_t group = -1;
+        bool fallback = false;
+    };
+
+    // Streamed sections whose geometry alone refined some bricks (indices into AdaptiveProbeVolume::sections).
+    struct AdaptiveProbeGroup
+    {
+        std::vector<std::uint32_t> sections;
     };
 
     // One probe's data, unpacked.
@@ -75,6 +89,10 @@ namespace PlutoGE::scene
         // Authoring settings mirrored from the component, not bake output.
         float blendDistance = 1.0f;
         float reflectionOcclusion = 1.0f;
+
+        // The streamed sections (Baked Lighting's Streamed Sections references) the groups name.
+        std::vector<std::string> sections;
+        std::vector<AdaptiveProbeGroup> groups;
 
         std::vector<AdaptiveProbeBrick> bricks;
         std::vector<std::uint32_t> brickProbes;  // 64 per brick
@@ -106,21 +124,47 @@ namespace PlutoGE::scene
     // Bricks and probe lattice points (no probe data) for the box, refining toward the triangles (three corners each).
     // A brick is refined when a triangle passes within one of its cells' width of it. Over the budget, every level's
     // spacing widens (the levels are kept) until the probes fit. `message` reports such coarsening or the failure.
+    // `triangleSections`, when given, has one entry per triangle: -1 for the scene's own geometry, otherwise the
+    // streamed section it belongs to; groups then name those numbers and `sections` is left for the caller to fill.
     std::optional<AdaptiveProbeVolume> PlanAdaptiveProbeVolume(const AdaptiveProbeLayoutSettings &settings,
                                                                std::span<const glm::vec3> triangleCorners,
-                                                               std::string *message = nullptr);
+                                                               std::string *message = nullptr,
+                                                               std::span<const std::int32_t> triangleSections = {});
 
     // The lookup stream the shaders read (R32Uint, AdaptiveProbeSampling.slang):
     //   top cells (x + rx * (y + ry * z)): (block offset << 2) | depth, the cell refined `depth` times below the
     //   coarsest level; a block holds 3^depth per axis entries, each 3^(levels - depth) lattice units wide: the brick
     //   index | its level << 30 (kAdaptiveProbeNoBrick: none). A brick of level l is aligned to its size, 3^(l+1) units,
     //   so the level places it. From `bricksBase`, kAdaptiveProbeBrickRecord words per brick.
+    // Entries hold the volume as it is with every streamed section loaded: fallback bricks have records but no entries.
     struct AdaptiveProbeIndex
     {
         std::vector<std::uint32_t> words;
         std::uint32_t bricksBase = 0;
     };
     AdaptiveProbeIndex BuildAdaptiveProbeIndex(const AdaptiveProbeVolume &volume);
+    // The entry words (indices into index.words) the brick covers, and the word it puts there.
+    std::vector<std::uint32_t> AdaptiveProbeBrickEntries(const AdaptiveProbeVolume &volume, const AdaptiveProbeIndex &index,
+                                                         std::size_t brick);
+    inline std::uint32_t AdaptiveProbeEntryWord(const AdaptiveProbeVolume &volume, std::size_t brick)
+    {
+        return static_cast<std::uint32_t>(brick) | (static_cast<std::uint32_t>(volume.bricks[brick].level) << 30);
+    }
+
+    // Which bricks and probes come and go with each group. A probe used by an always-resident or a fallback brick, or
+    // by more than one group, is always resident; the rest belong to the one group whose bricks use them.
+    struct AdaptiveProbePaging
+    {
+        struct Group
+        {
+            std::vector<std::uint32_t> bricks;    // drawn while the group is loaded
+            std::vector<std::uint32_t> fallbacks; // drawn while it is not
+            std::vector<std::uint32_t> probes;    // resident only while it is loaded
+        };
+        std::vector<std::uint32_t> residentProbes;
+        std::vector<Group> groups;
+    };
+    AdaptiveProbePaging BuildAdaptiveProbePaging(const AdaptiveProbeVolume &volume);
 
     // The brick containing `position`, with the cell of it and the position within that cell, as the shaders find it.
     struct AdaptiveProbeCell
@@ -137,10 +181,12 @@ namespace PlutoGE::scene
     void StitchAdaptiveProbeVolume(AdaptiveProbeVolume &volume);
 
     // A .plutoprobes file:
-    //   "PLPRB\0\0\0", uint32 version (1), float origin[3], size[3], spacing, int32 levels, int32 topResolution[3],
+    //   "PLPRB\0\0\0", uint32 version (2; 1 has no sections, groups or brick groups), float origin[3], size[3], spacing, int32 levels, int32 topResolution[3],
     //   float skyIrradianceScale, uint32 flags (1 sky visibility, 2 sun visibility), float sunDirection[3],
     //   uint32 brick count, uint32 probe count, per brick int32 lattice[3] and level, brick count * 64 uint32 probe
-    //   indices, then probe count * kAdaptiveProbeTexels * 4 half floats. Probe lattice points follow from the bricks.
+    //   indices, then probe count * kAdaptiveProbeTexels * 4 half floats; then uint32 section count, each uint32 length
+    //   and UTF-8 bytes, uint32 group count, each uint32 count and section indices, and per brick int32 group and
+    //   uint32 flags (1 fallback). Probe lattice points follow from the bricks.
     inline constexpr const char *kAdaptiveProbeFileExtension = ".plutoprobes";
     bool WriteAdaptiveProbeFile(const std::filesystem::path &path, const AdaptiveProbeVolume &volume,
                                 std::string *error = nullptr);

@@ -9,6 +9,8 @@
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <tuple>
+#include <algorithm>
 #include <vector>
 
 namespace
@@ -258,6 +260,138 @@ namespace
         std::cout << "PASS file round trip\n";
     }
 
+    // Streamed sections: bricks refined for one section's geometry alone belong to its group, under a fallback brick of
+    // the node they refine; bricks refined for the scene's own geometry stay resident even beside a section's.
+    void CheckSections()
+    {
+        AdaptiveProbeLayoutSettings settings;
+        settings.origin = {0, 0, 0};
+        settings.size = {54, 27, 54};
+        settings.spacing = 1;
+        settings.levels = 3;
+        // The scene's floor under the x < 24 part; section 0 a ledge high in that half (its own level-1 node), section
+        // 1 a floor in the empty half (a whole top cell), section 2 the same top cell's far corner, so that top cell is
+        // shared: one group of sections 1 and 2.
+        auto corners = Floor({0, 0, 0}, {24, 0, 54}, 2.5f); // its one-unit margin stays out of the x >= 27 top cells
+        std::vector<std::int32_t> owners(2, -1);
+        for (const auto &[low, high, y, owner] : {std::tuple{glm::vec3(3, 0, 30), glm::vec3(6, 0, 33), 22.5f, 0},
+                                                  std::tuple{glm::vec3(30, 0, 30), glm::vec3(40, 0, 40), 5.5f, 1},
+                                                  std::tuple{glm::vec3(50, 0, 50), glm::vec3(53, 0, 53), 20.5f, 2}})
+        {
+            const auto floor = Floor(low, high, y);
+            corners.insert(corners.end(), floor.begin(), floor.end());
+            owners.insert(owners.end(), 2, owner);
+        }
+        std::string message;
+        auto planned = PlanAdaptiveProbeVolume(settings, corners, &message, owners);
+        Require(planned.has_value(), "The sectioned volume was not planned: " + message);
+        auto &volume = *planned;
+        Require(volume.IsValid(), "The sectioned volume is not valid");
+        Require(volume.groups.size() == 2, "Expected two groups, got " + std::to_string(volume.groups.size()));
+        const auto groupOf = [&](std::vector<std::uint32_t> sections) {
+            for (std::size_t g = 0; g < volume.groups.size(); ++g)
+                if (volume.groups[g].sections == sections)
+                    return static_cast<std::int32_t>(g);
+            throw std::runtime_error("No group of the expected sections");
+        };
+        const std::int32_t ledge = groupOf({0}), shared = groupOf({1, 2});
+        int ledgeFallbacks = 0, sharedFallbacks = 0;
+        for (const auto &brick : volume.bricks)
+            if (brick.fallback)
+            {
+                (brick.group == ledge ? ledgeFallbacks : sharedFallbacks) += 1;
+                Require(brick.group == ledge ? brick.level == 1 : brick.level == 2,
+                        "A fallback brick is not the node its section refined");
+            }
+        Require(ledgeFallbacks == 1 && sharedFallbacks == 1, "Expected one fallback brick a group");
+        // Each group brick lies in its group's fallback brick; the floor's bricks are resident.
+        for (const auto &brick : volume.bricks)
+        {
+            if (brick.group < 0 || brick.fallback)
+                continue;
+            const bool inside = std::ranges::any_of(volume.bricks, [&](const AdaptiveProbeBrick &fallback) {
+                return fallback.fallback && fallback.group == brick.group && BrickContains(fallback, glm::vec3(brick.lattice));
+            });
+            Require(inside && brick.level < (brick.group == ledge ? 1 : 2), "A group brick lies outside its fallback brick");
+        }
+        const auto index = BuildAdaptiveProbeIndex(volume);
+        Require(volume.bricks[static_cast<std::size_t>(FindAdaptiveProbeCell(volume, index, {10, 2.5f, 10}).brick)].group == -1,
+                "The scene's floor is not in resident bricks");
+        const auto ledgeCell = FindAdaptiveProbeCell(volume, index, {4.5f, 22.5f, 31.5f});
+        Require(ledgeCell.brick >= 0 && volume.bricks[static_cast<std::size_t>(ledgeCell.brick)].group == ledge &&
+                    !volume.bricks[static_cast<std::size_t>(ledgeCell.brick)].fallback,
+                "The index does not hold the loaded state at the ledge");
+        // The fallback brick's entries are those its group's bricks take.
+        for (std::int32_t g = 0; g < static_cast<std::int32_t>(volume.groups.size()); ++g)
+        {
+            std::vector<std::uint32_t> fine, coarse;
+            for (std::size_t brick = 0; brick < volume.bricks.size(); ++brick)
+                if (volume.bricks[brick].group == g)
+                {
+                    const auto entries = AdaptiveProbeBrickEntries(volume, index, brick);
+                    (volume.bricks[brick].fallback ? coarse : fine).insert(
+                        (volume.bricks[brick].fallback ? coarse : fine).end(), entries.begin(), entries.end());
+                }
+            std::ranges::sort(fine);
+            std::ranges::sort(coarse);
+            Require(!fine.empty() && fine == coarse, "A fallback brick's entries differ from its group's bricks'");
+            for (const auto entry : fine)
+                Require(volume.bricks[index.words[entry] & kAdaptiveProbeBrickMask].group == g &&
+                            !volume.bricks[index.words[entry] & kAdaptiveProbeBrickMask].fallback,
+                        "An entry of a group does not name the group's brick");
+        }
+        // Paging: a group's probes are used only by its bricks; fallback probes stay resident.
+        const auto paging = BuildAdaptiveProbePaging(volume);
+        std::vector<std::int32_t> probeGroup(volume.ProbeCount(), -2);
+        for (const auto probe : paging.residentProbes)
+            probeGroup[probe] = -1;
+        std::size_t paged = 0;
+        for (std::size_t g = 0; g < paging.groups.size(); ++g)
+            for (const auto probe : paging.groups[g].probes)
+            {
+                Require(probeGroup[probe] == -2, "A probe is paged twice or also resident");
+                probeGroup[probe] = static_cast<std::int32_t>(g);
+                ++paged;
+            }
+        Require(std::ranges::none_of(probeGroup, [](std::int32_t g) { return g == -2; }), "A probe is in no page");
+        Require(paged > 0, "No probe is paged with a section");
+        for (std::size_t brick = 0; brick < volume.bricks.size(); ++brick)
+        {
+            const auto &record = volume.bricks[brick];
+            for (std::size_t probe = 0; probe < 64; ++probe)
+            {
+                const auto owner = probeGroup[volume.brickProbes[brick * 64 + probe]];
+                Require(owner == -1 || (owner == record.group && !record.fallback),
+                        "A brick uses a probe paged with another group, or a fallback brick a paged probe");
+            }
+        }
+        // Without section owners the plan has no groups and the same bricks as one made without owners.
+        const auto plain = PlanAdaptiveProbeVolume(settings, corners);
+        const auto allScene = PlanAdaptiveProbeVolume(settings, corners, nullptr, std::vector<std::int32_t>(owners.size(), -1));
+        Require(plain && allScene && plain->groups.empty() && allScene->groups.empty() &&
+                    plain->brickProbes == allScene->brickProbes &&
+                    std::ranges::none_of(plain->bricks, [](const AdaptiveProbeBrick &brick) { return brick.group >= 0; }),
+                "A plan without sections differs from one with every triangle the scene's");
+        // The file keeps the sections, groups and brick groups.
+        volume.sections = {"Sections/Ledge.plutoscene", "Sections/East.plutoscene", "Sections/Corner.plutoscene"};
+        const auto path = std::filesystem::temp_directory_path() / "PlutoGEAdaptiveProbeSections.plutoprobes";
+        std::string error;
+        Require(WriteAdaptiveProbeFile(path, volume, &error), "Write failed: " + error);
+        const auto read = ReadAdaptiveProbeFile(path, &error);
+        std::filesystem::remove(path);
+        Require(read.has_value(), "Read failed: " + error);
+        Require(read->sections == volume.sections && read->groups.size() == volume.groups.size() &&
+                    std::ranges::equal(read->groups, volume.groups, [](const auto &a, const auto &b) { return a.sections == b.sections; }) &&
+                    std::ranges::equal(read->bricks, volume.bricks, [](const auto &a, const auto &b) {
+                        return a.lattice == b.lattice && a.level == b.level && a.group == b.group && a.fallback == b.fallback;
+                    }),
+                "Sections, groups or brick groups do not round-trip");
+        volume.sections.resize(1);
+        Require(!WriteAdaptiveProbeFile(path, volume, &error), "A group naming a missing section was written");
+        std::cout << "PASS sections: " << volume.bricks.size() << " bricks, " << paged << " of " << volume.ProbeCount()
+                  << " probes paged in " << volume.groups.size() << " groups\n";
+    }
+
     // A scene that names its .plutoprobes file loads the probes back; re-deserializing with the same file (the inspector
     // does on every edit) keeps the probes in memory rather than reading the file again.
     void CheckComponentReload()
@@ -300,6 +434,7 @@ int main()
         CheckPacking();
         CheckStitching();
         CheckFile();
+        CheckSections();
         CheckComponentReload();
         std::cout << "All adaptive probe volume checks passed\n";
         return 0;

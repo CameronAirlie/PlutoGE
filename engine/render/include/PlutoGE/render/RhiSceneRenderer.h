@@ -1,4 +1,5 @@
 #pragma once
+#include "PlutoGE/render/AdaptiveProbeTextures.h"
 #include "PlutoGE/render/LocalLightSelection.h"
 #include "PlutoGE/render/RhiTerrainLayerCache.h"
 #include "PlutoGE/render/GraphicsQuality.h"
@@ -433,6 +434,8 @@ namespace PlutoGE::render
         [[nodiscard]] rhi::TextureHandle GetCoverageTexture() const noexcept;
         [[nodiscard]] std::size_t GetSceneCommandCount() const noexcept { return m_sceneCommandCount; }
         [[nodiscard]] std::size_t GetDrawCount() const noexcept { return m_drawCount; }
+        // The adaptive probe volume's textures and paging state (diagnostics, tests).
+        [[nodiscard]] const AdaptiveProbeTextures &GetAdaptiveProbeTextures() const noexcept { return m_adaptiveProbes; }
         [[nodiscard]] const RhiSceneTimingStats &GetTimingStats() const noexcept { return m_timingStats; }
         [[nodiscard]] const TemporalUpscalerStatus &GetTemporalUpscalerStatus() const noexcept
         {
@@ -665,11 +668,15 @@ namespace PlutoGE::render
       int m_lightmapSkyVisibilityLayer = -1;
       int m_lightmapDirectionalityLayer = -1;
       void UploadLightmapAtlas(const scene::Scene *scene, BasicLighting &lighting);
-      // The scene's adaptive probe volume (docs/ADAPTIVE_PROBE_VOLUMES.md): its index and probe data, uploaded whole
-      // when the bake changes (the level's volume stays resident).
+      // The scene's adaptive probe volume (docs/ADAPTIVE_PROBE_VOLUMES.md): its index and probe data, uploaded when
+      // the bake changes, with the bricks of the streamed sections loaded now paged in (AdaptiveProbeTextures).
+      // Refresh runs before the frame's draws, so probe debug spheres find their probes' slots.
+      void RefreshAdaptiveProbeVolume(const scene::Scene *scene);
       void UploadAdaptiveProbeVolume(const scene::Scene *scene, BasicLighting &lighting);
-      rhi::Texture m_adaptiveProbeIndex, m_adaptiveProbeData;
+      AdaptiveProbeTextures m_adaptiveProbes;
       std::shared_ptr<const scene::AdaptiveProbeVolume> m_adaptiveProbeSource;
+      const void *m_adaptiveProbeSections = nullptr; // the Baked Lighting component whose loaded sections were applied
+      std::uint64_t m_adaptiveProbeSectionsRevision = 0;
       std::array<glm::vec4, 4> m_adaptiveProbeLanes{};
       bool m_adaptiveProbeFailed = false; // the current source does not fit the textures
       int m_diffuseProbeHitPointRow = 0, m_diffuseProbeSummaryRow = 0;

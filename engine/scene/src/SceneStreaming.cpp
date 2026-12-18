@@ -231,6 +231,8 @@ namespace PlutoGE::scene
                                  " bake lighting again); its static meshes are lit like moving objects"
                               << std::endl;
                 if (baked)
+                    baked->NoteSectionLoaded(id, r.path);
+                if (baked)
                     if (const int index = baked->FindSectionBake(r.path); index >= 0)
                     {
                         // Its Ambient Light Volumes take the probes baked with the scene around them.

@@ -63,6 +63,8 @@ namespace PlutoGE::render
         {
             rhi::TextureHandle texture;
             float resolution = 0.0f;
+            // Changes each time the atlas is prefiltered again (BasicIblCapture::revision).
+            std::uint64_t revision = 0;
         };
         [[nodiscard]] std::optional<Atlas> Find(const void *source) const;
         [[nodiscard]] std::size_t CaptureCount() const noexcept { return m_captures.size(); }
@@ -77,6 +79,7 @@ namespace PlutoGE::render
             int nextFace = 0;
             std::uint32_t capturedFaces = 0; // bit per face rendered at least once
             bool ready = false;
+            std::uint64_t revision = 0; // prefilters so far
             std::uint64_t lastUsed = 0;
             std::optional<std::chrono::steady_clock::time_point> lastFaces; // when faces were last rendered
         };

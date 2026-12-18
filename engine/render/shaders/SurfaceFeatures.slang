@@ -8,7 +8,7 @@
 
 // Point, spot and rectangle lights (pointParameters.x > 0).
 [vk::constant_id(0)] const bool kSurfaceLocalLights = true;
-// Reflection captures (any iblSettings[i].x set).
+// Reflection captures (iblParameters.x captures set).
 [vk::constant_id(1)] const bool kSurfaceReflectionCaptures = true;
 // Baked diffuse probe volumes (probeOrigin.w > 0).
 [vk::constant_id(2)] const bool kSurfaceDiffuseVolumes = true;

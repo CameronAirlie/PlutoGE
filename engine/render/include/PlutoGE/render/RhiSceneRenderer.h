@@ -39,6 +39,7 @@ namespace PlutoGE::render
     struct RhiSkinningJob;
     class RhiDrawPreparationCache;
     class RealtimeReflectionCaptures;
+    class BakedCapturePrefilter;
     class RhiTextureCompression;
     class RhiTextureStreaming;
     class DirectionalShadowCascadeRetention;
@@ -472,6 +473,11 @@ namespace PlutoGE::render
       std::unique_ptr<RhiDrawPreparationCache> m_drawPreparation;
       // Created when a scene first has a realtime reflection capture.
       std::unique_ptr<RealtimeReflectionCaptures> m_realtimeReflectionCaptures;
+      // GPU prefilter of baked captures; absent without its shader, when the CPU builds them (BuildBakedCapture).
+      std::unique_ptr<BakedCapturePrefilter> m_bakedCapturePrefilter;
+      // Frames a baked capture's atlas outlives its residency (SelectResidentCaptures).
+      static constexpr std::uint64_t CaptureRetainFrames = 600;
+      std::uint64_t m_captureFrame = 0, m_captureSerial = 0;
       bool m_realtimeReflectionCapturesEnabled = true;
       // Producers' impostors with their atlases uploaded, by albedo atlas (cleared with the texture caches).
       // By atlas and switch radius: foliage types sharing a mesh may move their cards to different distances.
@@ -618,6 +624,9 @@ namespace PlutoGE::render
           TextureVersion version;
           rhi::Texture atlas;
           std::array<glm::vec4, 9> irradiance{};
+          std::uint32_t resolution = 1; // the atlas' face resolution (a power of two)
+          std::uint64_t serial = 0;     // unique per build: BasicIblCapture::revision
+          std::uint64_t lastResident = 0;
       };
       std::unordered_map<const Texture *, CachedIblCapture> m_iblCaptures;
       rhi::Texture m_diffuseProbeAtlas;
@@ -640,6 +649,15 @@ namespace PlutoGE::render
       bool m_lightmapSlotsPending = false;
       bool m_lightmapRowWrites = true; // the device writes rows of array slices (WriteTextureLayerRows)
       std::vector<std::uint64_t> m_lightmapHeldSerials; // what the texture before a re-creation held: written whole
+      // This frame's resident reflection captures, as scene indices, and per scene capture its slot among them (-1: not
+      // resident), chosen by SelectResidentCaptures.
+      std::vector<std::size_t> m_residentCaptures;
+      std::vector<int> m_residentCaptureIndices;
+      void SelectResidentCaptures(const scene::Scene *scene, const CameraData &cameraData, const BasicLighting &lighting);
+      [[nodiscard]] bool IsBakedCaptureCurrent(const CachedIblCapture &cached, const Texture &source) const;
+      // The capture's irradiance and GGX atlas: recorded on the GPU into `commands` when given and the prefilter exists,
+      // built on the CPU otherwise (about 0.6 s at 256 texels).
+      bool BuildBakedCapture(const Texture &source, CachedIblCapture &cached, rhi::ICommandContext *commands);
       std::vector<std::uint16_t> m_lightmapRows;
       bool WriteLightmapSlots(const LightmapResidency &residency);
       std::uint32_t m_lightmapLayerCount = 1;

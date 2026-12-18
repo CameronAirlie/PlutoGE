@@ -6,6 +6,7 @@
 #include "PlutoGE/render/HeightFog.h"
 
 #include "BasicDrawBatching.h"
+#include "reflections/BakedCapturePrefilter.h"
 #include "reflections/RealtimeReflectionCaptures.h"
 #include "CanonicalGeometry.h"
 #include "PreparedMeshUpload.h"
@@ -228,6 +229,8 @@ namespace PlutoGE::render
         *m_preparedResidency = 0;
         m_textureCache->preparedResidency.push_back(m_preparedResidency);
         m_renderer = std::move(renderer);
+        if (auto prefilter = std::make_unique<BakedCapturePrefilter>(device, shaders.reflectionCapturePrefilter); prefilter->IsValid())
+            m_bakedCapturePrefilter = std::move(prefilter);
         m_upscalerContextId = g_nextUpscalerContextId.fetch_add(1, std::memory_order_relaxed);
         return true;
     }
@@ -422,6 +425,7 @@ namespace PlutoGE::render
     {
         m_drawPreparation.reset();
         m_realtimeReflectionCaptures.reset();
+        m_bakedCapturePrefilter.reset();
         m_skinningExecutor.reset();
         m_particleDraws.clear();
         m_orderedParticleDraws.clear();
@@ -570,6 +574,151 @@ namespace PlutoGE::render
     // the frame it loads in. Its draws use the slot only once it is complete: the ledger tells the scene, which loads the
     // section's entities, or gives them their rects, then (BakedLightingComponent::IsSectionUploaded). False when the
     // backend cannot write rows of an array.
+    void RhiSceneRenderer::SelectResidentCaptures(const scene::Scene *scene, const CameraData &cameraData,
+                                                  const BasicLighting &lighting)
+    {
+        // The captures nearest the camera (distance to their boxes, 0 inside) among those with faces to show, at most
+        // as many as a frame holds, kept in the scene's order: most specific first, the order the shaders blend them
+        // in. Chosen before draws are built so that reflection previews can name a capture by its scene index.
+        m_residentCaptures.clear();
+        m_residentCaptureIndices.clear();
+        ++m_captureFrame;
+        // Baked atlases outlive their residency for a while, so a capture at the edge of the set does not rebuild each
+        // time it returns; their source texture's end frees them at once.
+        std::erase_if(m_iblCaptures, [&](const auto &entry) {
+            return entry.second.version.lifetime.expired() || m_captureFrame - entry.second.lastResident > CaptureRetainFrames;
+        });
+        if (!scene || !lighting.localIblEnabled) return;
+        const auto &sceneCaptures = scene->GetIblCaptureVolumes();
+        const glm::vec3 viewer(glm::inverse(cameraData.view)[3]);
+        std::vector<std::pair<float, std::size_t>> nearest;
+        nearest.reserve(sceneCaptures.size());
+        for (std::size_t candidate = 0; candidate < sceneCaptures.size(); ++candidate)
+        {
+            const auto &capture = sceneCaptures[candidate];
+            if (!capture.IsValid()) continue;
+            if (capture.realtime)
+            {
+                // Rendered by RealtimeReflectionCaptures before this frame; absent until every face exists.
+                if (!m_realtimeReflectionCaptures || !m_realtimeReflectionCaptures->Find(capture.realtime->source)) continue;
+            }
+            else
+            {
+                const auto *source = capture.environmentMapTexture;
+                const int resolution = source ? source->GetWidth() : 0;
+                if (resolution <= 0 || source->GetHeight() != resolution ||
+                    source->GetCubemapPixels().size() != static_cast<std::size_t>(resolution) * resolution * 24) continue;
+            }
+            nearest.emplace_back(glm::distance(viewer, glm::clamp(viewer, capture.origin, capture.origin + capture.size)), candidate);
+        }
+        constexpr std::size_t kResident = PLUTO_MAX_IBL_CAPTURES;
+        if (nearest.size() > kResident)
+        {
+            std::ranges::nth_element(nearest, nearest.begin() + kResident);
+            nearest.resize(kResident);
+        }
+        std::ranges::sort(nearest, {}, &std::pair<float, std::size_t>::second);
+        m_residentCaptureIndices.assign(sceneCaptures.size(), -1);
+        for (const auto &[distance, candidate] : nearest)
+        {
+            m_residentCaptureIndices[candidate] = static_cast<int>(m_residentCaptures.size());
+            m_residentCaptures.push_back(candidate);
+            if (const auto *source = sceneCaptures[candidate].environmentMapTexture; source && !sceneCaptures[candidate].realtime)
+                m_iblCaptures[source].lastResident = m_captureFrame;
+        }
+    }
+
+    bool RhiSceneRenderer::IsBakedCaptureCurrent(const CachedIblCapture &cached, const Texture &source) const
+    {
+        return cached.atlas && cached.version.identity == source.GetIdentity() &&
+               cached.version.revision == source.GetContentRevision() && !cached.version.lifetime.expired();
+    }
+
+    bool RhiSceneRenderer::BuildBakedCapture(const Texture &sourceTexture, CachedIblCapture &cached, rhi::ICommandContext *commands)
+    {
+        const auto *source = &sourceTexture;
+        const auto pixels = source->GetCubemapPixels();
+        const int resolution = source->GetWidth();
+        if (resolution <= 0 || source->GetHeight() != resolution ||
+            pixels.size() != static_cast<std::size_t>(resolution) * resolution * 24)
+            return false;
+        cached.irradiance = {};
+        double totalWeight = 0;
+        const int step = std::max(resolution / 64, 1);
+        for (int face = 0; face < 6; ++face)
+            for (int y = 0; y < resolution; y += step)
+                for (int x = 0; x < resolution; x += step)
+                {
+                    const int blockWidth = std::min(step, resolution - x);
+                    const int blockHeight = std::min(step, resolution - y);
+                    const float u = (x + blockWidth * 0.5f) * 2.0f / resolution - 1.0f;
+                    const float v = (y + blockHeight * 0.5f) * 2.0f / resolution - 1.0f;
+                    const glm::vec3 directions[] = {{1,-v,-u},{-1,-v,u},{u,1,v},{u,-1,-v},{u,-v,1},{-u,-v,-1}};
+                    const auto d = glm::normalize(directions[face]);
+                    const float weight = static_cast<float>(blockWidth * blockHeight) / std::pow(1 + u*u + v*v, 1.5f);
+                    totalWeight += weight;
+                    const auto offset = ((static_cast<std::size_t>(face) * resolution + y + blockHeight / 2) * resolution + x + blockWidth / 2) * 4;
+                    const glm::vec3 color = glm::max(glm::vec3(pixels[offset], pixels[offset+1], pixels[offset+2]), glm::vec3(0));
+                    const float basis[] = {0.282095f, 0.488603f*d.y, 0.488603f*d.z, 0.488603f*d.x,
+                        1.092548f*d.x*d.y, 1.092548f*d.y*d.z, 0.315392f*(3*d.z*d.z-1),
+                        1.092548f*d.x*d.z, 0.546274f*(d.x*d.x-d.y*d.y)};
+                    for (int coefficient = 0; coefficient < 9; ++coefficient)
+                        cached.irradiance[coefficient] += glm::vec4(color * (basis[coefficient] * weight), 0);
+                }
+        for (int coefficient = 0; coefficient < 9; ++coefficient)
+            cached.irradiance[coefficient] *= static_cast<float>(12.566370614359 / totalWeight) *
+                (coefficient == 0 ? 3.14159265f : coefficient < 4 ? 2.0943951f : 0.78539816f);
+        rhi::TextureDescriptor descriptor;
+        unsigned atlasResolution = 1;
+        while (atlasResolution < static_cast<unsigned>(resolution)) atlasResolution *= 2;
+        descriptor.width = atlasResolution * 2;
+        descriptor.height = atlasResolution * 6;
+        descriptor.format = rhi::Format::R32G32B32A32Float;
+        descriptor.debugName = "Local IBL GGX roughness atlas";
+        descriptor.mipLevels = 1;
+        // Each face must start on a mip-aligned boundary, including authored non-power-of-two captures.
+        std::vector<float> resampled;
+        std::span<const float> atlasPixels = pixels;
+        if (atlasResolution != static_cast<unsigned>(resolution))
+        {
+            resampled.resize(static_cast<std::size_t>(atlasResolution) * atlasResolution * 24);
+            for (unsigned face = 0; face < 6; ++face)
+                for (unsigned y = 0; y < atlasResolution; ++y)
+                    for (unsigned x = 0; x < atlasResolution; ++x)
+                    {
+                        const float sx = (x + 0.5f) * resolution / atlasResolution - 0.5f;
+                        const float sy = (y + 0.5f) * resolution / atlasResolution - 0.5f;
+                        const int x0 = static_cast<int>(std::floor(sx)), y0 = static_cast<int>(std::floor(sy));
+                        const float tx = sx - x0, ty = sy - y0;
+                        const auto sample = [&](int px, int py, unsigned c) {
+                            return pixels[((static_cast<std::size_t>(face) * resolution + std::clamp(py, 0, resolution-1)) * resolution + std::clamp(px, 0, resolution-1)) * 4 + c];
+                        };
+                        for (unsigned c = 0; c < 4; ++c)
+                            resampled[((static_cast<std::size_t>(face) * atlasResolution + y) * atlasResolution + x) * 4 + c] =
+                                glm::mix(glm::mix(sample(x0,y0,c), sample(x0+1,y0,c), tx),
+                                         glm::mix(sample(x0,y0+1,c), sample(x0+1,y0+1,c), tx), ty);
+                    }
+            atlasPixels = resampled;
+        }
+        if (commands && m_bakedCapturePrefilter)
+        {
+            // RGBA16F, half the CPU atlas' memory; the GPU pass and BuildIblPrefilterAtlas agree (--ibl-only).
+            auto atlas = m_bakedCapturePrefilter->Prefilter(*commands, atlasPixels, atlasResolution);
+            if (!atlas)
+                return false;
+            cached.atlas = std::move(atlas);
+        }
+        else
+        {
+            const auto filtered = BuildIblPrefilterAtlas(atlasPixels, atlasResolution);
+            cached.atlas = rhi::Texture(*m_device, m_device->CreateTexture(descriptor, std::as_bytes(std::span(filtered))));
+        }
+        cached.resolution = atlasResolution;
+        cached.serial = ++m_captureSerial;
+        cached.version = {source->GetLifetimeToken(), source->GetIdentity(), source->GetContentRevision()};
+        return true;
+    }
+
     bool RhiSceneRenderer::WriteLightmapSlots(const LightmapResidency &residency)
     {
         constexpr std::size_t kBandBytes = std::size_t(16) << 20;
@@ -1864,6 +2013,14 @@ namespace PlutoGE::render
                 draw.mesh = renderMesh;
                 draw.model = command.model;
                 draw.probeDebug = command.probeDebug;
+                // Reflection previews name a capture by its scene index; the shaders index the captures resident this
+                // frame (SelectResidentCaptures). A capture that is not resident previews as rejected.
+                if (command.probeDebug.x > 1.5f && command.probeDebug.x < 2.5f)
+                {
+                    const auto sceneIndex = static_cast<std::size_t>(std::max(command.probeDebug.y, 0.0f));
+                    const int resident = sceneIndex < m_residentCaptureIndices.size() ? m_residentCaptureIndices[sceneIndex] : -1;
+                    draw.probeDebug.y = resident >= 0 ? static_cast<float>(resident) : static_cast<float>(PLUTO_MAX_IBL_CAPTURES);
+                }
                 draw.lightmap = command.lightmap;
                 if (command.probeDebug.x > 0) draw.contributesToGi = false;
                 draw.castsShadow = draw.castsShadow && command.castsShadow;
@@ -2317,15 +2474,13 @@ namespace PlutoGE::render
                 base += volume.irradiance.size();
             }
         }
-        // Retained HDR faces work independently of the original texture.
-        std::erase_if(m_iblCaptures, [](const auto &entry) { return entry.second.version.lifetime.expired(); });
         if (scene && effectiveLighting.localIblEnabled)
         {
+            const auto &sceneCaptures = scene->GetIblCaptureVolumes();
             std::size_t index = 0;
-            for (const auto &capture : scene->GetIblCaptureVolumes())
+            for (const std::size_t candidate : m_residentCaptures)
             {
-                if (index == effectiveLighting.iblCaptures.size()) break;
-                if (!capture.IsValid()) continue;
+                const auto &capture = sceneCaptures[candidate];
                 if (capture.realtime)
                 {
                     // Rendered by RealtimeReflectionCaptures before this frame; absent until every face exists.
@@ -2335,85 +2490,16 @@ namespace PlutoGE::render
                     effectiveLighting.iblCaptures[index++] = {.atlas = atlas->texture, .origin = capture.origin,
                         .size = capture.size, .intensity = capture.intensity, .blendDistance = capture.blendDistance,
                         .resolution = atlas->resolution, .relightFromAmbient = false,
-                        .infiniteProjection = capture.infiniteProjection, .specularOnly = true};
+                        .infiniteProjection = capture.infiniteProjection, .specularOnly = true, .revision = atlas->revision};
                     continue;
                 }
                 const auto *source = capture.environmentMapTexture;
-                const auto pixels = source->GetCubemapPixels();
-                const int resolution = source->GetWidth();
-                if (resolution <= 0 || source->GetHeight() != resolution ||
-                    pixels.size() != static_cast<std::size_t>(resolution) * resolution * 24) continue;
                 auto &cached = m_iblCaptures[source];
-                if (!cached.atlas || cached.version.identity != source->GetIdentity() ||
-                    cached.version.revision != source->GetContentRevision() || cached.version.lifetime.expired())
-                {
-                    cached.irradiance = {};
-                    double totalWeight = 0;
-                    const int step = std::max(resolution / 64, 1);
-                    for (int face = 0; face < 6; ++face)
-                        for (int y = 0; y < resolution; y += step)
-                            for (int x = 0; x < resolution; x += step)
-                            {
-                                const int blockWidth = std::min(step, resolution - x);
-                                const int blockHeight = std::min(step, resolution - y);
-                                const float u = (x + blockWidth * 0.5f) * 2.0f / resolution - 1.0f;
-                                const float v = (y + blockHeight * 0.5f) * 2.0f / resolution - 1.0f;
-                                const glm::vec3 directions[] = {{1,-v,-u},{-1,-v,u},{u,1,v},{u,-1,-v},{u,-v,1},{-u,-v,-1}};
-                                const auto d = glm::normalize(directions[face]);
-                                const float weight = static_cast<float>(blockWidth * blockHeight) / std::pow(1 + u*u + v*v, 1.5f);
-                                totalWeight += weight;
-                                const auto offset = ((static_cast<std::size_t>(face) * resolution + y + blockHeight / 2) * resolution + x + blockWidth / 2) * 4;
-                                const glm::vec3 color = glm::max(glm::vec3(pixels[offset], pixels[offset+1], pixels[offset+2]), glm::vec3(0));
-                                const float basis[] = {0.282095f, 0.488603f*d.y, 0.488603f*d.z, 0.488603f*d.x,
-                                    1.092548f*d.x*d.y, 1.092548f*d.y*d.z, 0.315392f*(3*d.z*d.z-1),
-                                    1.092548f*d.x*d.z, 0.546274f*(d.x*d.x-d.y*d.y)};
-                                for (int coefficient = 0; coefficient < 9; ++coefficient)
-                                    cached.irradiance[coefficient] += glm::vec4(color * (basis[coefficient] * weight), 0);
-                            }
-                    for (int coefficient = 0; coefficient < 9; ++coefficient)
-                        cached.irradiance[coefficient] *= static_cast<float>(12.566370614359 / totalWeight) *
-                            (coefficient == 0 ? 3.14159265f : coefficient < 4 ? 2.0943951f : 0.78539816f);
-                    rhi::TextureDescriptor descriptor;
-                    unsigned atlasResolution = 1;
-                    while (atlasResolution < static_cast<unsigned>(resolution)) atlasResolution *= 2;
-                    descriptor.width = atlasResolution * 2;
-                    descriptor.height = atlasResolution * 6;
-                    descriptor.format = rhi::Format::R32G32B32A32Float;
-                    descriptor.debugName = "Local IBL GGX roughness atlas";
-                    descriptor.mipLevels = 1;
-                    // Each face must start on a mip-aligned boundary, including authored non-power-of-two captures.
-                    std::vector<float> resampled;
-                    std::span<const float> atlasPixels = pixels;
-                    if (atlasResolution != static_cast<unsigned>(resolution))
-                    {
-                        resampled.resize(static_cast<std::size_t>(atlasResolution) * atlasResolution * 24);
-                        for (unsigned face = 0; face < 6; ++face)
-                            for (unsigned y = 0; y < atlasResolution; ++y)
-                                for (unsigned x = 0; x < atlasResolution; ++x)
-                                {
-                                    const float sx = (x + 0.5f) * resolution / atlasResolution - 0.5f;
-                                    const float sy = (y + 0.5f) * resolution / atlasResolution - 0.5f;
-                                    const int x0 = static_cast<int>(std::floor(sx)), y0 = static_cast<int>(std::floor(sy));
-                                    const float tx = sx - x0, ty = sy - y0;
-                                    const auto sample = [&](int px, int py, unsigned c) {
-                                        return pixels[((static_cast<std::size_t>(face) * resolution + std::clamp(py, 0, resolution-1)) * resolution + std::clamp(px, 0, resolution-1)) * 4 + c];
-                                    };
-                                    for (unsigned c = 0; c < 4; ++c)
-                                        resampled[((static_cast<std::size_t>(face) * atlasResolution + y) * atlasResolution + x) * 4 + c] =
-                                            glm::mix(glm::mix(sample(x0,y0,c), sample(x0+1,y0,c), tx),
-                                                     glm::mix(sample(x0,y0+1,c), sample(x0+1,y0+1,c), tx), ty);
-                                }
-                        atlasPixels = resampled;
-                    }
-                    const auto filtered = BuildIblPrefilterAtlas(atlasPixels, atlasResolution);
-                    cached.atlas = rhi::Texture(*m_device, m_device->CreateTexture(descriptor, std::as_bytes(std::span(filtered))));
-                    cached.version = {source->GetLifetimeToken(), source->GetIdentity(), source->GetContentRevision()};
-                }
-                unsigned atlasResolution = 1;
-                while (atlasResolution < static_cast<unsigned>(resolution)) atlasResolution *= 2;
+                // Prepare prefilters stale captures on the GPU when it can; what it could not is built here, on the CPU.
+                if (!IsBakedCaptureCurrent(cached, *source) && !BuildBakedCapture(*source, cached, nullptr)) continue;
                 effectiveLighting.iblCaptures[index++] = {cached.atlas.Get(), capture.origin, capture.size,
-                    capture.intensity, capture.blendDistance, static_cast<float>(atlasResolution), cached.irradiance,
-                    capture.relightFromAmbient, capture.infiniteProjection};
+                    capture.intensity, capture.blendDistance, static_cast<float>(cached.resolution), cached.irradiance,
+                    capture.relightFromAmbient, capture.infiniteProjection, false, cached.serial};
                 effectiveLighting.diffuseProbeReflections = effectiveLighting.diffuseProbeReflections ||
                     (capture.relightFromAmbient && !volumes.empty());
             }
@@ -3273,6 +3359,38 @@ namespace PlutoGE::render
             m_realtimeReflectionCaptures->Update(context, *scene, scene->GetIblCaptureVolumes(),
                                                  shadowCommands.empty() ? commands : shadowCommands, lighting,
                                                  atmosphereEffects, texturePixelReader);
+        }
+        // Then the captures this frame holds, and the GPU prefilter of baked ones whose atlas is missing or stale, in the
+        // same recording ahead of the frame's copies into its capture array.
+        SelectResidentCaptures(scene, cameraData, lighting);
+        if (m_bakedCapturePrefilter && scene)
+        {
+            bool prefiltering = false;
+            for (const std::size_t candidate : m_residentCaptures)
+            {
+                const auto &capture = scene->GetIblCaptureVolumes()[candidate];
+                if (capture.realtime)
+                    continue;
+                auto &cached = m_iblCaptures[capture.environmentMapTexture];
+                if (IsBakedCaptureCurrent(cached, *capture.environmentMapTexture))
+                    continue;
+                auto &context = m_device->GetImmediateContext();
+                if (!prefiltering)
+                {
+                    if (recordingMode == BasicRenderer::RecordingMode::Begin)
+                    {
+                        context.BeginFrame(m_submissionLabel);
+                        capturesBegan = true;
+                        recordingMode = BasicRenderer::RecordingMode::Append;
+                        m_bakedCapturePrefilter->BeginFrame();
+                    }
+                    context.BeginGpuScope("Baked reflection capture prefilter");
+                    prefiltering = true;
+                }
+                BuildBakedCapture(*capture.environmentMapTexture, cached, &context);
+            }
+            if (prefiltering)
+                m_device->GetImmediateContext().EndGpuScope();
         }
         auto frame = PrepareView(width, height, cameraData, lighting, commands, shadowCommands, postProcessEffects,
                                  atmosphereEffects, texturePixelReader, debugView, submit, scene, lights,

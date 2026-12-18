@@ -5,6 +5,7 @@
 [[vk::binding(31, 0)]] Sampler2D diffuseProbeAtlas : register(t31, space0);
 
 #include "../include/PlutoGE/render/AmbientProbeConfig.h"
+#include "../include/PlutoGE/render/ReflectionCaptureConfig.h"
 #include "../include/PlutoGE/render/PhysicalSkyLayout.h"
 #include "../include/PlutoGE/render/LightVisibilityConfig.h"
 #include "CloudOcclusion.slang"
@@ -45,10 +46,11 @@ cbuffer CameraParameters : register(b0, space0)
     // xyz: spot or rectangle direction; w: local light type (localLightType).
     float4 pointDirectionSpot[32];
     float4 pointParameters;
-    float4 iblOriginIntensity[4];
-    float4 iblSizeBlend[4];
-    float4 iblSettings[4];
-    float4 iblIrradiance[36];
+    // Reflection captures (BakedEnvironment.slang), most specific first; iblParameters.x of them are set.
+    float4 iblOriginIntensity[PLUTO_MAX_IBL_CAPTURES];
+    float4 iblSizeBlend[PLUTO_MAX_IBL_CAPTURES];
+    float4 iblSettings[PLUTO_MAX_IBL_CAPTURES];
+    float4 iblIrradiance[PLUTO_MAX_IBL_CAPTURES * 9];
     float4 probeOrigin, probeSize, probeResolution;
     float4 probeAtlasParameters;
     AmbientProbeVolumeParameters probeVolumes[PLUTO_AMBIENT_PROBE_VOLUMES];
@@ -98,6 +100,9 @@ cbuffer CameraParameters : register(b0, space0)
     // angle 0), w its atlas layer (-1 none); xyz the direction of horizontal angle 0, w reserved.
     float4 pointProfileAxis[32];
     float4 pointProfileRight[32];
+    // Reflection captures: x how many (the capture arrays' entries in use), y the resolution of a slot of the capture
+    // texture array (each capture's atlas sits in its slot's top-left corner); zw reserved.
+    float4 iblParameters;
 };
 
 // Local light types, as BasicRenderer packs them into pointDirectionSpot.w: points, then spots, then rectangles.

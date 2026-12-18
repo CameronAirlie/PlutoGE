@@ -179,6 +179,14 @@ namespace PlutoGE::render::rhi
         Record([textures = std::vector<TextureHandle>(textures.begin(), textures.end())](ICommandContext &target)
                { target.ComputeImageBarrier(textures); });
     }
+    bool DeferredCommandList::SupportsTextureLayerCopy() const noexcept
+    {
+        return m_replayTarget && m_replayTarget->SupportsTextureLayerCopy();
+    }
+    void DeferredCommandList::CopyTextureToLayer(TextureHandle source, TextureHandle destination, std::uint32_t layer)
+    {
+        Record([source, destination, layer](ICommandContext &target) { target.CopyTextureToLayer(source, destination, layer); });
+    }
     void DeferredCommandList::ClearStorageImageUint(TextureHandle texture, std::uint32_t value)
     {
         Record([texture, value](ICommandContext &target) { target.ClearStorageImageUint(texture, value); });

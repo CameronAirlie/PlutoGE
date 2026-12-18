@@ -144,6 +144,29 @@ inline void CheckIblRendering(PlutoGE::render::rhi::IRenderDevice &device,
     // GGX convolution deliberately mixes cubemap faces at high roughness.
     require(roughReflection.r > reflection.r + .1f && roughReflection.b < reflection.b,
             "Rough IBL convolution does not broaden the reflected lobe");
+    // Baked atlases are prefiltered on the GPU (BakedCapturePrefilter) when the package has the shader, and must match
+    // the CPU's BuildIblPrefilterAtlas, which builds them without it.
+    if (!shaders.reflectionCapturePrefilter.spirv.empty())
+    {
+        auto cpuShaders = shaders;
+        cpuShaders.reflectionCapturePrefilter = {};
+        RhiSceneRenderer cpuRenderer;
+        require(cpuRenderer.Initialize(device, cpuShaders), "Cannot initialize the CPU-prefilter IBL renderer");
+        for (const float parityRoughness : {.02f, .25f, .5f, .75f, 1.0f})
+        {
+            material.SetRoughness(parityRoughness);
+            const auto gpu = frame();
+            require(cpuRenderer.Render(32,32,camera,lighting,std::span(&command,1),{},{},{},{},
+                PostProcessDebugView::None,true,&scene,std::nullopt,{},true), "CPU-prefilter IBL render failed");
+            const auto image = device.ReadTextureRgbaFloat(cpuRenderer.GetColorTexture());
+            const auto center = (16*32+16)*4;
+            const glm::vec3 cpu(image[center], image[center+1], image[center+2]);
+            if (glm::length(gpu - cpu) > .01f + .01f * glm::length(cpu))
+                throw std::runtime_error("GPU and CPU capture prefilters differ at roughness " + std::to_string(parityRoughness) +
+                    ": " + std::to_string(gpu.r) + "," + std::to_string(gpu.b) + " vs " + std::to_string(cpu.r) + "," + std::to_string(cpu.b));
+        }
+        material.SetRoughness(1);
+    }
     // White furnace: a white metal inside a uniform environment reflects all of it at every roughness. Single
     // scattering alone reflects under half at roughness 1 (EnvironmentBRDF.slang multipleScatteringResponse).
     texture->SetCubemapPixels(faces({1,1,1}));
@@ -167,6 +190,44 @@ inline void CheckIblRendering(PlutoGE::render::rhi::IRenderDevice &device,
     volume.environmentMapTexture = odd.get();
     scene.ClearIblCaptureVolumes(); scene.AddIblCaptureVolume(volume);
     require(frame().b > 1.0f, "Non-power-of-two IBL upload failed");
+    // More captures than the old four bound slots, and more than a frame holds: 40 small captures far from the camera
+    // sort ahead of the one that covers the receiver (smaller volumes are more specific). The renderer keeps the 32
+    // nearest, so the covering capture lands in a layer past the first four of the capture array, and at 16 texels in
+    // a 32-texel slot it is read from its slot's corner.
+    std::unique_ptr<Texture> greenTexture(Texture::CpuColorCubemap(16, std::vector<float>(16 * 16 * 24, 0.0f)));
+    {
+        std::vector<float> green(16 * 16 * 24);
+        for (std::size_t i = 0; i < green.size(); i += 4) { green[i+1] = 2; green[i+3] = 1; }
+        require(greenTexture->SetCubemapPixels(green), "Cannot fill the small capture");
+    }
+    scene.ClearIblCaptureVolumes();
+    auto far = volume;
+    far.environmentMapTexture = texture;
+    far.size = {0.5f, 0.5f, 0.5f};
+    for (int index = 0; index < 40; ++index)
+    {
+        far.origin = {50.0f + index, 0.0f, 0.0f};
+        scene.AddIblCaptureVolume(far);
+    }
+    auto covering = volume;
+    covering.environmentMapTexture = greenTexture.get();
+    covering.origin = {-2,-2,-2}; covering.size = {4,4,4};
+    scene.AddIblCaptureVolume(covering);
+    require(scene.GetIblCaptureVolumes().size() == 41 && scene.GetIblCaptureVolumes().back().environmentMapTexture == greenTexture.get(),
+            "A scene does not hold more than four captures, most specific first");
+    const auto many = frame();
+    if (!(many.g > 1.5f && many.r < .05f && many.b < .05f))
+        throw std::runtime_error("The covering capture behind 40 others is not selected or not read from its layer: " +
+                                 std::to_string(many.r) + "," + std::to_string(many.g) + "," + std::to_string(many.b));
+    // Reflection previews name captures by scene index: the covering capture (scene index 40) is resident in a later
+    // slot, and the farthest small capture (scene index 39) is beyond the 32 nearest, so it previews as rejected.
+    command.probeDebug = {2,40};
+    const auto residentPreview = frame();
+    require(residentPreview.g > 1.5f && residentPreview.r < .05f, "A reflection preview does not map its scene index to its slot");
+    command.probeDebug = {2,39};
+    const auto evictedPreview = frame();
+    require(evictedPreview.r > .95f && evictedPreview.g < .04f, "A capture beyond the resident set does not preview as rejected");
+    command.probeDebug = {0,0};
     lighting.localIblEnabled = false;
     require(glm::length(frame()) < .01f, "Capture pass includes local IBL feedback");
     lighting.localIblEnabled = true;
@@ -290,7 +351,10 @@ inline void CheckIblRendering(PlutoGE::render::rhi::IRenderDevice &device,
     scene.SetBakedProbeVolume(grid);
     require(frame().g < green.g*.85f && frame().g > green.g*.5f, "Probe SH ignores the surface normal");
     const auto layout = scene::SceneBaker::GenerateReflectionProbeLayout(grid,100);
-    require(layout.size() == 4, "Automatic reflection placement exceeds the RHI capture budget");
+    // At most one capture per valid probe (8 here), and never more than asked for or than a scene holds.
+    require(!layout.empty() && layout.size() <= std::min<std::size_t>(8, scene::kMaxIblCaptureVolumes),
+            "Automatic reflection placement exceeds its probes or the scene's capture budget");
+    require(scene::SceneBaker::GenerateReflectionProbeLayout(grid,2).size() <= 2, "Automatic reflection placement exceeds the count asked for");
     for (const auto &capture : layout)
         require(glm::all(glm::greaterThan(capture.size,glm::vec3(0))) &&
             glm::all(glm::greaterThanEqual(capture.position-capture.size*.5f,grid.origin)) &&

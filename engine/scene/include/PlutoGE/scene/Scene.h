@@ -66,7 +66,9 @@ namespace PlutoGE::scene
     struct Light;
 
     using EntityID = uint32_t;
-    constexpr int kMaxIblCaptureVolumes = 4;
+    // Reflection captures a scene holds. The renderer draws with the PLUTO_MAX_IBL_CAPTURES (32) nearest the camera
+    // (ReflectionCaptureConfig.h), so a level can place one per room or street.
+    constexpr int kMaxIblCaptureVolumes = 256;
 
     struct IblCaptureVolume
     {

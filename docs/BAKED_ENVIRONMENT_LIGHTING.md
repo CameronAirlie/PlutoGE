@@ -91,6 +91,43 @@ the trace evaluates the grid at half resolution and the composite upsamples only
 grid sample is the most expensive path in `BasicLit.slang`: on RocketLeg at 2008x1188 on a Vega 8 it cost about
 12 ms of a 28 ms opaque pass when every lightmapped pixel took it.
 
+### How many reflection captures
+
+A scene holds up to 256 reflection captures (`scene::kMaxIblCaptureVolumes`), baked and realtime together. Each frame
+uses the 32 nearest the camera (`PLUTO_MAX_IBL_CAPTURES`, `ReflectionCaptureConfig.h`), measured to their boxes, so
+an interior can have a capture per room. `RhiSceneRenderer::SelectResidentCaptures` picks them before draws are built
+and keeps the scene's order (most specific first), which is the order the shaders blend them in.
+
+- **One texture array.** Every resident capture's atlas is copied into one RGBA16F array of 2S x 6S slots, S being
+  the largest resident capture's resolution rounded up to a power of two (`BasicRenderer::PrepareCaptureArray`,
+  binding 27). The copy is a GPU blit (`ICommandContext::CopyTextureToLayer`), made only when a slot's capture or its
+  revision changes. Smaller captures sit in the top-left corner of their slot.
+- **GPU prefilter.** Baked captures are GGX-prefiltered on the GPU by the realtime captures' compute shader
+  (`BakedCapturePrefilter`, `ReflectionCapturePrefilter.slang`), recorded before the frame that first needs them.
+  The CPU path (`BuildIblPrefilterAtlas`) takes about 0.6 s per 256-texel capture and now runs only when the shader
+  package lacks the prefilter. The two agree within half-float precision (`--ibl-only`).
+- **Retention.** A baked capture's atlas stays in memory for 600 frames after it leaves the resident set, so captures
+  at the edge of the set don't rebuild each time they return.
+- **Per-pixel cost.** The shaders test the resident boxes once per pixel (`iblCaptureMask`). Each blend after that
+  visits only the captures that contain the point, and stops once they cover it fully (`CaptureBlend`).
+
+Cost on a Ryzen 5700G's Vega 8 at 1920 x 1080, opaque pass, in an interior corridor of eight rooms
+(`PlutoGEVulkanRhiTests --reflection-capture-bench`):
+
+| Captures | Opaque pass | First frame (atlases built) |
+| --- | --- | --- |
+| None | 1.88 ms | |
+| 4, two rooms each | 2.88 ms | |
+| 32, a quarter room each (0.5 m blends) | 4.85 ms | 0.32 s for 32 new 256-texel captures, 29 ms when cached |
+| 32 all covering every pixel, 3 m blends | 30.5 ms | |
+
+Keep blend distances short where captures overlap. Every capture that still has weight at a point costs a radiance
+sample, so many deep, soft overlaps are the slow case. Memory: each resident slot is 2S x 6S RGBA16F, 6 MB at
+S = 256, so 192 MB for 32 slots. Each cached baked atlas takes the same again until it is released.
+
+There is no per-tile or per-froxel capture list. The per-pixel mask was enough for the benchmark above. A clustered
+list is the next step if a scene's capture cost dominates.
+
 ### Deferred capture reflections
 
 Under reflection captures a lightmapped surface's diffuse light stays its texels'; only its reflection changes. On
@@ -126,6 +163,7 @@ arithmetic (docs/dev/rendering-performance.md, "Surface specialisation"). `PLUTO
 | Reflection terms | `BakedEnvironment.slang`, used by `BasicLit.slang` and `DiffuseProbeResolve.slang` |
 | Deferred resolve | `DeferredProbeIrradiance` (reflection pipelines and output target) |
 | Deferred capture reflections | `DeferredSurfaceLighting.{h,cpp,slang}` (`DeferredCaptureTerm`), `DeferredCapturePolicy.h`, `encodeCaptureRelight` in `BakedEnvironment.slang` |
+| Capture residency and array | `RhiSceneRenderer::SelectResidentCaptures`/`BuildBakedCapture`, `reflections/BakedCapturePrefilter`, `BasicRenderer::PrepareCaptureArray`, `ReflectionCaptureConfig.h`, `iblCaptureMask`/`CaptureBlend` in `BakedEnvironment.slang` |
 
 To extend: new per-probe data goes in the atlas (`PLUTO_AMBIENT_PROBE_ROWS`; rows 6–9 still have free `.w`
 channels). New per-volume data goes in `AmbientProbeVolumeParameters` (`worldToGridRows[2].w` is free). New
@@ -149,3 +187,8 @@ steps:
   `PlutoGEVulkanDeferredCaptureTests` (`DeferredCaptureChecks.h`): deferred captures and the exact shadow mask against
   the forward path on a lightmapped scene under shadowmask, with two overlapping captures, one relighting and fading
   out.
+- `PlutoGEVulkanIblTests` (`CheckIblRendering`) also covers 41 captures, where the one covering the receiver is resident
+  in a late array slot at a smaller resolution than the others. It also checks that a reflection preview maps its
+  scene index to that slot, that a capture outside the 32 previews as rejected, and that the GPU and CPU prefilters
+  agree at roughness 0.02 to 1.
+- `PlutoGEVulkanRhiTests --reflection-capture-bench`: the interior capture benchmark above. It is not a test.

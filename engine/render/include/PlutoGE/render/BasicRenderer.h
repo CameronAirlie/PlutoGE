@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PlutoGE/render/AmbientProbeConfig.h"
+#include "PlutoGE/render/ReflectionCaptureConfig.h"
 #include "PlutoGE/render/BakedLighting.h"
 #include "PlutoGE/render/RayTracedGeometryDetail.h"
 #include "PlutoGE/render/CloudOcclusion.h"
@@ -1158,6 +1159,9 @@ namespace PlutoGE::render
         // Reflections only (realtime captures, which have no irradiance): diffuse light under the capture stays the
         // scene's other ambient terms.
         bool specularOnly = false;
+        // Changes whenever the atlas' texels do without the handle changing (a realtime capture's prefilter), so the
+        // renderer copies it into its capture texture array again. Captures whose atlas is replaced need not set it.
+        std::uint64_t revision = 0;
     };
 
     struct alignas(16) AmbientProbeVolumeParameters
@@ -1215,7 +1219,8 @@ namespace PlutoGE::render
         glm::vec3 cameraPosition{0.0f};
         glm::mat4 view{1.0f};
         float ambientIntensity = 0.3f;
-        std::array<BasicIblCapture, 4> iblCaptures{};
+        // Most specific first (the shaders blend them in this order). Entries without an atlas are unused.
+        std::array<BasicIblCapture, PLUTO_MAX_IBL_CAPTURES> iblCaptures{};
         bool localIblEnabled = true;
         rhi::TextureHandle diffuseProbeAtlas;
         // Lightmaps (render/BakedLighting.h, docs/BAKED_LIGHTING.md). Lightmapped draws sample the atlas while
@@ -1599,6 +1604,8 @@ namespace PlutoGE::render
         // The lightmap atlas (LightmapSampling.slang lightmapAtlas, set 0 binding 42). Binding and slot are equal, a
         // convention kept from the OpenGL backend (removed), and clear of the material textures' slots 33..39.
         static constexpr std::uint32_t LightmapAtlasSlot = 42;
+        // The reflection capture texture array (BasicLit.slang iblAtlases).
+        static constexpr std::uint32_t CaptureArraySlot = 27;
         static constexpr std::uint32_t LightmapAtlasBinding = 42;
         // Instanced draws' records (BasicLit.slang instanceRecords, set 3 binding 1).
         static constexpr std::uint32_t InstanceRecordSlot = 1;
@@ -2377,7 +2384,20 @@ namespace PlutoGE::render
         rhi::Texture m_fallbackTexture;
         rhi::Texture m_fallbackNormalTexture;
         rhi::Texture m_fallbackDataTexture;
-        rhi::Texture m_fallbackLightmapTexture; // a one-slice array for the lightmap atlas slot
+        rhi::Texture m_fallbackLightmapTexture; // a one-slice array for the lightmap atlas slot (and the capture slot)
+        // Reflection captures (BasicLighting::iblCaptures), one per layer of an RGBA16F texture array of slots 2S x 6S,
+        // copied in on the GPU (ICommandContext::CopyTextureToLayer) when a capture's atlas or revision changes.
+        struct CaptureLayer
+        {
+            rhi::TextureHandle source;
+            std::uint64_t revision = 0;
+        };
+        rhi::Texture m_captureArray;
+        std::uint32_t m_captureSlotResolution = 0;
+        std::vector<CaptureLayer> m_captureLayers; // per layer of m_captureArray: what it holds
+        std::vector<std::pair<rhi::TextureHandle, std::uint32_t>> m_pendingCaptureCopies;
+        // Returns the slot resolution (iblParameters.y), queueing the copies this frame records.
+        float PrepareCaptureArray(const BasicLighting &lighting, bool copiesSupported);
         rhi::Texture m_ltcTable;
         rhi::Sampler m_fallbackSampler;
         std::array<rhi::Sampler,4> m_graphSamplers;

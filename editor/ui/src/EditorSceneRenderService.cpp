@@ -324,12 +324,14 @@ namespace PlutoGE::ui
                 for (std::size_t i=0;i<limit;++i) append(probes[i].position,std::clamp(debug.diffuseRadius,.03f,1.0f),probes[i].valid ? 1 : 3,probes[i].index);
             }
             if (debug.reflections) {
-                int index=0;
-                for (const auto &capture : scene->GetIblCaptureVolumes()) {
+                // Spheres name captures by scene index; the renderer maps it to the captures resident this frame and
+                // shows a capture that is not resident (beyond the nearest PLUTO_MAX_IBL_CAPTURES) as rejected.
+                const auto &captures=scene->GetIblCaptureVolumes();
+                for (std::size_t index=0;index<captures.size();++index) {
+                    const auto &capture=captures[index];
                     // Realtime captures have no baked map: the renderer captures them itself.
                     if (!capture.IsValid() || (capture.environmentMapTexture && capture.environmentMapTexture->GetCubemapPixels().empty())) continue;
-                    append(capture.origin+capture.size*0.5f,std::clamp(debug.reflectionRadius,0.1f,3.0f),2,index++);
-                    if (index==scene::kMaxIblCaptureVolumes) break;
+                    append(capture.origin+capture.size*0.5f,std::clamp(debug.reflectionRadius,0.1f,3.0f),2,static_cast<int>(index));
                 }
             }
             debugViewCommands.reserve(commands.size()+debugCommands.size());

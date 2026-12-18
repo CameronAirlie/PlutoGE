@@ -173,6 +173,11 @@ namespace PlutoGE::render::rhi
         // Backends without resource-scoped barriers may use the broad fallback.
         virtual void ComputeImageBarrier(std::span<const TextureHandle>) { ShaderMemoryBarrier(); }
         virtual void ClearStorageImageUint(TextureHandle, std::uint32_t = 0) {}
+        // Copies the base level of a 2D texture into the top-left corner of one layer of a texture array, converting
+        // the format (RGBA32F or RGBA16F into RGBA16F, say), outside rendering. Later reads in this frame see it.
+        // Returns false when the backend cannot (reflection captures then keep their previous contents).
+        [[nodiscard]] virtual bool SupportsTextureLayerCopy() const noexcept { return false; }
+        virtual void CopyTextureToLayer(TextureHandle /*source*/, TextureHandle /*destination*/, std::uint32_t /*layer*/) {}
         // Hardware ray tracing (IRenderDevice::GetRayTracingSupport). Builds outside rendering, from the geometry the
         // buffers hold when the build executes; later builds and shader reads in this context see the result. A
         // top-level build takes at most its descriptor's maxInstances instances, whose bottom levels are built.

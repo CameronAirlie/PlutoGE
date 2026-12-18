@@ -138,6 +138,7 @@ namespace PlutoGE::render
             if (capture.capturedFaces == AllFaces)
             {
                 Prefilter(commands, capture);
+                ++capture.revision;
                 capture.ready = true;
             }
         }
@@ -224,6 +225,6 @@ namespace PlutoGE::render
         const auto found = m_captures.find(source);
         if (found == m_captures.end() || !found->second.ready)
             return std::nullopt;
-        return Atlas{found->second.atlas.Get(), static_cast<float>(found->second.resolution)};
+        return Atlas{found->second.atlas.Get(), static_cast<float>(found->second.resolution), found->second.revision};
     }
 }

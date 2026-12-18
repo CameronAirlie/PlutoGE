@@ -112,7 +112,8 @@ Costs and limitations:
 - Faces do not run DDGI or other scene effects, so interiors seen in a capture are lit by the sky and lights only.
 - The nested renderer keeps its own copies of scene-wide GPU data it draws with, such as lightmap and probe atlases.
 - Overlay cameras (camera stacks) do not show realtime captures; only the view that begins the frame renders them.
-- At most four captures, baked and realtime together, apply to a frame.
+- The 32 captures nearest the camera, baked and realtime together, apply to a frame. A scene holds up to 256
+  ([BAKED_ENVIRONMENT_LIGHTING.md](BAKED_ENVIRONMENT_LIGHTING.md#how-many-reflection-captures)).
 
 ## Code map
 

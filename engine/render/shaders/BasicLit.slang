@@ -20,10 +20,8 @@ cbuffer VirtualShadowData : register(b1, space0) { VirtualShadowParameters vsm; 
 
 [[vk::binding(13, 1)]] Sampler2D pointShadowAtlas : register(t13, space1);
 
-[[vk::binding(27, 0)]] Sampler2D iblAtlas0 : register(t27, space0);
-[[vk::binding(28, 0)]] Sampler2D iblAtlas1 : register(t28, space0);
-[[vk::binding(29, 0)]] Sampler2D iblAtlas2 : register(t29, space0);
-[[vk::binding(30, 0)]] Sampler2D iblAtlas3 : register(t30, space0);
+// Every capture's GGX roughness atlas, one per layer, in its layer's top-left corner (BasicRenderer copies them in).
+[[vk::binding(27, 0)]] Sampler2DArray iblAtlases : register(t27, space0);
 // The physical sky's lighting atlas, which also holds the cloud shadow map (SkyEnvironmentConfig.h).
 [[vk::binding(2, 0)]] Sampler2D skyQuadratureTexture : register(t2, space0);
 #define PLUTO_CLOUD_SHADOW_ATLAS skyQuadratureTexture
@@ -215,11 +213,10 @@ float3 sampleIblRoughnessLevel(int index, int face, float2 faceUV, float level)
     const float size = max(1.0, resolution / exp2(level));
     const float2 texel = float2(2.0 * resolution - 2.0 * size, face * size) +
                          clamp(faceUV * size, 0.5, size - 0.5);
-    const float2 uv = texel / float2(2.0 * resolution, 6.0 * resolution);
-    if (index == 0) return iblAtlas0.SampleLevel(uv, 0).rgb;
-    if (index == 1) return iblAtlas1.SampleLevel(uv, 0).rgb;
-    if (index == 2) return iblAtlas2.SampleLevel(uv, 0).rgb;
-    return iblAtlas3.SampleLevel(uv, 0).rgb;
+    // The capture's 2R x 6R atlas starts at its layer's corner; the layer is 2S x 6S (iblParameters.y = S).
+    const float slot = max(iblParameters.y, resolution);
+    const float2 uv = texel / float2(2.0 * slot, 6.0 * slot);
+    return iblAtlases.SampleLevel(float3(uv, float(index)), 0).rgb;
 }
 
 #include "EnvironmentBRDF.slang"
@@ -251,23 +248,23 @@ float3 blendIblReflection(float3 fallback, float3 position, float3 direction, fl
 {
     // Captures arrive most specific first; each claims only the coverage left.
     float3 radiance = float3(0);
-    float weightSum = 0;
-    for (int i = 0; i < 4; ++i)
-    {
-        const float weight = iblWeight(i, position) * (1.0 - weightSum);
-        if (weight > 0) radiance += iblRadiance(i, position, direction, roughness) * weight;
-        weightSum += weight;
-    }
+    CaptureBlend blend = captureBlend(position);
+    int i;
+    float weight;
+    while (blend.next(i, weight))
+        radiance += iblRadiance(i, position, direction, roughness) * weight;
+    const float weightSum = blend.sum;
     return lerp(fallback, radiance / max(weightSum, 0.0001), saturate(weightSum));
 }
 
 // How much of blendIblReflection's result comes from captures rather than its fallback (the sky).
 float iblReflectionCoverage(float3 position)
 {
-    float weightSum = 0;
-    for (int i = 0; i < 4; ++i)
-        weightSum += iblWeight(i, position) * (1.0 - weightSum);
-    return saturate(weightSum);
+    CaptureBlend blend = captureBlend(position);
+    int i;
+    float weight;
+    while (blend.next(i, weight)) {}
+    return saturate(blend.sum);
 }
 
 [[vk::binding(0, 2)]]
@@ -2390,22 +2387,26 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
     // albedo / pi times irradiance is albedo times mean radiance (DiffuseResponse.slang).
     const float3 diffuseResponse = sampledColor.rgb * (1.0 - ambientFresnel) * (1.0 - materialMetallic) * layerBaseScale +
                                    sheenEnvironmentResponse(layers, ndotv);
-    float captureWeights[4];
+    // Captures arrive most specific first (priority, then smallest volume); each claims only the coverage the earlier
+    // ones left (CaptureBlend). The weights are not kept: each loop below visits the captures again, which costs a few
+    // uniform reads per capture where an array of up to PLUTO_MAX_IBL_CAPTURES weights would cost registers. Only the
+    // captures containing the point are visited: their mask is found once, here.
+    const bool capturesShade = kSurfaceReflectionCaptures && (transparentPass || pointParameters.w != 11.0);
+    const uint captureMask = capturesShade ? iblCaptureMask(input.worldPosition) : 0u;
     float captureWeightSum = 0;
-    // Captures arrive most specific first (priority, then smallest volume);
-    // each claims only the coverage the earlier ones left.
-    for (int i = 0; i < 4; ++i)
-    {
-        captureWeights[i] = kSurfaceReflectionCaptures && (transparentPass || pointParameters.w != 11.0)
-            ? iblWeight(i, input.worldPosition) * (1.0 - captureWeightSum) : 0.0;
-        captureWeightSum += captureWeights[i];
-    }
-    const float captureCoverage = saturate(captureWeightSum);
     // The share whose diffuse light captures supply: reflections-only captures (realtime ones) leave the layers below
     // in charge of it, so those are still evaluated under them.
     float diffuseCaptureWeightSum = 0.0;
-    for (int i = 0; i < 4; ++i)
-        if (captureWeights[i] > 0.0 && !iblSpecularOnly(i)) diffuseCaptureWeightSum += captureWeights[i];
+    if (capturesShade)
+    {
+        CaptureBlend blend = captureBlend(input.worldPosition, captureMask);
+        int capture;
+        float weight;
+        while (blend.next(capture, weight))
+            if (!iblSpecularOnly(capture)) diffuseCaptureWeightSum += weight;
+        captureWeightSum = blend.sum;
+    }
+    const float captureCoverage = saturate(captureWeightSum);
     const float diffuseCaptureCoverage = saturate(diffuseCaptureWeightSum);
     // A pipeline whose captures the deferred pass adds (kSurfaceDeferredCaptures) keeps only their coverage: the sky
     // reflection is scaled by what they leave, and DeferredSurfaceLighting.slang adds their share from the G-buffer.
@@ -2522,9 +2523,11 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
     {
         float3 capturedAmbient = float3(0);
         float3 capturedSpecular = float3(0);
-        for (int i = 0; i < 4; ++i)
+        CaptureBlend blend = captureBlend(input.worldPosition, captureMask);
+        int i;
+        float captureWeight;
+        while (blend.next(i, captureWeight))
         {
-            if (captureWeights[i] <= 0) continue;
             // A reflections-only capture leaves diffuse light as the layers above gave it.
             const float3 diffuse = iblSpecularOnly(i) ? ambient : lightmap.present ? lightmapDiffuse
                 : gridCovered ? gridDiffuse : iblDiffuse(i, normal) * diffuseResponse;
@@ -2535,8 +2538,8 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
                             coatResponse;
             if (ambientGrid.coverage > 0)
                 specular *= iblRelightFactor(i, normal, ambientGrid.irradiance);
-            capturedAmbient += diffuse * captureWeights[i];
-            capturedSpecular += specular * captureWeights[i];
+            capturedAmbient += diffuse * captureWeight;
+            capturedSpecular += specular * captureWeight;
         }
         ambient = lerp(ambient, capturedAmbient / max(captureWeightSum, 0.0001), captureCoverage);
         environmentSpecular = lerp(environmentSpecular, capturedSpecular / max(captureWeightSum, 0.0001), captureCoverage);
@@ -2565,10 +2568,12 @@ FragmentOutput shadeSurface(VertexOutput input, bool transparentPass, SurfaceDer
         if (captureWeightSum > 0)
         {
             float3 capturedFar = float3(0);
-            for (int i = 0; i < 4; ++i)
-                if (captureWeights[i] > 0)
-                    capturedFar += (iblSpecularOnly(i) ? farAmbient
-                                    : gridCovered ? float3(0.0) : iblDiffuse(i, farNormal) * farResponse) * captureWeights[i];
+            CaptureBlend blend = captureBlend(input.worldPosition, captureMask);
+            int i;
+            float captureWeight;
+            while (blend.next(i, captureWeight))
+                capturedFar += (iblSpecularOnly(i) ? farAmbient
+                                : gridCovered ? float3(0.0) : iblDiffuse(i, farNormal) * farResponse) * captureWeight;
             farAmbient = lerp(farAmbient, capturedFar / max(captureWeightSum, 0.0001), captureCoverage);
         }
         ambient += farAmbient;
@@ -2730,7 +2735,7 @@ FragmentOutput shadeFragment(VertexOutput input, bool frontFacing, SurfaceDeriva
             color = evaluateProbeIrradiance(index + int(probeOrigin.w), n);
             color = max(color,0.0)/PI;
         }
-        else if (input.probeDebug.x > 1.5 && input.probeDebug.x < 2.5 && iblSettings[index].x > 0.5) {
+        else if (input.probeDebug.x > 1.5 && input.probeDebug.x < 2.5 && index < iblCaptureCount() && iblSettings[index].x > 0.5) {
             const float3 centre = iblOriginIntensity[index].xyz+iblSizeBlend[index].xyz*0.5;
             color = iblRadiance(index,centre,reflect(-normalize(cameraPositionAmbient.xyz-input.worldPosition),n),roughness);
         }

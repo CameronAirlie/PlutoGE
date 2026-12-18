@@ -28,6 +28,9 @@ static const uint IblCaptureInfiniteProjection = 2u;
 // Reflections only: no irradiance, so diffuse light under the capture stays the other ambient terms (realtime captures).
 static const uint IblCaptureSpecularOnly = 4u;
 
+// Captures in use this frame: indices 0 to this, most specific first.
+int iblCaptureCount() { return int(iblParameters.x + 0.5); }
+
 uint iblCaptureFlags(int index) { return uint(max(iblSettings[index].x, 0.0) + 0.5); }
 bool iblInfiniteProjection(int index) { return (iblCaptureFlags(index) & IblCaptureInfiniteProjection) != 0u; }
 bool iblSpecularOnly(int index) { return (iblCaptureFlags(index) & IblCaptureSpecularOnly) != 0u; }
@@ -56,6 +59,63 @@ float3 iblDiffuse(int index, float3 n)
         irradiance += iblIrradiance[index * 9 + coefficient].rgb * basis[coefficient];
     return max(irradiance, 0.0) * (iblOriginIntensity[index].w / 3.14159265358979);
 }
+
+// Bit i set: capture i's box contains `position` (PLUTO_MAX_IBL_CAPTURES is at most 32). The one pass over every
+// resident capture; the blends below visit only the set bits.
+uint iblCaptureMask(float3 position)
+{
+    uint mask = 0u;
+    const int count = iblCaptureCount();
+    for (int index = 0; index < count; ++index)
+    {
+        const float3 local = position - iblOriginIntensity[index].xyz;
+        if (iblSettings[index].x > 0.5 && all(local >= 0.0) && all(local <= iblSizeBlend[index].xyz))
+            mask |= 1u << uint(index);
+    }
+    return mask;
+}
+
+// Visits the captures covering `position`, most specific first, each with its blend weight: its own coverage times
+// the coverage the earlier ones left. Stops once they cover the point fully, so a receiver deep inside one capture
+// tests none after it. `sum` ends as the total weight (the coverage, up to 1).
+struct CaptureBlend
+{
+    float3 position;
+    uint mask; // the captures left to visit (iblCaptureMask)
+    float sum;
+
+    [mutating] bool next(out int capture, out float weight)
+    {
+        while (mask != 0u && sum < 0.9999)
+        {
+            const int candidate = int(firstbitlow(mask));
+            mask &= mask - 1u;
+            const float own = iblWeight(candidate, position) * (1.0 - sum);
+            sum += own;
+            if (own > 0.0)
+            {
+                capture = candidate;
+                weight = own;
+                return true;
+            }
+        }
+        capture = 0;
+        weight = 0.0;
+        return false;
+    }
+};
+
+// `mask` from iblCaptureMask(position): a fragment that blends several times computes it once.
+CaptureBlend captureBlend(float3 position, uint mask)
+{
+    CaptureBlend blend;
+    blend.position = position;
+    blend.mask = mask;
+    blend.sum = 0.0;
+    return blend;
+}
+
+CaptureBlend captureBlend(float3 position) { return captureBlend(position, iblCaptureMask(position)); }
 
 bool iblRelightsFromAmbient(int index) { return iblSettings[index].w > 0.5; }
 

@@ -10,6 +10,7 @@
 #include "RayTracingChecks.h"
 #include "SurfaceCacheRenderingChecks.h"
 #include "IblRenderingChecks.h"
+#include "ReflectionCaptureBenchmark.h"
 #include "OrthographicUpscalerChecks.h"
 #include "CameraStackRenderingChecks.h"
 #include "RenderTextureRenderingChecks.h"
@@ -167,6 +168,7 @@ int main(int argc, char **argv)
         shaders.ssrStages[4] = {{.spirv = ReadSpirv("SSRFilterVertical.vertex.spv")}, {.spirv = ReadSpirv("SSRFilterVertical.fragment.spv")}};
         shaders.ssrStages[3] = {{.spirv = ReadSpirv("SSRTraceReduced.vertex.spv")}, {.spirv = ReadSpirv("SSRTraceReduced.fragment.spv")}};
         shaders.ssrTrace.spirv = ReadSpirv("SSRStochasticTrace.compute.spv");
+        shaders.reflectionCapturePrefilter.spirv = ReadSpirv("ReflectionCapturePrefilter.compute.spv");
         shaders.rayTracedReflections.spirv = ReadSpirv("RayTracedReflections.compute.spv");
         shaders.rayTracedReflectionsTextured.spirv = ReadSpirv("RayTracedReflectionsTextured.compute.spv");
         shaders.ssrReuse = {{.spirv = ReadSpirv("SSRReuse.vertex.spv")}, {.spirv = ReadSpirv("SSRReuse.fragment.spv")}};
@@ -510,6 +512,11 @@ int main(int argc, char **argv)
             // ThirdPersonProject's FSR2 Quality input at 720p, and the SSR capture size.
             for (const auto extent : {rhi::Extent2D{853, 480}, rhi::Extent2D{1690, 934}})
                 CheckSsaoPerformance(renderer, device, extent);
+            return 0;
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "--reflection-capture-bench")
+        {
+            BenchmarkReflectionCaptures(device, shaders);
             return 0;
         }
         if (argc > 1 && std::string_view(argv[1]) == "--ibl-only")

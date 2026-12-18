@@ -76,6 +76,7 @@ static_assert(PLUTO_SKY_HORIZON_SUN_X >= 14 && PLUTO_SKY_MEAN_RADIANCE_X >= 14 &
 
 #include <cstddef>
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -301,8 +302,8 @@ namespace PlutoGE::render
             std::array<glm::vec4, 32> pointSettings{};
             std::array<glm::vec4, 32> pointDirectionSpot{};
             glm::vec4 pointParameters{0.0f};
-            std::array<glm::vec4, 4> iblOriginIntensity{}, iblSizeBlend{}, iblSettings{};
-            std::array<glm::vec4, 36> iblIrradiance{};
+            std::array<glm::vec4, PLUTO_MAX_IBL_CAPTURES> iblOriginIntensity{}, iblSizeBlend{}, iblSettings{};
+            std::array<glm::vec4, PLUTO_MAX_IBL_CAPTURES * 9> iblIrradiance{};
             glm::vec4 probeOrigin{}, probeSize{}, probeResolution{};
             glm::vec4 probeAtlasParameters{}; // Prepared hit-point row and volume descriptors present.
             std::array<AmbientProbeVolumeParameters, PLUTO_AMBIENT_PROBE_VOLUMES> probeVolumes{};
@@ -339,9 +340,14 @@ namespace PlutoGE::render
             // none), and the direction of horizontal angle 0.
             std::array<glm::vec4, 32> pointProfileAxis{};
             std::array<glm::vec4, 32> pointProfileRight{};
+            // Reflection captures: x how many are set, y the capture texture array's slot resolution.
+            glm::vec4 iblParameters{0.0f};
         };
         static_assert(sizeof(BasicFrameParameters) ==
-                      6400 + 16 * PLUTO_LIGHT_VISIBILITY_ID_ROWS + 16 * PLUTO_SKY_LANE_COUNT + sizeof(CloudOcclusionParameters));
+                      5648 + 16 * 12 * PLUTO_MAX_IBL_CAPTURES + 16 * PLUTO_LIGHT_VISIBILITY_ID_ROWS +
+                          16 * PLUTO_SKY_LANE_COUNT + sizeof(CloudOcclusionParameters));
+        // Vulkan guarantees uniform blocks of 16 KB.
+        static_assert(sizeof(BasicFrameParameters) <= 16384, "Frame parameters must fit a guaranteed uniform block");
         static_assert(PLUTO_FRAME_LOCAL_LIGHTS == 32, "Frame parameters carry 32 local lights");
 
         // The SurfaceFeature bits whose BasicLit paths this frame's parameters can reach (SurfaceFeatures.slang states
@@ -941,9 +947,6 @@ namespace PlutoGE::render
                                        rhi::Format::R8G8B8A8Unorm, rhi::Format::R16G16B16A16Float, rhi::Format::R16G16B16A16Float, rhi::Format::R16G16B16A16Float};
             descriptor.resourceBindings = {
                 {27,0,27,rhi::ResourceBindingType::SampledTexture,rhi::ShaderStageMask::Fragment},
-                {28,0,28,rhi::ResourceBindingType::SampledTexture,rhi::ShaderStageMask::Fragment},
-                {29,0,29,rhi::ResourceBindingType::SampledTexture,rhi::ShaderStageMask::Fragment},
-                {30,0,30,rhi::ResourceBindingType::SampledTexture,rhi::ShaderStageMask::Fragment},
                 {31,0,31,rhi::ResourceBindingType::SampledTexture,rhi::ShaderStageMask::Fragment},
                 {26,1,18,rhi::ResourceBindingType::SampledTexture,rhi::ShaderStageMask::Fragment},
                 {22,1,14,rhi::ResourceBindingType::SampledTexture,rhi::ShaderStageMask::AllGraphics},
@@ -2885,6 +2888,47 @@ namespace PlutoGE::render
         refresh.layer.reset();
     }
 
+    float BasicRenderer::PrepareCaptureArray(const BasicLighting &lighting, bool copiesSupported)
+    {
+        // Slots fit the largest capture this frame (resolutions are powers of two); the others sit in their corners.
+        std::uint32_t resolution = 0, layers = 0;
+        for (std::uint32_t index = 0; index < lighting.iblCaptures.size(); ++index)
+            if (const auto &capture = lighting.iblCaptures[index]; capture.atlas)
+            {
+                resolution = std::max(resolution, static_cast<std::uint32_t>(std::max(capture.resolution, 1.0f)));
+                layers = index + 1;
+            }
+        m_pendingCaptureCopies.clear();
+        if (layers == 0 || !copiesSupported)
+            return 0.0f;
+        resolution = std::bit_ceil(resolution);
+        // Re-created when the slots grow or shrink, or more layers are needed; room for twice as many saves re-creating
+        // it as captures come into range.
+        if (!m_captureArray || resolution != m_captureSlotResolution || layers > m_captureLayers.size())
+        {
+            rhi::TextureDescriptor descriptor;
+            descriptor.width = resolution * 2;
+            descriptor.height = resolution * 6;
+            descriptor.format = rhi::Format::R16G16B16A16Float;
+            descriptor.arrayLayers = std::min<std::uint32_t>(std::bit_ceil(layers), PLUTO_MAX_IBL_CAPTURES);
+            descriptor.mipLevels = 1; // roughness levels are laid out inside each atlas
+            descriptor.debugName = "Reflection capture array";
+            m_captureArray = rhi::Texture(*m_device, m_device->CreateTexture(descriptor));
+            m_captureSlotResolution = resolution;
+            m_captureLayers.assign(descriptor.arrayLayers, {});
+        }
+        for (std::uint32_t index = 0; index < layers; ++index)
+        {
+            const auto &capture = lighting.iblCaptures[index];
+            auto &layer = m_captureLayers[index];
+            if (!capture.atlas || (layer.source == capture.atlas && layer.revision == capture.revision))
+                continue;
+            layer = {capture.atlas, capture.revision};
+            m_pendingCaptureCopies.emplace_back(capture.atlas, index);
+        }
+        return static_cast<float>(resolution);
+    }
+
     void BasicRenderer::Render(const glm::mat4 &viewProjection, std::span<const BasicDraw> draws)
     {
         Render(viewProjection, BasicLighting{}, draws);
@@ -3307,9 +3351,12 @@ namespace PlutoGE::render
                                            1.0f,
                                            static_cast<float>(m_pointShadowFaceSize),
                                            static_cast<float>(geometryMode)};
+        std::size_t captureCount = 0;
         for (std::size_t i = 0; i < lighting.iblCaptures.size(); ++i)
         {
             const auto &capture = lighting.iblCaptures[i];
+            if (capture.atlas)
+                captureCount = i + 1;
             frameParameters.iblOriginIntensity[i] = glm::vec4(capture.origin, capture.atlas ? capture.intensity : 0);
             frameParameters.iblSizeBlend[i] = glm::vec4(capture.size, capture.blendDistance);
             // x: 0 none, otherwise 1 plus the PLUTO_IBL_CAPTURE_* flags (BakedEnvironment.slang iblCaptureFlags).
@@ -3318,6 +3365,10 @@ namespace PlutoGE::render
                 std::floor(std::log2(std::max(capture.resolution, 1.0f))), capture.relightFromAmbient ? 1 : 0);
             std::copy(capture.irradiance.begin(), capture.irradiance.end(), frameParameters.iblIrradiance.begin() + i * 9);
         }
+        const float captureSlotResolution = PrepareCaptureArray(lighting, commands.SupportsTextureLayerCopy());
+        // Without a capture array (a backend that cannot copy into one), captures are left out.
+        frameParameters.iblParameters = glm::vec4(captureSlotResolution > 0.0f ? static_cast<float>(captureCount) : 0.0f,
+                                                  captureSlotResolution, 0.0f, 0.0f);
         // Only a sky the camera renders lights live-sky volumes; otherwise they fall back to flat ambient.
         if (lighting.physicalSkyEnabled && lighting.skyIrradiance)
         {
@@ -4820,8 +4871,8 @@ namespace PlutoGE::render
                 ? m_terrainOcclusionTexture.texture.Get() : m_fallbackDataTexture.Get(), m_shadowSampler.Get());
             commands.BindTexture(SurfaceCanopyOcclusionSlot, m_canopyOcclusionTexture.Present()
                 ? m_canopyOcclusionTexture.texture.Get() : m_fallbackDataTexture.Get(), m_shadowSampler.Get());
-            for (std::size_t i = 0; i < lighting.iblCaptures.size(); ++i)
-                commands.BindTexture(27 + static_cast<unsigned>(i), lighting.iblCaptures[i].atlas ? lighting.iblCaptures[i].atlas : m_fallbackTexture.Get(), m_vctVolumeSampler.Get());
+            commands.BindTexture(CaptureArraySlot, m_captureArray ? m_captureArray.Get() : m_fallbackLightmapTexture.Get(),
+                                 m_vctVolumeSampler.Get());
         };
         // Shadow receivers: bound by a pass's first shading draw.
         // The directional shadow maps and their parameters: what surfaces and the directional shadow mask pass read.
@@ -5650,6 +5701,10 @@ namespace PlutoGE::render
                                     context.PipelineBarrier(rhi::BarrierAccess::TransferWrite, rhi::BarrierAccess::FragmentShaderRead);
                                 // Cookies that took a layer this frame, drawn before any surface samples the atlas.
                                 m_lightCookies->Record(context, m_fallbackSampler.Get());
+                                // Reflection captures that changed, into their layers before any surface samples them.
+                                for (const auto &[source, layer] : m_pendingCaptureCopies)
+                                    context.CopyTextureToLayer(source, m_captureArray.Get(), layer);
+                                m_pendingCaptureCopies.clear();
                             }});
         sceneGraph.AddPass({"Shadows and geometry", PassQueue::Graphics,
                             {{masks, rhi::BarrierAccess::FragmentShaderRead}},

@@ -265,13 +265,13 @@ struct CompositeReflectionsOutput
 // factors with those that do not, weighted as BasicLit blends them.
 float captureRelightAt(float3 position, float3 normal, float3 gridIrradiance, out float captureCoverage)
 {
-    float weightSum = 0.0, factor = 0.0;
-    for (int i = 0; i < 4; ++i)
-    {
-        const float weight = iblWeight(i, position) * (1.0 - weightSum);
-        if (weight > 0.0) factor += iblRelightFactor(i, normal, gridIrradiance) * weight;
-        weightSum += weight;
-    }
+    float factor = 0.0;
+    CaptureBlend blend = captureBlend(position);
+    int i;
+    float weight;
+    while (blend.next(i, weight))
+        factor += iblRelightFactor(i, normal, gridIrradiance) * weight;
+    const float weightSum = blend.sum;
     captureCoverage = saturate(weightSum);
     return weightSum > 0.0 ? factor / weightSum : 1.0;
 }

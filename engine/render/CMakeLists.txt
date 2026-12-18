@@ -9,6 +9,7 @@ add_library(PlutoGERender
     src/OcclusionCulling.cpp
     src/LightClusterGrid.cpp
     src/LtcTable.cpp
+    src/reflections/BakedCapturePrefilter.cpp
     src/reflections/RealtimeReflectionCaptures.cpp
     src/raytracing/RayTracedLighting.cpp
     src/raytracing/RayTracedReflections.cpp

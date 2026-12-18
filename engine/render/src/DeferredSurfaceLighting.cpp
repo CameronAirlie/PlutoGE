@@ -19,8 +19,8 @@ namespace PlutoGE::render
             glm::vec4 settings{0.0f};
         };
 
-        // BasicRenderer binds the capture atlases from this slot (BasicLit.slang iblAtlas0..3).
-        constexpr std::uint32_t FirstCaptureAtlasSlot = 27;
+        // BasicRenderer binds the capture texture array here (BasicLit.slang iblAtlases).
+        constexpr std::uint32_t CaptureArraySlot = BasicRenderer::CaptureArraySlot;
 
         // What the terms read of the geometry layout. Local lights: frame and virtual shadow parameters (uniform slots 0
         // and 1), light cluster masks, cascades (13 to 16, bound with the shadow maps), the virtual shadow atlas and page
@@ -40,7 +40,7 @@ namespace PlutoGE::render
                        binding.slot == 21 || binding.slot == BasicRenderer::LightVisibilitySlot ||
                        binding.slot == BasicRenderer::LtcTableSlot || binding.slot == BasicRenderer::LightProfileSlot ||
                        binding.slot == BasicRenderer::LightCookieSlot ||
-                       (binding.slot >= FirstCaptureAtlasSlot && binding.slot < FirstCaptureAtlasSlot + 4);
+                       binding.slot == CaptureArraySlot;
             default:
                 return false;
             }

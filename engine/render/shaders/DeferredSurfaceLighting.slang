@@ -43,13 +43,12 @@ float3 deferredCaptureReflection(float3 position, float3 normal, float3 viewDire
     float relightLuminance;
     const bool relit = decodeCaptureRelight(material.b, lightmapLayers.w, relightLuminance);
     // Captures arrive most specific first; each claims only the coverage the earlier ones left (as BasicLit).
-    float weightSum = 0.0;
     float3 captured = 0.0;
-    for (int i = 0; i < 4; ++i)
+    CaptureBlend blend = captureBlend(position);
+    int i;
+    float weight;
+    while (blend.next(i, weight))
     {
-        const float weight = iblWeight(i, position) * (1.0 - weightSum);
-        weightSum += weight;
-        if (weight <= 0.0) continue;
         float3 radiance = iblRadiance(i, position, direction, roughness);
         // A grey irradiance of this luminance: iblRelightFactor reads only its luminance.
         if (relit) radiance *= iblRelightFactor(i, normal, float3(relightLuminance));
@@ -57,6 +56,7 @@ float3 deferredCaptureReflection(float3 position, float3 normal, float3 viewDire
     }
     // BasicLit lerps the normalised blend in by the coverage; their product is the weighted sum itself below full
     // coverage, and the normalised sum at it.
+    const float weightSum = blend.sum;
     return captured / max(weightSum, 0.0001) * saturate(weightSum) * iblSpecularResponse(f0, roughness, ndotv) *
            specularOcclusion(material.a, ndotv, roughness);
 }

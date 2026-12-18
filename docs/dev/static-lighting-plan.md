@@ -1,7 +1,7 @@
 # Static lighting plan: baked GI and probes for whole levels (2026-12-17)
 
-Status: Phase 0, Phase 2a (multi-page atlas) and Phase 2b (section-owned pages, with banded uploads and section
-volumes) done (results at the end). Next: Phase 3, or Phase 1 once an interior benchmark exists.
+Status: Phase 0, Phase 1 (32 resident reflection captures from 256), Phase 2a (multi-page atlas) and Phase 2b
+(section-owned pages, with banded uploads and section volumes) done (results at the end). Next: Phase 3.
 
 PlutoGE already bakes lightmaps (Realtime/Mixed/Baked light modes, shadowmask, directional lightmaps, sky
 visibility), ambient probe volumes with a live sky, and reflection captures relit from those volumes
@@ -13,7 +13,7 @@ precomputed lighting: baked light where nothing moves, realtime work only for wh
 
 | Limit | Where | Effect |
 | --- | --- | --- |
-| 4 reflection captures per frame | `float4 iblSettings[4]` (`SceneLightingParameters.slang`) | No capture per room or street in a city or interior level |
+| ~~4 reflection captures per frame~~ (Phase 1: 32 resident, 256 per scene) | `float4 iblSettings[4]` (`SceneLightingParameters.slang`) | No capture per room or street in a city or interior level |
 | One lightmap atlas page (default 2048) | BAKED_LIGHTING.md "Limits" | Large scenes lower texel density to fit |
 | 8 probe volumes, uniform grids of at most 16384 cells | ambient-probe-grids.md | Dense city coverage means many hand-placed volumes |
 | CPU baker | `bake/BakeKernel`, `lightmap/LightmapBake` | 21 s for RocketLeg (16 threads); minutes for a city |
@@ -30,7 +30,7 @@ precomputed lighting: baked light where nothing moves, realtime work only for wh
   Moving objects keep their light from the probes.
 - Output: a table of the milliseconds the baked path saves, which decides whether the later phases are worth doing.
 
-### Phase 1: clustered reflection captures (medium)
+### Phase 1: clustered reflection captures (medium, done without clustering: see results)
 
 - Capture parameters move from the 4-entry uniform array to a storage buffer; atlases into one prefiltered array
   (32-64 resident captures).
@@ -189,3 +189,57 @@ Follow-ups, done the same day:
 
 Still open: a real streamed level to measure activation delay and memory saved; two renderers on one scene share the
 ledger (the slower may read a slot a few frames early).
+
+## Phase 1 results (2026-12-18)
+
+Design, as built (user's choice: a texture array filled by a GPU copy):
+
+- **Parameters stay in the frame uniform.** The four-entry arrays grew to `PLUTO_MAX_IBL_CAPTURES` (32,
+  `ReflectionCaptureConfig.h`, shared by C++ and Slang), with `iblParameters` (count, slot resolution). The frame
+  uniform is 16 KB at most (static_assert in `BasicRenderer.cpp`). A storage buffer was not needed at 32.
+- **One RGBA16F `Sampler2DArray`** (binding 27, replacing bindings 27-30): slots of 2S x 6S, captures in the top-left
+  corner of a slot. `ICommandContext::CopyTextureToLayer` (Vulkan: `vkCmdBlitImage`, same size, converting formats)
+  copies an atlas into its layer only when the layer's capture or revision changes. The deferred recorder replays it;
+  the async compute context refuses it.
+- **Resident set.** The scene holds 256 captures. `RhiSceneRenderer::SelectResidentCaptures` takes the 32 nearest the
+  camera (distance to the box) among those ready to draw, in scene order, before draws are built. Reflection previews
+  in the editor now name captures by scene index and the renderer maps them to slots, so a preview never shows the
+  wrong capture.
+- **Shaders.** No per-capture weight array, which would cost registers. `CaptureBlend` iterates captures most
+  specific first with a running coverage and stops at full coverage. `iblCaptureMask` tests the 32 boxes once per
+  pixel, and every loop visits only the set bits. Without the mask, 32 captures cost 9.1 ms in the benchmark, because
+  each of the lit shader's several capture loops tested all 32 boxes.
+- **GPU prefilter for baked captures** (`BakedCapturePrefilter`): the CPU prefilter took 585 ms per 256-texel
+  capture (146 ms at 128). That was tolerable with four captures but would stall about 18 s for 32. The realtime
+  captures' compute prefilter now builds baked atlases too, in RGBA16F (half the old RGBA32F memory), recorded in
+  `Prepare` before the frame. Atlases are kept for 600 frames after leaving the resident set. The CPU path remains
+  for packages without the shader.
+
+Benchmark (Vega 8, 1080p, editors closed, `--reflection-capture-bench`, two repeats agree within 0.02 ms):
+
+| Setup | Opaque pass |
+| --- | --- |
+| No captures | 1.88 ms |
+| 4 captures (was 3.30 ms before the mask) | 2.88 ms |
+| 32 captures, room quadrants (9.12 ms before the mask) | 4.85 ms |
+| 32 overlapping, all covering, 3 m blends (worst case) | 30.5 ms |
+
+First frame with 32 new 256-texel captures: 0.32 s, against about 18.7 s for the CPU prefilter. 29 ms when they are
+cached.
+
+Not done, by measurement: per-tile/per-froxel lists. The mask brought 32 room captures to 2.9 ms over no captures.
+The remaining slow case is deep soft overlap, where every capture with weight needs a radiance sample, and tiling
+would not remove that. Clustering is the next step if a real level shows capture cost dominating.
+
+Verified:
+- `--ibl-only`: 41 captures with the covering one in a late slot at a smaller resolution; preview mapping; GPU/CPU
+  prefilter parity at five roughness values.
+- `--deferred-captures`, `--realtime-captures`, `--transparency-only`, the full `PlutoGEVulkanRhiTests`
+  run, and the IBL capture, baked lighting, streaming, deferred capture, lightmap layer and shadowmask suites.
+- The editor, runtime, server and RenderSceneShot build.
+
+Not verified:
+- `PlutoGEBakedEnvironmentLightingTests` (antivirus link lock).
+- A real interior level, or the editor by hand (Capture Budget now goes to 256; previews of captures outside the 32
+  show red).
+- Memory on a level with many 256-texel captures: 192 MB for a full array, plus cached atlases.

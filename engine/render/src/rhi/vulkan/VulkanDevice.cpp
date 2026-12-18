@@ -3190,6 +3190,32 @@ namespace PlutoGE::render::rhi::vulkan
                 images = images.subspan(count);
             }
         }
+        [[nodiscard]] bool SupportsTextureLayerCopy() const noexcept override { return true; }
+        void CopyTextureToLayer(TextureHandle sourceHandle, TextureHandle destinationHandle, std::uint32_t layer) override
+        {
+            auto *source = m_impl.textures.Get(sourceHandle);
+            auto *destination = m_impl.textures.Get(destinationHandle);
+            const auto colour = [](const TextureResource &texture) {
+                return texture.descriptor.format != Format::D32Float && texture.descriptor.depth == 1;
+            };
+            if (!source || !destination || source == destination || !colour(*source) || !colour(*destination) ||
+                layer >= std::max(destination->arrayLayers, 1u) || source->descriptor.width > destination->descriptor.width ||
+                source->descriptor.height > destination->descriptor.height)
+                throw std::invalid_argument("Invalid Vulkan texture layer copy");
+            FlushBufferUploads();
+            TransitionImage(*source, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+            TransitionImage(*destination, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                            VK_ACCESS_TRANSFER_WRITE_BIT);
+            // A blit at the same size: an exact copy that may convert the format (RGBA32F and RGBA16F both blit).
+            VkImageBlit blit{};
+            blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            blit.srcOffsets[1] = {static_cast<std::int32_t>(source->descriptor.width),
+                                  static_cast<std::int32_t>(source->descriptor.height), 1};
+            blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, layer, 1};
+            blit.dstOffsets[1] = blit.srcOffsets[1];
+            vkCmdBlitImage(CommandBuffer(), source->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, destination->image,
+                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_NEAREST);
+        }
         void ClearStorageImageUint(TextureHandle textureHandle, std::uint32_t value) override
         {
             auto *texture = m_impl.textures.Get(textureHandle);
@@ -3975,6 +4001,8 @@ namespace PlutoGE::render::rhi::vulkan
         void BindStorageImage(std::uint32_t, TextureHandle, std::uint32_t) override { throw std::logic_error(ImagesUnsupported); }
         void ComputeImageBarrier(std::span<const TextureHandle>) override { throw std::logic_error(ImagesUnsupported); }
         void ClearStorageImageUint(TextureHandle, std::uint32_t) override { throw std::logic_error(ImagesUnsupported); }
+        [[nodiscard]] bool SupportsTextureLayerCopy() const noexcept override { return false; }
+        void CopyTextureToLayer(TextureHandle, TextureHandle, std::uint32_t) override { throw std::logic_error(ImagesUnsupported); }
         bool QueueBufferReadback(BufferHandle, std::size_t, BufferReadbackCallback) override { return false; }
 
     protected:

@@ -1,4 +1,5 @@
 #pragma once
+#include "PlutoGE/scene/AdaptiveProbeVolume.h"
 
 #include "PlutoGE/render/BakedLighting.h"
 #include "PlutoGE/scene/BakedProbeVolume.h"
@@ -48,6 +49,16 @@ namespace PlutoGE::scene
         // They are left out of every view: lightmaps light static geometry and ambient volumes light everything else.
         // On Bistro (docs/dev/static-lighting-plan.md) this saved 2.9 ms of an 8.8 ms frame.
         OffWhileBaked,
+    };
+
+    // How surfaces read the lightmap atlas between texel centres. Serialized by value: append new filters only.
+    enum class LightmapFilter : std::uint8_t
+    {
+        // One hardware bilinear read: cheapest, but texels show as diamonds and steps where light changes quickly.
+        Bilinear,
+        // A cubic B-spline over 4x4 texels in four bilinear reads (Unity's and Unreal's lightmap filter): smooth
+        // gradients and shadow edges at a slight blur. Needs the default 2 texels of chart padding.
+        Bicubic,
     };
 
     // How the lightmap bake samples. Saved with the scene, so every bake of it is reproducible.
@@ -167,6 +178,31 @@ namespace PlutoGE::scene
         void SetReflectionOcclusion(float strength);
         RealtimeGiMode GetRealtimeGi() const { return m_realtimeGi; }
         void SetRealtimeGi(RealtimeGiMode mode);
+        LightmapFilter GetLightmapFilter() const { return m_filter; }
+        void SetLightmapFilter(LightmapFilter filter);
+
+        // Automatic probes (docs/ADAPTIVE_PROBE_VOLUMES.md): with no Adaptive Probe Volume in the scene, the bake fits
+        // an adaptive probe volume to the static geometry by itself (FitAutomaticProbeBounds) and keeps it here, so
+        // moving objects are lit everywhere without a box to place. Placed volumes override it.
+        static constexpr float kMinAutomaticProbeSpacing = 0.25f, kMaxAutomaticProbeSpacing = 32.0f;
+        bool GetAutomaticProbes() const { return m_automaticProbes; }
+        void SetAutomaticProbes(bool automatic);
+        // The finest spacing the automatic probes ask for; coarser levels are 3 and 9 times it, and the bake widens all
+        // of them when the scene would exceed the probe budget.
+        float GetAutomaticProbeSpacing() const { return m_automaticProbeSpacing; }
+        void SetAutomaticProbeSpacing(float spacing);
+        // The baked automatic probes; null before a bake or when the scene has volumes of its own.
+        const std::shared_ptr<const AdaptiveProbeVolume> &GetAutomaticProbeVolume() const { return m_automaticVolume; }
+        // A new bake: not yet saved, so the reference clears until SetAutomaticProbeReference names its file.
+        void SetAutomaticProbeVolume(AdaptiveProbeVolume volume);
+        void ClearAutomaticProbeVolume();
+        const std::string &GetAutomaticProbeReference() const { return m_automaticReference; }
+        void SetAutomaticProbeReference(std::string reference) { m_automaticReference = std::move(reference); }
+        // The automatic probes light the scene: Automatic Probes on, the mode Baked, a bake loaded, and the component
+        // enabled and active.
+        bool HasUsableAutomaticProbes() const;
+        // Changes with the automatic probes and every setting the renderer reads with them.
+        std::uint64_t GetAutomaticProbeRevision() const { return m_automaticRevision; }
         const LightmapBakeSettings &GetBakeSettings() const { return m_settings; }
         void SetBakeSettings(LightmapBakeSettings settings);
 
@@ -243,6 +279,12 @@ namespace PlutoGE::scene
         std::uint64_t GetBakeFingerprint() const { return m_bakeFingerprint; }
         void SetBakeFingerprint(std::uint64_t fingerprint) { m_bakeFingerprint = fingerprint; }
 
+        // Whether the editor rebakes the scene's lighting by itself after edits settle (as Unity's Auto Generate):
+        // results show at once and are written with the scene when it is saved. Saved with the scene, so it is the
+        // scene's choice, not an editor preference; the runtime ignores it.
+        bool GetAutoBake() const { return m_autoBake; }
+        void SetAutoBake(bool enabled) { m_autoBake = enabled; }
+
         // Changes with the mode, the bake and the atlas; the renderer re-uploads the atlas when it changes.
         std::uint64_t GetRevision() const { return m_revision; }
 
@@ -281,6 +323,14 @@ namespace PlutoGE::scene
         float m_reflectionOcclusion = 1.0f;
         // New scenes leave realtime GI off while baked; scenes saved before the setting load as AlongsideBake.
         RealtimeGiMode m_realtimeGi = RealtimeGiMode::OffWhileBaked;
+        // Every scene, older ones included, reads bicubically: the filter changes no baked data.
+        LightmapFilter m_filter = LightmapFilter::Bicubic;
+        bool m_automaticProbes = true;
+        float m_automaticProbeSpacing = 1.0f;
+        std::shared_ptr<const AdaptiveProbeVolume> m_automaticVolume;
+        std::string m_automaticReference;
+        std::uint64_t m_automaticRevision = 0;
+        bool m_autoBake = false;
         LightmapBakeSettings m_settings;
         LightmapBakeOutput m_bake;
         std::uint64_t m_revision = 0;

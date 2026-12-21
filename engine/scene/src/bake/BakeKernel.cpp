@@ -648,6 +648,60 @@ namespace PlutoGE::scene::bake
         return static_cast<float>(visibleRayCount) / static_cast<float>(shadowRayCount);
     }
 
+    float TraceBakeTexelLightVisibility(const BakeLight &light, const glm::vec3 &position, const glm::vec3 &geometricNormal,
+                                        float rayEpsilon, float footprint, const std::vector<BakeTriangle> &triangles,
+                                        const BakeAccelerationStructure &acceleration, const TextureCache &textureCache,
+                                        int directShadowSampleCount, bool forceOcclusion)
+    {
+        const glm::vec3 centre = position + geometricNormal * rayEpsilon;
+        if (!(footprint > 0.0f))
+            return TraceBakeLightVisibility(light, centre, ResolveBakeLightPath(light, position, rayEpsilon), triangles,
+                                            acceleration, textureCache, directShadowSampleCount, forceOcclusion);
+        const bool honourShadowOptOut = !forceOcclusion || light.type != LightType::Directional;
+        if (!light.castsShadows && !forceOcclusion)
+            return 1.0f;
+        const int rayCount = std::clamp(directShadowSampleCount, 1, 256);
+        const bool soft = light.type == LightType::Directional && light.shadowSoftness > 0.001f;
+        const float angularRadius = std::min(0.0015f * light.shadowSoftness, 0.012f);
+        // A disc of the texel's area.
+        const float discRadius = footprint * 0.5641896f;
+        glm::vec3 surfaceTangent{0.0f}, surfaceBitangent{0.0f};
+        BuildTangentBasis(geometricNormal, surfaceTangent, surfaceBitangent);
+        int reached = 0, visible = 0;
+        for (int rayIndex = 0; rayIndex < rayCount; ++rayIndex)
+        {
+            // Points on a sunflower spiral over the disc, in the reverse order of the cone's directions, so a point
+            // and its direction are not correlated.
+            const float pointIndex = static_cast<float>(rayCount - 1 - rayIndex);
+            const float pointRadius = discRadius * std::sqrt((pointIndex + 0.5f) / static_cast<float>(rayCount));
+            const float pointAngle = pointIndex * 2.39996322973f;
+            const glm::vec3 offset = (surfaceTangent * std::cos(pointAngle) + surfaceBitangent * std::sin(pointAngle)) * pointRadius;
+            const glm::vec3 origin = centre + offset;
+            if (pointRadius > 1.0e-6f &&
+                TraceOcclusion(centre, offset / pointRadius, pointRadius, triangles, acceleration, &textureCache, false))
+                continue;
+            ++reached;
+            const auto path = ResolveBakeLightPath(light, position + offset, rayEpsilon);
+            glm::vec3 direction = path.direction;
+            if (soft)
+            {
+                glm::vec3 tangent{0.0f}, bitangent{0.0f};
+                BuildTangentBasis(path.direction, tangent, bitangent);
+                const float unitRadius = std::sqrt((static_cast<float>(rayIndex) + 0.5f) / static_cast<float>(rayCount));
+                const float angle = static_cast<float>(rayIndex) * 2.39996322973f;
+                direction = glm::normalize(path.direction + (tangent * std::cos(angle) + bitangent * std::sin(angle)) *
+                                                                (angularRadius * unitRadius));
+            }
+            if (!TraceOcclusion(origin, direction, path.maxDistance, triangles, acceleration, &textureCache, honourShadowOptOut))
+                ++visible;
+        }
+        // Nothing reachable (a texel boxed in by geometry): its centre's view.
+        if (reached == 0)
+            return TraceBakeLightVisibility(light, centre, ResolveBakeLightPath(light, position, rayEpsilon), triangles,
+                                            acceleration, textureCache, directShadowSampleCount, forceOcclusion);
+        return static_cast<float>(visible) / static_cast<float>(reached);
+    }
+
     BakeLightSample EvaluateBakeLight(const BakeLight &light, const glm::vec3 &position, const glm::vec3 &shadingNormal,
                                       const glm::vec3 &geometricNormal, float rayEpsilon,
                                       const std::vector<BakeTriangle> &triangles,
@@ -1137,5 +1191,50 @@ namespace PlutoGE::scene::bake
         if (offset + 2 >= m_cubemap.size())
             return glm::vec3(0.0f);
         return glm::vec3(m_cubemap[offset], m_cubemap[offset + 1], m_cubemap[offset + 2]) * m_intensity;
+    }
+
+    void BakeEnvironment::Tabulate(std::uint32_t skyResolution, std::vector<glm::vec4> &faces, std::uint32_t &resolution,
+                                   bool &bilinear) const
+    {
+        faces.clear();
+        bilinear = false;
+        if (!m_sky && (m_cubemap.empty() || m_resolution <= 0))
+        {
+            resolution = 1;
+            faces.assign(6, glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+            return;
+        }
+        if (!m_sky)
+        {
+            resolution = std::uint32_t(m_resolution);
+            const std::size_t count = std::size_t(6) * resolution * resolution;
+            faces.resize(count, glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+            for (std::size_t index = 0; index < count && index * 4 + 2 < m_cubemap.size(); ++index)
+                faces[index] = glm::vec4(glm::vec3(m_cubemap[index * 4], m_cubemap[index * 4 + 1], m_cubemap[index * 4 + 2]) * m_intensity, 1.0f);
+            return;
+        }
+        resolution = std::max<std::uint32_t>(skyResolution, 1);
+        bilinear = true;
+        faces.resize(std::size_t(6) * resolution * resolution);
+        // Radiance's face mapping inverted: the direction through each texel's centre.
+        ParallelFor(std::size_t(6) * resolution, ResolveBakeWorkerCount(std::size_t(6) * resolution, 4), [&](std::size_t row, std::size_t)
+        {
+            const auto face = std::uint32_t(row / resolution), y = std::uint32_t(row % resolution);
+            for (std::uint32_t x = 0; x < resolution; ++x)
+            {
+                const glm::vec2 uv((float(x) + 0.5f) / float(resolution) * 2.0f - 1.0f, (float(y) + 0.5f) / float(resolution) * 2.0f - 1.0f);
+                glm::vec3 direction;
+                switch (face)
+                {
+                case 0: direction = {1.0f, -uv.y, -uv.x}; break;
+                case 1: direction = {-1.0f, -uv.y, uv.x}; break;
+                case 2: direction = {uv.x, 1.0f, uv.y}; break;
+                case 3: direction = {uv.x, -1.0f, -uv.y}; break;
+                case 4: direction = {uv.x, -uv.y, 1.0f}; break;
+                default: direction = {-uv.x, -uv.y, -1.0f}; break;
+                }
+                faces[(std::size_t(face) * resolution + y) * resolution + x] = glm::vec4(Radiance(glm::normalize(direction)), 1.0f);
+            }
+        });
     }
 }

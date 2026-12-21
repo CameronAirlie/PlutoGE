@@ -119,7 +119,7 @@ namespace PlutoGE::ui
         m_commands.Bind("scene.duplicate", [this] { DuplicateSelectedEntity(); }, editing && hasSelection);
         m_commands.Bind("scene.delete", [this] { DeleteSelectedEntity(); }, editing && hasSelection && !foliageToolHandledKey);
         m_commands.Bind("scene.deselect", [this] { SetSelectedEntity(nullptr); }, editing && hasSelection && !foliageToolHandledKey);
-        m_commands.Bind("scene.dropToGround", [this] { m_showGroundPlacement = true; }, editing && hasSelection && !m_activeBakeTask);
+        m_commands.Bind("scene.dropToGround", [this] { m_showGroundPlacement = true; }, editing && hasSelection && !IsSceneLockedByBake());
         if (m_sceneHierarchyPanel)
         {
             m_commands.Bind("scene.createEmpty", [this] { m_sceneHierarchyPanel->CreateEmptyEntity(false); }, editing && m_scene);

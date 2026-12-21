@@ -78,8 +78,7 @@ namespace PlutoGE::render
                 base += static_cast<int>(volume.irradiance.size());
             }
             // The adaptive volume the renderer draws (RhiSceneRenderer::UploadAdaptiveProbeVolume).
-            const auto *component = scene.GetActiveAdaptiveProbeVolume();
-            const auto adaptive = component ? component->GetBakedVolume() : nullptr;
+            const auto adaptive = scene.GetActiveAdaptiveProbes().volume;
             if (adaptive != m_adaptiveSource)
             {
                 m_adaptiveSource = adaptive;

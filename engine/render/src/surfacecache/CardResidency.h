@@ -106,6 +106,12 @@ namespace PlutoGE::render
         void Evict(std::uint64_t key);
         [[nodiscard]] bool EvictUnused(std::uint64_t keep, bool displace, CardSize size);
         [[nodiscard]] bool TryRepack();
+        // Displacement candidates' cards (objects not yet requested this frame), counted by shelf height and width, so
+        // a placement learns without scanning every object whether any candidate's card would make room for it.
+        // Built by the frame's first displacing placement that needs it, then kept as candidates drop out.
+        void CountCandidateCards();
+        void UncountCandidateCards(const Object &object);
+        [[nodiscard]] bool AnyCandidateCard(std::uint32_t shelf, std::uint16_t width);
 
         Settings m_settings;
         AtlasAllocator m_atlas;
@@ -116,10 +122,17 @@ namespace PlutoGE::render
         bool m_repackedThisFrame = false;
         std::uint64_t m_lastRepackFrame = 0;
         bool m_repacked = false;
-        // This frame's fruitless victim searches: no stale object left; per shelf height, the narrowest card no
-        // displaceable object made room for.
+        // This frame's fruitless search for a stale object: none was left.
         bool m_noStaleObjects = false;
-        std::unordered_map<std::uint32_t, std::uint16_t> m_noVictimWidth;
+        // CountCandidateCards, while m_candidatesCounted: per shelf height / 8, the cards of each width, and one past the
+        // widest with any (counts only fall within a frame, so it only moves down).
+        struct CandidateShelf
+        {
+            std::vector<std::uint32_t> widths;
+            std::size_t widest = 0;
+        };
+        std::vector<CandidateShelf> m_candidateCards;
+        bool m_candidatesCounted = false;
         Stats m_stats;
     };
 }

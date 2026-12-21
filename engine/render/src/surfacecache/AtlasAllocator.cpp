@@ -21,6 +21,7 @@ namespace PlutoGE::render
         m_used = 0;
         m_shelves.clear();
         m_freeRows.clear();
+        m_failures.clear();
         if (m_size)
             m_freeRows.push_back({0, m_size});
     }
@@ -85,6 +86,9 @@ namespace PlutoGE::render
         if (width == 0 || height == 0 || width > m_size || height > m_size)
             return std::nullopt;
         const auto shelfHeight = std::min(ShelfHeight(height), m_size);
+        if (std::ranges::any_of(m_failures, [&](const Failure &failure)
+                                { return failure.shelfHeight <= shelfHeight && failure.width <= width; }))
+            return std::nullopt;
         // A shelf of the rectangle's class, then a new one, then the shortest taller shelf with room.
         for (auto &[y, shelf] : m_shelves)
             if (shelf.height == shelfHeight)
@@ -97,7 +101,13 @@ namespace PlutoGE::render
             if (shelf.height > shelfHeight && (!taller || shelf.height < m_shelves.at(*taller).height) &&
                 std::ranges::any_of(shelf.free, [&](const Span &span) { return span.length >= width; }))
                 taller = y;
-        return taller ? AllocateIn(*taller, m_shelves.at(*taller), width, height) : std::nullopt;
+        if (taller)
+            return AllocateIn(*taller, m_shelves.at(*taller), width, height);
+        // No shelf of this class or taller has a span this wide, and no free rows are this tall.
+        std::erase_if(m_failures, [&](const Failure &failure)
+                      { return failure.shelfHeight >= shelfHeight && failure.width >= width; });
+        m_failures.push_back({shelfHeight, width});
+        return std::nullopt;
     }
 
     void AtlasAllocator::Free(const AtlasRect &rect)
@@ -112,6 +122,7 @@ namespace PlutoGE::render
                                 { return rect.x < span.start + span.length && span.start < rect.x + rect.width; }))
             return;
         Release(shelf.free, {rect.x, rect.width});
+        m_failures.clear();
         shelf.usedWidth -= rect.width;
         m_used -= rect.Area();
         if (shelf.usedWidth == 0)

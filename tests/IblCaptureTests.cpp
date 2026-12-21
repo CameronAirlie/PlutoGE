@@ -179,6 +179,7 @@ int main(int argc, char **argv) try
         object->AddComponent(new scene::MeshComponent({&mesh,&material}))->SetStatic(true);
         imported.AddEntity(std::move(object));
         scene::SceneBakeSettings options; options.probesOnly=true;
+        options.automaticProbes=scene::SceneBakeSettings::AutomaticProbes::Grid; // these check the grid
         options.maxProbeCount=8; options.probeDirectionCount=8;
         const bool baked=scene::SceneBaker().Bake(imported,options).succeeded;
         const auto &volume=imported.GetBakedProbeVolume();
@@ -206,6 +207,7 @@ int main(int argc, char **argv) try
             component->SetSubmeshRange(0,count); component->SetSubmeshPositionOffset(0,{10,0,0});
             selected.AddEntity(std::move(object));
             scene::SceneBakeSettings options; options.probesOnly=true;
+            options.automaticProbes=scene::SceneBakeSettings::AutomaticProbes::Grid; // these check the grid
             options.maxProbeCount=8; options.probeDirectionCount=8;
             const auto baked=scene::SceneBaker().Bake(selected,options);
             const auto &volume=selected.GetBakedProbeVolume();
@@ -232,6 +234,7 @@ int main(int argc, char **argv) try
             component->SetSubmeshIndex(static_cast<int>(index)); bistro.AddEntity(std::move(object));
         }
         scene::SceneBakeSettings options; options.probesOnly=true;
+        options.automaticProbes=scene::SceneBakeSettings::AutomaticProbes::Grid; // these check the grid
         options.maxProbeCount=4096; options.probeDirectionCount=128; options.probeSpacing=.05f;
         const auto baked=scene::SceneBaker().Bake(bistro,options);
         if (!baked.succeeded) throw std::runtime_error("Bistro bake failed: "+baked.message);
@@ -314,6 +317,8 @@ int main(int argc, char **argv) try
     scene.AddEntity(std::move(solidEntity));
     scene::SceneBakeSettings settings;
     settings.probesOnly = true;
+    // The probe checks below read the legacy automatic grid (SceneBakeSettings::AutomaticProbes).
+    settings.automaticProbes = scene::SceneBakeSettings::AutomaticProbes::Grid;
     settings.probeSpacing = 1; settings.maxProbeCount = 125; settings.probeDirectionCount = 128;
     const auto result = scene::SceneBaker().Bake(scene,settings);
     const auto &grid = scene.GetBakedProbeVolume();

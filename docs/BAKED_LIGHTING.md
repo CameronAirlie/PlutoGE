@@ -9,21 +9,21 @@ objects keep realtime lighting and cast realtime shadows. Three settings decide 
 | **Mode** (per light) | Light inspector | **Realtime**, **Mixed** or **Baked** (below) |
 | **Mixed Shadows** (per scene) | The **Lighting** panel's "Realtime shadows from Mixed lights" | **Moving Objects Only (Shadowmask)** (new scenes) or **All Realtime** ([below](#mixed-shadows)) |
 | **Static** (per mesh) | Mesh inspector | Static meshes with lightmap UVs are lightmapped; every static mesh occludes and bounces light in the bake. |
-| **Lightmap Scale** (per static mesh) | Mesh inspector | Texel density relative to the scene's Texels Per Unit (default 1). Lower it on large or distant scenery so the play space keeps its resolution. **0** leaves the mesh out of the lightmap: it still occludes and bounces light in the bake and takes its baked light from ambient volumes, like a moving object. With Mixed Shadows: Moving Objects Only, such a mesh outside any ambient volume has no static shadows: realtime ones appear only on screen tiles near moving objects, as flickering patches. Use 0 only for scenery that is never in shadow or is inside a volume. |
+| **Lightmap Scale** (per static mesh) | Mesh inspector | Texel density relative to the scene's Texels Per Unit (default 1). Lower it on large or distant scenery so the play space keeps its resolution. **0** leaves the mesh out of the lightmap: it still occludes and bounces light in the bake and takes its baked light from the probes, like a moving object. With Mixed Shadows: Moving Objects Only, such a mesh outside the probes' box has no static shadows: realtime ones appear only on screen tiles near moving objects, as flickering patches. Use 0 only for scenery that is never in shadow or inside the probes' box. |
 
 ## Light modes
 
 | Mode | Static (lightmapped) surfaces | Moving objects | Shadows from moving objects |
 | --- | --- | --- | --- |
 | **Realtime** | Realtime light and shadows; nothing baked | Realtime | Yes |
-| **Mixed** | Realtime direct light; static shadows baked (Mixed Shadows decides whether static objects also cast realtime ones); bounce light baked | Realtime direct light and shadows; bounce from the ambient volume | Yes |
-| **Baked** | Direct and bounce light from the lightmap, at no realtime cost | Direct and bounce light from the ambient volume | No |
+| **Mixed** | Realtime direct light; static shadows baked (Mixed Shadows decides whether static objects also cast realtime ones); bounce light baked | Realtime direct light and shadows; bounce from the probes | Yes |
+| **Baked** | Direct and bounce light from the lightmap, at no realtime cost | Direct and bounce light from the probes | No |
 
 - Use **Mixed** for the sun and any light that must cast character shadows. Static geometry still gets soft baked
   shadows beyond the realtime shadow distance, and keeps its static shadows when a graphics preset turns realtime
   shadows off. Specular highlights and normal maps stay realtime.
 - Use **Baked** for fill and decorative lights. They cost nothing at runtime, but moving objects receive them only through
-  an **Ambient Light Volume**, so bake one around the playable space, and they cast no realtime shadows.
+  the baked probes (automatic, see below), and they cast no realtime shadows.
 - Modes only matter while the scene's Lighting Mode is **Baked** and a bake is loaded. Otherwise every light renders in
   realtime, so an unbaked scene is never dark.
 - Scenes from before light modes load their lights' old **Static** flag as Mixed (a static light baked its bounce and
@@ -40,7 +40,7 @@ A Mixed sun shadows static geometry in one of two ways:
 
 | Mixed Shadows | Static objects' shadows | Moving objects' shadows | Cost |
 | --- | --- | --- | --- |
-| **Moving Objects Only (Shadowmask)** | Baked: the lightmap's shadow mask on lightmapped surfaces, the ambient volume's sun visibility on everything else (moving objects, terrain, foliage) | Realtime, onto everything | The realtime shadow is filtered only where a moving object's shadow can fall, and static objects stay out of the shadow maps |
+| **Moving Objects Only (Shadowmask)** | Baked: the lightmap's shadow mask on lightmapped surfaces, the probes' sun visibility on everything else (moving objects, terrain, foliage) | Realtime, onto everything | The realtime shadow is filtered only where a moving object's shadow can fall, and static objects stay out of the shadow maps |
 | **All Realtime** | Realtime, sharpened by the bake beyond the realtime shadow distance | Realtime | Every pixel filters the realtime shadow every frame |
 
 New scenes use **Moving Objects Only**. Scenes saved before the setting existed load as **All Realtime**, so they look
@@ -50,8 +50,8 @@ waiting for: a bake, a Mixed sun that casts shadows, or a rebake after the sun t
 Trade-offs of **Moving Objects Only**:
 
 - Static shadows are as sharp as the lightmap. Raise **Texels Per Unit** for crisper edges.
-- Static objects' shadows on moving objects and unlightmapped surfaces come from the ambient volume's probes, so they
-  are soft and coarse (the probe spacing). Bake an Ambient Light Volume around the play space.
+- Static objects' shadows on moving objects and unlightmapped surfaces come from the probes, so they are soft and
+  coarse (the probe spacing). Lower **Automatic Probe Spacing** (or place an Adaptive Probe Volume) for finer ones.
 - The sun's realtime contact shadows are off; moving objects keep their shadow maps.
 - Static objects stay in the realtime shadow maps while something else reads them there: a shadowed spot light with
   virtual shadow maps, volumetric fog, or water. The profiler's "RHI shadowmask" line says when this happens.
@@ -59,10 +59,13 @@ Trade-offs of **Moving Objects Only**:
 
 ## Baking
 
+The Lighting panel's **Setup guide** walks through these steps for the open scene, ticking each off as the scene meets
+it, with a button for each fix (below).
+
 1. Mark level geometry **Static**.
 2. Give static meshes lightmap UVs (below).
-3. Set each light's Mode. Add a **Physical Sky** for sky light, and an **Ambient Light Volume** around the playable
-   space for moving objects.
+3. Set each light's Mode. Add a **Physical Sky** for sky light. Moving objects need nothing placed: the bake fits
+   [automatic probes](ADAPTIVE_PROBE_VOLUMES.md#automatic-probes-no-volume-needed) to the static geometry.
 4. Click **Bake Lighting** in the **Lighting** panel (Window > Tools > Lighting, or Scene > Lighting > Lighting
    Panel...), or press **Ctrl+Alt+B**. The first change or bake adds a **Baked Lighting** object holding the settings.
    The panel shows the step, a progress bar and the time taken, with **Cancel Bake**; the scene saves when done.
@@ -74,27 +77,104 @@ The atlas is saved to `Assets/Lightmaps/<scene>.plutolightmap`. The scene refere
 One place for everything a bake needs, top to bottom:
 
 - **Status**: *Not baked yet*, *Up to date*, or *Out of date* when a static mesh or a Mixed or Baked light moved or
-  changed since the last full bake, or a probe volume moved. Each state has an icon and words, not colour alone.
+  changed since the last full bake, or a probe volume moved. While the scene's Lighting is Realtime it says that
+  first (*Baked lighting is off*), since nothing baked shows. Each state has an icon and words, not colour alone.
   The bake button sits beside the **quality** choice: **Draft** (fast, noisy: for checking light placement),
   **Standard**, or **High** (about four times longer). **Bake probes only** re-bakes the probe volumes and reflection
   captures and keeps the lightmaps.
-- **Issues**, each with a button: meshes without lightmap UVs (**Select** them, or **Show Model** for its import
-  settings), Lighting set to Realtime while a bake exists (**Use Baked**), the atlas out of room (**Allow One More
-  Page**), and what keeps shadowmask from working.
+- **Setup guide** (folds away; open while a step is left): the path from an unlit scene to baked shadows and bounce
+  light, each step ticked off from the scene's state (`LightingPanel::DescribeSetup`), with what to do and a button:
+  1. *Use baked lighting*: Lighting Baked (**Use Baked Lighting**).
+  2. *Mark level geometry Static*: static meshes, all with lightmap UVs (**Select N Objects**, **Show Model**).
+  3. *Bake the sun's shadows*: the sun (first directional light) Mixed with Casts Shadows
+     (**Make Sun Mixed**, **Turn On Sun Shadows**, **Select Sun**). A Baked sun counts as optional: its light and
+     shadows come only from the lightmap (no sharper than a texel, no sun highlights on static surfaces, no sun shadows
+     from moving objects), so the step offers **Make Sun Mixed**, the usual choice for looks (Unity's Mixed sun,
+     Unreal's Stationary one). No sun is fine: advice only.
+  4. *Choose the other lights' Mode*: advice, not counted: Realtime lights add nothing to the bake
+     (**Select Them**, **Make Them Mixed**).
+  5. *Bounce light (GI)*: a sky or a Mixed or Baked light to bake from, and the bounce count.
+  6. *Light moving objects with probes*: done by the automatic probes, or by a placed Adaptive Probe Volume; to do only
+     when Automatic Probes is off and no volume is placed (**Turn On Automatic Probes**). Advice when an Ambient Light
+     Volume is left over from an older bake (one over the whole level hides the automatic probes; **Select Them**).
+  7. *Bake*: baked and up to date (or turn on Auto Bake).
+  The light buttons are undoable edits.
+- **Issues** the last bake reported, each with **Select** and a fix (undoable, then bake again):
+  - lightmap UVs the bake cannot use (overlapping, outside 0..1, no area), and lightmapped meshes with cut-out
+    (alpha-tested) materials: **Light With Probes** sets their Lightmap Scale to 0, as engines light foliage;
+  - draws too large for a page: **Use Lower Lightmap Scale** sets each to the scale it fitted at (the light does not
+    change, the warning goes; `SceneBakeIssue::fittingLightmapScales`);
+  - the atlas out of room: **Allow One More Page**;
+  - what keeps shadowmask from working once the sun is Mixed.
+  Not from the bake: more than one Baked Lighting object (**Keep First**, **Keep Second**, ...:
+  `EditorShell::KeepOnlyBakedLighting` removes the others and, as they all wrote the scene's one lightmap file, marks
+  the kept bake out of date). What the guide covers is not repeated.
+- A switched-off Baked Lighting (object inactive or component disabled) shows realtime lighting, said in the status
+  line with **Switch On**. Baking or changing a lighting setting switches it back on (`Scene::EnsureBakedLighting`)
+  rather than adding a second object: a second one used to appear that way, and switching the first back on then put
+  the wrong lightmap layout in use (garbled light).
 - **Scene**: Lighting Baked or Realtime; realtime shadows from Mixed lights for **moving objects only** (faster) or
-  **every object** (sharper); whether realtime GI stays on with the bake.
-- **What a bake includes**: how many meshes get lightmaps, the probe volumes (click one to select it), or a button
-  that adds an **Adaptive Probe Volume** fitted to the static geometry; automatic reflection captures and how many;
-  streamed sections.
+  **every object** (sharper); **smooth lightmap filtering** (bicubic, on by default); whether realtime GI stays on with
+  the bake. All but the first are disabled while Lighting is Realtime, where they do nothing.
+- **Probes and reflections**: **Automatic probes** and their spacing, with what the last bake made of them (count,
+  spacing, whether the budget widened it), disabled while a placed Adaptive Probe Volume replaces them; placed probe
+  volumes (click one to select it); automatic reflection captures, placed from whichever probes are drawn, and how
+  many; streamed sections.
 - **Lightmaps**: the resolution in texels per metre, with atlas size, pages, bounces and samples under **Advanced**.
 - **Baked data**: what the bake holds and costs, and **Clear Baked Lighting...** (asks first).
 
 Scene > Lighting keeps the shortcuts: **Bake Lighting**, **Bake Probes Only**, **Cancel Bake** and the panel. A probe
 volume's inspector has **Bake This Volume** to re-bake just that volume.
 
-Headless (CI or tools): `PlutoGERenderSceneShot <project> <scene> --bake-lighting <output.plutoscene>` bakes lightmaps
-and ambient volumes and writes the atlas beside the output scene (each streamed section's as
-`<output>_<section>.plutolightmap`).
+### Auto Bake
+
+**Auto Bake** (a checkbox under the panel's status, and a setting of the Baked Lighting object, saved with the scene)
+rebakes the lighting by itself, like Unity's Auto Generate:
+
+- It starts a second after edits settle (and no mouse button is held, so not in the middle of a gizmo drag) when a
+  static mesh, a Mixed or Baked light, a bake setting or a probe volume's box changed since the scene's lighting was
+  baked. A scene opened with Auto Bake on bakes at once if its saved bake no longer matches it.
+- The editor stays editable during an Auto Bake (a bake started by hand locks the scene until it finishes): the bake
+  works on its own copy of the geometry and lights. A change during one cancels it and drops its results, even one
+  made in its last moments; the next starts once edits settle again. **Cancel Bake** stops it until the next change,
+  and so does a bake that fails. Pressing Play cancels it too, and it bakes again after Stop.
+- Its results are not an undo step: undo takes back the edit, and Auto Bake rebakes for the scene as it is then. An
+  undo that brings back older lighting (a whole-scene step from before the bake) counts as needing a bake.
+- It bakes everything at the panel's quality, as **Bake Lighting** does, but keeps the result in memory: the
+  viewport shows it at once and the scene is marked changed. **Saving the scene** writes the atlas and adaptive probe
+  files and then the scene, so scene and files always match; closing without saving keeps the last saved bake. It
+  leaves automatic reflection captures where they are (placing them saves the scene): **Bake Lighting** places them.
+- It is off by default and per scene, so scenes without baked lighting never bake by themselves. Sky changes are not
+  watched (as the Out of date status does not watch them): bake by hand after changing the sky.
+
+Headless (CI or tools): `PlutoGERenderSceneShot <project> <scene> --bake-lighting <output.plutoscene> [--cpu-bake]`
+bakes lightmaps and ambient volumes and writes the atlas beside the output scene (each streamed section's as
+`<output>_<section>.plutolightmap`). It prints the wall time and whether the GPU integrated the lightmaps.
+
+### GPU baking
+
+On a GPU with ray queries, the editor and RenderSceneShot integrate lightmap texels and bake probe volumes on the GPU.
+On an RTX 4070 SUPER against 16 CPU threads, Bistro's lightmaps take 2.7 s against 50 s (the whole bake 5.5 s against
+53 s) and RocketLeg's 1.1 s against 58 s; an Adaptive Probe Volume over Bistro (210,310 probes) bakes its probes in
+0.19 s against 1.9 s. Nothing needs setting up. The result is the CPU bake's: the GPU runs the same integrator, with
+the same sample sequences, on the same texels and probes, so the two agree to rounding (the paths of a few texels part
+ways after a bounce; a probe that starts exactly on a surface may be judged valid by one and not the other).
+
+- Only the per-texel and per-probe work moves: for texels direct light, shadow mask, sky visibility, gather rays with
+  their bounces, and directionality; for probes relocation and validity, the distance map, the light arriving from
+  every direction, sky and sun visibility and Baked lights. Rasterising texels, the denoiser, dilation, the adaptive
+  volume's layout and stitching stay on the CPU, and so do reflection captures. GPU probes do not wait for the CPU's
+  BVH, which builds meanwhile.
+- Materials are read as on the CPU: base colour, alpha-tested cutouts, emission, and shader graphs, which the GPU
+  evaluates at each hit with the renderer's graph interpreter.
+- The CPU bakes instead when the device has no ray queries (the Console says why), with **--cpu-bake** (for
+  `--bake-lighting` and `--bake-ambient`), when probe diagnostics are logged, when the scene does not fit on the GPU (out of memory, or more than 2 GiB of triangles or textures: some 20 million
+  triangles), and when the GPU fails partway (the Console says so; the bake still finishes).
+- The editor keeps working while the GPU bakes, at about 30 frames per second: each frame it gives the GPU as much
+  work as fits in the rest of the frame, in slices of a fraction of a texel's samples. A High-quality RocketLeg bake
+  takes 6.9 s that way. Cancel Bake stops it at once.
+- Opening a scene with baked lighting prepares the GPU baker in the background (its shader takes a few seconds to
+  compile the first time), so the first bake does not wait for it.
 
 ### Streamed sections
 
@@ -131,7 +211,15 @@ are streamed in: only the persistent scene's object counts.
 ### Lightmap UVs
 
 A lightmapped mesh needs a secondary UV set (`uv2`) in which every triangle has its own texels, inside 0..1, with no
-overlaps. Each submesh is lightmapped as its own draw and gets its own layout.
+overlaps. Each submesh is lightmapped as its own draw and gets its own layout. A draw whose UVs leave 0..1, have no
+area or overlap is lit by probes instead and reported. Overlap is measured: the draw's UVs rasterised on a 128 x 128
+grid over their bounds, overlapping when more than 10% of the covered cells lie under two triangles
+(`kMaxLightmapUvOverlap`; foliage cards sharing a leaf's UVs, mirrored halves), or at once when the triangles' UV area
+exceeds their bounds by 5%.
+
+Cut-out (alpha-tested) meshes are lightmapped but reported: a 25 cm texel spans leaves and gaps, some inside the bush
+and some seeing the sky, so hedges bake as black and white blotches. Lighting them from probes (Lightmap Scale 0) is
+what engines do for foliage; in Bistro the box hedges then match their realtime look.
 
 - **Authored**: a second UV set (glTF `TEXCOORD_1`, FBX/OBJ channel 1) is used as it is.
 - **Generated, model pipeline**: Content Browser > model > Import Settings > **Generate lightmap UVs**, then Apply and
@@ -156,7 +244,7 @@ The viewport's debug view menu (Post Process, Quadrants, ... ) has two baked lig
 | View | Shows |
 | --- | --- |
 | **Lightmap** | The lightmap's baked light alone, untextured and through a simple tone curve. Surfaces without lightmap texels are dark grey. Look here for noise, light leaking under walls, dark seams between charts and blocky low-resolution shadows. |
-| **Lightmap Coverage** | **Green**: lightmapped. **Yellow**: has lightmap texels but the scene's Lighting Mode is Realtime. **Red**: a static mesh the bake left out (no lightmap UVs, unusable UVs, or not baked since it became static). **Grey**: lit without lightmaps (moving objects, terrain, scattered foliage), which take baked light from ambient volumes. |
+| **Lightmap Coverage** | **Green**: lightmapped. **Yellow**: has lightmap texels but the scene's Lighting Mode is Realtime. **Red**: a static mesh the bake left out (no lightmap UVs, unusable UVs, or not baked since it became static). **Grey**: lit without lightmaps (moving objects, terrain, scattered foliage), which take baked light from the probes. |
 
 What the Lightmap view holds depends on the lights' modes: with a Mixed sun it is the bounce and sky light (the sun's
 direct light stays realtime); with a Baked sun it includes the sun's direct light and shadows. To see the baked
@@ -173,7 +261,8 @@ Pixels are written by `BasicLit.slang` into the albedo target (`LightmapSampling
 | Texels Per Unit | 4 | Lightmap texels per metre, multiplied by each mesh's Lightmap Scale. The bake lowers it only when the draws do not fit Max Atlas Pages pages of Max Atlas Size; the status bar reports what it used. |
 | Max Atlas Size | 2048 | Width and height of an atlas page, in texels. |
 | Max Atlas Pages | 4 | Pages the bake may fill before it lowers the density. Each page costs Max Atlas Size² × 8 bytes per layer on the GPU (32 MB per layer at 2048), so 2 pages with the three default layers is 192 MB. Scenes saved before the setting load as 1, the single page they were baked into. |
-| Chart Padding | 2 | Empty texels around each draw's charts, filled by dilation so bilinear reads never pick up a neighbour. |
+| Chart Padding | 2 | Empty texels around each draw's charts, filled by dilation so filtered reads never pick up a neighbour. Bicubic filtering reaches 2 texels past a chart's edge: keep at least 2. |
+| Lightmap Filter | Bicubic | How surfaces read the atlas between texel centres. **Bicubic** is a cubic B-spline over 4 x 4 texels in four bilinear reads, the filter Unity and Unreal use for lightmaps: texels and the steps along baked shadow edges do not show, at a slight blur. **Bilinear** is one hardware read: cheaper, with diamonds and stair-steps at low density. Applies without a rebake; every scene, older ones included, starts Bicubic. |
 | Direct Shadow Samples | 16 | Shadow rays per texel for soft (Shadow Softness) directional shadows. |
 | Indirect Samples | 128 | Gather rays per texel. More samples, less noise. |
 | Sky Visibility Samples | 64 | Rays per texel for the sky visibility layer, which occludes lightmapped surfaces' sky reflections and relights reflection captures without the ambient volumes. 0 bakes no layer: lightmapped surfaces then take those terms from the volumes, at a cost. |
@@ -181,8 +270,9 @@ Pixels are written by `BasicLit.slang` into the albedo target (`LightmapSampling
 | Realtime GI | Off While Baked | **Off While Baked** leaves the camera's DDGI and SSGI out while baked lighting is active: lightmaps light static geometry, and ambient volumes light moving and unlightmapped surfaces, fog and glass. **Alongside Bake** keeps them running, lighting what the bake leaves out. Scenes saved before the setting load as Alongside Bake. See [Realtime GI](#realtime-gi). |
 | Bounces | 2 | Diffuse bounces. 1 is light reflected once off a surface. |
 | Bounce Strength | 1 | Scales every bounce. 1 is physically based. |
-| Denoise | on | Edge-stopping filtering of the gathered light and sky visibility within each draw: removes sampling noise, keeps contact occlusion (see below). |
+| Denoise | on | Edge-stopping filtering of the gathered light and sky visibility within each draw: removes sampling noise and fireflies, keeps contact occlusion (see below). |
 | Streamed Sections | none | Section scenes the bake lightmaps with this one, each into pages that load and unload with it (see [Streamed sections](#streamed-sections)). |
+| Auto Bake | off | Whether the editor rebakes the scene's lighting by itself after edits (see [Auto Bake](#auto-bake)). The runtime ignores it. |
 | Directional Lightmaps | Dominant Direction | Keeps where each texel's light comes from, so normal maps and detail normals on lightmapped surfaces pick up the baked sun and bounce (see "Directional lightmaps" below). None bakes one value per texel. Scenes saved before the setting existed load as None. Costs a layer (8 bytes per texel) and one texture read per lightmapped pixel. |
 
 ## Realtime GI
@@ -197,7 +287,7 @@ UVs, or moving objects, need more than an ambient volume's coarse light.
 
 ## How it works
 
-**Bake** (CPU, background thread; `engine/scene/src`):
+**Bake** (background thread, texel integration on the GPU when it can; `engine/scene/src`):
 
 - Draws that fit one page get a page shrunk to what they hold, as before pages existed. Otherwise the bake fills
   pages of Max Atlas Size, largest draws first (`SkylinePacker::PackWhatFits`), and lowers the density only when Max
@@ -212,14 +302,29 @@ UVs, or moving objects, need more than an ambient volume's coarse light.
   ground plane kilometres wide) is capped to that width and loses density alone. The bake report names it. Before
   this, one such draw lowered every draw's density until it fit: Bistro's 10 km static floor took the scene from 4 to
   0.19 texels per metre.
+- With Max Atlas Pages above 1, a draw may instead fill a whole page of its own (`kMaxTargetPageFraction`), as Unity
+  lets an object fill a lightmap, when that keeps at least half its density (`kMinPageDrawDensity`). RocketLeg's
+  arena floor, about 100 m across, went from 1.57 texels/m (64 cm texels, visibly blocky) to the requested 4 on its
+  own page; a 10 km ground plane, blurry either way, keeps the quarter-page cap instead of taking a page. With one
+  page the report suggests raising Max Atlas Pages.
 - `bake/BakeKernel` is the ray kernel the probe and lightmap bakes share. It holds the static triangles with their
   materials, a BVH, readable albedo textures, the Mixed and Baked lights, and the sky (`BakeEnvironment`).
 - `lightmap/LightmapBake` groups static mesh triangles by draw (entity and submesh). It sizes each draw from its world
   area, packs the draws with a skyline packer, and rasterises their uv2 triangles into texels, including texels a
   triangle only grazes.
-- Each texel integrates three things:
+- Texel samples sit at least a ray epsilon inside their triangle. A texel snapped to a chart's edge would otherwise
+  lie in the plane of the surface the triangle meets there (a wall's bottom row in the floor), where whether its rays
+  hit that surface depends on rounding.
+- Each texel integrates three things (on the GPU when it can: `render::GpuLightmapBaker`, a ray-query compute port of
+  the CPU `Integrator` over per-bucket BLASes of the static triangles, opaque and alpha-tested, casting and not;
+  `bake/GpuBakeScene` packs the triangles, materials, textures, graphs, lights and a tabulated sky for it):
   - the Baked lights' direct light, with soft shadow rays;
   - the Mixed sun's visibility, for the mask;
+  - both over the texel's footprint (`TraceBakeTexelLightVisibility`): Direct Shadow Samples rays start from points
+    spread over a disc of the texel's area in the surface's plane (its size measured per triangle when rasterising),
+    so a texel a shadow edge crosses holds the share in light and the edge is anti-aliased instead of stepped at the
+    texel grid. Points the centre cannot reach along the surface (under a wall standing on it) are skipped. In
+    Bistro 14% of the mask's texels hold such partial values; the bake took about 40% longer (17 to 23 s);
   - with Sky Visibility Samples above 0, which directions reach the sky: rays spread evenly over the sphere (the probe
     bake's set, turned per texel), those below the surface blocked, reduced by `SkyVisibilityAccumulator` to the same
     L1 form the probes store;
@@ -228,7 +333,12 @@ UVs, or moving objects, need more than an ambient volume's coarse light.
   - with Directional Lightmaps, where that light comes from: each gather ray and each Baked light's direct light adds its
     direction weighted by its luminance.
 - The gathered (indirect) light and the sky visibility layer are denoised within each draw, then each draw is dilated
-  into its padding. Direct light and the shadow mask are not filtered. The denoiser is an edge-stopping à-trous filter
+  into its padding. Direct light and the shadow mask are not filtered. The gathered light is despeckled first: a texel
+  more than 3 times brighter than every neighbour on its surface (`kSpeckleRatio`, at least 3 such neighbours) is a
+  firefly, a few gather rays that found a small bright emitter, and is scaled down to that bound. The value stop below
+  would otherwise keep it apart from its neighbours and the wider passes would spread it into a blotch: Bistro's
+  coloured bulbs left texel-sized red and cyan squares on the facades, which this removes while the frame's mean
+  brightness moves by under 0.3%. The denoiser is an edge-stopping à-trous filter
   in the manner of SVGF: three passes of a 5 x 5 B3-spline kernel at steps of 1, 2 and 4 texels, where a neighbour
   counts only when it is
   - the same surface: same draw, normals within a few degrees (`facing^8`), on the texel's plane (a Gaussian of the
@@ -374,6 +484,8 @@ cost of moving objects' realtime sun shadows.
   through the physical sky's atmosphere, so a Baked sun can differ slightly in colour from the realtime one (the probe
   bake has always worked this way).
 - DDGI and SSGI leave lightmapped surfaces alone.
+- **Auto Bake rebakes everything.** Each one gathers the scene on the editor's thread first (about a second on
+  Bistro, a moment on small scenes) and then bakes every draw and volume; it does not yet rebake only what changed.
 
 ## Tests
 
@@ -386,12 +498,17 @@ cost of moving objects' realtime sun shadows.
     and rejection of truncated files;
   - light mode migration;
   - Baked Lighting persistence;
-  - a Mixed sun's static shadow in the mask;
+  - a Mixed sun's static shadow in the mask, and its anti-aliased edge (a box off the texel grid leaves partial texels
+    along its shadow's edge, rising from shadow to light);
+  - a switched-off Baked Lighting reused by `Scene::EnsureBakedLighting` and by a bake, never duplicated;
   - a Baked sun's direct light (3/π on open ground);
   - directional lightmaps: a tilted Baked sun's direction on open floor, the stored response, the setting's persistence
     and older scenes loading without it;
   - reports of meshes without lightmap UVs;
   - an oversized ground plane capped alone, with the floor beside it keeping its density, and the capped draw reported;
+  - a 100 m floor keeping its density on a page of its own when there may be more pages, capped on one page, and a
+    10 km plane keeping the quarter-page cap;
+  - the Lightmap Filter's persistence, with older scenes loading as Bicubic;
   - paged layouts: draws that overflow a page keep their density on more pages, no overlaps, the page in the packed
     rect; with Max Atlas Pages 1 the density drops instead;
   - a paged bake: blocks on every page lit from above and dark underneath, rects and Max Atlas Pages persisting, older
@@ -409,6 +526,11 @@ cost of moving objects' realtime sun shadows.
     turns realtime GI off;
   - shadowmask: the probes' sun visibility under and beside a box, the renderer's decision and the editor's status
     (including after the sun turns), and Mixed Shadows persistence with older scenes loading as All Realtime.
+- `PlutoGEVulkanGpuLightmapBakeTests` bakes a Mixed sun's shadow mask, and a Baked sun, point light and emissive box,
+  on the CPU and on the GPU, and requires every layer to agree (mean difference under 2%, under 1% of texels more
+  than 10% off); bakes a grid and an Adaptive Probe Volume both ways and requires the same valid probes and
+  relocations, and SH, distances, sky and sun visibility within the same limits; and cancels a GPU bake mid-way,
+  which must end without pumping and leave the baker idle. It skips without ray queries.
 - `PlutoGEShadowmaskRenderTests` (CPU) covers the screen tile grid (disjoint rectangles, eye-plane and off-screen
   cases), the realtime shadow region of moving casters, when static casters leave the shadow maps, and the sun's
   contact slot.
@@ -416,6 +538,9 @@ cost of moving objects' realtime sun shadows.
   `PlutoGEVulkanDeferredCaptureTests` renders a static sphere's terminator and a moving caster's shadow with the mask
   alone and with the in-shader fallback, which must match.
 - `PlutoGESceneEditHistoryTests` round-trips ambient volume bakes, including version 4's sun visibility.
+- `PlutoGEEditorLightingPanelTests` draws the panel for an out-of-date and an unbaked scene (wide and narrow), and
+  checks the setup guide's steps: a mesh without lightmap UVs, a Realtime or shadowless sun, a Realtime lamp (advice
+  only), Lighting Realtime and the bake's state, each with its button.
 - `PlutoGEVulkanRhiTests` checks that streamed and bound recording still match, with the new object constants.
 - `PlutoGEVulkanRhiTests` (`--lightmap-debug-views` runs only this check) renders a lightmapped, a missing and a
   moving quad through both debug views (`tests/LightmapDebugViewChecks.h`). It is also the only render check that

@@ -8,10 +8,43 @@ ambient light from it, as they do from grids. Everything in
 capture relighting, and baked sun visibility for shadowmask. Volumetric fog inside it takes the share of the sky its
 probes see, so fog in a cave or a closed hall does not glow with daylight (as in grids baked with sky visibility).
 
-## Using it
+## Automatic probes (no volume needed)
 
-1. **Create > Light > Adaptive Probe Volume** (or add the component to any entity, or click **Add Adaptive Probe
-   Volume** in the Lighting panel, which sizes it to the static geometry). The box is axis-aligned and centred
+A scene does not need a volume at all. With no Adaptive Probe Volume placed, every bake fits adaptive probes to the
+static geometry by itself (Unity's global probe volume and Unreal's volumetric lightmap work the same way), and the
+scene's **Baked Lighting** object keeps them. There is no box to place, size or keep up to date: the bake refits it
+each time.
+
+- **The box** (`FitAutomaticProbeBounds`). Percentiles of the static triangles' centroids, 0.1% cut from each end of
+  each axis (from 1000 triangles up), grown to the whole of every triangle centred within a quarter of that core's
+  size, then a margin of 5% of the widest side (at least 2 m) for moving objects beside and above the geometry.
+  Triangles wider than twice the core's diagonal and 500 m (a ground plane kilometres wide) do not stretch the box;
+  they still refine bricks where they cross it. Bistro: 132 x 44 x 127 m and 1.33 m finest spacing (231,085 probes,
+  49 MB, 0.2 s on the GPU), where the old fit to every mesh's bounds took in its 10 km floor and gave 73 m. RocketLeg
+  with its stadium: 302 x 67 x 274 m at 3.1 m.
+- **Settings** (Baked Lighting object, and the Lighting panel's **Probes and reflections**): **Automatic Probes** (on)
+  and **Automatic Probe Spacing** (1 m, the spacing next to geometry; 3 levels, so open air gets 9 m). The budget is the
+  component default (262,144); over it every level widens, and the panel says the spacing was widened.
+- **Placed volumes override them.** While an Adaptive Probe Volume is enabled in the scene, the bake bakes it instead
+  and drops the automatic probes. Ambient Light Volumes (grids) still take precedence inside their boxes, over either.
+- They light only while the scene's Lighting is Baked (`BakedLightingComponent::HasUsableAutomaticProbes`); renderer
+  and editor read whichever probes are drawn through `Scene::GetActiveAdaptiveProbes`.
+- Saved by the editor beside the lightmaps as `Lightmaps/<scene>_AutoProbes.plutoprobes`, named by the Baked Lighting
+  object's **Automatic Probes Data**; Auto Bake writes them when the scene is saved. Headless bakes write
+  `<output>_auto.plutoprobes`.
+- Automatic reflection captures are placed from them (`SceneBaker::GenerateReflectionProbeLayout` over at most 4096 of
+  the valid probes), as from grids and placed adaptive volumes.
+- Before this, a scene without volumes got a uniform grid over the bounds of all its static geometry, stored in an
+  Ambient Light Volume object the bake created. `SceneBakeSettings::AutomaticProbes::Grid` still bakes that, for tests
+  that read grid probes.
+
+## Placing a volume
+
+Place one only to choose the box or density yourself, for example a finer spacing over the play space of a large
+level.
+
+1. **Create > Light > Adaptive Probe Volume** (or add the component to any entity; **Add Adaptive Probe Volume**
+   sizes it to the automatic probes' box when they are baked, otherwise to the static meshes' bounds). The box is axis-aligned and centred
    on the entity; set **Size** to cover the playable space. Rotation and scale are ignored.
 2. Click **Bake This Volume** in its inspector, or bake the scene with **Scene > Lighting > Bake Lighting**. The bake is
    saved to `Lightmaps/<scene>_Probes.plutoprobes` in the project and the scene names it in **Baked Data**.
@@ -27,7 +60,10 @@ Settings:
 - **Probe Spacing** (default 1 m): the spacing next to geometry.
 - **Detail Levels** (1–4, default 3): each level up triples the spacing. With 3 levels and 1 m, open air gets 9 m.
 - **Probe Budget** (default 262144): the most probes the bake keeps. Over the budget it widens every level's spacing,
-  keeping the levels, just enough to fit, and says so in the bake report and inspector.
+  keeping the levels, just enough to fit, and says so in the bake report and inspector. A spacing far too fine for
+  the box (a box around a 10 km ground plane at 0.5 m) is recognised before any memory is spent on it: the largest
+  triangle inside the box, or one worker's marked bricks, already proves it over the budget. A very wide finest
+  spacing in the report means the box is too big for the budget: shrink it to the play space.
 - **Direction Count**, **Surface Clearance**: as for Ambient Light Volumes.
 - **Blend Distance** (default 2 m): the fade at the box's faces.
 - **Sky Lighting**, **Reflection Occlusion**: as for Ambient Light Volumes
@@ -107,7 +143,8 @@ geometry collection and BVH (38 s), which any bake pays.
 
 | Piece | Where |
 | --- | --- |
-| Layout, index, lookup, stitching, file | `engine/scene/include/PlutoGE/scene/AdaptiveProbeVolume.h`, `engine/scene/src/AdaptiveProbeVolume.cpp` |
+| Layout, automatic box, index, lookup, stitching, file | `engine/scene/include/PlutoGE/scene/AdaptiveProbeVolume.h`, `engine/scene/src/AdaptiveProbeVolume.cpp` |
+| Automatic probes | `BakedLightingComponent` (settings, data, file), `SceneBaker.cpp` (the request with entity 0), `Scene::GetActiveAdaptiveProbes` |
 | Component | `engine/scene/.../components/AdaptiveProbeVolumeComponent.h/.cpp` |
 | Bake | `engine/scene/src/SceneBaker.cpp` (`BuildAdaptiveProbeVolume`, `BakeProbe`) |
 | Upload and section paging | `engine/render/.../AdaptiveProbeTextures.h/.cpp`, `RhiSceneRenderer::RefreshAdaptiveProbeVolume` |
@@ -122,7 +159,13 @@ geometry collection and BVH (38 s), which any bake pays.
   budget (widened just enough), packing, stitching, the file round trip, and a component loading its file back
   (and keeping it in memory when re-deserialized with the same file). `CheckSections` covers section groups: fallback
   levels, group bricks inside their fallback, matching index entries, probe paging classes, plans without sections,
-  and the version 2 file.
+  and the version 2 file. `CheckAutomaticBounds`: a town of small blocks covered with a margin while a 10 km ground
+  plane through it and a stray prop 3 km away stay out; a 200 m floor of two triangles covered whole.
+- `PlutoGEBakedLightingTests` (`CheckAutomaticProbes`): a scene without volumes gets automatic probes on its Baked
+  Lighting object (no volume object created) with sun and sky visibility, drawn only while Lighting is Baked; the
+  settings persist, unsaved probes survive re-reading the properties, a saved file loads back; a placed volume replaces
+  them; Automatic Probes off with no volume bakes none and says why. `CheckShadowmaskBake` also checks that automatic
+  probes satisfy shadowmask for moving objects.
 - `PlutoGEBakedLightingTests` (`CheckAdaptiveProbeBake`): a bake over a floor and a box under a Mixed sun: refined
   levels, invalid probes inside the box, sun and sky visibility under it, and no grid fitted beside it.
   `CheckAdaptiveProbeSectionBake` bakes with a streamed section and streams it in and out.

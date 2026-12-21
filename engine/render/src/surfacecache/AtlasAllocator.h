@@ -69,5 +69,14 @@ namespace PlutoGE::render
         std::uint64_t m_used = 0;
         std::map<std::uint32_t, Shelf> m_shelves; // by top row
         std::vector<Span> m_freeRows;              // rows no shelf holds, by start, merged
+        // Shelf heights and widths Allocate found no room for since space was last freed (Free, Reset). Allocations
+        // only take space (a shelf they open is of a class below every failed one, which had no free rows), so a
+        // request at least that wide and of that class or taller fails too: with a full atlas, each such request would
+        // otherwise search every shelf. Pairs no other pair implies.
+        struct Failure
+        {
+            std::uint32_t shelfHeight = 0, width = 0;
+        };
+        std::vector<Failure> m_failures;
     };
 }

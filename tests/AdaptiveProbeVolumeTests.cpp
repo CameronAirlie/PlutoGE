@@ -3,6 +3,7 @@
 #include "PlutoGE/scene/AdaptiveProbeVolume.h"
 #include "PlutoGE/scene/components/AdaptiveProbeVolumeComponent.h"
 
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <iostream>
@@ -143,6 +144,74 @@ namespace
                 "Over the budget the spacing widens further than the budget needs");
         Require(!message.empty(), "Coarsening is not reported");
         std::cout << "PASS budget: " << message << "\n";
+    }
+
+    // A box fitted to a 14 km floor (Bistro's ground plane) at 0.5 m spacing once marked tens of millions of bricks and
+    // ran out of memory. As one triangle and as 80,000 (each too small to prove anything alone), it must widen to fit.
+    void CheckHugeBox()
+    {
+        AdaptiveProbeLayoutSettings settings;
+        settings.origin = {0, 0, 0};
+        settings.size = {14000, 40, 14000};
+        settings.spacing = 0.5f;
+        settings.levels = 3;
+        settings.probeBudget = 262144;
+        const auto start = std::chrono::steady_clock::now();
+        std::string message;
+        const auto single = PlanAdaptiveProbeVolume(settings, Floor({0, 0, 0}, {14000, 0, 14000}, 2.5f), &message);
+        Require(single && single->ProbeCount() <= settings.probeBudget && single->spacing > 10.0f && !message.empty(),
+                "A 14 km floor does not widen to fit the budget");
+        std::vector<glm::vec3> tiles;
+        constexpr int kTiles = 200;
+        const float tile = 14000.0f / kTiles;
+        for (int z = 0; z < kTiles; ++z)
+            for (int x = 0; x < kTiles; ++x)
+            {
+                const auto quad = Floor({x * tile, 0, z * tile}, {(x + 1) * tile, 0, (z + 1) * tile}, 2.5f);
+                tiles.insert(tiles.end(), quad.begin(), quad.end());
+            }
+        const auto tiled = PlanAdaptiveProbeVolume(settings, tiles, &message);
+        Require(tiled && tiled->ProbeCount() <= settings.probeBudget && tiled->spacing > 10.0f,
+                "A 14 km floor of small tiles does not widen to fit the budget");
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        std::cout << "PASS huge box: " << single->ProbeCount() << " and " << tiled->ProbeCount() << " probes at "
+                  << single->spacing << " / " << tiled->spacing << " m spacing in " << seconds << " s\n";
+    }
+
+    // Automatic probes' box: a level of small triangles (a 60 x 12 x 40 m town of 20 x 20 small blocks) is covered
+    // with a margin, while a 10 km ground plane through it and a stray prop 3 km away are left out. A plain 200 m floor
+    // of two triangles is still covered whole, and a handful of triangles needs no trimming.
+    void CheckAutomaticBounds()
+    {
+        std::vector<glm::vec3> corners;
+        for (int x = 0; x < 20; ++x)
+            for (int z = 0; z < 20; ++z)
+                for (int level = 0; level < 4; ++level)
+                {
+                    const glm::vec3 base(float(x) * 3.0f, float(level) * 4.0f, float(z) * 2.0f);
+                    for (const auto &corner : Floor(base, base + glm::vec3(2.0f, 0.0f, 1.5f), base.y))
+                        corners.push_back(corner);
+                }
+        const auto ground = Floor({-5000, 0, -5000}, {5000, 0, 5000}, -0.1f);
+        corners.insert(corners.end(), ground.begin(), ground.end());
+        const auto stray = Floor({3000, 0, 3000}, {3001, 0, 3001}, 5.0f);
+        corners.insert(corners.end(), stray.begin(), stray.end());
+        const auto bounds = FitAutomaticProbeBounds(corners);
+        Require(bounds.has_value(), "No automatic bounds for a town");
+        const glm::vec3 high = bounds->origin + bounds->size;
+        Require(bounds->origin.x <= 0.0f && bounds->origin.z <= 0.0f && high.x >= 59.0f && high.z >= 39.5f && high.y >= 12.0f,
+                "The automatic box does not cover the town");
+        Require(bounds->origin.x >= -10.0f && high.x <= 70.0f && high.z <= 50.0f && bounds->origin.y >= -10.0f,
+                "The automatic box takes in the ground plane or the stray prop");
+        Require(bounds->origin.x <= -2.0f && high.y >= 14.0f, "The automatic box has no margin for moving objects");
+
+        const auto floor = Floor({0, 0, 0}, {200, 0, 200}, 0.0f);
+        const auto plain = FitAutomaticProbeBounds(floor);
+        Require(plain && plain->origin.x <= 0.0f && plain->origin.x + plain->size.x >= 200.0f &&
+                    plain->origin.z + plain->size.z >= 200.0f,
+                "A 200 m floor of two triangles is not covered whole");
+        Require(!FitAutomaticProbeBounds(std::vector<glm::vec3>{}), "Bounds without triangles");
+        std::cout << "PASS automatic probe bounds\n";
     }
 
     void CheckPacking()
@@ -431,6 +500,8 @@ int main()
         CheckLayout();
         CheckLookup();
         CheckBudget();
+        CheckHugeBox();
+        CheckAutomaticBounds();
         CheckPacking();
         CheckStitching();
         CheckFile();

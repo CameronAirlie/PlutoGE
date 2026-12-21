@@ -7,8 +7,14 @@
 #include <vector>
 #include <glm/glm.hpp>
 
+namespace PlutoGE::render
+{
+    class GpuLightmapBaker;
+}
+
 namespace PlutoGE::scene
 {
+    struct AdaptiveProbeVolume;
     class Scene;
     struct BakedProbeVolume;
     struct ReflectionProbePlacement { glm::vec3 position{0}, size{1}; };
@@ -32,6 +38,18 @@ namespace PlutoGE::scene
         bool bakeLightmaps = true;
         bool logProbeDiagnostics = false; // Read-only source attribution for bake troubleshooting.
         float probeBounceStrength = 0.65f;
+        // Integrates lightmap texels on the GPU (render/GpuLightmapBaker.h) when set; probes stay on the CPU, and the
+        // CPU takes over if the GPU fails. The host must pump the baker until a BeginBake task finishes; the
+        // synchronous Bake pumps it itself (PumpFrame), so call that on the baker's device thread.
+        std::shared_ptr<render::GpuLightmapBaker> gpuBaker;
+        // What lights moving objects where the scene has no probe volume of its own (docs/ADAPTIVE_PROBE_VOLUMES.md).
+        //  Adaptive: automatic probes fitted to the static geometry (FitAutomaticProbeBounds), kept by the Baked Lighting
+        //    object (created when the scene has none) and skipped while an Adaptive Probe Volume is placed or the
+        //    object's Automatic Probes is off.
+        //  Grid: the legacy uniform grid over the geometry's whole bounds (probeSpacing, maxProbeCount), stored in an
+        //    Ambient Light Volume the bake creates when the scene has none.
+        enum class AutomaticProbes { Adaptive, Grid };
+        AutomaticProbes automaticProbes = AutomaticProbes::Adaptive;
 
         static SceneBakeSettings Final();
     };
@@ -47,10 +65,14 @@ namespace PlutoGE::scene
             OversizedDraws,         // draws too large for a page, baked at lower density
             LightmapDensityLowered, // the whole atlas lost density to fit Max Atlas Pages
             Probes,                 // probe volumes that baked nothing
+            CutoutLightmapped,      // lightmapped meshes with alpha-tested materials (foliage bakes blotchy)
         };
         Kind kind = Kind::Probes;
         std::string message;
         std::vector<std::uint32_t> entities;
+        // OversizedDraws: parallel to `entities`, the Lightmap Scale at which each fits a page at the density it got,
+        // so accepting the lower resolution clears the warning without changing the result.
+        std::vector<float> fittingLightmapScales;
     };
 
     // Where a running bake is: step `step` of `stepCount` (probes, then lightmaps), and how far through it, 0..1, or
@@ -113,6 +135,10 @@ namespace PlutoGE::scene
     public:
         static glm::ivec3 CalculateProbeGridResolution(glm::vec3 size, float spacing, int budget);
         static std::vector<ReflectionProbePlacement> GenerateReflectionProbeLayout(const BakedProbeVolume &volume, int count = 4);
+        // The same from an adaptive volume's valid probes (placed or automatic), at most kMaxReflectionCandidates of
+        // them spread evenly over the volume's probe list.
+        static std::vector<ReflectionProbePlacement> GenerateReflectionProbeLayout(const AdaptiveProbeVolume &volume, int count = 4);
+        static constexpr std::size_t kMaxReflectionCandidates = 4096;
         SceneBakeResult Bake(Scene &scene, const SceneBakeSettings &settings) const;
         SceneBakeResult Bake(Scene &scene) const;
         std::unique_ptr<SceneBakeTask> BeginBake(Scene &scene, const SceneBakeSettings &settings, SceneBakeResult *outImmediateResult = nullptr) const;

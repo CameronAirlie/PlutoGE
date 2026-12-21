@@ -377,6 +377,7 @@ namespace
         std::unique_ptr<render::Mesh> cube{render::Mesh::Cube()};
         render::Material material;
         scene::Entity *floor = nullptr;
+        scene::Entity *box = nullptr;
         scene::LightComponent *sun = nullptr;
 
         explicit ShadowScene(render::LightBakeMode sunMode)
@@ -393,6 +394,7 @@ namespace
             box->SetPosition({0.0f, 2.1f, 0.0f});
             box->SetScale({2.0f, 2.0f, 2.0f});
             box->AddComponent(new scene::MeshComponent({cube.get(), &material}))->SetStatic(true);
+            this->box = box.get();
             scene.AddEntity(std::move(box));
             auto sunEntity = std::make_unique<scene::Entity>();
             sun = sunEntity->CreateComponent<scene::LightComponent>();
@@ -475,6 +477,59 @@ namespace
         Require(std::abs(rawUnderBox - 0.556f) < 0.06f, "Sky visibility under the box is not the box's L1 occlusion (0.556): " +
                                                             std::to_string(rawUnderBox));
         std::cout << "PASS mixed sun shadow mask and sky visibility\n";
+    }
+
+    // The mask's shadow edge is anti-aliased: a texel the box's edge crosses holds the share of it in light, not 0 or
+    // 1, so the edge does not step at the texel grid. The box sits off the grid so its edge crosses texels.
+    void CheckShadowMaskAntialiasing()
+    {
+        ShadowScene shadow(render::LightBakeMode::Mixed);
+        shadow.box->SetPosition({0.137f, 2.1f, 0.0f});
+        const auto result = scene::SceneBaker().Bake(shadow.scene, LightmapOnly());
+        Require(result.succeeded, "Anti-aliasing bake failed: " + result.message);
+        const auto *baked = shadow.scene.GetBakedLighting();
+        const auto &atlas = *baked->GetBake().atlas;
+        // Along the floor's middle row, across the box's edge at x = 1.137 m (face u 0.6137).
+        int partial = 0;
+        float previous = 0.0f;
+        bool monotonic = true;
+        for (float u = 0.55f; u <= 0.68f; u += 0.0025f)
+        {
+            const float mask = Channel(atlas, shadow.TopFace(*baked, u, 0.5f), 3);
+            if (mask > 0.1f && mask < 0.9f)
+                ++partial;
+            monotonic = monotonic && mask >= previous - 0.02f;
+            previous = mask;
+        }
+        Require(partial > 0, "No texel along the box's shadow edge holds a partial mask: the edge is stepped");
+        Require(monotonic, "The mask across the shadow edge does not rise from shadow to light");
+        Require(Channel(atlas, shadow.TopFace(*baked, 0.5f, 0.5f), 3) < 0.05f, "The middle of the box's shadow is lit");
+        Require(Channel(atlas, shadow.TopFace(*baked, 0.85f, 0.5f), 3) > 0.95f, "Open floor is shadowed");
+        std::cout << "PASS anti-aliased shadow mask edge (" << partial << " partial samples)\n";
+    }
+
+    // A switched-off Baked Lighting (object inactive or component disabled) is switched back on by a bake or a setting,
+    // never joined by a second one: two would share one lightmap file, and turning the old one back on would put its
+    // outdated layout in use.
+    void CheckBakedLightingNeverDuplicated()
+    {
+        ShadowScene shadow(render::LightBakeMode::Mixed);
+        auto &first = shadow.scene.EnsureBakedLighting();
+        first.GetOwner()->SetActive(false);
+        Require(shadow.scene.GetBakedLighting() == nullptr, "An inactive Baked Lighting is still in use");
+        Require(shadow.scene.FindBakedLighting() == &first, "FindBakedLighting does not find the switched-off one");
+        Require(&shadow.scene.EnsureBakedLighting() == &first && first.GetOwner()->IsActive(),
+                "EnsureBakedLighting did not switch the inactive Baked Lighting back on");
+        first.SetEnabled(false);
+        Require(&shadow.scene.EnsureBakedLighting() == &first && first.IsEnabled(),
+                "EnsureBakedLighting did not switch the disabled component back on");
+        // A bake while it is off bakes into it.
+        first.GetOwner()->SetActive(false);
+        const auto result = scene::SceneBaker().Bake(shadow.scene, LightmapOnly());
+        Require(result.succeeded, "Bake with a switched-off Baked Lighting failed: " + result.message);
+        Require(shadow.scene.GetSceneBakedLightingComponents().size() == 1, "The bake added a second Baked Lighting");
+        Require(shadow.scene.GetBakedLighting() == &first && first.HasBake(), "The bake did not go to the existing Baked Lighting");
+        std::cout << "PASS a switched-off Baked Lighting is reused, not duplicated\n";
     }
 
     void CheckBakedDirectLight()
@@ -778,6 +833,60 @@ namespace
         Require(single.has_value() && single->pages == 1 && single->texelsPerUnit < 3.0f,
                 "With one page the density should drop below 3 texels per metre");
         std::cout << "PASS lightmap layout pages\n";
+    }
+
+    // A draw wider than a quarter of the page (an arena floor) fills a page of its own at full density when there may
+    // be more pages; with one page it is capped as before. A draw that would stay blurry even on a whole page (a ground
+    // plane kilometres wide) keeps the small cap instead of wasting a page.
+    void CheckLayoutLargeDraw()
+    {
+        std::vector<scene::lightmap::LightmapTarget> targets(2);
+        for (auto &target : targets)
+        {
+            target.uvArea = 1.0;
+            target.uvMax = {1.0f, 1.0f};
+        }
+        targets[0].worldArea = 100.0 * 100.0; // 400 texels at 4 per metre: over the 128-texel quarter of 512
+        targets[1].worldArea = 10.0 * 10.0;
+        scene::LightmapBakeSettings settings;
+        settings.maxAtlasSize = 512;
+        settings.texelsPerUnit = 4.0f;
+        settings.maxPages = 4;
+        const auto paged = scene::lightmap::LayoutTargets(targets, settings);
+        Require(paged.has_value(), "A 100 m floor did not lay out on four pages");
+        Require(!paged->placements[0].capped && std::abs(paged->placements[0].texelsPerUnit - 4.0f) < 1e-4f,
+                "With pages a 100 m floor should keep 4 texels per metre, not " +
+                    std::to_string(paged->placements[0].texelsPerUnit));
+        settings.maxPages = 1;
+        const auto single = scene::lightmap::LayoutTargets(targets, settings);
+        Require(single.has_value() && single->placements[0].capped && single->placements[0].texelsPerUnit < 1.5f,
+                "With one page a 100 m floor should be capped to a quarter of it");
+        settings.maxPages = 4;
+        targets[0].worldArea = 10000.0 * 10000.0;
+        const auto ground = scene::lightmap::LayoutTargets(targets, settings);
+        Require(ground.has_value() && ground->placements[0].capped &&
+                    ground->placements[0].size.width <= 128 && ground->placements[0].size.height <= 128,
+                "A 10 km ground plane should keep the quarter-page cap");
+        std::cout << "PASS lightmap layout large draw\n";
+    }
+
+    // The Lightmap Filter is saved and loaded, new and older scenes read bicubically, and the renderer's frame says so.
+    void CheckLightmapFilter()
+    {
+        scene::BakedLightingComponent component;
+        Require(component.GetLightmapFilter() == scene::LightmapFilter::Bicubic, "Lightmaps should filter bicubically by default");
+        component.SetLightmapFilter(scene::LightmapFilter::Bilinear);
+        scene::BakedLightingComponent loaded;
+        loaded.Deserialize(component.Serialize());
+        Require(loaded.GetLightmapFilter() == scene::LightmapFilter::Bilinear, "Lightmap Filter does not persist");
+        std::vector<scene::Property> legacy;
+        for (const auto &property : component.Serialize())
+            if (property.name != "Lightmap Filter")
+                legacy.push_back(property);
+        scene::BakedLightingComponent older;
+        older.Deserialize(legacy);
+        Require(older.GetLightmapFilter() == scene::LightmapFilter::Bicubic, "A scene saved before the filter should read bicubically");
+        std::cout << "PASS lightmap filter\n";
     }
 
     // A scene too big for one small page bakes onto several, and draws on later pages hold their own lighting: the
@@ -1207,6 +1316,13 @@ namespace
         const auto result = scene::SceneBaker().Bake(shadow.scene, settings);
         Require(result.succeeded, "Shadowmask bake failed: " + result.message);
 
+        // The default bake's automatic probes record the sun, so moving objects take static shadows from them.
+        const auto automaticStatus = scene::DescribeMixedShadows(shadow.scene);
+        Require(automaticStatus.shadowmask && !automaticStatus.warning,
+                "Automatic probes should give moving objects the sun's static shadows: " + automaticStatus.message);
+        // The checks below read a grid's probes: the legacy automatic grid (SceneBakeSettings::AutomaticProbes).
+        settings.automaticProbes = scene::SceneBakeSettings::AutomaticProbes::Grid;
+        Require(scene::SceneBaker().Bake(shadow.scene, settings).succeeded, "Shadowmask grid bake failed");
         const auto volumes = shadow.scene.GetBakedProbeVolumes();
         Require(!volumes.empty() && volumes.front()->HasSunVisibility(), "The probe bake has no sun visibility");
         const auto &volume = *volumes.front();
@@ -1275,6 +1391,14 @@ namespace
         scene::BakedLightingComponent legacy;
         legacy.Deserialize({{"Lighting Mode", scene::PropertyType::Enum, "1"}});
         Require(legacy.GetRealtimeGi() == scene::RealtimeGiMode::AlongsideBake, "Older scenes should keep realtime GI running");
+        // Auto Bake (the editor rebaking by itself): off unless the scene asks, and saved with it.
+        Require(!component.GetAutoBake() && !legacy.GetAutoBake(), "Auto Bake should be off by default");
+        component.SetAutoBake(true);
+        loaded.Deserialize(component.Serialize());
+        Require(loaded.GetAutoBake(), "Auto Bake does not persist");
+        component.SetAutoBake(false);
+        loaded.Deserialize(component.Serialize());
+        Require(!loaded.GetAutoBake(), "Turning Auto Bake off does not persist");
 
         ShadowScene shadow(render::LightBakeMode::Mixed);
         Require(scene::SceneBaker().Bake(shadow.scene, LightmapOnly()).succeeded, "Realtime GI bake failed");
@@ -1365,6 +1489,83 @@ namespace
                 "The denoiser washes out the sky occlusion under the box: " + std::to_string(centre(denoised.sky)) + " instead of " +
                     std::to_string(centre(reference.sky)));
         std::cout << "PASS denoiser keeps contact detail\n";
+    }
+
+    // Automatic probes (docs/ADAPTIVE_PROBE_VOLUMES.md): a scene without probe volumes gets adaptive probes fitted to its
+    // static geometry, kept by the Baked Lighting object; the bake creates no volume object. A placed Adaptive Probe
+    // Volume replaces them, and with Automatic Probes off and no volume the bake reports that nothing lights moving
+    // objects.
+    void CheckAutomaticProbes()
+    {
+        ShadowScene shadow(render::LightBakeMode::Mixed);
+        auto settings = scene::SceneBakeSettings::Final();
+        settings.bakeLightmaps = false;
+        settings.bakeProbeVolume = true;
+        settings.probesOnly = true;
+        auto result = scene::SceneBaker().Bake(shadow.scene, settings);
+        Require(result.succeeded && result.message.find("Automatic probes:") != std::string::npos,
+                "A scene without volumes baked no automatic probes: " + result.message);
+        Require(shadow.scene.GetAmbientLightVolumes().empty() && shadow.scene.GetAdaptiveProbeVolumes().empty(),
+                "The bake created a probe volume object");
+        auto *baked = shadow.scene.GetBakedLighting();
+        Require(baked && baked->GetAutomaticProbeVolume() && baked->HasUsableAutomaticProbes(),
+                "The Baked Lighting object does not keep the automatic probes");
+        const auto &automatic = *baked->GetAutomaticProbeVolume();
+        // The 10 x 10 m floor is covered, with room around it.
+        Require(automatic.origin.x < -5.0f && automatic.origin.z < -5.0f && automatic.origin.x + automatic.size.x > 5.0f &&
+                    automatic.origin.y + automatic.size.y > 3.1f,
+                "The automatic probes do not cover the static geometry");
+        Require(automatic.hasSunVisibility && automatic.hasSkyVisibility, "The automatic probes left out sun or sky visibility");
+        auto active = shadow.scene.GetActiveAdaptiveProbes();
+        Require(active.automatic && active.volume == baked->GetAutomaticProbeVolume(), "The renderer is not given the automatic probes");
+        // A Realtime scene leaves them unused.
+        baked->SetLightingMode(scene::SceneLightingMode::Realtime);
+        Require(!shadow.scene.GetActiveAdaptiveProbes().volume, "A Realtime scene still draws the automatic probes");
+        baked->SetLightingMode(scene::SceneLightingMode::Baked);
+
+        // The settings persist; the probes stay in memory while their file is unnamed.
+        baked->SetAutomaticProbeSpacing(2.5f);
+        scene::BakedLightingComponent loaded;
+        loaded.SetAutomaticProbes(false);
+        loaded.Deserialize(baked->Serialize());
+        Require(loaded.GetAutomaticProbes() && std::abs(loaded.GetAutomaticProbeSpacing() - 2.5f) < 1e-5f,
+                "Automatic Probes settings do not persist");
+        baked->Deserialize(baked->Serialize());
+        Require(baked->GetAutomaticProbeVolume() != nullptr, "Re-reading the scene's own properties dropped unsaved probes");
+        // Saved and loaded through their file.
+        const auto file = std::filesystem::temp_directory_path() / "PlutoGEAutomaticProbesTest.plutoprobes";
+        std::string error;
+        Require(scene::WriteAdaptiveProbeFile(file, automatic, &error), "Cannot write automatic probes: " + error);
+        baked->SetAutomaticProbeReference(file.generic_string());
+        scene::BakedLightingComponent reopened;
+        reopened.Deserialize(baked->Serialize());
+        Require(reopened.GetAutomaticProbeVolume() && reopened.GetAutomaticProbeVolume()->ProbeCount() == automatic.ProbeCount(),
+                "Automatic probes do not load from their file");
+        std::filesystem::remove(file);
+
+        // A placed Adaptive Probe Volume lights moving objects instead, and the automatic probes are dropped.
+        auto volumeEntity = std::make_unique<scene::Entity>();
+        volumeEntity->SetPosition({0.0f, 2.0f, 0.0f});
+        auto *placed = volumeEntity->CreateComponent<scene::AdaptiveProbeVolumeComponent>();
+        placed->SetSize({12.0f, 4.0f, 12.0f});
+        placed->Configure(1.0f, 2, scene::AdaptiveProbeVolumeComponent::kDefaultBudget, 64, 0.02f);
+        auto *volumeOwner = shadow.scene.AddEntity(std::move(volumeEntity));
+        result = scene::SceneBaker().Bake(shadow.scene, settings);
+        Require(result.succeeded && placed->HasUsableBake() && !baked->GetAutomaticProbeVolume(),
+                "A placed volume should replace the automatic probes: " + result.message);
+        active = shadow.scene.GetActiveAdaptiveProbes();
+        Require(!active.automatic && active.volume == placed->GetBakedVolume(), "The renderer is not given the placed volume");
+
+        // Automatic Probes off and no volume: no probes, and the report says why.
+        shadow.scene.RemoveEntity(volumeOwner);
+        baked->SetAutomaticProbes(false);
+        result = scene::SceneBaker().Bake(shadow.scene, settings);
+        Require(!baked->GetAutomaticProbeVolume() && !shadow.scene.GetActiveAdaptiveProbes().volume,
+                "Automatic Probes off still baked probes");
+        Require(result.message.find("Automatic Probes is off") != std::string::npos ||
+                    std::ranges::any_of(result.issues, [](const auto &issue) { return issue.kind == scene::SceneBakeIssue::Kind::Probes; }),
+                "Baking without any probes is not reported: " + result.message);
+        std::cout << "PASS automatic probes\n";
     }
 
     // An Adaptive Probe Volume baked over the shadow scene (docs/ADAPTIVE_PROBE_VOLUMES.md): refined toward the floor and
@@ -1592,6 +1793,8 @@ int main()
         CheckLightmapFile();
         CheckLightModes();
         CheckMixedShadowMask();
+        CheckShadowMaskAntialiasing();
+        CheckBakedLightingNeverDuplicated();
         CheckBakedDirectLight();
         CheckDirectionalBake();
         CheckBakePersistence();
@@ -1599,6 +1802,9 @@ int main()
         CheckLightmapScale();
         CheckOversizedDrawCapped();
         CheckLayoutPages();
+        CheckLayoutLargeDraw();
+        CheckLightmapFilter();
+        CheckAutomaticProbes();
         CheckPagedBake();
         CheckLightmapResidency();
         CheckStreamedSectionBake();

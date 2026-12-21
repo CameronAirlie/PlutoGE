@@ -94,7 +94,8 @@ cbuffer CameraParameters : register(b0, space0)
     // x how far the canopy dims sky light inside its trees' own shadow reach (0..1); yzw reserved.
     float4 distantCanopySky;
     // More lightmap layers (LightmapSampling.slang): x the directionality layer (render::LightmapEncoding::
-    // Directionality; -1 none); yzw reserved for further encodings.
+    // Directionality; -1 none), y 1 to filter the atlas bicubically (scene::LightmapFilter), zw the atlas texture's width
+    // and height in texels while y is 1.
     float4 lightmapLayersExtra;
     // Contact-hardening shadows (ShadowPenumbra.slang): x tan of the directional light's angular radius (0: the fixed
     // softness tent); yzw reserved for local lights' penumbrae.

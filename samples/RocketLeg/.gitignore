@@ -4,3 +4,5 @@ obj/
 .plutoge-cache/
 Tests/bin
 Tests/obj
+*.plutoprobes
+*.plutolightmap

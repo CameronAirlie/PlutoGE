@@ -6,4 +6,4 @@ IMPORTER_VERSION	10
 OBJECT	1857842327201837512	Material	M_ArenaBanks_0	project://Models/M_ArenaBanks_0.plutomaterial
 OBJECT	11878177363532187811	Mesh	ArenaBanks	project://Models/ArenaBanks.plutomesh
 OUTPUT_HASH	project://Models/M_ArenaBanks_0.plutomaterial	770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720
-OUTPUT_HASH	project://Models/ArenaBanks.plutomesh	75a900715ccd5b3c91ae452c9fe05fcdcf250cf82a1e78efcb5c78337866b2d5
+OUTPUT_HASH	project://Models/ArenaBanks.plutomesh	74d1e602fc08d6ffe0074b5e7105f9723dc9554ef9532b51136b5c0abf3eabfc

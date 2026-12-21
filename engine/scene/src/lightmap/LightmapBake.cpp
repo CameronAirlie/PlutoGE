@@ -9,6 +9,9 @@
 #include <glm/gtc/packing.hpp>
 
 #include <algorithm>
+#include <chrono>
+#include <bit>
+#include <thread>
 #include <cmath>
 #include <map>
 #include <numeric>
@@ -28,6 +31,48 @@ namespace PlutoGE::scene::lightmap
         {
             const glm::dvec2 a = TriangleUv(triangle, 0), b = TriangleUv(triangle, 1), c = TriangleUv(triangle, 2);
             return 0.5 * std::abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x));
+        }
+
+        // The share of a draw's lightmap UV coverage where two or more of its triangles lie on the same spot: its UVs
+        // rasterised at kUvOverlapGrid cells across their bounds, a cell counted where its centre is strictly inside a
+        // triangle (so triangles sharing an edge never both count).
+        double LightmapUvOverlapShare(const std::vector<bake::BakeTriangle> &triangles, const std::vector<std::uint32_t> &indices,
+                                      glm::vec2 uvMin, glm::vec2 uvMax)
+        {
+            constexpr int kUvOverlapGrid = 128;
+            const glm::dvec2 origin(uvMin), extent = glm::max(glm::dvec2(uvMax) - origin, glm::dvec2(1.0e-9));
+            std::vector<std::uint8_t> counts(std::size_t(kUvOverlapGrid) * kUvOverlapGrid, 0);
+            for (const auto index : indices)
+            {
+                glm::dvec2 p[3];
+                for (int corner = 0; corner < 3; ++corner)
+                    p[corner] = (glm::dvec2(TriangleUv(triangles[index], corner)) - origin) / extent * double(kUvOverlapGrid);
+                const double area = (p[1].x - p[0].x) * (p[2].y - p[0].y) - (p[1].y - p[0].y) * (p[2].x - p[0].x);
+                if (std::abs(area) < 1.0e-12)
+                    continue;
+                const auto lo = glm::max(glm::ivec2(glm::floor(glm::min(p[0], glm::min(p[1], p[2])))), glm::ivec2(0));
+                const auto hi = glm::min(glm::ivec2(glm::ceil(glm::max(p[0], glm::max(p[1], p[2])))), glm::ivec2(kUvOverlapGrid));
+                for (int y = lo.y; y < hi.y; ++y)
+                    for (int x = lo.x; x < hi.x; ++x)
+                    {
+                        const glm::dvec2 c(x + 0.5, y + 0.5);
+                        const double b0 = ((p[1].x - c.x) * (p[2].y - c.y) - (p[1].y - c.y) * (p[2].x - c.x)) / area;
+                        const double b1 = ((p[2].x - c.x) * (p[0].y - c.y) - (p[2].y - c.y) * (p[0].x - c.x)) / area;
+                        const double b2 = 1.0 - b0 - b1;
+                        if (b0 > 1.0e-9 && b1 > 1.0e-9 && b2 > 1.0e-9)
+                        {
+                            auto &count = counts[std::size_t(y) * kUvOverlapGrid + x];
+                            count = std::uint8_t(std::min(count + 1, 255));
+                        }
+                    }
+            }
+            std::size_t covered = 0, overlapped = 0;
+            for (const auto count : counts)
+            {
+                covered += count > 0;
+                overlapped += count > 1;
+            }
+            return covered == 0 ? 0.0 : double(overlapped) / double(covered);
         }
 
         double WorldArea(const bake::BakeTriangle &triangle)
@@ -83,6 +128,7 @@ namespace PlutoGE::scene::lightmap
             glm::vec3 normal{0.0f};          // shading
             glm::vec3 geometricNormal{0.0f};
             float rayEpsilon = 0.0f;
+            float footprint = 0.0f;           // metres a texel spans on its triangle (the side of a square of its area)
             int target = -1;                  // covered texels only
         };
 
@@ -276,22 +322,26 @@ namespace PlutoGE::scene::lightmap
                     const auto &light = lights[index];
                     if (light.mode == render::LightBakeMode::Baked)
                     {
-                        const auto sample = bake::EvaluateBakeLight(light, texel.position, texel.normal, texel.geometricNormal,
-                            texel.rayEpsilon, *m_input.triangles, *m_input.acceleration, *m_input.textures,
-                            settings.directShadowSamples, false);
-                        const glm::vec3 radiance = sample.irradiance * sample.visibility / kPi;
-                        result.direct.radiance += radiance;
-                        if (KeepsDirection())
-                            result.direct.direction += Luminance(radiance) *
-                                bake::ResolveBakeLightPath(light, texel.position, texel.rayEpsilon).direction;
+                        // EvaluateBakeLight, with shadow rays over the texel's footprint (anti-aliased edges).
+                        const auto path = bake::ResolveBakeLightPath(light, texel.position, texel.rayEpsilon);
+                        const float ndotl = glm::max(glm::dot(texel.normal, path.direction), 0.0f);
+                        if (ndotl > 0.0f && path.attenuation > 0.0f)
+                        {
+                            const float visibility = bake::TraceBakeTexelLightVisibility(light, texel.position,
+                                texel.geometricNormal, texel.rayEpsilon, texel.footprint, *m_input.triangles,
+                                *m_input.acceleration, *m_input.textures, settings.directShadowSamples, false);
+                            const glm::vec3 radiance = light.color * (light.intensity * path.attenuation * ndotl) * visibility / kPi;
+                            result.direct.radiance += radiance;
+                            if (KeepsDirection())
+                                result.direct.direction += Luminance(radiance) * path.direction;
+                        }
                     }
                     if (static_cast<int>(index) == m_input.shadowMaskLight)
-                    {
-                        // Regardless of N.L: the renderer's own shading handles the side facing away.
-                        const auto path = bake::ResolveBakeLightPath(light, texel.position, texel.rayEpsilon);
-                        result.shadowMask = bake::TraceBakeLightVisibility(light, origin, path, *m_input.triangles,
-                            *m_input.acceleration, *m_input.textures, settings.directShadowSamples, false);
-                    }
+                        // Regardless of N.L: the renderer's own shading handles the side facing away. Over the texel's
+                        // footprint, so the mask's edges are anti-aliased.
+                        result.shadowMask = bake::TraceBakeTexelLightVisibility(light, texel.position, texel.geometricNormal,
+                            texel.rayEpsilon, texel.footprint, *m_input.triangles, *m_input.acceleration, *m_input.textures,
+                            settings.directShadowSamples, false);
                 }
                 const int samples = settings.indirectSamples;
                 if (samples > 0)
@@ -326,12 +376,97 @@ namespace PlutoGE::scene::lightmap
             std::vector<glm::vec3> m_skyDirections;
         };
 
+        // What the integrator writes per texel, filled by the CPU or the GPU.
+        struct IntegratedTexels
+        {
+            std::vector<DirectionalLight> direct, indirect;
+            std::vector<float> mask;
+            std::vector<glm::vec4> sky;
+            std::vector<float> indirectVariance, skyVariance;
+        };
+
+        // The covered texels integrated on the GPU. False when the GPU failed (the caller integrates on the CPU, and
+        // the progress it counted is taken back); true when integrated or cancelled.
+        bool IntegrateOnGpu(render::GpuLightmapBaker::Session &session, const Integrator &integrator,
+                            const std::vector<Texel> &texels, const std::vector<std::uint32_t> &covered,
+                            const LightmapBakeInput &input, const std::shared_ptr<std::atomic<bool>> &cancel,
+                            LightmapProgress *progress, IntegratedTexels &out)
+        {
+            const auto &settings = input.settings;
+            render::GpuBakeIntegration integration;
+            integration.directShadowSamples = settings.directShadowSamples;
+            integration.indirectSamples = settings.indirectSamples;
+            integration.bounces = settings.bounces;
+            integration.bounceStrength = settings.bounceStrength;
+            integration.keepDirection = integrator.KeepsDirection();
+            integration.shadowMaskLight = input.shadowMaskLight;
+            for (const auto &direction : bake::GenerateSphereDirections(settings.skyVisibilitySamples))
+                integration.skyDirections.emplace_back(direction, 0.0f);
+            integration.texels.reserve(covered.size());
+            for (const auto index : covered)
+            {
+                const auto &texel = texels[index];
+                // The atlas index seeds the texel's sequences, exactly as on the CPU.
+                integration.texels.push_back({glm::vec4(texel.position, texel.rayEpsilon),
+                                              glm::vec4(texel.normal, std::bit_cast<float>(index)),
+                                              glm::vec4(texel.geometricNormal, texel.footprint)});
+            }
+            const auto completed = std::make_shared<std::atomic<std::size_t>>(0);
+            auto future = session.Integrate(std::move(integration), cancel, completed);
+            std::size_t reported = 0;
+            const auto report = [&]
+            {
+                const auto done = completed->load(std::memory_order_relaxed);
+                if (progress && done > reported)
+                    progress->completedTexels.fetch_add(done - reported, std::memory_order_relaxed);
+                reported = std::max(reported, done);
+            };
+            while (future.wait_for(std::chrono::milliseconds(20)) != std::future_status::ready)
+            {
+                report();
+                // A cancelled bake leaves at once: the host may have stopped pumping, and the work owns its data.
+                if (bake::IsBakeCancelled(cancel))
+                    return true;
+            }
+            report();
+            std::vector<render::GpuBakeTexelResult> results;
+            try
+            {
+                results = future.get();
+            }
+            catch (const std::exception &error)
+            {
+                bake::LogBakeMessage(std::string(error.what()) + "; integrating on the CPU instead.");
+                if (progress)
+                    progress->completedTexels.fetch_sub(reported, std::memory_order_relaxed);
+                return false;
+            }
+            if (bake::IsBakeCancelled(cancel))
+                return true;
+            for (std::size_t slot = 0; slot < covered.size() && slot < results.size(); ++slot)
+            {
+                const auto index = covered[slot];
+                const auto &result = results[slot];
+                out.direct[index] = {glm::vec3(result.direct), glm::vec3(result.directDirection)};
+                out.mask[index] = result.direct.w;
+                out.indirectVariance[index] = result.directDirection.w;
+                out.indirect[index] = {glm::vec3(result.indirect), glm::vec3(result.indirectDirection)};
+                out.skyVariance[index] = result.indirect.w;
+                out.sky[index] = result.skyVisibility;
+            }
+            return true;
+        }
+
         // The value stop admits neighbours within this many standard deviations of a texel's estimate. The variance
         // is the independent-sample one, which overstates the noise of the stratified sequences (several times for
         // the sky directions), so 1 is already permissive; larger values blur contact occlusion again.
         constexpr float kDenoiseValueSigma = 1.0f;
         // Passes of the a-trous filter (steps 1, 2 and 4 texels: a reach of 14 texels).
         constexpr int kDenoisePasses = 3;
+        // Despeckle: a texel more than this many times brighter than every neighbour on its surface is a firefly (a few
+        // rays that found a small bright emitter) and is scaled down to that bound before filtering. Smooth light never
+        // jumps by this much between adjacent texels; contact and occlusion gradients make texels darker, not brighter.
+        constexpr float kSpeckleRatio = 3.0f;
 
         // Edge-stopping a-trous filter (as SVGF) over each target's covered texels. Neighbours average only when they
         // lie on the same surface (normal, plane and world-distance stops: charts side by side in the atlas but apart
@@ -343,7 +478,7 @@ namespace PlutoGE::scene::lightmap
         template<class Value, class Scalar>
         void Denoise(std::vector<Value> &values, std::vector<float> variance, const Scalar &scalar,
                      const std::vector<Texel> &texels, std::uint32_t width, std::uint32_t height,
-                     const std::vector<float> &targetTexelWorldSize)
+                     const std::vector<float> &targetTexelWorldSize, bool despeckle)
         {
             constexpr float kernel[3] = {3.0f / 8.0f, 1.0f / 4.0f, 1.0f / 16.0f};
             const std::size_t count = values.size();
@@ -381,6 +516,48 @@ namespace PlutoGE::scene::lightmap
                 });
             };
             updateScalars();
+            // Fireflies first: the value stop below keeps a lone outlier apart from its neighbours (their estimates
+            // disagree with it), and the wider passes then spread it into a blotch the size of their reach.
+            if (despeckle)
+            {
+                std::vector<float> scale(count, 1.0f);
+                rows([&](std::uint32_t y)
+                {
+                    for (std::uint32_t x = 0; x < width; ++x)
+                    {
+                        const auto index = std::size_t(y) * width + x;
+                        if (texels[index].target < 0 || scalars[index] <= 0.0f)
+                            continue;
+                        float brightest = -1.0f;
+                        int neighbours = 0;
+                        for (int dy = -1; dy <= 1; ++dy)
+                            for (int dx = -1; dx <= 1; ++dx)
+                            {
+                                const int sx = int(x) + dx, sy = int(y) + dy;
+                                if ((dx == 0 && dy == 0) || sx < 0 || sy < 0 || sx >= int(width) || sy >= int(height))
+                                    continue;
+                                const auto neighbourIndex = std::size_t(sy) * width + std::size_t(sx);
+                                if (geometry(texels[index], texels[neighbourIndex], std::sqrt(float(dx * dx + dy * dy))) < 0.5f)
+                                    continue;
+                                brightest = std::max(brightest, scalars[neighbourIndex]);
+                                ++neighbours;
+                            }
+                        // Chart corners and slivers have too few neighbours to call a texel an outlier.
+                        if (neighbours < 3)
+                            continue;
+                        const float bound = kSpeckleRatio * std::max(brightest, 0.0f) + 1.0e-4f;
+                        if (scalars[index] > bound)
+                            scale[index] = bound / scalars[index];
+                    }
+                });
+                for (std::size_t index = 0; index < count; ++index)
+                    if (scale[index] < 1.0f)
+                    {
+                        values[index] = values[index] * scale[index];
+                        variance[index] *= scale[index] * scale[index];
+                    }
+                updateScalars();
+            }
             std::vector<Value> filtered(count);
             std::vector<float> filteredVariance(count, 0.0f), smoothVariance(count, 0.0f);
             for (int pass = 0; pass < kDenoisePasses; ++pass)
@@ -492,6 +669,7 @@ namespace PlutoGE::scene::lightmap
             }
             auto &target = targets[found->second];
             target.triangles.push_back(index);
+            target.cutout = target.cutout || triangle.alphaMode == render::AlphaMode::Mask;
             target.worldArea += WorldArea(triangle);
             target.uvArea += UvArea(triangle);
             for (int corner = 0; corner < 3; ++corner)
@@ -501,12 +679,22 @@ namespace PlutoGE::scene::lightmap
             }
         }
         // Layouts that leave [0,1] would reach into other draws' texels; layouts without area have none of their own.
+        // Layouts whose triangles cover more UV area than their bounds hold overlap: one texel would hold several
+        // surfaces' light (foliage cards sharing a leaf's UVs, mirrored halves), which bakes as blotches. Those are lit
+        // by probes instead, as engines advise for foliage.
         std::erase_if(targets, [&](const LightmapTarget &target) {
             constexpr float tolerance = 1.0e-3f;
-            const bool usable = target.uvArea > 1.0e-9 && target.worldArea > 1.0e-9 &&
-                                glm::all(glm::greaterThanEqual(target.uvMin, glm::vec2(-tolerance))) &&
-                                glm::all(glm::lessThanEqual(target.uvMax, glm::vec2(1.0f + tolerance))) &&
-                                glm::all(glm::greaterThan(target.uvMax - target.uvMin, glm::vec2(1.0e-6f)));
+            bool usable = target.uvArea > 1.0e-9 && target.worldArea > 1.0e-9 &&
+                          glm::all(glm::greaterThanEqual(target.uvMin, glm::vec2(-tolerance))) &&
+                          glm::all(glm::lessThanEqual(target.uvMax, glm::vec2(1.0f + tolerance))) &&
+                          glm::all(glm::greaterThan(target.uvMax - target.uvMin, glm::vec2(1.0e-6f)));
+            if (usable)
+            {
+                // Clearly overlapping by area alone (more than their bounds hold), else measured.
+                const glm::dvec2 extent = glm::dvec2(target.uvMax) - glm::dvec2(target.uvMin);
+                usable = target.uvArea <= extent.x * extent.y * kMaxLightmapUvCoverage &&
+                         LightmapUvOverlapShare(triangles, target.triangles, target.uvMin, target.uvMax) <= kMaxLightmapUvOverlap;
+            }
             if (!usable)
             {
                 report.unusableUvs.push_back(target.name);
@@ -515,6 +703,13 @@ namespace PlutoGE::scene::lightmap
             }
             return !usable;
         });
+        for (const auto &target : targets)
+            if (target.cutout)
+            {
+                report.cutout.push_back(target.name);
+                if (target.group == 0)
+                    report.cutoutEntities.push_back(target.key.entity);
+            }
         return targets;
     }
 
@@ -525,9 +720,13 @@ namespace PlutoGE::scene::lightmap
         const auto maxSize = static_cast<std::uint32_t>(settings.maxAtlasSize);
         const auto padding = static_cast<std::uint32_t>(settings.padding);
         const auto maxPages = static_cast<std::uint32_t>(std::max(settings.maxPages, 1));
-        // The widest a draw may be, padding excluded (kMaxTargetAtlasFraction).
+        // The widest a draw may be, padding excluded: kMaxTargetAtlasFraction of a page, or with more than one page a
+        // whole page for a draw that keeps at least kMinPageDrawDensity of its density there (kMaxTargetPageFraction).
         const double targetCap = std::max<double>(kMinTargetTexels,
                                                   std::floor(maxSize * double(kMaxTargetAtlasFraction)) - 2.0 * padding);
+        const double pageCap = maxPages > 1
+            ? std::max<double>(targetCap, std::floor(maxSize * double(kMaxTargetPageFraction)) - 2.0 * padding)
+            : targetCap;
         float density = settings.texelsPerUnit;
         for (int attempt = 0; attempt < 64; ++attempt, density *= 0.9f)
         {
@@ -544,7 +743,8 @@ namespace PlutoGE::scene::lightmap
                 // Scaled down uniformly, so the capped draw keeps square texels.
                 if (const double widest = std::max(extent.x, extent.y); widest > targetCap)
                 {
-                    capScale[index] = targetCap / widest;
+                    const double pageScale = pageCap / widest;
+                    capScale[index] = pageScale >= double(kMinPageDrawDensity) ? std::min(pageScale, 1.0) : targetCap / widest;
                     extent *= capScale[index];
                 }
                 const render::PackSize inner{std::max(kMinTargetTexels, static_cast<std::uint32_t>(std::ceil(extent.x))),
@@ -640,13 +840,20 @@ namespace PlutoGE::scene::lightmap
         void Dilate(std::vector<glm::vec4> &values, const std::vector<std::uint32_t> &covered, const std::vector<int> &owner,
                     std::uint32_t width, std::uint32_t height, std::uint32_t passes)
         {
-            std::vector<bool> filled(values.size(), false);
+            std::vector<std::uint8_t> filled(values.size(), 0);
             for (const auto index : covered)
-                filled[index] = true;
+                filled[index] = 1;
+            // Rows in parallel; each pass reads only what the passes before it filled, so the result does not depend
+            // on the order rows finish in.
+            std::vector<std::vector<std::pair<std::size_t, glm::vec4>>> grown(height);
+            const auto workers = bake::ResolveBakeWorkerCount(height, 16);
             for (std::uint32_t pass = 0; pass < passes; ++pass)
             {
-                std::vector<std::pair<std::size_t, glm::vec4>> grown;
-                for (std::uint32_t y = 0; y < height; ++y)
+                bake::ParallelFor(height, workers, [&](std::size_t row, std::size_t)
+                {
+                    auto &rowGrown = grown[row];
+                    rowGrown.clear();
+                    const auto y = std::uint32_t(row);
                     for (std::uint32_t x = 0; x < width; ++x)
                     {
                         const auto index = std::size_t(y) * width + x;
@@ -668,15 +875,19 @@ namespace PlutoGE::scene::lightmap
                                 }
                             }
                         if (count > 0)
-                            grown.emplace_back(index, sum / float(count));
+                            rowGrown.emplace_back(index, sum / float(count));
                     }
-                if (grown.empty())
+                });
+                bool any = false;
+                for (const auto &rowGrown : grown)
+                    for (const auto &[index, value] : rowGrown)
+                    {
+                        values[index] = value;
+                        filled[index] = 1;
+                        any = true;
+                    }
+                if (!any)
                     break;
-                for (const auto &[index, value] : grown)
-                {
-                    values[index] = value;
-                    filled[index] = true;
-                }
             }
         }
     }
@@ -696,6 +907,7 @@ namespace PlutoGE::scene::lightmap
         std::vector<int> owner(texelCount, -1);
         const auto padding = static_cast<std::uint32_t>(input.settings.padding);
 
+        auto stageStart = std::chrono::steady_clock::now();
         // Rasterise: texel centres inside a triangle take its interpolated surface; then texels a triangle only
         // grazes (within one texel of its edge) take its nearest point, so bilinear reads at chart borders stay lit.
         for (std::size_t targetIndex = 0; targetIndex < targets.size(); ++targetIndex)
@@ -724,6 +936,21 @@ namespace PlutoGE::scene::lightmap
                     const auto hi = glm::min(glm::ceil(glm::max(p[0], glm::max(p[1], p[2])) + grow), glm::dvec2(width, height));
                     const glm::vec3 geometric = bake::ComputeTriangleNormal(triangle);
                     const float epsilon = bake::ResolveRayEpsilon(triangle);
+                    // Each corner's distance from the opposite edge, in world units.
+                    double heights[3];
+                    // How far a texel spans on this triangle: the side of a square of its world area. Near the draw's
+                    // density (1 / texels per metre), held there for triangles whose lightmap UVs are distorted.
+                    float footprint = 0.0f;
+                    {
+                        const glm::dvec3 w0(triangle.worldPositions[0]), w1(triangle.worldPositions[1]), w2(triangle.worldPositions[2]);
+                        const double twiceArea = glm::length(glm::cross(w1 - w0, w2 - w0));
+                        const double opposite[3] = {glm::length(w2 - w1), glm::length(w0 - w2), glm::length(w1 - w0)};
+                        for (int corner = 0; corner < 3; ++corner)
+                            heights[corner] = std::max(twiceArea / std::max(opposite[corner], 1.0e-12), 1.0e-12);
+                        const double nominal = placement.texelsPerUnit > 0.0f ? 1.0 / placement.texelsPerUnit : 0.0;
+                        const double measured = std::sqrt(twiceArea / std::abs(area));
+                        footprint = nominal > 0.0 ? float(std::clamp(measured, nominal * 0.25, nominal * 4.0)) : float(measured);
+                    }
                     for (auto y = std::uint32_t(lo.y); y < std::uint32_t(hi.y); ++y)
                         for (auto x = std::uint32_t(lo.x); x < std::uint32_t(hi.x); ++x)
                         {
@@ -748,6 +975,19 @@ namespace PlutoGE::scene::lightmap
                                     continue;
                                 b /= sum;
                             }
+                            // At least a ray epsilon in from every edge: a sample on an edge lies in the plane of the
+                            // surface the triangle meets there (a wall's bottom row on the floor), where whether its
+                            // rays hit that surface comes down to rounding, and differs between the CPU and the GPU.
+                            for (int corner = 0; corner < 3; ++corner)
+                            {
+                                const double fraction = std::min(double(epsilon) / heights[corner], 1.0 / 3.0);
+                                if (b[corner] < fraction)
+                                {
+                                    const double move = (fraction - b[corner]) / (1.0 - b[corner]);
+                                    b = b * (1.0 - move);
+                                    b[corner] += move;
+                                }
+                            }
                             const glm::vec3 barycentric(b);
                             auto &texel = texels[index];
                             texel.position = triangle.worldPositions[0] * barycentric.x + triangle.worldPositions[1] * barycentric.y +
@@ -757,6 +997,7 @@ namespace PlutoGE::scene::lightmap
                                 texel.normal = geometric;
                             texel.geometricNormal = geometric;
                             texel.rayEpsilon = epsilon;
+                            texel.footprint = footprint;
                             texel.target = static_cast<int>(targetIndex);
                         }
                 }
@@ -769,42 +1010,60 @@ namespace PlutoGE::scene::lightmap
         if (progress)
             progress->totalTexels.fetch_add(covered.size(), std::memory_order_relaxed); // one atlas after another
 
-        std::vector<DirectionalLight> direct(texelCount), indirect(texelCount);
-        std::vector<float> mask(texelCount, 1.0f);
-        std::vector<glm::vec4> sky(texelCount, glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
-        std::vector<float> indirectVariance(texelCount, 0.0f), skyVariance(texelCount, 0.0f);
+        bake::LogBakeTiming("Lightmap rasterise", stageStart);
+        stageStart = std::chrono::steady_clock::now();
+        IntegratedTexels integrated;
+        integrated.direct.resize(texelCount);
+        integrated.indirect.resize(texelCount);
+        integrated.mask.assign(texelCount, 1.0f);
+        integrated.sky.assign(texelCount, glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+        integrated.indirectVariance.assign(texelCount, 0.0f);
+        integrated.skyVariance.assign(texelCount, 0.0f);
         const Integrator integrator(input);
-        const auto workers = bake::ResolveBakeWorkerCount(covered.size(), 64);
-        bake::ParallelFor(covered.size(), workers, [&](std::size_t task, std::size_t) {
-            if (bake::IsBakeCancelled(cancel))
-                return;
-            const auto index = covered[task];
-            const auto result = integrator.Integrate(texels[index], index);
-            direct[index] = result.direct;
-            indirect[index] = result.indirect;
-            mask[index] = result.shadowMask;
-            sky[index] = result.skyVisibility;
-            indirectVariance[index] = result.indirectVariance;
-            skyVariance[index] = result.skyVariance;
-            if (progress)
-                progress->completedTexels.fetch_add(1, std::memory_order_relaxed);
-        });
+        if (!input.gpu || !IntegrateOnGpu(*input.gpu, integrator, texels, covered, input, cancel, progress, integrated))
+        {
+            if (input.awaitAcceleration)
+                input.awaitAcceleration();
+            const auto workers = bake::ResolveBakeWorkerCount(covered.size(), 64);
+            bake::ParallelFor(covered.size(), workers, [&](std::size_t task, std::size_t) {
+                if (bake::IsBakeCancelled(cancel))
+                    return;
+                const auto index = covered[task];
+                const auto result = integrator.Integrate(texels[index], index);
+                integrated.direct[index] = result.direct;
+                integrated.indirect[index] = result.indirect;
+                integrated.mask[index] = result.shadowMask;
+                integrated.sky[index] = result.skyVisibility;
+                integrated.indirectVariance[index] = result.indirectVariance;
+                integrated.skyVariance[index] = result.skyVariance;
+                if (progress)
+                    progress->completedTexels.fetch_add(1, std::memory_order_relaxed);
+            });
+        }
+        auto &direct = integrated.direct, &indirect = integrated.indirect;
+        auto &mask = integrated.mask;
+        auto &sky = integrated.sky;
+        auto &indirectVariance = integrated.indirectVariance, &skyVariance = integrated.skyVariance;
 
         render::LightmapAtlas atlas;
         if (bake::IsBakeCancelled(cancel))
             return atlas;
+        bake::LogBakeTiming(input.gpu ? "Lightmap integrate (GPU)" : "Lightmap integrate (CPU)", stageStart);
+        stageStart = std::chrono::steady_clock::now();
         std::vector<float> texelWorldSize(targets.size());
         for (std::size_t targetIndex = 0; targetIndex < targets.size(); ++targetIndex)
             texelWorldSize[targetIndex] = 1.0f / std::max(layout.placements[targetIndex].texelsPerUnit, 1.0e-3f);
         if (input.settings.denoise && input.settings.indirectSamples > 0)
             Denoise(indirect, std::move(indirectVariance),
                     [](const DirectionalLight &value, const Texel &) { return Luminance(value.radiance); },
-                    texels, width, height, texelWorldSize);
+                    texels, width, height, texelWorldSize, true);
         if (input.settings.denoise && integrator.BakesSkyVisibility())
             Denoise(sky, std::move(skyVariance),
                     [](const glm::vec4 &value, const Texel &texel) { return value.w + glm::dot(glm::vec3(value), texel.normal); },
-                    texels, width, height, texelWorldSize);
+                    texels, width, height, texelWorldSize, false);
 
+        bake::LogBakeTiming("Lightmap denoise", stageStart);
+        stageStart = std::chrono::steady_clock::now();
         // One layer per encoding, each dilated into its targets' padding and chart gutters.
         const auto addLayer = [&](render::LightmapEncoding encoding, const auto &valueAt,
                                   glm::vec4 empty = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f))
@@ -816,10 +1075,13 @@ namespace PlutoGE::scene::lightmap
             auto &layer = atlas.layers.emplace_back();
             layer.encoding = encoding;
             layer.texels.resize(texelCount * 4);
-            for (std::size_t index = 0; index < texelCount; ++index)
-                for (int channel = 0; channel < 4; ++channel)
-                    layer.texels[index * 4 + channel] =
-                        glm::packHalf1x16(std::clamp(values[index][channel], -65000.0f, 65000.0f));
+            bake::ParallelFor(height, bake::ResolveBakeWorkerCount(height, 16), [&](std::size_t row, std::size_t)
+            {
+                for (std::size_t index = row * width; index < (row + 1) * width; ++index)
+                    for (int channel = 0; channel < 4; ++channel)
+                        layer.texels[index * 4 + channel] =
+                            glm::packHalf1x16(std::clamp(values[index][channel], -65000.0f, 65000.0f));
+            });
         };
         addLayer(render::LightmapEncoding::IrradianceShadowMask, [&](std::size_t index)
                  { return glm::max(glm::vec4(direct[index].radiance + indirect[index].radiance, mask[index]), glm::vec4(0.0f)); });
@@ -834,6 +1096,7 @@ namespace PlutoGE::scene::lightmap
                          return DirectionalityTexel(light, texels[index].normal);
                      },
                      glm::vec4(0.0f, 0.0f, 0.0f, 0.5f));
+        bake::LogBakeTiming("Lightmap dilate and pack", stageStart);
         atlas.width = width;
         atlas.height = pageHeight;
         atlas.pages = layout.pages;

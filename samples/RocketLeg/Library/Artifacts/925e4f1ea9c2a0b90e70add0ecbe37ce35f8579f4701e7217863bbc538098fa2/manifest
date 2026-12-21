@@ -1,0 +1,8 @@
+PLUTOARTIFACT	1
+KEY 925e4f1ea9c2a0b90e70add0ecbe37ce35f8579f4701e7217863bbc538098fa2
+RECIPE "PlutoGE/model-legacy-layout" 10 "portable-native-v1" 45014672213164f088dbea7fddd81595abf9aba9e47d2d06a543ddc735633f1a
+INPUT "source" "C:/Users/cam/dev/PlutoGE/samples/RocketLeg/Assets/Models/GoalFrameBlue.glb" dbcc213fff9679d443554a535f121e51041c6ea6b3497a5cbd27727d1c2d06fb
+OUTPUT "Models/GoalFrameBlue.glb.plutometa" 2b2a4b611aeded27275cac6d28766f859fd2b12f9a53f2726328fe9971280f66
+OUTPUT "Models/GoalFrameBlue.plutomesh" f587acb338d31214de26e508b936113065e26e4c58c35fb499d9e37537a140e6
+OUTPUT "Models/GoalFrameBlue.plutomodel" 53758f62a01a27cbe764ab223a6009a1fa25a0ef7625bbe3f3ec669f1f6971f5
+OUTPUT "Models/M_GoalFrameBlue_0.plutomaterial" 770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720

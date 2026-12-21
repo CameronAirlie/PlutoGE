@@ -6,6 +6,7 @@
 #include <glm/gtc/packing.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -14,6 +15,7 @@
 #include <map>
 #include <thread>
 #include <numeric>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -119,9 +121,12 @@ namespace PlutoGE::scene
 
         // Level-0 bricks a triangle passes within one finest cell of, with the owners of those triangles. The
         // separating-axis tests run over all cores: each worker takes a slice of the triangles and the slices merge.
-        Occupancy OccupiedBricks(const AdaptiveProbeVolume &volume, std::span<const glm::vec3> corners,
-                                 std::span<const std::int32_t> sections)
+        // Nothing (std::nullopt) once one worker has marked more than `limit` bricks: callers pass a count no layout within
+        // its budget reaches, so the huge maps of a far too fine spacing are never built.
+        std::optional<Occupancy> OccupiedBricks(const AdaptiveProbeVolume &volume, std::span<const glm::vec3> corners,
+                                                std::span<const std::int32_t> sections, std::size_t limit)
         {
+            std::atomic<bool> over{false};
             const glm::ivec3 units = volume.topResolution * volume.TopLattice();
             const float brickWorld = kAdaptiveProbeBrickCells * volume.spacing;
             const glm::ivec3 level0Bricks = units / kAdaptiveProbeBrickCells;
@@ -129,7 +134,7 @@ namespace PlutoGE::scene
             const std::size_t triangles = corners.size() / 3;
             const auto mark = [&](std::size_t first, std::size_t last, Occupancy &occupied)
             {
-                for (std::size_t triangle = first; triangle < last; ++triangle)
+                for (std::size_t triangle = first; triangle < last && !over.load(std::memory_order_relaxed); ++triangle)
                 {
                     const glm::vec3 *points = &corners[triangle * 3];
                     const std::int32_t owner = triangle < sections.size() ? sections[triangle] : -1;
@@ -150,7 +155,14 @@ namespace PlutoGE::scene
                                     continue;
                                 const glm::vec3 centre = volume.origin + (glm::vec3(brick) + 0.5f) * brickWorld;
                                 if (TriangleOverlapsBox(centre, half, points))
+                                {
                                     occupied[Key(brick)].Add(owner);
+                                    if (occupied.size() > limit)
+                                    {
+                                        over.store(true, std::memory_order_relaxed);
+                                        return;
+                                    }
+                                }
                             }
                 }
             };
@@ -166,6 +178,8 @@ namespace PlutoGE::scene
                     });
                 mark(0, triangles / workers, slices[0]);
             }
+            if (over.load())
+                return std::nullopt;
             for (std::size_t worker = 1; worker < workers; ++worker)
                 for (auto &[key, owners] : slices[worker])
                     slices[0][key].Merge(owners);
@@ -173,7 +187,13 @@ namespace PlutoGE::scene
         }
 
         // Builds the bricks and probe lattice points of one attempt; false when the lattice is too large to address.
-        bool BuildLayout(AdaptiveProbeVolume &volume, std::span<const glm::vec3> corners, std::span<const std::int32_t> sections)
+        // A finest brick adds at least its 2 x 2 x 2 inner probes, which no other brick shares.
+        constexpr std::size_t kMinProbesPerBrick = 8;
+
+        // False when the lattice is too fine to address, or when the layout cannot fit `probeBudget`: more occupied
+        // finest bricks than that alone hold more probes.
+        bool BuildLayout(AdaptiveProbeVolume &volume, std::span<const glm::vec3> corners, std::span<const std::int32_t> sections,
+                         std::size_t probeBudget)
         {
             const int topLattice = volume.TopLattice();
             const glm::ivec3 units = volume.topResolution * topLattice;
@@ -181,7 +201,10 @@ namespace PlutoGE::scene
                 return false;
             const bool sectioned = std::ranges::any_of(sections, [](std::int32_t owner) { return owner >= 0; });
             std::vector<Occupancy> occupied(static_cast<std::size_t>(volume.levels));
-            occupied[0] = OccupiedBricks(volume, corners, sections);
+            auto finest = OccupiedBricks(volume, corners, sections, probeBudget);
+            if (!finest)
+                return false;
+            occupied[0] = std::move(*finest);
             // A node of level l (in level-l brick units) holds the geometry of the level-0 bricks inside it.
             for (int level = 1; level < volume.levels; ++level)
             {
@@ -397,6 +420,55 @@ namespace PlutoGE::scene
                bricks.size() * sizeof(AdaptiveProbeBrick) + probeLattice.size() * sizeof(glm::ivec3);
     }
 
+    std::optional<ProbeBounds> FitAutomaticProbeBounds(std::span<const glm::vec3> triangleCorners)
+    {
+        const std::size_t triangles = triangleCorners.size() / 3;
+        if (triangles == 0)
+            return std::nullopt;
+        // Percentiles per axis: a cut of 0.1% from each end drops stray geometry (a far-off plane, a lost prop) once
+        // there are enough triangles for it to mean anything.
+        constexpr double kTrim = 0.001;
+        const std::size_t trim = triangles >= 1000 ? static_cast<std::size_t>(double(triangles) * kTrim) : 0;
+        std::vector<float> values(triangles);
+        glm::vec3 low(0.0f), high(0.0f);
+        for (int axis = 0; axis < 3; ++axis)
+        {
+            for (std::size_t index = 0; index < triangles; ++index)
+                values[index] = (triangleCorners[index * 3][axis] + triangleCorners[index * 3 + 1][axis] +
+                                 triangleCorners[index * 3 + 2][axis]) / 3.0f;
+            std::nth_element(values.begin(), values.begin() + std::ptrdiff_t(trim), values.end());
+            low[axis] = values[trim];
+            std::nth_element(values.begin(), values.end() - 1 - std::ptrdiff_t(trim), values.end());
+            high[axis] = values[triangles - 1 - trim];
+        }
+        // Whole triangles centred near the core (within a quarter of its size), so walls, floors and the trimmed
+        // fringe of the level are covered to their edges while far-off strays stay out. A triangle wider than twice the
+        // core's diagonal and 500 m (a ground plane kilometres wide) would stretch the box to its own size: it is left
+        // to cross the box, refining bricks where it does.
+        const float reach = std::max(2.0f * glm::length(high - low), 500.0f);
+        const glm::vec3 grow = (high - low) * 0.25f;
+        const glm::vec3 coreLow = low - grow, coreHigh = high + grow;
+        for (std::size_t index = 0; index < triangles; ++index)
+        {
+            const glm::vec3 &a = triangleCorners[index * 3], &b = triangleCorners[index * 3 + 1], &c = triangleCorners[index * 3 + 2];
+            const glm::vec3 triangleLow = glm::min(a, glm::min(b, c)), triangleHigh = glm::max(a, glm::max(b, c));
+            if (glm::length(triangleHigh - triangleLow) > reach)
+                continue;
+            const glm::vec3 centroid = (a + b + c) / 3.0f;
+            if (glm::any(glm::lessThan(centroid, coreLow)) || glm::any(glm::greaterThan(centroid, coreHigh)))
+                continue;
+            low = glm::min(low, triangleLow);
+            high = glm::max(high, triangleHigh);
+        }
+        // Room for moving objects beside and above the geometry: 5% of the widest side, at least 2 m.
+        const glm::vec3 extent = high - low;
+        const float margin = std::max(2.0f, 0.05f * std::max({extent.x, extent.y, extent.z}));
+        ProbeBounds bounds;
+        bounds.origin = low - margin;
+        bounds.size = extent + 2.0f * margin;
+        return bounds;
+    }
+
     std::optional<AdaptiveProbeVolume> PlanAdaptiveProbeVolume(const AdaptiveProbeLayoutSettings &settings,
                                                                std::span<const glm::vec3> triangleCorners, std::string *message,
                                                                std::span<const std::int32_t> triangleSections)
@@ -408,13 +480,34 @@ namespace PlutoGE::scene
         volume.spacing = std::max(settings.spacing, 0.05f);
         const glm::vec3 size = glm::max(settings.size, glm::vec3(0.001f));
         const std::size_t budget = std::clamp<std::size_t>(settings.probeBudget, 64, kAdaptiveProbeMaxCount);
-        // The layout at a finest spacing, if its probes fit the budget; `count` its probes (0: too fine to address).
+        // The largest triangle wholly inside the box passes through at least its area over a brick's largest cross
+        // section (sqrt(2) b^2) of finest bricks, whatever the rest of the scene: a cheap proof that a spacing is far
+        // too fine (a 10 km floor at 0.5 m), checked before any brick is marked.
+        double largestArea = 0.0;
+        for (std::size_t triangle = 0; triangle < triangleCorners.size() / 3; ++triangle)
+        {
+            const glm::vec3 *points = &triangleCorners[triangle * 3];
+            const auto inside = [&](glm::vec3 point) {
+                return glm::all(glm::greaterThanEqual(point, settings.origin)) && glm::all(glm::lessThanEqual(point, settings.origin + size));
+            };
+            if (inside(points[0]) && inside(points[1]) && inside(points[2]))
+                largestArea = std::max(largestArea, 0.5 * static_cast<double>(glm::length(glm::cross(points[1] - points[0], points[2] - points[0]))));
+        }
+        // The layout at a finest spacing, if its probes fit the budget; `count` its probes (0: too fine to address or
+        // far over the budget).
         const auto plan = [&](float spacing, std::size_t &count) -> std::optional<AdaptiveProbeVolume> {
+            const double brick = static_cast<double>(kAdaptiveProbeBrickCells) * spacing;
+            if (const double bricks = largestArea / (std::sqrt(2.0) * brick * brick);
+                bricks * static_cast<double>(kMinProbesPerBrick) > static_cast<double>(budget))
+            {
+                count = static_cast<std::size_t>(std::min(bricks * static_cast<double>(kMinProbesPerBrick), 1e18));
+                return std::nullopt;
+            }
             AdaptiveProbeVolume candidate = volume;
             candidate.spacing = spacing;
             const float topWorld = static_cast<float>(candidate.TopLattice()) * spacing;
             candidate.topResolution = glm::max(glm::ivec3(glm::ceil(size / topWorld)), glm::ivec3(1));
-            const bool built = BuildLayout(candidate, triangleCorners, triangleSections);
+            const bool built = BuildLayout(candidate, triangleCorners, triangleSections, budget);
             count = built ? candidate.ProbeCount() : 0;
             if (!built || count > budget)
                 return std::nullopt;

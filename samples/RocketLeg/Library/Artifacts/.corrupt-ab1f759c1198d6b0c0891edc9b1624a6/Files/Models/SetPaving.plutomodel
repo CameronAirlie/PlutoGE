@@ -1,0 +1,9 @@
+PLUTOMODEL	1
+SOURCE	project://Models/SetPaving.glb
+SOURCE_ID	d755ce044137f7b677a4af2fef8cd3b5
+SOURCE_HASH	16153902647969510005
+IMPORTER_VERSION	10
+OBJECT	5327506139496849723	Material	M_SetPaving_0	project://Models/M_SetPaving_0.plutomaterial
+OBJECT	6328532932035314955	Mesh	SetPaving	project://Models/SetPaving.plutomesh
+OUTPUT_HASH	project://Models/M_SetPaving_0.plutomaterial	770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720
+OUTPUT_HASH	project://Models/SetPaving.plutomesh	4da5b06a15ff681f3b84a7412797585c70e3d1fba5f7395a4819c2f4ec35a948

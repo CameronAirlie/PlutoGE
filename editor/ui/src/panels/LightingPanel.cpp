@@ -103,6 +103,34 @@ namespace PlutoGE::ui
                 walk(*root);
         }
 
+        // Small buttons under a line of text, indented to the text; a button that does not fit starts a new line.
+        template <typename Button>
+        void ButtonRow(std::size_t count, const Button &button)
+        {
+            if (count == 0)
+                return;
+            ImGui::Indent(ImGui::GetFrameHeight());
+            const float right = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+            for (std::size_t index = 0; index < count; ++index)
+            {
+                ImGui::PushID(static_cast<int>(index));
+                if (index > 0)
+                {
+                    const float x = ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x;
+                    if (x + button(index, true) <= right)
+                        ImGui::SameLine();
+                }
+                button(index, false);
+                ImGui::PopID();
+            }
+            ImGui::Unindent(ImGui::GetFrameHeight());
+        }
+
+        float SmallButtonWidth(const std::string &label)
+        {
+            return ImGui::CalcTextSize(label.c_str(), nullptr, true).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+        }
+
         // A full-width button that keeps a comfortable height for pointer and keyboard use.
         bool WideButton(const char *label, float height = 0.0f)
         {
@@ -113,6 +141,14 @@ namespace PlutoGE::ui
     void LightingPanel::RefreshSummary(const scene::Scene &scene)
     {
         Summary summary;
+        // The renderer's sun is the first directional light it is given (scene::DescribeMixedShadows does the same).
+        const scene::Light *sunLight = nullptr;
+        for (const auto *light : scene.GetLights())
+            if (light && light->type == scene::LightType::Directional)
+            {
+                sunLight = light;
+                break;
+            }
         ForEachEntity(scene, [&](const scene::Entity &entity) {
             if (!entity.IsActive())
                 return;
@@ -129,7 +165,18 @@ namespace PlutoGE::ui
                 }
             }
             if (const auto *light = entity.GetComponent<scene::LightComponent>(); light && light->IsEnabled())
-                ++(light->GetBakeMode() == render::LightBakeMode::Realtime ? summary.realtimeLights : summary.bakedLights);
+            {
+                const bool realtime = light->GetBakeMode() == render::LightBakeMode::Realtime;
+                ++(realtime ? summary.realtimeLights : summary.bakedLights);
+                if (&light->GetLight() == sunLight)
+                    summary.sun = Summary::Sun{entity.GetID(), entity.GetName(), light->GetBakeMode(), light->GetLight().castsShadows};
+                else
+                {
+                    ++summary.otherLights;
+                    if (realtime)
+                        summary.realtimeLamps.push_back(entity.GetID());
+                }
+            }
             if (const auto *capture = entity.GetComponent<scene::IblCaptureComponent>(); capture && capture->IsEnabled())
                 ++(capture->IsAutomaticallyPlaced() ? summary.automaticCaptures : summary.manualCaptures);
         });
@@ -141,8 +188,59 @@ namespace PlutoGE::ui
             if (volume->IsEnabled() && volume->GetOwner() && volume->GetOwner()->IsActive())
                 summary.ambientVolumes.push_back({volume->GetOwner()->GetID(), volume->GetOwner()->GetName(), volume->HasUsableBake(),
                                                   volume->GetBakedVolume().IsValid() && !volume->HasUsableBake()});
+        if (const auto *baked = scene.GetBakedLighting())
+        {
+            summary.automaticProbes = baked->GetAutomaticProbes();
+            if (const auto &volume = baked->GetAutomaticProbeVolume())
+            {
+                summary.automaticProbeCount = volume->ProbeCount();
+                summary.automaticProbeSpacing = volume->spacing;
+            }
+        }
+        // Volumes switched off (component or object): listed so the guide can point at them.
+        const auto inactive = [&](const scene::Component *volume) {
+            if (!volume->IsEnabled() || !volume->GetOwner() || !volume->GetOwner()->IsActive())
+                summary.inactiveVolumes.push_back(volume->GetOwner() ? volume->GetOwner()->GetID() : 0u);
+        };
+        for (const auto *volume : scene.GetAdaptiveProbeVolumes())
+            inactive(volume);
+        for (const auto *volume : scene.GetAmbientLightVolumes())
+            inactive(volume);
+        std::erase(summary.inactiveVolumes, 0u);
+        summary.hasSky = !scene.GetPhysicalSkyComponents().empty() || scene.GetEnvironmentMapTexture() != nullptr;
         summary.fingerprint = scene::ComputeLightingFingerprint(scene);
         m_summary = std::move(summary);
+    }
+
+    void LightingPanel::RefreshSummaryIfStale(const scene::Scene &scene)
+    {
+        // The summary walks the scene: a few times a second is enough, and at once for another scene.
+        const auto revision = EditorShell::GetInstance().GetSceneRevision();
+        const double now = ImGui::GetCurrentContext() ? ImGui::GetTime() : 0.0;
+        if (m_summaryScene != &scene || m_summaryRevision != revision || now - m_summaryTime > 0.5 || m_summaryTime < 0.0)
+        {
+            RefreshSummary(scene);
+            m_summaryTime = now;
+            m_summaryScene = &scene;
+            m_summaryRevision = revision;
+        }
+    }
+
+    LightingPanel::BakeState LightingPanel::GetBakeState(const scene::Scene &scene) const
+    {
+        const auto *baked = scene.GetBakedLighting();
+        const bool lightmaps = baked && baked->HasBake();
+        const auto baked_ = [](const NamedEntity &volume) { return volume.baked; };
+        const auto stale = [](const NamedEntity &volume) { return volume.stale; };
+        const bool probes = scene.HasBakedProbeVolume() || std::ranges::any_of(m_summary.adaptiveVolumes, baked_) ||
+                            std::ranges::any_of(m_summary.ambientVolumes, baked_);
+        if (!lightmaps && !probes)
+            return BakeState::NotBaked;
+        if (lightmaps && baked->GetBakeFingerprint() != 0 && baked->GetBakeFingerprint() != m_summary.fingerprint)
+            return BakeState::Changed;
+        if (std::ranges::any_of(m_summary.adaptiveVolumes, stale) || std::ranges::any_of(m_summary.ambientVolumes, stale))
+            return BakeState::VolumeMoved;
+        return BakeState::UpToDate;
     }
 
     void LightingPanel::Render()
@@ -167,21 +265,14 @@ namespace PlutoGE::ui
     void LightingPanel::RenderContent(scene::Scene &scene)
     {
         auto &shell = EditorShell::GetInstance();
-        // The summary walks the scene: a few times a second is enough, and at once for another scene.
-        const double now = ImGui::GetTime();
-        if (m_summaryScene != &scene || m_summaryRevision != shell.GetSceneRevision() || now - m_summaryTime > 0.5 ||
-            m_summaryTime < 0.0)
-        {
-            RefreshSummary(scene);
-            m_summaryTime = now;
-            m_summaryScene = &scene;
-            m_summaryRevision = shell.GetSceneRevision();
-        }
+        RefreshSummaryIfStale(scene);
         ImGui::PushTextWrapPos(0.0f);
         RenderStatus(scene);
-        const bool busy = shell.IsLightingBakeBusy();
-        // Everything but Cancel stays readable and locked while a bake runs: the bake holds the scene's objects.
-        ImGui::BeginDisabled(busy);
+        // Everything but Cancel stays readable and locked while a bake the user started runs, as the scene is. An Auto
+        // Bake leaves it all usable: a change cancels it and it starts again (EditorShell::IsSceneLockedByBake).
+        const bool locked = shell.IsLightingBakeBusy() && !shell.IsAutoBakeRunning();
+        ImGui::BeginDisabled(locked);
+        RenderGuide(scene);
         RenderIssues(scene);
         RenderSceneSettings(scene);
         RenderContents(scene);
@@ -196,33 +287,63 @@ namespace PlutoGE::ui
         auto &shell = EditorShell::GetInstance();
         const auto *baked = scene.GetBakedLighting();
         const bool busy = shell.IsLightingBakeBusy();
-        const bool lightmaps = baked && baked->HasBake();
-        const bool probes = scene.HasBakedProbeVolume() ||
-            std::ranges::any_of(m_summary.adaptiveVolumes, [](const NamedEntity &volume) { return volume.baked; }) ||
-            std::ranges::any_of(m_summary.ambientVolumes, [](const NamedEntity &volume) { return volume.baked; });
-        const bool movedVolume =
-            std::ranges::any_of(m_summary.adaptiveVolumes, [](const NamedEntity &volume) { return volume.stale; }) ||
-            std::ranges::any_of(m_summary.ambientVolumes, [](const NamedEntity &volume) { return volume.stale; });
-        const bool changed = lightmaps && baked->GetBakeFingerprint() != 0 && baked->GetBakeFingerprint() != m_summary.fingerprint;
+        const auto state = GetBakeState(scene);
+        const bool realtimeMode = baked && baked->GetLightingMode() == scene::SceneLightingMode::Realtime;
+        // The object (or its component) switched off: the scene shows realtime lighting, with or without a bake.
+        auto *switchedOff = baked ? nullptr : scene.FindBakedLighting();
 
         if (busy)
-            StatusLine(EditorColor::Accent, icons::History, "Baking lighting...");
-        else if (!lightmaps && !probes)
-            StatusLine(EditorColor::TextMuted, icons::Info, "Not baked yet. Static meshes and probes have no baked light.");
-        else if (changed || movedVolume)
+            StatusLine(EditorColor::Accent, icons::History, shell.IsAutoBakeRunning() ? "Auto Bake: baking lighting..." : "Baking lighting...");
+        else if (shell.IsAutoBakeWaiting())
+            StatusLine(EditorColor::Accent, icons::History, "Auto Bake: lighting rebakes once your edits settle.");
+        else if (realtimeMode)
+            // Whatever the bake's state, the scene does not show it: say that first.
             StatusLine(EditorColor::Warning, icons::Warning,
-                       changed ? "Out of date: lights or static objects changed since the last bake."
-                               : "Out of date: a probe volume moved or was resized since its bake.");
+                       state == BakeState::NotBaked ? "Realtime lighting: nothing is baked, and a bake would not be used "
+                                                      "until Lighting is Baked (step 1 below)."
+                                                    : "Baked lighting is off: the scene's Lighting is Realtime (step 1 below).");
+        else if (switchedOff)
+        {
+            StatusLine(EditorColor::Warning, icons::Warning,
+                       "Baked lighting is switched off: the '" + switchedOff->GetOwner()->GetName() +
+                           "' object or its component is off, so the scene shows realtime lighting. Baking or changing a "
+                           "setting here switches it back on.");
+            if (ImGui::SmallButton("Switch On"))
+                shell.EnsureBakedLighting();
+            ImGui::SetItemTooltip("Switches the Baked Lighting object and its component back on, so the scene uses its bake.");
+        }
+        else if (state == BakeState::NotBaked)
+            StatusLine(EditorColor::TextMuted, icons::Info, "Not baked yet. Static meshes and probes have no baked light.");
+        else if (state != BakeState::UpToDate)
+            StatusLine(EditorColor::Warning, icons::Warning,
+                       state == BakeState::Changed ? "Out of date: lights or static objects changed since the last bake."
+                                                   : "Out of date: a probe volume moved or was resized since its bake.");
         else
             StatusLine(EditorColor::Success, icons::Check, "Baked lighting is up to date.");
 
         if (const auto *report = shell.GetLastLightingBake(); report && !busy)
         {
+            const std::string bake = report->automatic ? "auto bake" : "bake";
             std::string line = report->result.succeeded
-                ? "Last bake " + Ago(report->finishedAt) + ", took " + Duration(report->seconds) + "."
-                : report->cancelled ? "The last bake was cancelled." : "The last bake failed: " + report->result.message;
+                ? "Last " + bake + " " + Ago(report->finishedAt) + ", took " + Duration(report->seconds) + "."
+                : report->cancelled ? "The last " + bake + " was cancelled." : "The last " + bake + " failed: " + report->result.message;
             Hint(line.c_str());
         }
+        if (shell.HasUnsavedAutoBake())
+            Hint("The auto-baked lighting is not in files yet: saving the scene writes it.");
+
+        // Auto Bake: the scene's setting, usable while a bake runs (turning it off stops an Auto Bake).
+        bool autoBake = baked && baked->GetAutoBake();
+        if (ImGui::Checkbox("Auto Bake", &autoBake))
+        {
+            shell.EnsureBakedLighting().SetAutoBake(autoBake);
+            shell.MarkSceneDirty();
+            if (!autoBake && shell.IsAutoBakeRunning())
+                shell.CancelLightingBake();
+        }
+        ImGui::SetItemTooltip("Rebakes the lighting by itself a second after you stop changing static objects, Mixed or\n"
+                              "Baked lights, bake settings or probe volumes, at the chosen quality. The result shows at\n"
+                              "once and is written with the scene when you save it. Saved with the scene.");
 
         ImGui::Spacing();
         if (busy)
@@ -287,6 +408,271 @@ namespace PlutoGE::ui
                               "and keeps the lightmaps. Lights of every Mode light the probes.");
     }
 
+    std::vector<LightingPanel::SetupStep> LightingPanel::DescribeSetup(scene::Scene &scene)
+    {
+        RefreshSummaryIfStale(scene);
+        auto &shell = EditorShell::GetInstance();
+        const auto *baked = scene.GetBakedLighting();
+        std::vector<SetupStep> steps;
+        const auto setLights = [&shell, &scene](std::string label, std::vector<std::uint32_t> ids, render::LightBakeMode mode,
+                                                bool shadows) {
+            const std::vector<scene::EntityID> entities(ids.begin(), ids.end());
+            // The edit keeps its own copy of the ids: it runs inside ExecuteSceneEdit, after the arguments are built.
+            shell.ExecuteSceneEdit(std::move(label), [&scene, entities, mode, shadows] {
+                for (const auto id : entities)
+                    if (auto *entity = scene.FindEntityByID(id))
+                        if (auto *light = entity->GetComponent<scene::LightComponent>())
+                        {
+                            light->SetBakeMode(mode);
+                            if (shadows)
+                                light->SetCastsShadows(true);
+                        }
+            }, SceneEditScope::Entities(entities));
+        };
+
+        // 1. The scene uses its bake.
+        {
+            const bool bakedMode = !baked || baked->GetLightingMode() == scene::SceneLightingMode::Baked;
+            SetupStep step{"Use baked lighting", bakedMode ? StepState::Done : StepState::ToDo};
+            if (bakedMode)
+                step.text = "Lighting is Baked: static meshes use their lightmaps and each light follows its Mode.";
+            else
+            {
+                step.text = "Lighting is Realtime: every light and all bounce light are realtime, and a bake is ignored.";
+                step.actions.push_back({"Use Baked Lighting", "Sets the scene's Lighting to Baked (Scene settings below).", [&shell] {
+                    shell.EnsureBakedLighting().SetLightingMode(scene::SceneLightingMode::Baked);
+                    shell.MarkSceneDirty();
+                }});
+            }
+            steps.push_back(std::move(step));
+        }
+
+        // 2. Static geometry, with lightmap UVs.
+        {
+            const int withoutUvs = static_cast<int>(m_summary.meshesWithoutUvs.size());
+            SetupStep step{"Mark level geometry Static"};
+            if (m_summary.lightmappedMeshes == 0 && withoutUvs == 0)
+            {
+                step.state = StepState::ToDo;
+                step.text = "No static meshes yet. Select the walls, floors and props that never move and tick Static in "
+                            "the Inspector: they get lightmaps, and cast and receive baked shadows.";
+            }
+            else if (withoutUvs > 0)
+            {
+                step.state = StepState::ToDo;
+                step.text = Plural(withoutUvs, "static mesh has", "static meshes have") +
+                            " no lightmap UVs, so they get the coarser probe light instead of a lightmap. Turn on "
+                            "Generate Lightmap UVs in the model's import settings, or set their Lightmap Scale to 0.";
+                step.actions.push_back({"Select " + Plural(withoutUvs, "Object", "Objects"), "Selects them in the scene.",
+                                        [&shell, ids = m_summary.meshesWithoutUvs] { shell.SetSelectedEntities(ids); }});
+                if (!m_summary.firstModelWithoutUvs.empty())
+                    step.actions.push_back({"Show Model", "Shows the first one's model, whose import settings make lightmap UVs.",
+                                            [&shell, reference = m_summary.firstModelWithoutUvs] { shell.RevealAsset(reference); }});
+            }
+            else
+                step.text = Plural(m_summary.lightmappedMeshes, "static mesh gets", "static meshes get") + " lightmaps.";
+            steps.push_back(std::move(step));
+        }
+
+        // 3. The sun's shadows: only a Mixed or Baked sun's are baked.
+        {
+            SetupStep step{"Bake the sun's shadows"};
+            if (!m_summary.sun)
+            {
+                step.state = StepState::Optional;
+                step.text = "No directional light: the bake lights the scene from its lamps and the sky.";
+            }
+            else
+            {
+                const auto &sun = *m_summary.sun;
+                const std::string name = sun.name.empty() ? std::string("The sun") : "The sun (" + sun.name + ")";
+                const std::vector<std::uint32_t> id{sun.id};
+                if (sun.mode == render::LightBakeMode::Realtime)
+                {
+                    step.state = StepState::ToDo;
+                    step.text = name + " is Realtime, so neither its shadows nor its bounce light bake. Mixed bakes static "
+                                       "objects' shadows and bounce light, and moving objects still cast realtime shadows.";
+                    step.actions.push_back({"Make Sun Mixed", "Sets the sun's Mode to Mixed with Casts Shadows on.",
+                                            [setLights, id] { setLights("Make Sun Mixed", id, render::LightBakeMode::Mixed, true); }});
+                }
+                else if (sun.mode == render::LightBakeMode::Mixed && !sun.castsShadows)
+                {
+                    step.state = StepState::ToDo;
+                    step.text = name + " is Mixed but casts no shadows, so none bake.";
+                    step.actions.push_back({"Turn On Sun Shadows", "Turns on the sun's Casts Shadows.",
+                                            [setLights, id] { setLights("Turn On Sun Shadows", id, render::LightBakeMode::Mixed, true); }});
+                }
+                else if (sun.mode == render::LightBakeMode::Mixed)
+                    step.text = name + " is Mixed: static objects' shadows and its bounce light bake, and moving objects "
+                                       "cast realtime shadows. For static shadows as sharp as realtime ones near the "
+                                       "camera, choose \"Every object (sharper)\" under Scene.";
+                else
+                {
+                    // Baked suns suit low-end targets; for looks, engines bake a sun's bounce light and keep its direct
+                    // light realtime (Mixed here, Stationary or Mixed elsewhere).
+                    step.state = StepState::Optional;
+                    step.text = name + " is Baked: its light and shadows come only from the lightmap, so its shadows are "
+                                       "no sharper than a lightmap texel, surfaces get no sun highlights, and moving objects "
+                                       "cast no sun shadows. Cheapest at runtime. Mixed keeps the sun's direct light and "
+                                       "highlights realtime, as in realtime lighting, and still bakes its bounce light.";
+                    step.actions.push_back({"Make Sun Mixed", "Sets the sun's Mode to Mixed with Casts Shadows on. Bake again.",
+                                            [setLights, id] { setLights("Make Sun Mixed", id, render::LightBakeMode::Mixed, true); }});
+                }
+                step.actions.push_back({"Select Sun", "Selects it: its Mode is in the Inspector.",
+                                        [&shell, id] { shell.SetSelectedEntities(id); }});
+            }
+            steps.push_back(std::move(step));
+        }
+
+        // 4. Other lights: Realtime ones are left out of the bake, which can be what is wanted.
+        if (m_summary.otherLights > 0)
+        {
+            const int realtime = static_cast<int>(m_summary.realtimeLamps.size());
+            SetupStep step{"Choose the other lights' Mode", realtime > 0 ? StepState::Optional : StepState::Done};
+            if (realtime > 0)
+            {
+                step.text = Plural(realtime, "light is", "lights are") +
+                            " Realtime and add nothing to the bake. Mixed: baked bounce light, realtime light and shadows "
+                            "(for lamps that should shadow characters). Baked: all baked, no runtime cost, no realtime "
+                            "shadows (for fill lights).";
+                const auto ids = m_summary.realtimeLamps;
+                step.actions.push_back({"Select Them", "Selects them: each light's Mode is in the Inspector.",
+                                        [&shell, ids] { shell.SetSelectedEntities(ids); }});
+                step.actions.push_back({"Make Them Mixed", "Sets every Realtime light other than the sun to Mixed.",
+                                        [setLights, ids] { setLights("Make Lights Mixed", ids, render::LightBakeMode::Mixed, false); }});
+            }
+            else
+                step.text = "Every other light is Mixed or Baked, so its light bakes.";
+            steps.push_back(std::move(step));
+        }
+
+        // 5. Something to bake bounce light from.
+        {
+            const int bounces = baked ? baked->GetBakeSettings().bounces : scene::LightmapBakeSettings{}.bounces;
+            SetupStep step{"Bounce light (GI)"};
+            if (!m_summary.hasSky && m_summary.bakedLights == 0)
+            {
+                step.state = StepState::ToDo;
+                step.text = "Nothing to bake light from: add a Physical Sky, or make a light Mixed or Baked.";
+            }
+            else
+            {
+                std::string sources = m_summary.hasSky ? "the sky" : "";
+                if (m_summary.bakedLights > 0)
+                    sources += (sources.empty() ? "" : " and ") + Plural(m_summary.bakedLights, "Mixed or Baked light", "Mixed or Baked lights");
+                step.text = "Light from " + sources + " bakes with " + Plural(bounces, "bounce", "bounces") +
+                            " (Lightmaps > Advanced): into lightmaps for static meshes and probes for moving objects.";
+                if (!m_summary.hasSky)
+                {
+                    step.state = StepState::Optional;
+                    step.text += " There is no sky: a Physical Sky adds sky light and its bounce.";
+                }
+            }
+            steps.push_back(std::move(step));
+        }
+
+        // 6. Probes, for what is not lightmapped: automatic unless a volume is placed or they are turned off.
+        {
+            SetupStep step{"Light moving objects with probes"};
+            const bool placedAdaptive = !m_summary.adaptiveVolumes.empty();
+            if (placedAdaptive)
+            {
+                const auto count = static_cast<int>(m_summary.adaptiveVolumes.size() + m_summary.ambientVolumes.size());
+                step.text = Plural(count, "placed probe volume lights", "placed probe volumes light") +
+                            " characters, dynamic props and meshes without lightmaps (listed below), in place of the "
+                            "automatic probes.";
+            }
+            else if (!m_summary.automaticProbes)
+            {
+                step.state = m_summary.ambientVolumes.empty() ? StepState::ToDo : StepState::Done;
+                step.text = m_summary.ambientVolumes.empty()
+                    ? "Automatic probes are off and no probe volume is placed, so moving objects get no baked light or "
+                      "static shadows."
+                    : "Automatic probes are off: only the Ambient Light Volumes listed below light moving objects.";
+                step.actions.push_back({"Turn On Automatic Probes",
+                                        "The bake places probes over all static geometry by itself: no volume to place.",
+                                        [&shell] {
+                                            shell.EnsureBakedLighting().SetAutomaticProbes(true);
+                                            shell.MarkSceneDirty();
+                                        }});
+            }
+            else if (!m_summary.ambientVolumes.empty())
+            {
+                // Scenes baked before automatic probes got a grid volume over the whole level, which takes precedence
+                // inside its box and hides the automatic probes there.
+                step.state = StepState::Optional;
+                step.text = Plural(static_cast<int>(m_summary.ambientVolumes.size()), "Ambient Light Volume (a grid) takes",
+                                   "Ambient Light Volumes (grids) take") +
+                            " precedence over the automatic probes inside its box. Older bakes added one over the whole "
+                            "level: delete it to let the automatic probes light everything.";
+                std::vector<std::uint32_t> ids;
+                for (const auto &volume : m_summary.ambientVolumes)
+                    ids.push_back(volume.id);
+                step.actions.push_back({"Select Them", "Selects them: delete or disable them in the Hierarchy.",
+                                        [&shell, ids] { shell.SetSelectedEntities(ids); }});
+            }
+            else
+                step.text = "Automatic probes cover all static geometry, dense near surfaces and sparse in open air, and "
+                            "light characters, dynamic props and meshes without lightmaps. Nothing to place: the bake fits "
+                            "them to the scene.";
+            steps.push_back(std::move(step));
+        }
+
+        // 7. Bake.
+        {
+            const auto state = GetBakeState(scene);
+            SetupStep step{"Bake", state == BakeState::UpToDate ? StepState::Done : StepState::ToDo};
+            step.text = state == BakeState::UpToDate ? "Baked and up to date."
+                      : state == BakeState::NotBaked ? "Press Bake Lighting above, or turn on Auto Bake to bake as you edit. "
+                                                       "Draft quality is quick for checking light placement."
+                                                     : "The bake is out of date: bake again, or turn on Auto Bake to keep it "
+                                                       "up to date as you edit.";
+            steps.push_back(std::move(step));
+        }
+        return steps;
+    }
+
+    void LightingPanel::RenderGuide(scene::Scene &scene)
+    {
+        const auto steps = DescribeSetup(scene);
+        int done = 0, required = 0;
+        for (const auto &step : steps)
+            if (step.state != StepState::Optional)
+            {
+                ++required;
+                done += step.state == StepState::Done;
+            }
+        const std::string header = "Setup guide: " + std::to_string(done) + " of " + std::to_string(required) + " done###SetupGuide";
+        ImGui::Spacing();
+        if (!ImGui::CollapsingHeader(header.c_str(), done < required ? ImGuiTreeNodeFlags_DefaultOpen : ImGuiTreeNodeFlags_None))
+            return;
+        ImGui::SetItemTooltip("Click to fold the guide away. It ticks each step off as the scene meets it.");
+        Hint("Static objects get soft shadows and bounce light (GI) from lightmaps; moving objects get theirs from probes. "
+             "Each step ticks itself off as the scene meets it.");
+        for (std::size_t index = 0; index < steps.size(); ++index)
+        {
+            const auto &step = steps[index];
+            ImGui::PushID(static_cast<int>(index));
+            const auto color = step.state == StepState::Done ? EditorColor::Success
+                             : step.state == StepState::ToDo ? EditorColor::Warning
+                                                             : EditorColor::TextMuted;
+            const char *icon = step.state == StepState::Done ? icons::Check : step.state == StepState::ToDo ? icons::ArrowRight : icons::Info;
+            StatusLine(color, icon, std::to_string(index + 1) + ". " + step.title);
+            ImGui::Indent(ImGui::GetFrameHeight());
+            Hint(step.text.c_str());
+            ImGui::Unindent(ImGui::GetFrameHeight());
+            ButtonRow(step.actions.size(), [&](std::size_t action, bool measure) {
+                if (measure)
+                    return SmallButtonWidth(step.actions[action].label);
+                if (ImGui::SmallButton(step.actions[action].label.c_str()))
+                    step.actions[action].run();
+                ImGui::SetItemTooltip("%s", step.actions[action].tooltip.c_str());
+                return 0.0f;
+            });
+            ImGui::PopID();
+        }
+    }
+
     void LightingPanel::RenderIssues(scene::Scene &scene)
     {
         auto &shell = EditorShell::GetInstance();
@@ -298,50 +684,103 @@ namespace PlutoGE::ui
             const char *icon;
             std::string text;
             std::vector<std::uint32_t> select;
-            std::function<void()> fix;
-            const char *fixLabel = nullptr;
+            // Buttons after "Select": label, action, tooltip.
+            struct Fix
+            {
+                std::string label;
+                std::function<void()> action;
+                std::string tooltip;
+            };
+            std::vector<Fix> fixes;
         };
         std::vector<Row> rows;
-        if (baked && baked->GetLightingMode() == scene::SceneLightingMode::Realtime && baked->HasBake())
-            rows.push_back({EditorColor::Warning, icons::Warning, "Lighting is set to Realtime, so the baked lightmaps are not used.", {},
-                            [&] { baked->SetLightingMode(scene::SceneLightingMode::Baked); shell.MarkSceneDirty(); }, "Use Baked"});
-        if (!m_summary.meshesWithoutUvs.empty())
+        // More than one Baked Lighting: only the first switched-on one is used, the others' settings are ignored, and
+        // every bake writes the scene's one lightmap file, so the one in use can be shown another's bake (garbled
+        // light). Keeping one and baking again is the fix; which one is the user's choice.
+        if (const auto components = scene.GetSceneBakedLightingComponents(); components.size() > 1)
         {
             Row row{EditorColor::Warning, icons::Warning,
-                    Plural(static_cast<int>(m_summary.meshesWithoutUvs.size()), "static mesh has", "static meshes have") +
-                        " no lightmap UVs and will be lit like moving objects. Turn on Generate Lightmap UVs in the "
-                        "model's import settings.",
-                    m_summary.meshesWithoutUvs};
-            if (!m_summary.firstModelWithoutUvs.empty())
+                    std::to_string(components.size()) + " Baked Lighting objects. The scene uses only " +
+                        (baked ? "the first one switched on" : "one") + "; the others' settings are ignored, and every "
+                        "bake writes the same lightmap file, so the light can come out garbled. Keep one, then bake again.",
+                    {}};
+            for (std::size_t index = 0; index < components.size(); ++index)
             {
-                row.fix = [&shell, reference = m_summary.firstModelWithoutUvs] { shell.RevealAsset(reference); };
-                row.fixLabel = "Show Model";
+                auto *component = components[index];
+                row.select.push_back(component->GetOwner()->GetID());
+                const bool inUse = component == baked;
+                const bool off = !component->IsEnabled() || !component->GetOwner()->IsActive();
+                const char *ordinal = index == 0 ? "First" : index == 1 ? "Second" : index == 2 ? "Third" : nullptr;
+                std::string label = ordinal ? std::string("Keep ") + ordinal : "Keep #" + std::to_string(index + 1);
+                if (inUse)
+                    label += " (in use)";
+                else if (off)
+                    label += " (off)";
+                const auto &settings = component->GetBakeSettings();
+                std::string tooltip = "Keeps '" + component->GetOwner()->GetName() + "' (number " + std::to_string(index + 1) +
+                                      " in the Hierarchy) and removes the others. Its settings: atlas " +
+                                      std::to_string(settings.maxAtlasSize) + ", " + [&] { char text[32]; std::snprintf(text, sizeof(text), "%g", settings.texelsPerUnit); return std::string(text); }() +
+                                      " texels per metre, Mixed shadows: " +
+                                      (component->GetMixedShadows() == scene::MixedShadowMode::Shadowmask ? "moving objects only"
+                                                                                                         : "every object") +
+                                      ".\nBake again afterwards: the lightmap file may hold another one's bake.";
+                row.fixes.push_back({std::move(label), [&shell, component] { shell.KeepOnlyBakedLighting(*component); },
+                                     std::move(tooltip)});
             }
             rows.push_back(std::move(row));
         }
-        if (m_summary.bakedLights == 0 && m_summary.realtimeLights > 0)
-            rows.push_back({EditorColor::TextMuted, icons::Info,
-                            "Every light is Realtime: the bake adds bounce light from the sky only. Set a light's Mode to "
-                            "Mixed or Baked to bake its light.", {}});
-        if (const auto status = scene::DescribeMixedShadows(scene); status.warning)
+        // Lighting Mode, lightmap UVs, light modes and probes being off are the guide's steps; this lists
+        // what the bake itself reports. Shadowmask's state matters once the guide's sun step is done and a bake is in
+        // use; without probes (Automatic Probes off, no volume), "bake again" cannot give moving objects static shadows.
+        const bool probeVolumesOff = m_summary.adaptiveVolumes.empty() && m_summary.ambientVolumes.empty() &&
+                                     !m_summary.automaticProbes;
+        const bool sunReady = m_summary.sun && m_summary.sun->mode == render::LightBakeMode::Mixed && m_summary.sun->castsShadows;
+        if (const auto status = scene::DescribeMixedShadows(scene);
+            status.warning && sunReady && baked && baked->HasBake() && baked->GetLightingMode() == scene::SceneLightingMode::Baked &&
+            !(status.shadowmask && probeVolumesOff))
             rows.push_back({EditorColor::Warning, icons::Warning, "Mixed shadows: " + status.message, {}});
         if (report && report->result.succeeded && report->sceneRevision == shell.GetSceneRevision())
             for (const auto &issue : report->result.issues)
             {
-                // Missing UVs are reported live above.
-                if (issue.kind == scene::SceneBakeIssue::Kind::MissingLightmapUvs)
+                // Missing UVs, and no probes with Automatic Probes off, are the guide's steps.
+                if (issue.kind == scene::SceneBakeIssue::Kind::MissingLightmapUvs ||
+                    (issue.kind == scene::SceneBakeIssue::Kind::Probes && probeVolumesOff))
                     continue;
                 Row row{EditorColor::Warning, icons::Warning, issue.message, issue.entities};
                 if (issue.kind == scene::SceneBakeIssue::Kind::LightmapDensityLowered && baked)
-                {
-                    row.fix = [&shell, baked] {
+                    row.fixes.push_back({"Allow One More Page", [&shell, baked] {
                         auto settings = baked->GetBakeSettings();
                         ++settings.maxPages;
                         baked->SetBakeSettings(settings);
                         shell.MarkSceneDirty();
-                    };
-                    row.fixLabel = "Allow One More Page";
-                }
+                    }, "Raises Max Atlas Pages by one, so the next bake keeps the resolution you asked for."});
+                // Lightmap UVs the bake cannot use: lighting the meshes from probes, as moving objects are, is what
+                // engines do for foliage and small props; new UVs need the model reimported.
+                if ((issue.kind == scene::SceneBakeIssue::Kind::UnusableLightmapUvs ||
+                     issue.kind == scene::SceneBakeIssue::Kind::CutoutLightmapped) && !issue.entities.empty())
+                    row.fixes.push_back({"Light With Probes", [&shell, &scene, entities = issue.entities] {
+                        shell.ExecuteSceneEdit("Light With Probes", [&] {
+                            for (const auto id : entities)
+                                if (auto *entity = scene.FindEntityByID(id))
+                                    for (auto *mesh : entity->GetComponents<scene::MeshComponent>())
+                                        mesh->SetLightmapScale(0.0f);
+                        });
+                    }, "Sets their Lightmap Scale to 0: they are lit by the probes, like moving objects, and still\n"
+                       "cast shadows and bounce light in the bake. Best for foliage, grates and small props. Undo\n"
+                       "(Ctrl+Z) takes it back; one mesh's Lightmap Scale is in the Inspector. Bake again afterwards."});
+                // Too large for a page: accept the resolution they got, which clears the warning and changes nothing.
+                if (issue.kind == scene::SceneBakeIssue::Kind::OversizedDraws &&
+                    issue.fittingLightmapScales.size() == issue.entities.size() && !issue.entities.empty())
+                    row.fixes.push_back({"Use Lower Lightmap Scale", [&shell, &scene, entities = issue.entities,
+                                                                      scales = issue.fittingLightmapScales] {
+                        shell.ExecuteSceneEdit("Lower Lightmap Scale", [&] {
+                            for (std::size_t index = 0; index < entities.size(); ++index)
+                                if (auto *entity = scene.FindEntityByID(entities[index]))
+                                    for (auto *mesh : entity->GetComponents<scene::MeshComponent>())
+                                        mesh->SetLightmapScale(scales[index]);
+                        });
+                    }, "Sets their Lightmap Scale to the resolution they were baked at, so the warning goes. The\n"
+                       "lighting stays as it is. For sharper light on a huge ground plane, split it into smaller meshes."});
                 rows.push_back(std::move(row));
             }
         if (rows.empty())
@@ -352,24 +791,25 @@ namespace PlutoGE::ui
             auto &row = rows[index];
             ImGui::PushID(static_cast<int>(index));
             StatusLine(row.color, row.icon, row.text);
+            std::vector<std::pair<std::string, std::function<void()>>> buttons;
             if (!row.select.empty())
+                buttons.emplace_back("Select " + Plural(static_cast<int>(row.select.size()), "Object", "Objects"),
+                                     [&shell, select = row.select] { shell.SetSelectedEntities(select); });
+            std::vector<std::string> tooltips(buttons.size());
+            for (const auto &fix : row.fixes)
             {
-                ImGui::Indent(ImGui::GetFrameHeight());
-                if (ImGui::SmallButton(("Select " + Plural(static_cast<int>(row.select.size()), "Object", "Objects")).c_str()))
-                    shell.SetSelectedEntities(row.select);
-                if (row.fix)
-                    ImGui::SameLine();
-                ImGui::Unindent(ImGui::GetFrameHeight());
+                buttons.emplace_back(fix.label, fix.action);
+                tooltips.push_back(fix.tooltip);
             }
-            if (row.fix)
-            {
-                if (row.select.empty())
-                    ImGui::Indent(ImGui::GetFrameHeight());
-                if (ImGui::SmallButton(row.fixLabel))
-                    row.fix();
-                if (row.select.empty())
-                    ImGui::Unindent(ImGui::GetFrameHeight());
-            }
+            ButtonRow(buttons.size(), [&](std::size_t button, bool measure) {
+                if (measure)
+                    return SmallButtonWidth(buttons[button].first);
+                if (ImGui::SmallButton(buttons[button].first.c_str()))
+                    buttons[button].second();
+                if (!tooltips[button].empty())
+                    ImGui::SetItemTooltip("%s", tooltips[button].c_str());
+                return 0.0f;
+            });
             ImGui::PopID();
         }
     }
@@ -397,6 +837,10 @@ namespace PlutoGE::ui
             shell.MarkSceneDirty();
         }
         ImGui::SetItemTooltip("Every light is realtime and lightmaps are ignored. Bounce light comes from realtime GI.");
+        // The rest describes how a bake combines with realtime lighting: nothing to choose while Lighting is Realtime.
+        ImGui::BeginDisabled(!bakedMode);
+        if (!bakedMode)
+            Hint("These apply when Lighting is Baked.");
 
         const bool shadowmask = !baked || baked->GetMixedShadows() == scene::MixedShadowMode::Shadowmask;
         const char *shadowNames[] = {"Moving objects only (faster)", "Every object (sharper)"};
@@ -414,6 +858,17 @@ namespace PlutoGE::ui
                               "Every object: realtime shadows everywhere; the bake adds static shadows beyond the shadow\n"
                               "distance.");
 
+        bool smooth = !baked || baked->GetLightmapFilter() == scene::LightmapFilter::Bicubic;
+        if (ImGui::Checkbox("Smooth lightmap filtering", &smooth))
+        {
+            shell.EnsureBakedLighting().SetLightmapFilter(smooth ? scene::LightmapFilter::Bicubic
+                                                                 : scene::LightmapFilter::Bilinear);
+            shell.MarkSceneDirty();
+        }
+        ImGui::SetItemTooltip("On (recommended): lightmaps are read with a bicubic filter, so texels and the steps along\n"
+                              "baked shadow edges do not show. Off: one bilinear read, slightly cheaper and sharper.\n"
+                              "Takes effect at once; no rebake needed.");
+
         const bool giAlongside = baked && baked->GetRealtimeGi() == scene::RealtimeGiMode::AlongsideBake;
         bool realtimeGi = giAlongside;
         if (ImGui::Checkbox("Keep realtime GI with the bake", &realtimeGi))
@@ -424,27 +879,59 @@ namespace PlutoGE::ui
         }
         ImGui::SetItemTooltip("Off (recommended): DDGI and SSGI turn off while the scene uses its bake, which already\n"
                               "holds bounce light. On: they add bounce light from moving objects and lights on top.");
+        ImGui::EndDisabled();
     }
 
     void LightingPanel::RenderContents(scene::Scene &scene)
     {
         auto &shell = EditorShell::GetInstance();
         const auto *baked = scene.GetBakedLighting();
-        ImGui::SeparatorText("What a bake includes");
+        ImGui::SeparatorText("Probes and reflections");
 
-        // Lightmaps.
-        StatusLine(m_summary.lightmappedMeshes ? EditorColor::Success : EditorColor::TextMuted,
-                   m_summary.lightmappedMeshes ? icons::Check : icons::Info,
-                   m_summary.lightmappedMeshes
-                       ? "Lightmaps for " + Plural(m_summary.lightmappedMeshes, "static mesh", "static meshes") + "."
-                       : std::string("No lightmaps: no static mesh with lightmap UVs. Mark meshes Static to bake them."));
+        // Probes for moving objects: automatic, unless an Adaptive Probe Volume is placed.
+        const bool placedAdaptive = !m_summary.adaptiveVolumes.empty();
+        ImGui::BeginDisabled(placedAdaptive);
+        bool automaticProbes = m_summary.automaticProbes;
+        if (ImGui::Checkbox("Automatic probes", &automaticProbes))
+        {
+            shell.EnsureBakedLighting().SetAutomaticProbes(automaticProbes);
+            shell.MarkSceneDirty();
+        }
+        ImGui::SetItemTooltip("The bake places probes over all static geometry by itself, dense near surfaces and sparse\n"
+                              "in open air, so characters and dynamic props are lit everywhere. No volume to place.");
+        if (automaticProbes)
+        {
+            ImGui::Indent(ImGui::GetFrameHeight());
+            float spacing = baked ? baked->GetAutomaticProbeSpacing() : 1.0f;
+            ImGui::SetNextItemWidth(ImGui::GetFrameHeight() * 6.0f);
+            if (ImGui::SliderFloat("Probe spacing", &spacing, scene::BakedLightingComponent::kMinAutomaticProbeSpacing, 8.0f,
+                                   "%.2g m", ImGuiSliderFlags_Logarithmic))
+            {
+                shell.EnsureBakedLighting().SetAutomaticProbeSpacing(spacing);
+                shell.MarkSceneDirty();
+            }
+            ImGui::SetItemTooltip("Distance between probes near surfaces; open air gets 3 and 9 times it. Smaller is more\n"
+                                  "detailed and takes longer to bake. Large scenes widen it to stay within the probe budget.");
+            if (m_summary.automaticProbeCount > 0)
+            {
+                char text[160];
+                std::snprintf(text, sizeof(text), "Baked: %zu probes, %.2g m apart near surfaces%s.", m_summary.automaticProbeCount,
+                              m_summary.automaticProbeSpacing,
+                              m_summary.automaticProbeSpacing > spacing * 1.01f ? " (widened to fit the budget)" : "");
+                Hint(text);
+            }
+            else if (!placedAdaptive)
+                Hint("Not baked yet: the next bake places them.");
+            ImGui::Unindent(ImGui::GetFrameHeight());
+        }
+        ImGui::EndDisabled();
+        if (placedAdaptive)
+            Hint("A placed Adaptive Probe Volume lights moving objects instead of the automatic probes.");
 
-        // Probes for moving objects.
         if (!m_summary.adaptiveVolumes.empty() || !m_summary.ambientVolumes.empty())
         {
             const auto volumes = static_cast<int>(m_summary.adaptiveVolumes.size() + m_summary.ambientVolumes.size());
-            StatusLine(EditorColor::Success, icons::Check,
-                       "Probes for moving objects from " + Plural(volumes, "probe volume", "probe volumes") + ":");
+            ImGui::TextUnformatted((Plural(volumes, "placed probe volume", "placed probe volumes") + ":").c_str());
             ImGui::Indent(ImGui::GetFrameHeight());
             const auto row = [&](const NamedEntity &volume, const char *kind) {
                 ImGui::PushID(static_cast<int>(volume.id));
@@ -457,18 +944,7 @@ namespace PlutoGE::ui
             for (const auto &volume : m_summary.adaptiveVolumes)
                 row(volume, "adaptive");
             for (const auto &volume : m_summary.ambientVolumes)
-                row(volume, "grid");
-            ImGui::Unindent(ImGui::GetFrameHeight());
-        }
-        else
-        {
-            StatusLine(EditorColor::TextMuted, icons::Info,
-                       "Probes for moving objects: an automatic grid around the static geometry. For a large or detailed "
-                       "level, add an Adaptive Probe Volume: dense probes near surfaces, sparse ones in open air.");
-            ImGui::Indent(ImGui::GetFrameHeight());
-            if (ImGui::SmallButton("Add Adaptive Probe Volume"))
-                shell.AddAdaptiveProbeVolumeFittedToScene();
-            ImGui::SetItemTooltip("Adds a volume sized to the scene's static geometry and selects it.");
+                row(volume, "grid, takes precedence inside its box");
             ImGui::Unindent(ImGui::GetFrameHeight());
         }
 
@@ -476,7 +952,7 @@ namespace PlutoGE::ui
         bool automatic = shell.GetAutomaticReflectionCaptures();
         if (ImGui::Checkbox("Place reflection captures automatically", &automatic))
             shell.SetAutomaticReflectionCaptures(automatic);
-        ImGui::SetItemTooltip("Each bake places and captures reflection probes across the probe volumes.\n"
+        ImGui::SetItemTooltip("Each bake places and captures reflection probes across the probes that light moving objects.\n"
                               "Captures you placed or moved yourself are kept.");
         if (automatic)
         {
@@ -584,7 +1060,7 @@ namespace PlutoGE::ui
                 ImGui::Text("Streamed sections: %zu baked", bake.sections.size());
             const bool unsaved = (bake.atlas && bake.atlasReference.empty()) ||
                                  std::ranges::any_of(bake.sections, [](const auto &section) { return section.atlas && section.atlasReference.empty(); });
-            if (unsaved)
+            if (unsaved && !shell.HasUnsavedAutoBake())
                 StatusLine(EditorColor::Warning, icons::Warning, "Not saved yet: save the scene inside a project to keep this bake.");
             any = true;
         }

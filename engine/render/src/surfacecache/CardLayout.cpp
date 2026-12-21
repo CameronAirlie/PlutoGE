@@ -53,11 +53,13 @@ namespace PlutoGE::render
     std::array<CardSize, PLUTO_SURFACE_CACHE_FACES> IdealCardSizes(const glm::vec3 &worldSize, float distance,
                                                                   const CardSizing &sizing) noexcept
     {
+        static_assert(PLUTO_SURFACE_CACHE_FACES % 2 == 0);
         std::array<CardSize, PLUTO_SURFACE_CACHE_FACES> sizes{};
-        for (int face = 0; face < PLUTO_SURFACE_CACHE_FACES; ++face)
+        // Opposite faces (2n and 2n + 1) span the same axes, so they share a size.
+        for (int face = 0; face < PLUTO_SURFACE_CACHE_FACES; face += 2)
         {
             const auto axes = FaceAxes(face);
-            sizes[face] = IdealCardSize({worldSize[axes.u], worldSize[axes.v]}, distance, sizing);
+            sizes[face] = sizes[face + 1] = IdealCardSize({worldSize[axes.u], worldSize[axes.v]}, distance, sizing);
         }
         return sizes;
     }

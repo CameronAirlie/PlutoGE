@@ -6,4 +6,4 @@ IMPORTER_VERSION	10
 OBJECT	9667374484106895788	Material	M_SetGround_0	project://Models/M_SetGround_0.plutomaterial
 OBJECT	7828453371433729812	Mesh	SetGround	project://Models/SetGround.plutomesh
 OUTPUT_HASH	project://Models/M_SetGround_0.plutomaterial	770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720
-OUTPUT_HASH	project://Models/SetGround.plutomesh	4b271e0cc3d436773064beca09f9b503c54565208e91d58c1c710cea19f8a654
+OUTPUT_HASH	project://Models/SetGround.plutomesh	89d9ba56971affa23944bcccf4266d33b693ae41cdd9c11aa89713ecbfcd237a

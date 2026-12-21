@@ -74,6 +74,7 @@ add_library(PlutoGEScene
     src/RagdollProfile.cpp
     src/SceneBaker.cpp
     src/bake/BakeKernel.cpp
+    src/bake/GpuBakeScene.cpp
     src/lightmap/LightmapFile.cpp
     src/AdaptiveProbeVolume.cpp
     src/lightmap/LightProfileFile.cpp
@@ -153,7 +154,7 @@ add_library(PlutoGEScene
 # bakes orders of magnitude slower, particularly generated-UV seam stitching.
 # Optimize only the bake sources (SceneBaker and its stages) while retaining
 # Debug symbols and Debug behavior for the rest of the scene module.
-set(PLUTO_SCENE_BAKE_SOURCES src/SceneBaker.cpp src/bake/BakeKernel.cpp src/lightmap/LightmapBake.cpp)
+set(PLUTO_SCENE_BAKE_SOURCES src/SceneBaker.cpp src/bake/BakeKernel.cpp src/bake/GpuBakeScene.cpp src/lightmap/LightmapBake.cpp)
 if(MSVC)
     # These files use different optimization/runtime-check flags from the PCH.
     set_source_files_properties(${PLUTO_SCENE_BAKE_SOURCES} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)

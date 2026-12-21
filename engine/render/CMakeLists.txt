@@ -9,6 +9,7 @@ add_library(PlutoGERender
     src/OcclusionCulling.cpp
     src/LightClusterGrid.cpp
     src/LtcTable.cpp
+    src/bake/GpuLightmapBaker.cpp
     src/reflections/BakedCapturePrefilter.cpp
     src/reflections/RealtimeReflectionCaptures.cpp
     src/raytracing/RayTracedLighting.cpp
@@ -529,6 +530,12 @@ if (PLUTO_SLANGC_EXECUTABLE)
         ${pluto_rt_reflection_dependencies})
     pluto_add_slang_ray_query_shader(RayTracedReflectionsTextured "${CMAKE_CURRENT_SOURCE_DIR}/shaders/RayTracedReflections.slang" traceMain
         ${pluto_rt_reflection_dependencies} DEFINES PLUTO_RT_TEXTURED_HITS)
+    # The GPU lightmap integrator (GpuLightmapBaker.h): a scene bake's texels traced with ray queries.
+    pluto_add_slang_ray_query_shader(LightmapBakeIntegrate "${CMAKE_CURRENT_SOURCE_DIR}/shaders/LightmapBakeIntegrate.slang" integrateMain
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ShaderGraphEvaluation.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ShaderGraphCommon.slang")
+    # Its probe volume entry point: the probes of a scene bake.
+    pluto_add_slang_ray_query_shader(LightmapBakeProbes "${CMAKE_CURRENT_SOURCE_DIR}/shaders/LightmapBakeIntegrate.slang" probeMain
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ShaderGraphEvaluation.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ShaderGraphCommon.slang")
     pluto_add_slang_ray_query_shader(LightVisibilityRayQuery "${CMAKE_CURRENT_SOURCE_DIR}/shaders/LightVisibilityRayQuery.slang" computeMain
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/RayTracedScene.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/LightVisibilityCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/LightVisibilityPass.slang"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ScreenSpaceCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ScreenSpaceGuideCommon.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PostProcessParameters.slang"

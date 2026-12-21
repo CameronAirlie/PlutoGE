@@ -232,6 +232,16 @@ namespace PlutoGE::scene::bake
                                    const BakeAccelerationStructure &acceleration, const TextureCache &textureCache,
                                    int directShadowSampleCount, bool forceOcclusion);
 
+    // A lightmap texel's view of a light: shadow rays from points spread over the texel's footprint (a disc of the
+    // texel's area in the surface's plane, `footprint` metres a side), so a shadow edge crossing the texel gives the
+    // share it covers instead of all or nothing: the baked shadow's edge is anti-aliased rather than stepped at the
+    // texel grid. Soft directional lights spread the same rays over their cone. Points the centre cannot reach along
+    // the surface (under a wall standing on it) are skipped. Without a footprint, TraceBakeLightVisibility.
+    float TraceBakeTexelLightVisibility(const BakeLight &light, const glm::vec3 &position, const glm::vec3 &geometricNormal,
+                                        float rayEpsilon, float footprint, const std::vector<BakeTriangle> &triangles,
+                                        const BakeAccelerationStructure &acceleration, const TextureCache &textureCache,
+                                        int directShadowSampleCount, bool forceOcclusion);
+
     // One light's direct contribution at a surface point.
     struct BakeLightSample
     {
@@ -261,6 +271,11 @@ namespace PlutoGE::scene::bake
         static BakeEnvironment Capture(const Scene &scene);
         [[nodiscard]] glm::vec3 Radiance(const glm::vec3 &direction) const;
         [[nodiscard]] bool IsPhysicalSky() const { return m_sky.has_value(); }
+        // The radiance as six cube faces in Radiance's face layout, for the GPU baker: a cube map environment as it
+        // is (read nearest, as Radiance reads it), a physical sky evaluated at `skyResolution` texel centres (read
+        // bilinearly), and no environment as one black texel per face.
+        void Tabulate(std::uint32_t skyResolution, std::vector<glm::vec4> &faces, std::uint32_t &resolution,
+                      bool &bilinear) const;
 
     private:
         std::optional<render::PhysicalSkySettings> m_sky;

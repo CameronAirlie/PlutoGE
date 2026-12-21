@@ -1,0 +1,9 @@
+PLUTOMODEL	1
+SOURCE	project://Models/SetScreens.glb
+SOURCE_ID	ee90033c96d081eea0c604ab9f52b1b4
+SOURCE_HASH	4978663336373005424
+IMPORTER_VERSION	10
+OBJECT	16851613986026400331	Material	M_SetScreens_0	project://Models/M_SetScreens_0.plutomaterial
+OBJECT	5179777052171392482	Mesh	SetScreens	project://Models/SetScreens.plutomesh
+OUTPUT_HASH	project://Models/M_SetScreens_0.plutomaterial	770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720
+OUTPUT_HASH	project://Models/SetScreens.plutomesh	e6593532a2cee9f6bd76a25cb3b30236747f1ba24d1f7e1c1c8b177dbbc64b82

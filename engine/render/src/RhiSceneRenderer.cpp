@@ -429,8 +429,7 @@ namespace PlutoGE::render
 
     void RhiSceneRenderer::RefreshAdaptiveProbeVolume(const scene::Scene *scene)
     {
-        const auto *component = scene ? scene->GetActiveAdaptiveProbeVolume() : nullptr;
-        const auto volume = component ? component->GetBakedVolume() : nullptr;
+        const auto volume = scene ? scene->GetActiveAdaptiveProbes().volume : nullptr;
         if (!volume || !m_device)
             return;
         // Which of the volume's streamed-section groups have a section loaded, asked only when the loaded sections or
@@ -471,10 +470,13 @@ namespace PlutoGE::render
         lighting.adaptiveProbeIndex = {};
         lighting.adaptiveProbeData = {};
         lighting.adaptiveProbe = {};
-        const auto *component = scene ? scene->GetActiveAdaptiveProbeVolume() : nullptr;
-        if (!component)
+        if (!scene)
             return;
-        const auto &volume = component->GetBakedVolume();
+        // A placed volume, or the automatic probes the bake fitted to the scene.
+        const auto active = scene->GetActiveAdaptiveProbes();
+        const auto &volume = active.volume;
+        if (!volume)
+            return;
         RefreshAdaptiveProbeVolume(scene);
         if (!volume || volume != m_adaptiveProbeSource || m_adaptiveProbeFailed || !m_adaptiveProbes.Ready())
             return;
@@ -485,8 +487,8 @@ namespace PlutoGE::render
         lighting.adaptiveProbe[2].z = volume->hasSkyVisibility && volume->skyIrradianceScale > 0.0f
             ? volume->skyIrradianceScale : 0.0f;
         lighting.adaptiveProbe[2].w = volume->hasSkyVisibility
-            ? std::clamp(component->GetReflectionOcclusion(), 0.0f, 1.0f) : 0.0f;
-        lighting.adaptiveProbe[3] = glm::vec4(volume->size, std::max(component->GetBlendDistance(), 0.0f));
+            ? std::clamp(active.reflectionOcclusion, 0.0f, 1.0f) : 0.0f;
+        lighting.adaptiveProbe[3] = glm::vec4(volume->size, std::max(active.blendDistance, 0.0f));
         lighting.diffuseProbeReflections = lighting.diffuseProbeReflections || lighting.adaptiveProbe[2].w > 0.0f;
     }
 

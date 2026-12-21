@@ -18,6 +18,7 @@
 #include "PlutoGE/ui/MultiEntityEdit.h"
 #include "PlutoGE/ui/AssetReferencePicker.h"
 #include "PlutoGE/ui/EditorShell.h"
+#include "PlutoGE/render/GpuLightmapBaker.h"
 #include "PlutoGE/ui/FoliageEditing.h"
 #include "PlutoGE/scene/components/FoliageComponent.h"
 #include "PlutoGE/scene/components/TerrainWorldComponent.h"
@@ -183,7 +184,10 @@ namespace PlutoGE::ui
         for (auto *volume : m_scene->GetAdaptiveProbeVolumes())
             if (volume->GetBakedVolume() && volume->GetDataReference().empty())
                 unsaved.push_back(volume);
-        if (unsaved.empty())
+        auto *bakedLighting = m_scene->GetBakedLighting();
+        const bool automaticUnsaved = bakedLighting && bakedLighting->GetAutomaticProbeVolume() &&
+                                      bakedLighting->GetAutomaticProbeReference().empty();
+        if (unsaved.empty() && !automaticUnsaved)
             return;
         if (!m_project)
         {
@@ -192,6 +196,20 @@ namespace PlutoGE::ui
         }
         const std::filesystem::path scenePath = m_scene->GetFilePath();
         const std::string name = (scenePath.empty() ? std::string("Untitled") : scenePath.stem().string()) + "_Probes";
+        // The automatic probes (BakedLightingComponent) beside the lightmaps: <scene>_AutoProbes.plutoprobes.
+        if (automaticUnsaved)
+        {
+            std::string error;
+            const auto automaticName = (scenePath.empty() ? std::string("Untitled") : scenePath.stem().string()) + "_AutoProbes";
+            if (const auto reference = scene::SaveAdaptiveProbeAsset(*m_project, *bakedLighting->GetAutomaticProbeVolume(),
+                                                                     automaticName, "Lightmaps", &error))
+                bakedLighting->SetAutomaticProbeReference(*reference);
+            else
+            {
+                m_statusMessage += " Automatic probes were not saved: " + error;
+                Log(ConsoleSeverity::Error, "Automatic probes were not saved: " + error);
+            }
+        }
         const auto volumes = m_scene->GetAdaptiveProbeVolumes();
         for (auto *volume : unsaved)
         {
@@ -233,12 +251,16 @@ namespace PlutoGE::ui
         const auto grids=m_scene->GetBakedProbeVolumes();
         float farPlane=1;
         for (auto *grid:grids) farPlane=(std::max)(farPlane,glm::length(grid->size));
+        // The adaptive probes drawn (a placed volume or the automatic ones) are candidates as the grids are.
+        const auto adaptive=m_scene->GetActiveAdaptiveProbes().volume;
+        if (adaptive) farPlane=(std::max)(farPlane,glm::length(adaptive->size));
+        std::vector<std::vector<scene::ReflectionProbePlacement>> perVolume;
+        for (auto *grid:grids) perVolume.push_back(scene::SceneBaker::GenerateReflectionProbeLayout(*grid,budget));
+        if (adaptive) perVolume.push_back(scene::SceneBaker::GenerateReflectionProbeLayout(*adaptive,budget));
         // Give each volume a capture before distributing the remaining budget.
         for (int round=0;round<budget && int(layout.size())<budget;++round)
-            for (auto *grid:grids) {
-                const auto candidates=scene::SceneBaker::GenerateReflectionProbeLayout(*grid,budget);
+            for (const auto &candidates:perVolume)
                 if (round<int(candidates.size()) && int(layout.size())<budget) layout.push_back(candidates[round]);
-            }
         // Each kept capture replaces the automatic candidate closest to it.
         for (auto *entity : kept) {
             if (layout.empty()) break;
@@ -324,8 +346,15 @@ namespace PlutoGE::ui
             settings.probeDirectionCount = (std::max)(settings.probeDirectionCount, 64);
             settings.ambientVolumeEntity = request.volume;
         }
+        // Lightmaps and probes both bake on the GPU when it has ray queries.
+        EnsureGpuLightmapBaker();
+        settings.gpuBaker = m_gpuLightmapBaker;
         m_activeBakeScope = request.scope;
-        m_generateAmbientReflections = settings.bakeProbeVolume && m_autoAmbientReflections;
+        // An Auto Bake keeps the reflection captures: placing them saves the scene, which an Auto Bake leaves alone.
+        m_generateAmbientReflections = settings.bakeProbeVolume && m_autoAmbientReflections && !request.automatic;
+        m_autoBake.running = request.automatic;
+        m_autoBake.superseded = false;
+        m_autoBake.startKey = request.scope == LightingBakeScope::Everything ? ComputeAutoBakeKey(*m_scene) : 0;
         m_bakeStartedAt = std::chrono::steady_clock::now();
 
         scene::SceneBaker baker;
@@ -334,50 +363,222 @@ namespace PlutoGE::ui
         if (!m_activeBakeTask)
         {
             m_generateAmbientReflections = false;
-            m_statusMessage = immediate.message;
-            Log(ConsoleSeverity::Error, "Lighting bake: " + immediate.message);
-            m_lastLightingBake = LightingBakeReport{std::move(immediate), std::chrono::system_clock::now(), 0.0, false, m_sceneRevision};
+            m_statusMessage = (request.automatic ? "Auto Bake: " : "") + immediate.message;
+            Log(ConsoleSeverity::Error, std::string(request.automatic ? "Auto Bake: " : "Lighting bake: ") + immediate.message);
+            m_lastLightingBake = LightingBakeReport{std::move(immediate), std::chrono::system_clock::now(), 0.0, false,
+                                                    m_sceneRevision, request.automatic};
+            // An Auto Bake that cannot start waits for the scene to change rather than retrying every second.
+            if (request.automatic)
+                m_autoBake.doneKey = m_autoBake.startKey;
+            m_autoBake.running = false;
             return;
         }
         m_statusMessage = m_activeBakeTask->GetStatusMessage();
         std::cout << m_statusMessage << std::endl;
     }
 
+    void EditorShell::EnsureGpuLightmapBaker()
+    {
+        if (m_gpuLightmapBakerCreated || !m_engine.GetRenderDevice())
+            return;
+        m_gpuLightmapBakerCreated = true;
+        std::string reason;
+        m_gpuLightmapBaker = render::GpuLightmapBaker::Create(*m_engine.GetRenderDevice(), &reason);
+        if (!m_gpuLightmapBaker)
+            Log(ConsoleSeverity::Info, "Lighting bake: lightmaps and probes bake on the CPU (" + reason + ").");
+        else
+            m_gpuLightmapBaker->SetFrameBudget(1.0 / 30.0); // the editor stays usable while the GPU bakes
+    }
+
     void EditorShell::FinishLightingBake()
     {
         const bool cancelled = m_activeBakeTask->IsCancelled();
+        const bool automatic = m_autoBake.running;
+        // An edit in the last moments may not have been seen yet (the key is checked four times a second).
+        const bool superseded = automatic && (m_autoBake.superseded || ComputeAutoBakeKey(*m_scene) != m_autoBake.startKey);
+        m_autoBake.running = false;
+        if (superseded)
+        {
+            // The scene changed under an Auto Bake: its results are dropped, not applied, and it starts again once
+            // edits settle, with nothing to report.
+            m_generateAmbientReflections = false;
+            m_activeBakeTask.reset();
+            return;
+        }
+        // An Auto Bake is not an edit to undo: the user's pending change becomes a step of its own first, and the
+        // bake's results join no step (see below). Inside a gesture they join the gesture's step.
+        if (automatic && !m_sceneHistory.IsGestureActive())
+            FlushUntrackedSceneEdit();
         auto bakeResult = m_activeBakeTask->Finalize(*m_scene);
         if (bakeResult.succeeded && m_generateAmbientReflections)
             GenerateAmbientReflectionCaptures();
         m_generateAmbientReflections = false;
-        m_statusMessage = bakeResult.message;
-        std::cout << bakeResult.message << std::endl;
+        m_statusMessage = automatic ? "Auto Bake: " + bakeResult.message : bakeResult.message;
+        std::cout << m_statusMessage << std::endl;
         // The status bar cuts long reports off; the Console keeps all of it.
         Log(!bakeResult.succeeded ? (cancelled ? ConsoleSeverity::Info : ConsoleSeverity::Error)
             : bakeResult.warnings ? ConsoleSeverity::Warning : ConsoleSeverity::Info,
-            "Lighting bake: " + bakeResult.message);
-        if (bakeResult.lightmappedDrawCount > 0)
+            std::string(automatic ? "Auto Bake: " : "Lighting bake: ") + bakeResult.message);
+        // An Auto Bake's files wait for the scene's save (SaveAutoBakedLighting); a manual bake writes them now.
+        if (bakeResult.lightmappedDrawCount > 0 && !automatic)
             SaveBakedLightmaps();
         if (bakeResult.succeeded)
         {
-            SaveAdaptiveProbes();
+            if (!automatic)
+                SaveAdaptiveProbes();
             // A full bake is what the scene's lighting now matches; the Lighting panel compares against it.
             if (m_activeBakeScope == LightingBakeScope::Everything)
                 if (auto *baked = m_scene->GetBakedLighting(); baked && baked->HasBake())
                     baked->SetBakeFingerprint(scene::ComputeLightingFingerprint(*m_scene));
+            if (automatic)
+            {
+                m_autoBake.unsaved = true;
+                // Dirty without a history note (MarkSceneDirty would make the bake an undo step), and the observed
+                // state caught up, so the next edit's step does not hold the bake either. Undoing that step must not
+                // take the lighting back to before the bake while Auto Bake thinks it is current.
+                OnSceneEdited();
+                m_statusMessage += " Saving the scene keeps it.";
+                if (!m_sceneHistory.IsGestureActive())
+                    m_sceneHistory.RefreshObservedState();
+            }
+            else if (m_activeBakeScope == LightingBakeScope::Everything)
+                m_autoBake.unsaved = false;
         }
+        // What Auto Bake compares against: the scene as this full bake saw it. A failed or cancelled Auto Bake counts
+        // too, so it does not start again until the scene changes.
+        if (m_activeBakeScope == LightingBakeScope::Everything && m_autoBake.startKey != 0 &&
+            (bakeResult.succeeded || automatic))
+            m_autoBake.doneKey = m_autoBake.startKey;
 
-        if (bakeResult.succeeded && !m_engine.IsRuntimeRunning() && !m_scene->GetFilePath().empty())
+        if (bakeResult.succeeded && !automatic && !m_engine.IsRuntimeRunning() && !m_scene->GetFilePath().empty())
         {
+            // An earlier Auto Bake's lightmaps (a probes-only bake keeps them) go into files first: the scene names
+            // only saved ones, and would otherwise pair its new fingerprint with the older atlas.
+            SaveAutoBakedLighting();
             std::string errorMessage;
             if (scene::SceneSerializer::Save(*m_scene, m_scene->GetFilePath(), &errorMessage))
+            {
                 m_statusMessage += " Saved scene.";
+                MarkSceneClean(); // the file now holds every edit, as after Save
+            }
             else if (!errorMessage.empty())
                 m_statusMessage += " " + errorMessage;
         }
         m_lastLightingBake = LightingBakeReport{std::move(bakeResult), std::chrono::system_clock::now(),
-                                                GetLightingBakeElapsedSeconds(), cancelled, m_sceneRevision};
+                                                GetLightingBakeElapsedSeconds(), cancelled, m_sceneRevision, automatic};
         m_activeBakeTask.reset();
+    }
+
+    std::uint64_t EditorShell::ComputeAutoBakeKey(const scene::Scene &scene)
+    {
+        std::uint64_t hash = scene::ComputeLightingFingerprint(scene);
+        const auto mix = [&](std::uint64_t value) { hash ^= value + 0x9e3779b97f4a7c15ull + (hash << 6) + (hash >> 2); };
+        const auto number = [&](float value) { mix(static_cast<std::uint64_t>(std::isfinite(value) ? std::llround(double(value) * 1000.0) : 0)); };
+        const auto vector = [&](glm::vec3 value) { number(value.x); number(value.y); number(value.z); };
+        if (const auto *baked = scene.GetBakedLighting())
+        {
+            const auto &settings = baked->GetBakeSettings();
+            number(settings.texelsPerUnit);
+            for (const int value : {settings.maxAtlasSize, settings.maxPages, settings.padding, settings.directShadowSamples,
+                                    settings.indirectSamples, settings.skyVisibilitySamples, settings.bounces,
+                                    settings.denoise ? 1 : 0, static_cast<int>(settings.directionality)})
+                mix(static_cast<std::uint64_t>(value));
+            number(settings.bounceStrength);
+            mix(baked->GetAutomaticProbes() ? 1u : 0u);
+            number(baked->GetAutomaticProbeSpacing());
+            for (const auto &section : baked->GetStreamedSections())
+                mix(std::hash<std::string>{}(section));
+        }
+        // Probe volumes: where they are and how dense (a moved volume's bake no longer fits it).
+        const auto volume = [&](const auto *component, int levels) {
+            const auto *owner = component->GetOwner();
+            if (!component->IsEnabled() || !owner || !owner->IsActive())
+                return;
+            mix(owner->GetID());
+            vector(glm::vec3(owner->GetWorldTransform()[3]));
+            vector(component->GetSize());
+            number(component->GetProbeSpacing());
+            mix(static_cast<std::uint64_t>(levels));
+        };
+        for (const auto *adaptive : scene.GetAdaptiveProbeVolumes())
+            volume(adaptive, adaptive->GetDetailLevels());
+        for (const auto *grid : scene.GetAmbientLightVolumes())
+            volume(grid, 0);
+        return hash == 0 ? 1 : hash;
+    }
+
+    void EditorShell::UpdateAutoBake()
+    {
+        const auto now = std::chrono::steady_clock::now();
+        if (m_autoBake.identity != m_sceneIdentityRevision)
+        {
+            // Another scene: its saved bake counts as done when it matches the scene as loaded.
+            m_autoBake = {};
+            m_autoBake.identity = m_sceneIdentityRevision;
+            if (m_scene)
+                if (const auto *baked = m_scene->GetBakedLighting();
+                    baked && baked->HasBake() && baked->GetBakeFingerprint() == scene::ComputeLightingFingerprint(*m_scene))
+                    m_autoBake.doneKey = ComputeAutoBakeKey(*m_scene);
+        }
+        if (!IsLightingBakeBusy())
+            m_autoBake.running = false;
+        m_autoBake.waiting = false;
+        const auto *baked = m_scene ? m_scene->GetBakedLighting() : nullptr;
+        if (!baked || !baked->GetAutoBake() || m_engine.IsRuntimeRunning())
+            return;
+        // The key walks the scene: four times a second is enough to notice edits.
+        if (now >= m_autoBake.nextCheck)
+        {
+            m_autoBake.nextCheck = now + std::chrono::milliseconds(250);
+            if (const auto key = ComputeAutoBakeKey(*m_scene); key != m_autoBake.key)
+            {
+                m_autoBake.key = key;
+                m_autoBake.changedAt = now;
+            }
+        }
+        if (m_autoBake.running)
+        {
+            // The scene changed under the Auto Bake: stop it; the next starts once edits settle.
+            if (m_activeBakeTask && m_autoBake.key != m_autoBake.startKey && !m_autoBake.superseded)
+            {
+                m_autoBake.superseded = true;
+                m_activeBakeTask->Cancel();
+            }
+            return;
+        }
+        if (IsLightingBakeBusy() || m_autoBake.key == m_autoBake.doneKey)
+            return;
+        m_autoBake.waiting = true;
+        // Edits settle: a second without changes and no button held (a gizmo or slider drag in progress).
+        if (now - m_autoBake.changedAt < std::chrono::seconds(1) || ImGui::IsAnyMouseDown())
+            return;
+        RequestLightingBake(LightingBakeScope::Everything);
+        if (m_pendingLightingBake)
+        {
+            m_pendingLightingBake->automatic = true;
+            m_autoBake.running = true;
+            m_autoBake.waiting = false;
+        }
+    }
+
+    void EditorShell::RecheckAutoBakeAfterRestore()
+    {
+        // Undo and redo restore whole-scene steps with the lighting they held, which can be an older bake while the
+        // Auto Bake key (the scene's lights and geometry) matches the last bake: let Auto Bake see it as not done.
+        if (!m_scene)
+            return;
+        if (const auto *baked = m_scene->GetBakedLighting();
+            baked && baked->GetBakeFingerprint() != 0 && baked->GetBakeFingerprint() != scene::ComputeLightingFingerprint(*m_scene))
+            m_autoBake.doneKey = 0;
+    }
+
+    void EditorShell::SaveAutoBakedLighting()
+    {
+        if (!m_autoBake.unsaved || !m_scene)
+            return;
+        m_autoBake.unsaved = false;
+        SaveBakedLightmaps();
+        SaveAdaptiveProbes();
     }
 
     void EditorShell::CancelLightingBake()
@@ -418,12 +619,46 @@ namespace PlutoGE::ui
     {
         if (auto *existing = m_scene->GetBakedLighting())
             return *existing;
-        auto entity = std::make_unique<scene::Entity>();
-        entity->SetName("Baked Lighting");
-        auto *component = entity->CreateComponent<scene::BakedLightingComponent>();
-        m_scene->AddEntity(std::move(entity));
+        // Switches a switched-off one back on rather than adding a second (Scene::EnsureBakedLighting).
+        auto &component = m_scene->EnsureBakedLighting();
         MarkSceneDirty();
-        return *component;
+        return component;
+    }
+
+    void EditorShell::KeepOnlyBakedLighting(scene::BakedLightingComponent &keep)
+    {
+        if (!m_scene)
+            return;
+        ExecuteSceneEdit("Keep One Baked Lighting", [&] {
+            bool sharedFile = false;
+            for (auto *other : m_scene->GetSceneBakedLightingComponents())
+            {
+                if (other == &keep)
+                    continue;
+                sharedFile = sharedFile || (!keep.GetBake().atlasReference.empty() &&
+                                            other->GetBake().atlasReference == keep.GetBake().atlasReference);
+                auto *entity = other->GetOwner();
+                std::size_t componentCount = 0;
+                for (const auto &bucket : entity->GetComponentBuckets())
+                    componentCount += bucket.size();
+                // The object goes when Baked Lighting is all it holds; otherwise only the component.
+                if (entity->GetChildren().empty() && componentCount == 1)
+                    m_scene->RemoveEntity(entity);
+                else
+                    entity->RemoveComponent(other);
+            }
+            // Switched on if it was off: it is the one meant to be used.
+            keep.SetEnabled(true);
+            for (auto *entity = keep.GetOwner(); entity; entity = entity->GetParent())
+                if (!entity->IsSelfActive())
+                    entity->SetActive(true);
+            // Every bake wrote the scene's one lightmap file, whichever object it went to: the kept rectangles may not
+            // match it. A fingerprint that matches no scene shows the bake as out of date until the next one.
+            if (sharedFile && keep.GetBakeFingerprint() != 0)
+                keep.SetBakeFingerprint(scene::ComputeLightingFingerprint(*m_scene) ^ 0x9E3779B97F4A7C15ull);
+        });
+        if (auto *entity = keep.GetOwner())
+            SetSelectedEntity(entity);
     }
 
     scene::Entity *EditorShell::AddAdaptiveProbeVolumeFittedToScene()
@@ -455,7 +690,16 @@ namespace PlutoGE::ui
             minimum = glm::vec3(-10.0f, 0.0f, -10.0f);
             maximum = glm::vec3(10.0f, 10.0f, 10.0f);
         }
-        const glm::vec3 size = (glm::max)((maximum - minimum) * 1.05f, glm::vec3(1.0f));
+        glm::vec3 size = (glm::max)((maximum - minimum) * 1.05f, glm::vec3(1.0f));
+        // The automatic probes' box, when baked, is already fitted without outliers (a kilometres-wide ground plane's
+        // bounding sphere would swallow the level): start from it.
+        if (const auto *baked = m_scene->GetBakedLighting(); baked && baked->GetAutomaticProbeVolume())
+        {
+            const auto &automatic = *baked->GetAutomaticProbeVolume();
+            minimum = automatic.origin;
+            maximum = automatic.origin + automatic.size;
+            size = (glm::max)(automatic.size, glm::vec3(1.0f));
+        }
         auto created = std::make_unique<scene::Entity>();
         created->SetName("Adaptive Probe Volume");
         created->SetLocalTransformMatrix(glm::translate(glm::mat4(1.0f), (minimum + maximum) * 0.5f));
@@ -491,6 +735,11 @@ namespace PlutoGE::ui
         if (auto *baked = m_scene->GetBakedLighting(); baked && baked->HasBake())
         {
             baked->ClearBake();
+            ++cleared;
+        }
+        if (auto *baked = m_scene->GetBakedLighting(); baked && baked->GetAutomaticProbeVolume())
+        {
+            baked->ClearAutomaticProbeVolume();
             ++cleared;
         }
         for (auto *volume : m_scene->GetAmbientLightVolumes())
@@ -2167,6 +2416,13 @@ namespace PlutoGE::ui
             return true;
         }
 
+        // Play would get an Auto Bake's results, and lose them on Stop: it bakes again afterwards instead.
+        if (m_activeBakeTask && m_autoBake.running && !m_autoBake.superseded)
+        {
+            m_autoBake.superseded = true;
+            m_activeBakeTask->Cancel();
+        }
+
         std::string errorMessage;
         EndSceneEdit();
         FlushUntrackedSceneEdit();
@@ -2369,7 +2625,7 @@ namespace PlutoGE::ui
 
     bool EditorShell::Undo()
     {
-        if (m_engine.IsRuntimeRunning() || m_activeBakeTask) return false;
+        if (m_engine.IsRuntimeRunning() || IsSceneLockedByBake()) return false;
         std::string label, errorMessage;
         if (!m_sceneHistory.Undo(label, errorMessage))
         {
@@ -2378,13 +2634,14 @@ namespace PlutoGE::ui
             return false;
         }
         RefreshDirtyFromHistory();
+        RecheckAutoBakeAfterRestore();
         Log(ConsoleSeverity::Info, "Undo: " + label);
         return true;
     }
 
     bool EditorShell::Redo()
     {
-        if (m_engine.IsRuntimeRunning() || m_activeBakeTask) return false;
+        if (m_engine.IsRuntimeRunning() || IsSceneLockedByBake()) return false;
         std::string label, errorMessage;
         if (!m_sceneHistory.Redo(label, errorMessage))
         {
@@ -2392,6 +2649,7 @@ namespace PlutoGE::ui
             return false;
         }
         RefreshDirtyFromHistory();
+        RecheckAutoBakeAfterRestore();
         Log(ConsoleSeverity::Info, "Redo: " + label);
         return true;
     }
@@ -2949,6 +3207,8 @@ namespace PlutoGE::ui
             return false;
         }
 
+        // An Auto Bake's atlas and probes go into files first: the scene only names saved ones.
+        SaveAutoBakedLighting();
         std::string errorMessage;
         if (!scene::SceneSerializer::Save(*m_scene, normalizedScenePath.string(), &errorMessage))
         {
@@ -4568,15 +4828,26 @@ namespace PlutoGE::ui
                 hasGameCameraData = true;
             }
 
+            // A scene with baked lighting is likely to be baked: the baker's pipeline compiles in the background
+            // meanwhile (about 3 s on first use), rather than in the first bake.
+            if (!m_gpuLightmapBakerCreated && m_scene && !isRuntimeRunning && m_scene->GetBakedLighting())
+                EnsureGpuLightmapBaker();
+            if (!isRuntimeRunning)
+                UpdateAutoBake();
             StartPendingLightingBake();
+            // The GPU baker records its share of the work on this thread, between the editor's own frames.
+            if (m_gpuLightmapBaker && m_gpuLightmapBaker->Busy())
+                m_gpuLightmapBaker->PumpFrame();
             if (m_activeBakeTask && m_activeBakeTask->IsFinished() && m_scene)
                 FinishLightingBake();
 
-            const bool isBakeRunning = m_activeBakeTask && m_activeBakeTask->IsRunning();
-            if (isBakeRunning)
+            const bool bakeTaskRunning = m_activeBakeTask && m_activeBakeTask->IsRunning();
+            if (bakeTaskRunning)
             {
                 m_statusMessage = m_activeBakeTask->GetStatusMessage();
             }
+            // Whether a bake locks the scene this frame (IsSceneLockedByBake): an Auto Bake leaves it editable.
+            const bool isBakeRunning = bakeTaskRunning && IsSceneLockedByBake();
 
             // Scene update
 
@@ -4729,8 +5000,10 @@ namespace PlutoGE::ui
             if (m_saveAfterAmbientCaptures && m_pendingIblCaptureEntities.empty() && m_scene) {
                 m_saveAfterAmbientCaptures = false;
                 if (!m_scene->GetFilePath().empty()) {
+                    SaveAutoBakedLighting(); // the scene names only saved lighting files
                     std::string error;
-                    if (!scene::SceneSerializer::Save(*m_scene, m_scene->GetFilePath(), &error)) m_statusMessage += " " + error;
+                    if (scene::SceneSerializer::Save(*m_scene, m_scene->GetFilePath(), &error)) MarkSceneClean();
+                    else m_statusMessage += " " + error;
                 }
             }
             std::unique_ptr<scene::ScopedTimelinePose> timelinePose;
@@ -6042,10 +6315,10 @@ namespace PlutoGE::ui
             }
 
 
-            // Keep the editor responsive while a bake runs. Prepared bake data
-            // retains pointers to scene components until finalization, so block
-            // panels that can mutate the scene without disabling the entire
-            // ImGui interface (which made the application appear frozen).
+            // Keep the editor responsive while a bake the user started runs: block
+            // the panels that can change the scene without disabling the entire
+            // ImGui interface (which made the application appear frozen). The bake
+            // itself reads copies, so an Auto Bake leaves them enabled.
             const bool allowSceneInteraction = !isBakeRunning;
             viewportPanel->SetInteractionEnabled(allowSceneInteraction);
             viewportPanel->SetVisualAlpha(allowSceneInteraction ? 1.0f : 0.65f);
@@ -6071,7 +6344,7 @@ namespace PlutoGE::ui
                     m_idleRefreshEditRevision = m_sceneEditRevision;
                     m_idleRefreshChangedAt = now;
                 }
-                else if (!m_activeBakeTask && now - m_idleRefreshChangedAt >= kIdleBeforeRefresh)
+                else if (!IsSceneLockedByBake() && now - m_idleRefreshChangedAt >= kIdleBeforeRefresh)
                     m_sceneHistory.RefreshObservedState();
             }
             m_sceneHistory.PrepareForEdits();
@@ -6206,6 +6479,8 @@ namespace PlutoGE::ui
             m_activeBakeTask->Cancel();
             m_activeBakeTask.reset();
         }
+        // Before the device: the baker's buffers and acceleration structures are the device's.
+        m_gpuLightmapBaker.reset();
         PersistEditorState();
         m_entitySelection.Clear();
         m_selectedEntity = nullptr;

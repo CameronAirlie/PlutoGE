@@ -1,0 +1,8 @@
+PLUTOARTIFACT	1
+KEY b25d68c07c6ccf812738b33110c7b0e372a5d8daa731e9f08d70e28f115e761e
+RECIPE "PlutoGE/model-legacy-layout" 10 "portable-native-v1" 5db3ad992bb98c37b7e18cf0fda877c890b3b3d67bcdee2adb85321483ed2b57
+INPUT "source" "C:/Users/cam/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetPaving.glb" d02ccfef1b040982f807533222b4a587cfce015fd7ade3e915e434b373b4b899
+OUTPUT "Models/M_SetPaving_0.plutomaterial" 770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720
+OUTPUT "Models/SetPaving.glb.plutometa" 26a977147dc99e21a1488373efc5056ffd7f1d17a549036a5ecabceae82ca8cf
+OUTPUT "Models/SetPaving.plutomesh" fa568a3939cfc56db97204784c1931939b4c03409fec0d2fd1937a857a96d519
+OUTPUT "Models/SetPaving.plutomodel" 5e87cbb2a5fe5a8291570421bd86963b8a061bf4bae291f2da30d835f6575c52

@@ -6,4 +6,4 @@ IMPORTER_VERSION	10
 OBJECT	8660057072281280477	Material	M_SetStandsConcrete_0	project://Models/M_SetStandsConcrete_0.plutomaterial
 OBJECT	15446485884464061616	Mesh	SetStandsConcrete	project://Models/SetStandsConcrete.plutomesh
 OUTPUT_HASH	project://Models/M_SetStandsConcrete_0.plutomaterial	770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720
-OUTPUT_HASH	project://Models/SetStandsConcrete.plutomesh	9ed8b8c9e1494dcac9e3db057196de81b68486e697e4f8468e7ce3b89620fd00
+OUTPUT_HASH	project://Models/SetStandsConcrete.plutomesh	51263efdd6a81bbf7cee93d4cd9817e1ca850a7336ce845c99d801d0fb06f901

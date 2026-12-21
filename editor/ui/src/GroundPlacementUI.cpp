@@ -25,7 +25,7 @@ namespace PlutoGE::ui
         ImGui::TextWrapped("Targets need colliders. Bounds placement uses static mesh bounds and primitive colliders, including children. "
                            "Scale factors multiply the current scale. Each successful drop advances the seed.");
         const bool unavailable = !entity || !m_scene || m_engine.IsRuntimeRunning() ||
-                                 (m_activeBakeTask && m_activeBakeTask->IsRunning());
+                                 (IsSceneLockedByBake() && m_activeBakeTask->IsRunning());
         ImGui::BeginDisabled(unavailable);
         if (ImGui::Button("Drop Selection"))
         {

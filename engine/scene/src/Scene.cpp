@@ -2657,6 +2657,27 @@ namespace PlutoGE::scene
         return nullptr;
     }
 
+    Scene::ActiveAdaptiveProbes Scene::GetActiveAdaptiveProbes() const
+    {
+        ActiveAdaptiveProbes active;
+        if (const auto *placed = GetActiveAdaptiveProbeVolume())
+        {
+            active.volume = placed->GetBakedVolume();
+            active.reflectionOcclusion = placed->GetReflectionOcclusion();
+            active.blendDistance = placed->GetBlendDistance();
+            return active;
+        }
+        if (const auto *baked = GetBakedLighting(); baked && baked->HasUsableAutomaticProbes())
+        {
+            active.volume = baked->GetAutomaticProbeVolume();
+            active.reflectionOcclusion = baked->GetReflectionOcclusion();
+            // The automatic box has a margin around the geometry: fade over a few metres of it.
+            active.blendDistance = 2.0f;
+            active.automatic = true;
+        }
+        return active;
+    }
+
     std::vector<const BakedProbeVolume *> Scene::GetBakedProbeVolumes() const
     {
         // Shaders composite volumes front to back and keep only the first few, so
@@ -2834,6 +2855,46 @@ namespace PlutoGE::scene
                 !GetSectionOwner(baked->GetOwner()->GetID()))
                 return baked;
         return nullptr;
+    }
+
+    std::vector<BakedLightingComponent *> Scene::GetSceneBakedLightingComponents() const
+    {
+        RefreshEnvironmentComponents();
+        std::vector<BakedLightingComponent *> components;
+        for (auto *baked : m_bakedLighting)
+            if (baked->GetOwner() && !GetSectionOwner(baked->GetOwner()->GetID()))
+                components.push_back(baked);
+        return components;
+    }
+
+    BakedLightingComponent *Scene::FindBakedLighting() const
+    {
+        if (auto *inUse = GetBakedLighting())
+            return inUse;
+        const auto components = GetSceneBakedLightingComponents();
+        return components.empty() ? nullptr : components.front();
+    }
+
+    BakedLightingComponent &Scene::EnsureBakedLighting()
+    {
+        if (auto *inUse = GetBakedLighting())
+            return *inUse;
+        // Switched off (to compare with realtime lighting, say): baking or choosing a setting means using it again.
+        // A new object instead would leave two, and switching the old one back on would put its outdated bake in use.
+        if (auto *switchedOff = FindBakedLighting())
+        {
+            switchedOff->SetEnabled(true);
+            for (auto *entity = switchedOff->GetOwner(); entity; entity = entity->GetParent())
+                if (!entity->IsSelfActive())
+                    entity->SetActive(true);
+            InvalidateEnvironmentComponents();
+            return *switchedOff;
+        }
+        auto entity = std::make_unique<Entity>();
+        entity->SetName("Baked Lighting");
+        auto *component = entity->CreateComponent<BakedLightingComponent>();
+        AddEntity(std::move(entity));
+        return *component;
     }
 
     const std::vector<PhysicalSkyComponent *> &Scene::GetPhysicalSkyComponents() const

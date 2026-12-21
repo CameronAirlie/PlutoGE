@@ -6,4 +6,4 @@ IMPORTER_VERSION	10
 OBJECT	12523992334963881313	Material	M_SetCrowdOrange_0	project://Models/M_SetCrowdOrange_0.plutomaterial
 OBJECT	11470999060524393843	Mesh	SetCrowdOrange	project://Models/SetCrowdOrange.plutomesh
 OUTPUT_HASH	project://Models/M_SetCrowdOrange_0.plutomaterial	770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720
-OUTPUT_HASH	project://Models/SetCrowdOrange.plutomesh	b527bf898a5e8f48af880758238168c76e05169280a3a1ebe93576e5b3bd1f98
+OUTPUT_HASH	project://Models/SetCrowdOrange.plutomesh	ce918d30c72efcf997a1c5aa0de90f180bf3e115b26f634a4b0800daafeeb5a1

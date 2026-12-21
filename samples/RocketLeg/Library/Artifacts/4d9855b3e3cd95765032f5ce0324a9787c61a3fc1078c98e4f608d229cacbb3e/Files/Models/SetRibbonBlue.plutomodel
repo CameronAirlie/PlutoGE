@@ -6,4 +6,4 @@ IMPORTER_VERSION	10
 OBJECT	9183979741442044225	Material	M_SetRibbonBlue_0	project://Models/M_SetRibbonBlue_0.plutomaterial
 OBJECT	14262089832581723218	Mesh	SetRibbonBlue	project://Models/SetRibbonBlue.plutomesh
 OUTPUT_HASH	project://Models/M_SetRibbonBlue_0.plutomaterial	770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720
-OUTPUT_HASH	project://Models/SetRibbonBlue.plutomesh	2a211afcbe210442881c130b8a8cc8d8ac6369aaefa22fc19b01b8645d599961
+OUTPUT_HASH	project://Models/SetRibbonBlue.plutomesh	00cc6da3c40e0bdf7d2b43f7447ab362f2fb8c8faf100cdc7922c3c13569c5b2

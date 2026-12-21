@@ -47,6 +47,66 @@ float3 lightmapLayerCoordinate(float2 coordinate, int layer)
     const float layers = max(lightmapLayers.x, 1.0);
     return float3(coordinate.x - page, coordinate.y, page * layers + float(layer));
 }
+
+// Where a lightmap read lands: one bilinear tap, or a cubic B-spline over the 4x4 texels around the point as four
+// bilinear taps (Sigg and Hadwiger, GPU Gems 2 ch. 20), the filter Unity's and Unreal's lightmaps use. It hides the
+// texel grid, the diamonds and steps bilinear reads leave in gradients and baked shadow edges, at a slight blur. Its
+// reach of 2 texels past the point stays inside a chart's padding (2 texels by default, dilated into), so it never
+// reads a neighbour's light. lightmapLayersExtra.y switches it on (scene::LightmapFilter); zw are the atlas size.
+struct LightmapFootprint
+{
+    float2 uv[4];
+    float4 weights;
+    bool bicubic;
+};
+
+LightmapFootprint lightmapFootprint(float2 pageUv)
+{
+    LightmapFootprint footprint;
+    footprint.bicubic = lightmapLayersExtra.y > 0.5;
+    footprint.uv[0] = pageUv;
+    footprint.uv[1] = pageUv;
+    footprint.uv[2] = pageUv;
+    footprint.uv[3] = pageUv;
+    footprint.weights = float4(1.0, 0.0, 0.0, 0.0);
+    if (!footprint.bicubic)
+        return footprint;
+    const float2 size = lightmapLayersExtra.zw;
+    const float2 texel = pageUv * size - 0.5;
+    const float2 base = floor(texel);
+    const float2 f = texel - base;
+    const float2 f2 = f * f;
+    const float2 f3 = f2 * f;
+    // B-spline weights of the texels at base - 1, base, base + 1 and base + 2; each pair becomes one bilinear tap
+    // placed between its texels in proportion to their weights.
+    const float2 w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0;
+    const float2 w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;
+    const float2 w3 = f3 / 6.0;
+    const float2 w2 = 1.0 - w0 - w1 - w3;
+    const float2 g0 = w0 + w1;
+    const float2 g1 = w2 + w3;
+    const float2 h0 = (base - 0.5 + w1 / g0) / size;
+    const float2 h1 = (base + 1.5 + w3 / g1) / size;
+    footprint.uv[0] = float2(h0.x, h0.y);
+    footprint.uv[1] = float2(h1.x, h0.y);
+    footprint.uv[2] = float2(h0.x, h1.y);
+    footprint.uv[3] = float2(h1.x, h1.y);
+    footprint.weights = float4(g0.x * g0.y, g1.x * g0.y, g0.x * g1.y, g1.x * g1.y);
+    return footprint;
+}
+
+// The filtered texel of one slice of the atlas texture array.
+float4 sampleLightmapSlice(LightmapFootprint footprint, float slice)
+{
+    float4 value = footprint.weights.x * lightmapAtlas.SampleLevel(float3(footprint.uv[0], slice), 0.0);
+    if (footprint.bicubic)
+    {
+        value += footprint.weights.y * lightmapAtlas.SampleLevel(float3(footprint.uv[1], slice), 0.0);
+        value += footprint.weights.z * lightmapAtlas.SampleLevel(float3(footprint.uv[2], slice), 0.0);
+        value += footprint.weights.w * lightmapAtlas.SampleLevel(float3(footprint.uv[3], slice), 0.0);
+    }
+    return value;
+}
 #endif
 
 // The baked light at `coordinate` for a surface facing `normal` (world space, after normal mapping). Without a
@@ -62,8 +122,11 @@ LightmapSample sampleLightmap(float3 coordinate, float3 normal)
 #ifndef PLUTO_GLASS
     if (!kSurfaceLightmap || bakedLighting.x < 0.5 || coordinate.z < 0.5)
         return result;
-    // The atlas has no mips: its charts are padded for bilinear reads at full resolution only.
-    const float4 texel = lightmapAtlas.SampleLevel(lightmapLayerCoordinate(coordinate.xy, 0), 0.0);
+    // The atlas has no mips: its charts are padded for filtered reads at full resolution only. Every layer shares the
+    // page coordinate, so one footprint serves them all.
+    const float3 page = lightmapLayerCoordinate(coordinate.xy, 0);
+    const LightmapFootprint footprint = lightmapFootprint(page.xy);
+    const float4 texel = sampleLightmapSlice(footprint, page.z);
     result.present = true;
     result.radiance = max(texel.rgb, float3(0.0, 0.0, 0.0));
     result.shadowMask = bakedLighting.z > 0.5 ? saturate(texel.a) : 1.0;
@@ -71,13 +134,13 @@ LightmapSample sampleLightmap(float3 coordinate, float3 normal)
     {
         // render::LightmapDirectionalResponse: half-Lambert about the dominant direction, rebalanced so the baked
         // normal gets the stored radiance back. The guard keeps texels filtered across chart seams sane.
-        const float4 direction = lightmapAtlas.SampleLevel(lightmapLayerCoordinate(coordinate.xy, int(lightmapLayersExtra.x)), 0.0);
+        const float4 direction = sampleLightmapSlice(footprint, page.z + lightmapLayersExtra.x);
         result.radiance *= (0.5 + 0.5 * dot(normal, direction.xyz)) / max(direction.w, 0.25);
     }
     if (lightmapLayers.y > -0.5)
     {
         // Occlusion strength blends towards an open sky (share 1, no gradient).
-        const float4 sky = lightmapAtlas.SampleLevel(lightmapLayerCoordinate(coordinate.xy, int(lightmapLayers.y)), 0.0);
+        const float4 sky = sampleLightmapSlice(footprint, page.z + lightmapLayers.y);
         result.hasSkyVisibility = true;
         result.skyVisibility = lerp(float4(0.0, 0.0, 0.0, 1.0), sky, saturate(lightmapLayers.z));
     }

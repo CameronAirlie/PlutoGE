@@ -6,4 +6,4 @@ IMPORTER_VERSION	10
 OBJECT	12011236251058823741	Material	M_SetSeatsOrange_0	project://Models/M_SetSeatsOrange_0.plutomaterial
 OBJECT	8739093815253240629	Mesh	SetSeatsOrange	project://Models/SetSeatsOrange.plutomesh
 OUTPUT_HASH	project://Models/M_SetSeatsOrange_0.plutomaterial	770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720
-OUTPUT_HASH	project://Models/SetSeatsOrange.plutomesh	5d778c8b0b9800fe81d8d0fb23d68b729237a0816e214ac314d7179781f326fb
+OUTPUT_HASH	project://Models/SetSeatsOrange.plutomesh	156206c4e9832bca319dff1237ace3fa477da7553166c13fa759eefddff2664d

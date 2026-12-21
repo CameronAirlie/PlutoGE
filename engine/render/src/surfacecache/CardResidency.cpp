@@ -15,18 +15,64 @@ namespace PlutoGE::render
         m_repackedThisFrame = m_repacked = false;
         m_lastRepackFrame = 0;
         m_noStaleObjects = false;
-        m_noVictimWidth.clear();
+        m_candidatesCounted = false;
     }
 
     void CardResidency::BeginFrame()
     {
         ++m_frame;
         m_noStaleObjects = false;
-        m_noVictimWidth.clear();
+        m_candidatesCounted = false;
         m_admittedThisFrame = m_displacedThisFrame = 0;
         m_repackedThisFrame = false;
         m_moves.clear();
         m_stats = {};
+    }
+
+    void CardResidency::CountCandidateCards()
+    {
+        for (auto &shelf : m_candidateCards)
+        {
+            std::ranges::fill(shelf.widths, 0u);
+            shelf.widest = 0;
+        }
+        // Every object not yet requested this frame.
+        for (const auto &[key, object] : m_objects)
+            if (object.lastUsed < m_frame)
+                for (const auto &card : object.cards)
+                    if (card.Valid())
+                    {
+                        const auto index = AtlasAllocator::ShelfHeight(card.height) / 8;
+                        if (m_candidateCards.size() <= index)
+                            m_candidateCards.resize(index + 1);
+                        auto &shelf = m_candidateCards[index];
+                        if (shelf.widths.size() <= card.width)
+                            shelf.widths.resize(std::size_t(card.width) + 1, 0u);
+                        ++shelf.widths[card.width];
+                        shelf.widest = std::max<std::size_t>(shelf.widest, std::size_t(card.width) + 1);
+                    }
+        m_candidatesCounted = true;
+    }
+
+    void CardResidency::UncountCandidateCards(const Object &object)
+    {
+        // Only a candidate's cards were counted (and a count is only kept within the frame that made it).
+        if (!m_candidatesCounted || object.lastUsed >= m_frame)
+            return;
+        for (const auto &card : object.cards)
+            if (card.Valid())
+                --m_candidateCards[AtlasAllocator::ShelfHeight(card.height) / 8].widths[card.width];
+    }
+
+    bool CardResidency::AnyCandidateCard(std::uint32_t shelf, std::uint16_t width)
+    {
+        const auto index = shelf / 8;
+        if (index >= m_candidateCards.size())
+            return false;
+        auto &candidates = m_candidateCards[index];
+        while (candidates.widest > 0 && candidates.widths[candidates.widest - 1] == 0)
+            --candidates.widest;
+        return candidates.widest > width;
     }
 
     void CardResidency::Evict(std::uint64_t key)
@@ -34,6 +80,7 @@ namespace PlutoGE::render
         const auto found = m_objects.find(key);
         if (found == m_objects.end())
             return;
+        UncountCandidateCards(found->second);
         for (const auto &card : found->second.cards)
             m_atlas.Free(card);
         m_objects.erase(found);
@@ -68,9 +115,12 @@ namespace PlutoGE::render
         // object is evicted for nothing.
         if (!displace || m_displacedThisFrame >= m_settings.maxDisplacedPerFrame)
             return false;
+        // With more objects than the atlas holds, most placements find no such object: the counts tell them so
+        // without scanning every object (the scan below finds a victim whenever they hold a card).
         const auto shelf = AtlasAllocator::ShelfHeight(size.height);
-        const auto failed = m_noVictimWidth.find(shelf);
-        if (failed != m_noVictimWidth.end() && size.width >= failed->second)
+        if (!m_candidatesCounted)
+            CountCandidateCards();
+        if (!AnyCandidateCard(shelf, size.width))
             return false;
         for (auto object = m_objects.begin(); object != m_objects.end(); ++object)
         {
@@ -84,11 +134,7 @@ namespace PlutoGE::render
                 victim = object;
         }
         if (victim == m_objects.end())
-        {
-            auto &width = m_noVictimWidth[shelf];
-            width = width == 0 ? size.width : std::min(width, size.width);
             return false;
-        }
         ++m_displacedThisFrame;
         Evict(victim->first);
         return true;
@@ -169,6 +215,7 @@ namespace PlutoGE::render
         // A new object, or one whose cards were all lost, competes for space; an object completing the faces it lacks
         // takes only free space and stale objects (else a face that never fits would evict others every frame).
         const bool displace = std::ranges::none_of(object.cards, [](const AtlasRect &card) { return card.Valid(); });
+        UncountCandidateCards(object);
         object.lastUsed = m_frame;
         object.distance = request.distance;
         if (object.revision != request.revision)

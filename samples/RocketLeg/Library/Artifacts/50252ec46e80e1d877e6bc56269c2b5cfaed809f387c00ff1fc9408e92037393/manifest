@@ -1,0 +1,8 @@
+PLUTOARTIFACT	1
+KEY 50252ec46e80e1d877e6bc56269c2b5cfaed809f387c00ff1fc9408e92037393
+RECIPE "PlutoGE/model-legacy-layout" 10 "portable-native-v1" 961e74080e05d360608fc2278019a14820903fd11b053bea2306bfb33f8edd92
+INPUT "source" "C:/Users/cam/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetScreens.glb" 3ae0a294d0b48e5d971859afdff5501090e09b558187cc68c35c912b989468b0
+OUTPUT "Models/M_SetScreens_0.plutomaterial" 770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720
+OUTPUT "Models/SetScreens.glb.plutometa" 55fedfebfa555749c63a18afeaa494180b131cd38d66cac274de7993f34d590e
+OUTPUT "Models/SetScreens.plutomesh" e6593532a2cee9f6bd76a25cb3b30236747f1ba24d1f7e1c1c8b177dbbc64b82
+OUTPUT "Models/SetScreens.plutomodel" 8f1073a940b2e0cb8593104bcf8600c70ec187b7d8977c28cadcf1b18f644262

@@ -1,0 +1,8 @@
+PLUTOARTIFACT	1
+KEY 7933d4cb67ded89f1a41179a8aad16600973a314f40c4dd2912f255b94300104
+RECIPE "PlutoGE/model-legacy-layout" 10 "portable-native-v1" a3a2a5eab1bdf46dc7f03419290893cb8f524fd9a94dae9f1d799e550cb8d6b8
+INPUT "source" "C:/Users/cam/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetLamps.glb" e8d269e39355f34cad4d2fe989d846437d1389d306e0612731dae5301da59860
+OUTPUT "Models/M_SetLamps_0.plutomaterial" 770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720
+OUTPUT "Models/SetLamps.glb.plutometa" 04882ea54f006ecb9b9a700463b0cfe9d81b871b30f63b4225d1f1c18aa8f52c
+OUTPUT "Models/SetLamps.plutomesh" 3bad3ad54fd82361f2b30ed0ff49e0be342fe3adde08866639ee95387d113224
+OUTPUT "Models/SetLamps.plutomodel" 64c1e13d8fcbc8c8d045f76bd6c2fdfd6b1c04240cfff54b3cf914a94505303f

@@ -6,4 +6,4 @@ IMPORTER_VERSION	10
 OBJECT	3489292153179752324	Material	M_GoalFrameBlue_0	project://Models/M_GoalFrameBlue_0.plutomaterial
 OBJECT	16476723722154038399	Mesh	GoalFrameBlue	project://Models/GoalFrameBlue.plutomesh
 OUTPUT_HASH	project://Models/M_GoalFrameBlue_0.plutomaterial	770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720
-OUTPUT_HASH	project://Models/GoalFrameBlue.plutomesh	ef6bc44e81d0232872a518e2ae6546b7b22e2443fa24b41872709d4a8bec43e8
+OUTPUT_HASH	project://Models/GoalFrameBlue.plutomesh	54a8f13eb3770ce9c6d07e360e2803faad7c8cac0d212babe027220283f7deab

@@ -6,4 +6,4 @@ IMPORTER_VERSION	10
 OBJECT	17819073212730080102	Material	M_SetSeatsBlue_0	project://Models/M_SetSeatsBlue_0.plutomaterial
 OBJECT	12675636591278191614	Mesh	SetSeatsBlue	project://Models/SetSeatsBlue.plutomesh
 OUTPUT_HASH	project://Models/M_SetSeatsBlue_0.plutomaterial	770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720
-OUTPUT_HASH	project://Models/SetSeatsBlue.plutomesh	17bfc110b06ff5cc6dddca1dc55aca04337a949ded5b62e3671f8fb87225b86e
+OUTPUT_HASH	project://Models/SetSeatsBlue.plutomesh	f532d6f027f7b6d8b0fb5363c48937c51a753f1f18c8c1537fcc66f117f4e709

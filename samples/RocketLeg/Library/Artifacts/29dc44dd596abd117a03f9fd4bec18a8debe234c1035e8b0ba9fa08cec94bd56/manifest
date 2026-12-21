@@ -1,0 +1,8 @@
+PLUTOARTIFACT	1
+KEY 29dc44dd596abd117a03f9fd4bec18a8debe234c1035e8b0ba9fa08cec94bd56
+RECIPE "PlutoGE/model-legacy-layout" 10 "portable-native-v1" ef23c04fbe5848d483343955e2aed713d23dfcdad9d0bfc75acc56d975e6f266
+INPUT "source" "C:/Users/cam/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetGround.glb" 233960fc79bf26d111ea1b1887b5855b0b1a2d1252e3db77650a82e61026c89d
+OUTPUT "Models/M_SetGround_0.plutomaterial" 770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720
+OUTPUT "Models/SetGround.glb.plutometa" eb5463377c6b30fd0d2d3d6f5a2f950e4d1cd00db5f35b6e96387b256b39fe22
+OUTPUT "Models/SetGround.plutomesh" 72475a6959b51036b21b9c2d0ceba498f3a64e9ffabce8e6a257122124e78a92
+OUTPUT "Models/SetGround.plutomodel" 249094af0170337d31482cc8c95b21c6502e1702deb3cf7cd7e15418b2b915be

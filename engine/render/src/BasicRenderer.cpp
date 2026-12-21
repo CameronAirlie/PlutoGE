@@ -3419,6 +3419,11 @@ namespace PlutoGE::render
                 m_deferredCapturesActive ? CaptureRelightReference(lighting.iblCaptures) : 0.0f);
             frameParameters.lightmapLayersExtra.x =
                 baked.HasDirectionality() ? static_cast<float>(baked.directionalityLayer) : -1.0f;
+            // Bicubic filtering works in texels of the atlas texture (every page and slice shares its size).
+            const bool bicubic = active && baked.bicubic && baked.atlasSize.x > 0 && baked.atlasSize.y > 0;
+            frameParameters.lightmapLayersExtra.y = bicubic ? 1.0f : 0.0f;
+            frameParameters.lightmapLayersExtra.z = bicubic ? static_cast<float>(baked.atlasSize.x) : 0.0f;
+            frameParameters.lightmapLayersExtra.w = bicubic ? static_cast<float>(baked.atlasSize.y) : 0.0f;
         }
         // Clouds shade the directional light through a map traced into the sky atlas before any receiver reads it.
         const CloudShadowMap cloudShadow = m_cloudShadowPipeline && m_cloudNoise && geometryMode != GeometryDiagnosticMode::ReferenceSky

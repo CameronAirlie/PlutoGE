@@ -226,6 +226,7 @@ namespace PlutoGE::ui
             double seconds = 0.0;
             bool cancelled = false;
             std::uint64_t sceneRevision = 0; // the bake reported on the scene as it was then
+            bool automatic = false;          // an Auto Bake: its files are written when the scene is saved
         };
         void RequestLightingBake(LightingBakeScope scope, scene::EntityID volume = 0);
         void RequestAmbientBake(scene::EntityID entity) { RequestLightingBake(LightingBakeScope::ProbesOnly, entity); }
@@ -233,10 +234,24 @@ namespace PlutoGE::ui
         [[nodiscard]] bool IsLightingBakeBusy() const { return m_activeBakeTask || m_pendingLightingBake.has_value(); }
         [[nodiscard]] LightingBakeProgress GetLightingBakeProgress() const;
         [[nodiscard]] double GetLightingBakeElapsedSeconds() const;
+        // Auto Bake (BakedLightingComponent::GetAutoBake): whether the bake running is one, whether one waits for edits
+        // to settle, and whether one's results are in memory only (written by the next scene save).
+        [[nodiscard]] bool IsAutoBakeRunning() const { return IsLightingBakeBusy() && m_autoBake.running; }
+        [[nodiscard]] bool IsAutoBakeWaiting() const { return m_autoBake.waiting; }
+        [[nodiscard]] bool HasUnsavedAutoBake() const { return m_autoBake.unsaved; }
+        // A bake the user started locks scene editing until it finishes; an Auto Bake does not (an edit cancels it and
+        // it starts again once edits settle). The bake reads its own copy of the scene's geometry and lights.
+        [[nodiscard]] bool IsSceneLockedByBake() const { return m_activeBakeTask && !m_autoBake.running; }
+        // What Auto Bake rebakes on: the lighting fingerprint (static meshes, Mixed and Baked lights), the bake settings
+        // and the probe volumes' boxes.
+        [[nodiscard]] static std::uint64_t ComputeAutoBakeKey(const scene::Scene &scene);
         // The last bake of this scene, or null. Cleared when another scene opens.
         [[nodiscard]] const LightingBakeReport *GetLastLightingBake() const { return m_lastLightingBake ? &*m_lastLightingBake : nullptr; }
-        // The scene's Baked Lighting object, added when it has none.
+        // The scene's Baked Lighting object, added when it has none, switched back on when it was off.
         scene::BakedLightingComponent &EnsureBakedLighting();
+        // Removes every other Baked Lighting (one undoable edit) and switches `keep` on. When they shared its lightmap
+        // file, `keep`'s bake is marked out of date: the file may hold another one's bake.
+        void KeepOnlyBakedLighting(scene::BakedLightingComponent &keep);
         // Adds an Adaptive Probe Volume around the scene's static geometry and selects it.
         scene::Entity *AddAdaptiveProbeVolumeFittedToScene();
         [[nodiscard]] bool GetAutomaticReflectionCaptures() const { return m_autoAmbientReflections; }
@@ -603,12 +618,17 @@ namespace PlutoGE::ui
         std::unique_ptr<scene::Scene> m_entityClipboardScene;
         // Copied selection roots, in selection order, inside m_entityClipboardScene.
         std::vector<scene::EntityID> m_entityClipboardRootIds;
+        // Integrates lightmaps on the GPU (null where the device has no ray queries). Pumped between frames while busy;
+        // declared before the task, so a bake thread lets go of its session before the baker goes.
+        std::shared_ptr<render::GpuLightmapBaker> m_gpuLightmapBaker;
+        bool m_gpuLightmapBakerCreated = false;
         std::unique_ptr<scene::SceneBakeTask> m_activeBakeTask;
         struct PendingLightingBake
         {
             LightingBakeScope scope = LightingBakeScope::Everything;
             scene::EntityID volume = 0;
             int framesWaited = 0;
+            bool automatic = false;
         };
         std::optional<PendingLightingBake> m_pendingLightingBake;
         LightingBakeScope m_activeBakeScope = LightingBakeScope::Everything;
@@ -618,11 +638,33 @@ namespace PlutoGE::ui
         // Starts a requested bake (called from the frame loop); failures to start are reported like finished bakes.
         void StartPendingLightingBake();
         void FinishLightingBake();
+        void EnsureGpuLightmapBaker();
         // Writes the scene's new lightmap atlas into the project (Assets/Lightmaps/<scene>.plutolightmap) and points the
         // Baked Lighting component at it.
         void SaveBakedLightmaps();
         // Writes adaptive probe volume bakes not yet in a file to <project>/Lightmaps/<scene>_Probes.plutoprobes.
         void SaveAdaptiveProbes();
+        struct AutoBakeState
+        {
+            std::uint64_t identity = ~0ull;            // GetSceneIdentityRevision of the scene the state describes
+            std::uint64_t key = 0;                     // ComputeAutoBakeKey when last checked
+            std::uint64_t doneKey = 0;                 // what the lighting matches, or an auto bake last tried (and failed) on
+            std::uint64_t startKey = 0;                // the key the running bake started from
+            std::uint64_t checkedRevision = ~0ull;     // the scene revision of the last check
+            std::chrono::steady_clock::time_point changedAt{}, nextCheck{};
+            bool running = false;    // the active bake is an Auto Bake
+            bool superseded = false; // ... cancelled because the scene changed under it (it starts again)
+            bool waiting = false;    // edits are settling before the next one
+            bool unsaved = false;    // an Auto Bake's atlas and adaptive probes are not in files yet
+        };
+        AutoBakeState m_autoBake;
+        // Once a frame: starts an Auto Bake after the scene's lighting key changes and edits settle (no button held for
+        // a second), and cancels one the scene changed under.
+        void UpdateAutoBake();
+        // Writes an Auto Bake's atlas and adaptive probes before the scene is saved (the scene file only names saved
+        // atlases).
+        void SaveAutoBakedLighting();
+        void RecheckAutoBakeAfterRestore();
         std::vector<scene::EntityID> m_pendingIblCaptureEntities;
         bool m_generateAmbientReflections = false;
         bool m_saveAfterAmbientCaptures = false;

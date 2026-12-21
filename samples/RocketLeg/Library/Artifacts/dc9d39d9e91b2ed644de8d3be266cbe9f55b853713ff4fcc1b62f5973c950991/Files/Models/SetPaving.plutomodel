@@ -6,4 +6,4 @@ IMPORTER_VERSION	10
 OBJECT	5327506139496849723	Material	M_SetPaving_0	project://Models/M_SetPaving_0.plutomaterial
 OBJECT	6328532932035314955	Mesh	SetPaving	project://Models/SetPaving.plutomesh
 OUTPUT_HASH	project://Models/M_SetPaving_0.plutomaterial	770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720
-OUTPUT_HASH	project://Models/SetPaving.plutomesh	4da5b06a15ff681f3b84a7412797585c70e3d1fba5f7395a4819c2f4ec35a948
+OUTPUT_HASH	project://Models/SetPaving.plutomesh	8b15097dde6baf69523751d77e9e0721e8a458b5ac64767bd524cbe348e0b06a

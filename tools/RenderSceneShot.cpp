@@ -6,6 +6,7 @@
 #include "PlutoGE/assets/Project.h"
 #include "PlutoGE/render/AmbientProbeDebug.h"
 #include "PlutoGE/render/Camera.h"
+#include "PlutoGE/render/GpuLightmapBaker.h"
 #include "PlutoGE/scene/MapBake.h"
 #include "PlutoGE/core/Engine.h"
 #include "PlutoGE/render/Material.h"
@@ -51,10 +52,12 @@
 // size, optional particle pre-simulation, and it can bake ambient light volumes into a scene
 // copy. Managed scripts, physics, UI and audio do not run.
 //   PlutoGERenderSceneShot <project-root> <scene> <output.ppm> <camera-name> [--simulate seconds] [--time seconds] [--size WxH]
-//   PlutoGERenderSceneShot <project-root> <scene> --bake-ambient <output.plutoscene> [--fit-adaptive spacing [levels]]
+//   PlutoGERenderSceneShot <project-root> <scene> --bake-ambient <output.plutoscene> [--fit-adaptive spacing [levels]] [--cpu-bake]
 //     Adaptive probe volumes are written beside the output (<output>.plutoprobes); --fit-adaptive first adds one fitted
-//     to the static meshes (docs/ADAPTIVE_PROBE_VOLUMES.md), for trying one on a level without editing it.
-//   PlutoGERenderSceneShot <project-root> <scene> --bake-lighting <output.plutoscene>   (lightmaps + ambient volumes)
+//     to the static meshes (docs/ADAPTIVE_PROBE_VOLUMES.md), for trying one on a level without editing it. Probes bake
+//     on the GPU when it has ray queries, with --cpu-bake on the CPU.
+//   PlutoGERenderSceneShot <project-root> <scene> --bake-lighting <output.plutoscene> [--cpu-bake]
+//       (lightmaps + probe volumes; on the GPU when it has ray queries, --cpu-bake on the CPU)
 //   PlutoGERenderSceneShot <project-root> <scene> <output.tga|ppm> --top-down <layout.plutomap> [--size N]
 // --top-down renders a north-up orthographic view of exactly the square a baked .plutomap covers,
 // for a photographic map image that lines up with the outline bake and MapLayout projection.
@@ -68,7 +71,7 @@ int main(int argc, char **argv) try
     using namespace PlutoGE;
     if (argc < 5)
         throw std::invalid_argument("Usage: PlutoGERenderSceneShot <project-root> <scene> <output.ppm> <camera-name> [--simulate seconds] [--time seconds] [--size WxH] [--debug-view lightmap|lightmap-coverage] [--probe-debug radius] [--upscaler dlss|fsr2|fsr3] [--sequence N [--pan degrees] [--move x,y,z]]\n"
-                                    "       PlutoGERenderSceneShot <project-root> <scene> --bake-lighting <output.plutoscene>\n"
+                                    "       PlutoGERenderSceneShot <project-root> <scene> --bake-lighting <output.plutoscene> [--cpu-bake]\n"
                                     "       PlutoGERenderSceneShot <project-root> <scene> --bake-ambient <output.plutoscene>\n"
                                     "       PlutoGERenderSceneShot <project-root> <scene> <output.tga|ppm> --top-down <layout.plutomap> [--size N]");
     auto &assets = core::Engine::GetInstance().GetAssetManager();
@@ -98,14 +101,45 @@ int main(int argc, char **argv) try
     auto world = scene::SceneSerializer::Load(std::filesystem::absolute(argv[2]).string(), &error);
     if (!world) throw std::runtime_error(error);
 
+    // The automatic probes a bake fitted (BakedLightingComponent), beside the output: <output>_auto.plutoprobes.
+    const auto writeAutomaticProbes = [&error](scene::Scene &baked, const std::filesystem::path &output) {
+        auto *component = baked.GetBakedLighting();
+        if (!component || !component->GetAutomaticProbeVolume())
+            return;
+        const auto &volume = *component->GetAutomaticProbeVolume();
+        auto path = output;
+        path.replace_filename(output.stem().string() + "_auto" + scene::kAdaptiveProbeFileExtension);
+        if (!scene::WriteAdaptiveProbeFile(path, volume, &error))
+            throw std::runtime_error(error);
+        component->SetAutomaticProbeReference(path.generic_string());
+        std::cout << "Saved automatic probes " << path.string() << ": " << volume.ProbeCount() << " probes in "
+                  << volume.bricks.size() << " bricks, finest spacing " << volume.spacing << ", box " << volume.size.x << " x "
+                  << volume.size.y << " x " << volume.size.z << ", " << double(volume.MemoryBytes()) / (1024.0 * 1024.0) << " MB\n";
+    };
     if (std::string_view(argv[3]) == "--bake-lighting")
     {
         // A full bake as the editor's Bake Lighting runs it: lightmaps and ambient volumes. The atlas is written beside
         // the output scene (<output>.plutolightmap), which references it by path, and each streamed section's
         // (<output>_<section>.plutolightmap).
         auto settings = scene::SceneBakeSettings::Final();
+        // The device outlives the baker (declared first, destroyed last).
+        std::unique_ptr<render::rhi::vulkan::VulkanDevice> bakeDevice;
+        const bool cpuBake = argc > 5 && std::string_view(argv[5]) == "--cpu-bake";
+        if (!cpuBake)
+        {
+            bakeDevice = std::make_unique<render::rhi::vulkan::VulkanDevice>();
+            std::string reason;
+            settings.gpuBaker = render::GpuLightmapBaker::Create(*bakeDevice, &reason);
+            std::cout << (settings.gpuBaker ? "Lightmaps and probes bake on the GPU (" + bakeDevice->GetDeviceName() + ")."
+                                            : "Lightmaps and probes bake on the CPU: " + reason) << '\n';
+        }
+        const auto start = std::chrono::steady_clock::now();
         const auto result = scene::SceneBaker().Bake(*world, settings);
+        settings.gpuBaker.reset();
         std::cout << result.message << '\n';
+        for (const auto &issue : result.issues)
+            std::cout << "Issue: " << issue.message << '\n';
+        std::cout << "Bake wall time: " << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() << " s\n";
         if (auto *baked = world->GetBakedLighting(); baked && result.lightmappedDrawCount > 0)
         {
             const auto output = std::filesystem::absolute(argv[4]);
@@ -124,6 +158,7 @@ int main(int argc, char **argv) try
                 if (const auto &section = baked->GetBake().sections[index]; section.atlas)
                     baked->SetSectionAtlasReference(index, write(*section.atlas, "_" + std::filesystem::path(section.scene).stem().string()));
         }
+        writeAutomaticProbes(*world, std::filesystem::absolute(argv[4]));
         if (!scene::SceneSerializer::Save(*world, std::filesystem::absolute(argv[4]).string(), &error))
             throw std::runtime_error(error);
         std::cout << "Saved baked scene " << argv[4] << '\n';
@@ -136,6 +171,15 @@ int main(int argc, char **argv) try
         settings.bakeProbeVolume = true;
         settings.ambientVolumeEntity = 0;
         settings.probeBounceStrength = std::max(settings.probeBounceStrength, 1.0f);
+        std::unique_ptr<render::rhi::vulkan::VulkanDevice> bakeDevice; // outlives the baker
+        if (std::none_of(argv + 5, argv + argc, [](const char *argument) { return std::string_view(argument) == "--cpu-bake"; }))
+        {
+            bakeDevice = std::make_unique<render::rhi::vulkan::VulkanDevice>();
+            std::string reason;
+            settings.gpuBaker = render::GpuLightmapBaker::Create(*bakeDevice, &reason);
+            std::cout << (settings.gpuBaker ? "Probes bake on the GPU (" + bakeDevice->GetDeviceName() + ")."
+                                            : "Probes bake on the CPU: " + reason) << '\n';
+        }
         if (argc > 6 && std::string_view(argv[5]) == "--fit-adaptive")
         {
             glm::vec3 low(std::numeric_limits<float>::max()), high(std::numeric_limits<float>::lowest());
@@ -169,7 +213,10 @@ int main(int argc, char **argv) try
         }
         const auto start = std::chrono::steady_clock::now();
         const auto result = scene::SceneBaker().Bake(*world, settings);
+        settings.gpuBaker.reset();
         std::cout << result.message << '\n';
+        for (const auto &issue : result.issues)
+            std::cout << "Issue: " << issue.message << '\n';
         std::cout << "Bake wall time: " << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() << " s\n";
         {
             const auto output = std::filesystem::absolute(argv[4]);
@@ -189,6 +236,7 @@ int main(int argc, char **argv) try
                           << volume->spacing << ", " << double(volume->MemoryBytes()) / (1024.0 * 1024.0) << " MB\n";
             }
         }
+        writeAutomaticProbes(*world, std::filesystem::absolute(argv[4]));
         if (!scene::SceneSerializer::Save(*world, std::filesystem::absolute(argv[4]).string(), &error))
             throw std::runtime_error(error);
         std::cout << "Saved baked scene " << argv[4] << '\n';

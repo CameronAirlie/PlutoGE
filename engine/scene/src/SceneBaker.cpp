@@ -3,6 +3,7 @@
 #include "PlutoGE/scene/AdaptiveProbeVolume.h"
 #include "PlutoGE/scene/SceneBaker.h"
 #include "bake/BakeKernel.h"
+#include "bake/GpuBakeScene.h"
 #include "lightmap/LightmapBake.h"
 #include "PlutoGE/scene/components/BakedLightingComponent.h"
 
@@ -26,6 +27,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <future>
 #include <iostream>
@@ -53,7 +55,7 @@ namespace PlutoGE::scene
         // `entity` the section file's ID.
         struct ProbeBakeRequest { EntityID entity; SceneBakeSettings settings; std::size_t section = 0; };
         struct ComponentVolume { std::size_t section = 0; EntityID entity = 0; BakedProbeVolume volume; };
-        // An Adaptive Probe Volume of the scene's own.
+        // An Adaptive Probe Volume of the scene's own; entity 0 is the automatic probes (BakedLightingComponent).
         struct AdaptiveBakeRequest { EntityID entity = 0; SceneBakeSettings settings; AdaptiveProbeLayoutSettings layout; };
         struct AdaptiveBakeOutput { EntityID entity = 0; AdaptiveProbeVolume volume; std::string message; };
 
@@ -74,7 +76,6 @@ namespace PlutoGE::scene
             std::chrono::steady_clock::time_point bakeStartTime;
             std::vector<BakeLight> lights;
             std::vector<BakeTriangle> triangles;
-            BakeAccelerationStructure acceleration;
             std::unordered_map<render::Texture *, CpuTextureData> albedoTextureCache;
             std::map<int,std::vector<glm::vec3>> probeEnvironments;
             BakeEnvironment environment;
@@ -83,6 +84,10 @@ namespace PlutoGE::scene
             bool physicalSkyEnvironment = false;
             // Ambient volumes exist but none is enabled and active, so no probes are baked.
             bool probeVolumesInactive = false;
+            // The bake fits automatic probes (adaptiveRequests holds one with entity 0).
+            bool automaticProbes = false;
+            // Neither volumes nor automatic probes: Automatic Probes is off.
+            bool automaticProbesOff = false;
 
             // Lightmap stage (lightmap/LightmapBake.h); no layout skips it.
             std::vector<lightmap::LightmapTarget> lightmapTargets;
@@ -328,6 +333,123 @@ namespace PlutoGE::scene
             return sample;
         }
 
+        // Where a volume's probes bake besides the CPU: the bake's GPU session, if any, and how to wait for the BVH that
+        // CPU probes trace (GPU probes never need it, so they bake while it builds).
+        struct ProbeBakeBackends
+        {
+            render::GpuLightmapBaker::Session *gpu = nullptr;
+            std::function<void()> awaitAcceleration;
+        };
+
+        // The probes `start(0..count-1)` baked on the GPU (LightmapBakeIntegrate.slang probeMain, BakeProbe's port),
+        // each handed to `store` as BakeProbe would return it. False when they could not be (no session, diagnostics
+        // wanted, or the GPU failed: the reason logged), for the caller to bake them on the CPU; true also when the
+        // bake was cancelled. Probes go in batches, two in flight, so their results never all wait in memory at once.
+        bool BakeProbesOnGpu(const ProbeBakeContext &context, render::GpuLightmapBaker::Session *gpu, std::size_t count,
+                             const std::function<glm::vec3(std::size_t)> &start,
+                             const std::function<bool(glm::vec3)> &inside,
+                             const std::function<void(std::size_t, const ProbeBakeSample &)> &store,
+                             BakeStageProgress *progress)
+        {
+            if (!gpu || context.settings.logProbeDiagnostics || count == 0)
+                return false;
+            render::GpuProbeBake shape;
+            shape.clearance = context.clearance;
+            shape.maxRay = context.maxRay;
+            shape.bounceStrength = context.settings.probeBounceStrength;
+            shape.liveSky = context.liveSky;
+            shape.sunLight = context.sun ? static_cast<int>(context.sun - context.lights.data()) : -1;
+            shape.sunShadowSamples = kSunVisibilitySamples;
+            for (const auto &direction : GenerateSphereDirections(64))
+                shape.placementDirections.emplace_back(direction, 0.0f);
+            for (const auto &direction : context.probeDirections)
+                shape.directions.emplace_back(direction, 0.0f);
+            for (const auto &radiance : context.environment)
+                shape.environment.emplace_back(radiance, 0.0f);
+
+            constexpr std::size_t kBatchProbes = 32768;
+            const auto stop = std::make_shared<std::atomic<bool>>(false);
+            const auto completed = std::make_shared<std::atomic<std::size_t>>(0);
+            std::deque<std::pair<std::size_t, std::future<std::vector<render::GpuProbeResult>>>> inFlight;
+            std::size_t next = 0;
+            const auto submit = [&]
+            {
+                auto batch = shape;
+                const std::size_t size = std::min(kBatchProbes, count - next);
+                batch.positions.reserve(size);
+                for (std::size_t index = next; index < next + size; ++index)
+                    batch.positions.emplace_back(start(index), 1.0f);
+                inFlight.emplace_back(next, gpu->BakeProbes(std::move(batch), stop, completed));
+                next += size;
+            };
+            const auto fail = [&](const std::string &why)
+            {
+                stop->store(true);
+                LogBakeMessage("Probes bake on the CPU instead: " + why);
+                return false;
+            };
+            if (progress)
+            {
+                progress->probesDone = 0;
+                progress->probesTotal = count;
+            }
+            try
+            {
+                while (next < count && inFlight.size() < 2)
+                    submit();
+                while (!inFlight.empty())
+                {
+                    auto [first, future] = std::move(inFlight.front());
+                    inFlight.pop_front();
+                    while (future.wait_for(std::chrono::milliseconds(20)) != std::future_status::ready)
+                    {
+                        if (IsBakeCancelled(context.cancelRequested))
+                            stop->store(true);
+                        if (progress)
+                            progress->probesDone = completed->load(std::memory_order_relaxed);
+                    }
+                    auto results = future.get();
+                    if (IsBakeCancelled(context.cancelRequested))
+                    {
+                        stop->store(true);
+                        return true;
+                    }
+                    if (next < count)
+                        submit();
+                    ParallelFor(results.size(), ResolveBakeWorkerCount(results.size(), 256), [&](std::size_t index, std::size_t)
+                    {
+                        const auto &result = results[index];
+                        ProbeBakeSample sample;
+                        sample.position = glm::vec3(result.positionValid);
+                        sample.valid = result.positionValid.w > 0.0f && inside(sample.position);
+                        if (sample.valid)
+                        {
+                            for (int coefficient = 0; coefficient < 9; ++coefficient)
+                                sample.sh[coefficient] = glm::vec3(result.sh[coefficient * 3], result.sh[coefficient * 3 + 1],
+                                                                   result.sh[coefficient * 3 + 2]);
+                            sample.sunVisibility = result.sh[27];
+                            sample.skyVisibility = result.skyVisibility;
+                            sample.irradiance = glm::vec3(result.irradiance);
+                            for (std::size_t texel = 0; texel < sample.visibility.size(); ++texel)
+                            {
+                                sample.visibility[texel] = result.distances[texel];
+                                sample.visibilityNormals[texel] = glm::vec3(result.normals[texel * 3], result.normals[texel * 3 + 1],
+                                                                            result.normals[texel * 3 + 2]);
+                            }
+                        }
+                        store(first + index, sample);
+                    });
+                }
+            }
+            catch (const std::exception &error)
+            {
+                return fail(error.what());
+            }
+            if (progress)
+                progress->probesDone = count;
+            return true;
+        }
+
         // `sun` is the Mixed directional light whose static shadows are baked (FindShadowMaskLight), or null: each
         // probe records how much of it reaches the probe, shadowmask's static shadow for surfaces without lightmaps.
         BakedProbeVolume BuildProbeVolume(const std::vector<BakeLight> &lights, const BakeLight *sun,
@@ -336,6 +458,7 @@ namespace PlutoGE::scene
                                           const SceneBakeSettings &settings,
                                           const std::unordered_map<render::Texture *, CpuTextureData> &textureCache,
                                           const std::vector<glm::vec3> &environment,
+                                          const ProbeBakeBackends &backends,
                                           const std::shared_ptr<std::atomic<bool>> &cancelRequested = {},
                                           BakeStageProgress *progress = nullptr)
         {
@@ -392,13 +515,44 @@ namespace PlutoGE::scene
 
             const std::size_t workerCount = ResolveBakeWorkerCount(probeCount, kMinProbeCellsPerBakeWorker);
 
-            auto flatten = [&probeVolume](int x, int y, int z)
-            {
-                return static_cast<std::size_t>(x + probeVolume.resolution.x * (y + probeVolume.resolution.y * z));
-            };
-
             const ProbeBakeContext context{lights, sun, triangles, acceleration, settings, textureCache, environment,
                                            probeDirections, clearance, maxRay, liveSky, cancelRequested};
+            const auto startPosition = [&](std::size_t probeIndex)
+            {
+                const int sliceArea = probeVolume.resolution.x * probeVolume.resolution.y;
+                const int z = static_cast<int>(probeIndex / static_cast<std::size_t>(sliceArea));
+                const int sliceOffset = static_cast<int>(probeIndex % static_cast<std::size_t>(sliceArea));
+                const int y = sliceOffset / probeVolume.resolution.x;
+                const int x = sliceOffset % probeVolume.resolution.x;
+                const glm::vec3 uvw(
+                    (static_cast<float>(x) + 0.5f) / static_cast<float>(probeVolume.resolution.x),
+                    (static_cast<float>(y) + 0.5f) / static_cast<float>(probeVolume.resolution.y),
+                    (static_cast<float>(z) + 0.5f) / static_cast<float>(probeVolume.resolution.z));
+                return probeVolume.GridToWorld(uvw);
+            };
+            const auto inside = [&](glm::vec3 position) {
+                const auto grid = probeVolume.WorldToGrid(position);
+                return glm::all(glm::greaterThanEqual(grid, glm::vec3(0))) && glm::all(glm::lessThanEqual(grid, glm::vec3(1)));
+            };
+            // Probe indices are the grid's flattened cells (flatten(x, y, z) == probeIndex).
+            const auto store = [&](std::size_t probeIndex, const ProbeBakeSample &sample)
+            {
+                probeVolume.positions[probeIndex] = glm::vec4(sample.position, sample.valid ? 1.0f : 0.0f);
+                if (!sample.valid) return;
+                probeVolume.visibility[probeIndex] = sample.visibility;
+                probeVolume.visibilityNormals[probeIndex] = sample.visibilityNormals;
+                probeVolume.sphericalHarmonics[probeIndex] = sample.sh;
+                if (sun) probeVolume.sunVisibility[probeIndex] = sample.sunVisibility;
+                probeVolume.irradiance[probeIndex] = sample.irradiance;
+                probeVolume.skyVisibility[probeIndex] = sample.skyVisibility;
+            };
+            if (BakeProbesOnGpu(context, backends.gpu, probeCount, startPosition, inside, store, progress))
+            {
+                LogBakeMessage("Probe volume baked on the GPU across " + std::to_string(probeCount) + " cell(s).");
+                return probeVolume;
+            }
+            if (backends.awaitAcceleration)
+                backends.awaitAcceleration();
             LogBakeMessage("Probe volume using " + std::to_string(workerCount) + " worker(s) across " + std::to_string(probeCount) + " cell(s).");
             if (progress)
             {
@@ -414,30 +568,7 @@ namespace PlutoGE::scene
                 {
                     return;
                 }
-
-                const int sliceArea = probeVolume.resolution.x * probeVolume.resolution.y;
-                const int z = static_cast<int>(probeIndex / static_cast<std::size_t>(sliceArea));
-                const int sliceOffset = static_cast<int>(probeIndex % static_cast<std::size_t>(sliceArea));
-                const int y = sliceOffset / probeVolume.resolution.x;
-                const int x = sliceOffset % probeVolume.resolution.x;
-
-                const glm::vec3 uvw(
-                    (static_cast<float>(x) + 0.5f) / static_cast<float>(probeVolume.resolution.x),
-                    (static_cast<float>(y) + 0.5f) / static_cast<float>(probeVolume.resolution.y),
-                    (static_cast<float>(z) + 0.5f) / static_cast<float>(probeVolume.resolution.z));
-                glm::vec3 probePosition = probeVolume.GridToWorld(uvw);
-                const auto sample = BakeProbe(context, probePosition, [&](glm::vec3 position) {
-                    const auto grid = probeVolume.WorldToGrid(position);
-                    return glm::all(glm::greaterThanEqual(grid, glm::vec3(0))) && glm::all(glm::lessThanEqual(grid, glm::vec3(1)));
-                }, probeIndex);
-                probeVolume.positions[probeIndex] = glm::vec4(sample.position, sample.valid ? 1.0f : 0.0f);
-                if (!sample.valid) return;
-                probeVolume.visibility[probeIndex] = sample.visibility;
-                probeVolume.visibilityNormals[probeIndex] = sample.visibilityNormals;
-                probeVolume.sphericalHarmonics[probeIndex] = sample.sh;
-                if (sun) probeVolume.sunVisibility[probeIndex] = sample.sunVisibility;
-                probeVolume.irradiance[flatten(x, y, z)] = sample.irradiance;
-                probeVolume.skyVisibility[probeIndex] = sample.skyVisibility;
+                store(probeIndex, BakeProbe(context, startPosition(probeIndex), inside, probeIndex));
                 });
 
             return probeVolume;
@@ -451,6 +582,7 @@ namespace PlutoGE::scene
                                                     const std::unordered_map<render::Texture *, CpuTextureData> &textureCache,
                                                     const std::vector<glm::vec3> &environment,
                                                     const std::vector<std::string> &sectionReferences,
+                                                    const ProbeBakeBackends &backends,
                                                     const std::shared_ptr<std::atomic<bool>> &cancelRequested,
                                                     BakeStageProgress *progress = nullptr)
         {
@@ -500,29 +632,38 @@ namespace PlutoGE::scene
             const auto bakeStart = std::chrono::steady_clock::now();
             const std::size_t probeCount = volume.ProbeCount();
             const std::size_t workerCount = ResolveBakeWorkerCount(probeCount, kMinProbeCellsPerBakeWorker);
-            if (progress)
+            const auto lattice = [&](std::size_t probeIndex) { return volume.LatticePosition(volume.probeLattice[probeIndex]); };
+            const auto store = [&](std::size_t probeIndex, const ProbeBakeSample &sample)
             {
-                progress->probesDone = 0;
-                progress->probesTotal = probeCount;
-            }
-            ParallelFor(probeCount, workerCount, [&](std::size_t probeIndex, std::size_t)
-            {
-                if (progress)
-                    progress->probesDone.fetch_add(1, std::memory_order_relaxed);
-                if (IsBakeCancelled(cancelRequested))
-                    return;
-                const glm::vec3 lattice = volume.LatticePosition(volume.probeLattice[probeIndex]);
-                const auto sample = BakeProbe(context, lattice, inside, probeIndex);
                 AdaptiveProbe probe;
                 probe.valid = sample.valid;
-                probe.offset = sample.position - lattice;
+                probe.offset = sample.position - lattice(probeIndex);
                 probe.sh = sample.sh;
                 probe.skyVisibility = sample.skyVisibility;
                 probe.sunVisibility = sample.sunVisibility;
                 probe.distances = sample.visibility;
                 volume.SetProbe(probeIndex, probe); // each probe writes its own texels
-            });
-            LogBakeTiming("Adaptive probes", bakeStart);
+            };
+            const bool onGpu = BakeProbesOnGpu(context, backends.gpu, probeCount, lattice, inside, store, progress);
+            if (!onGpu)
+            {
+                if (backends.awaitAcceleration)
+                    backends.awaitAcceleration();
+                if (progress)
+                {
+                    progress->probesDone = 0;
+                    progress->probesTotal = probeCount;
+                }
+                ParallelFor(probeCount, workerCount, [&](std::size_t probeIndex, std::size_t)
+                {
+                    if (progress)
+                        progress->probesDone.fetch_add(1, std::memory_order_relaxed);
+                    if (IsBakeCancelled(cancelRequested))
+                        return;
+                    store(probeIndex, BakeProbe(context, lattice(probeIndex), inside, probeIndex));
+                });
+            }
+            LogBakeTiming(onGpu ? "Adaptive probes (GPU)" : "Adaptive probes", bakeStart);
             if (IsBakeCancelled(cancelRequested))
                 return output;
             StitchAdaptiveProbeVolume(volume);
@@ -530,16 +671,10 @@ namespace PlutoGE::scene
             return output;
         }
 
-        // The scene's Baked Lighting component, created (on a new "Baked Lighting" object) when the scene has none.
+        // The scene's Baked Lighting component: switched back on when it was off, created when the scene has none.
         BakedLightingComponent &EnsureBakedLighting(Scene &scene)
         {
-            if (auto *existing = scene.GetBakedLighting())
-                return *existing;
-            auto entity = std::make_unique<Entity>();
-            entity->SetName("Baked Lighting");
-            auto *component = entity->CreateComponent<BakedLightingComponent>();
-            scene.AddEntity(std::move(entity));
-            return *component;
+            return scene.EnsureBakedLighting();
         }
 
         // The light whose static shadows bakes record (the lightmap's shadow mask, the probes' sun visibility): the
@@ -700,10 +835,6 @@ namespace PlutoGE::scene
                 return std::nullopt;
             }
 
-            const auto bvhBuildStart = std::chrono::steady_clock::now();
-            preparedBake.acceleration = BuildAccelerationStructure(preparedBake.triangles);
-            LogBakeTiming("Build BVH", bvhBuildStart);
-            LogBakeMessage("Built bake BVH with " + std::to_string(preparedBake.acceleration.nodes.size()) + " node(s).");
             const auto textureCaptureStart = std::chrono::steady_clock::now();
             preparedBake.albedoTextureCache = BuildAlbedoTextureCache(preparedBake.triangles);
             LogBakeTiming("Capture bake textures", textureCaptureStart);
@@ -762,14 +893,46 @@ namespace PlutoGE::scene
                     request.layout.probeBudget = static_cast<std::size_t>(volume->GetProbeBudget());
                     preparedBake.adaptiveRequests.push_back(std::move(request));
                 }
+            // Automatic probes where no Adaptive Probe Volume is placed: fitted to the static geometry, outliers left out.
+            const bool placedAdaptive = std::any_of(adaptiveVolumes.begin(), adaptiveVolumes.end(), [](const auto *volume) {
+                return volume->IsEnabled() && volume->GetOwner() && volume->GetOwner()->IsActive();
+            });
+            const auto *bakedLightingSettings = scene.GetBakedLighting();
+            const bool automaticOn = !bakedLightingSettings || bakedLightingSettings->GetAutomaticProbes();
+            if (settings.bakeProbeVolume && settings.automaticProbes == SceneBakeSettings::AutomaticProbes::Adaptive &&
+                !settings.ambientVolumeEntity && !placedAdaptive && automaticOn)
+            {
+                std::vector<glm::vec3> corners;
+                corners.reserve(preparedBake.triangles.size() * 3);
+                for (const auto &triangle : preparedBake.triangles)
+                    corners.insert(corners.end(), std::begin(triangle.worldPositions), std::end(triangle.worldPositions));
+                if (const auto bounds = FitAutomaticProbeBounds(corners))
+                {
+                    AdaptiveBakeRequest request;
+                    request.settings = settings;
+                    request.settings.probeLiveSky = settings.probeLiveSky && preparedBake.physicalSkyEnvironment;
+                    request.layout.origin = bounds->origin;
+                    request.layout.size = bounds->size;
+                    request.layout.spacing = bakedLightingSettings ? bakedLightingSettings->GetAutomaticProbeSpacing() : 1.0f;
+                    request.layout.levels = 3;
+                    request.layout.probeBudget = static_cast<std::size_t>(AdaptiveProbeVolumeComponent::kDefaultBudget);
+                    preparedBake.adaptiveRequests.push_back(std::move(request));
+                    preparedBake.automaticProbes = true;
+                    LogBakeMessage("Automatic probes fitted to " + std::to_string(bounds->size.x) + " x " +
+                                   std::to_string(bounds->size.y) + " x " + std::to_string(bounds->size.z) + " of static geometry.");
+                }
+            }
             const bool anyRequest = !preparedBake.probeRequests.empty() || !preparedBake.adaptiveRequests.empty();
             const bool hasComponents=!scene.GetAmbientLightVolumes().empty() || sectionVolumes || !adaptiveVolumes.empty();
             if ((settings.ambientVolumeEntity || (settings.probesOnly && settings.bakeProbeVolume && hasComponents)) && !anyRequest) {
                 outImmediateResult.message="Ambient volume is missing, disabled or inactive.";
                 return std::nullopt;
             }
-            preparedBake.shouldStoreProbeVolume = settings.bakeProbeVolume && (!hasComponents || anyRequest);
+            // The legacy grid fills in for a scene without volumes only when asked for (SceneBakeSettings::AutomaticProbes).
+            const bool legacyGrid = settings.automaticProbes == SceneBakeSettings::AutomaticProbes::Grid;
+            preparedBake.shouldStoreProbeVolume = settings.bakeProbeVolume && ((legacyGrid && !hasComponents) || anyRequest);
             preparedBake.probeVolumesInactive = settings.bakeProbeVolume && hasComponents && !anyRequest;
+            preparedBake.automaticProbesOff = settings.bakeProbeVolume && !legacyGrid && !hasComponents && !anyRequest && !automaticOn;
             if (preparedBake.shouldStoreProbeVolume)
             {
                 LogBakeMessage("Baking probe volume for dynamic objects.");
@@ -791,6 +954,8 @@ namespace PlutoGE::scene
             {
                 outImmediateResult.message = preparedBake.probeVolumesInactive
                     ? "Nothing to bake: the Ambient Light Volume is disabled or its object is inactive, and no static mesh can be lightmapped."
+                    : preparedBake.automaticProbesOff
+                    ? "Nothing to bake: Automatic Probes is off, the scene has no probe volume, and no static mesh can be lightmapped."
                     : "Nothing to bake: probe volume baking is off and no static mesh can be lightmapped.";
                 if (!preparedBake.lightmapReport.withoutUvs.empty())
                     outImmediateResult.message += " " + std::to_string(preparedBake.lightmapReport.withoutUvs.size()) +
@@ -810,6 +975,36 @@ namespace PlutoGE::scene
             output.shouldStoreProbeVolume = preparedBake.shouldStoreProbeVolume;
 
             auto &progress = *preparedBake.progress;
+            // The BVH builds on a thread of its own: probes and the CPU integrator wait for it, while the GPU scene
+            // is packed meanwhile and GPU integration never needs it. (Built here, not in PrepareSceneBake, so an
+            // editor's thread does not wait for it: 1.4 s on Bistro.)
+            BakeAccelerationStructure acceleration;
+            auto accelerationBuild = std::async(std::launch::async, [&]
+            {
+                const auto bvhBuildStart = std::chrono::steady_clock::now();
+                acceleration = BuildAccelerationStructure(preparedBake.triangles);
+                LogBakeTiming("Build BVH", bvhBuildStart);
+                LogBakeMessage("Built bake BVH with " + std::to_string(acceleration.nodes.size()) + " node(s).");
+            });
+            const auto awaitAcceleration = [&] { accelerationBuild.wait(); };
+
+            const bool bakesLightmaps = preparedBake.lightmapLayout ||
+                std::ranges::any_of(preparedBake.sections, [](const auto &section) { return section.layout.has_value(); });
+            // Every atlas of the bake traces one GPU scene, packed while the BVH builds.
+            std::shared_ptr<render::GpuLightmapBaker::Session> gpuSession;
+            if ((bakesLightmaps || preparedBake.shouldStoreProbeVolume) && preparedBake.settings.gpuBaker &&
+                !preparedBake.triangles.empty() && !IsBakeCancelled(cancelRequested))
+            {
+                const auto gpuStart = std::chrono::steady_clock::now();
+                bake::GpuBakeSceneStats stats;
+                gpuSession = preparedBake.settings.gpuBaker->Open(bake::BuildGpuBakeScene(
+                    preparedBake.triangles, preparedBake.albedoTextureCache, preparedBake.lights, preparedBake.environment, &stats));
+                LogBakeTiming("GPU bake scene", gpuStart);
+                LogBakeMessage(std::string(bakesLightmaps ? "Integrating lightmaps" : "Baking probes") + " on the GPU (" +
+                               std::to_string(stats.graphTriangles) +
+                               " shader-graph triangle(s), evaluated per hit as on the CPU).");
+            }
+            const ProbeBakeBackends probeBackends{gpuSession.get(), awaitAcceleration};
             if (preparedBake.shouldStoreProbeVolume)
             {
                 progress.stage = BakeStageProgress::Probes;
@@ -820,10 +1015,10 @@ namespace PlutoGE::scene
                     static const std::vector<glm::vec3> emptyEnvironment;
                     const BakeLight *sun = preparedBake.shadowMaskLight >= 0
                         ? &preparedBake.lights[static_cast<std::size_t>(preparedBake.shadowMaskLight)] : nullptr;
-                    return BuildProbeVolume(preparedBake.lights, sun, preparedBake.triangles, preparedBake.acceleration,
+                    return BuildProbeVolume(preparedBake.lights, sun, preparedBake.triangles, acceleration,
                         settings, preparedBake.albedoTextureCache,
-                        environment!=preparedBake.probeEnvironments.end() ? environment->second : emptyEnvironment, cancelRequested,
-                        &progress);
+                        environment!=preparedBake.probeEnvironments.end() ? environment->second : emptyEnvironment,
+                        probeBackends, cancelRequested, &progress);
                 };
                 if (preparedBake.probeRequests.empty() && preparedBake.adaptiveRequests.empty())
                     output.probeVolume=bakeVolume(preparedBake.settings);
@@ -843,9 +1038,9 @@ namespace PlutoGE::scene
                     const BakeLight *sun = preparedBake.shadowMaskLight >= 0
                         ? &preparedBake.lights[static_cast<std::size_t>(preparedBake.shadowMaskLight)] : nullptr;
                     output.adaptiveVolumes.push_back(BuildAdaptiveProbeVolume(request, preparedBake.lights, sun,
-                        preparedBake.triangles, preparedBake.acceleration, preparedBake.albedoTextureCache,
+                        preparedBake.triangles, acceleration, preparedBake.albedoTextureCache,
                         environment!=preparedBake.probeEnvironments.end() ? environment->second : emptyEnvironment,
-                        sectionReferences, cancelRequested, &progress));
+                        sectionReferences, probeBackends, cancelRequested, &progress));
                     ++progress.volumesDone;
                 }
                 LogBakeTiming("Probe volume", probeBakeStart);
@@ -859,19 +1054,21 @@ namespace PlutoGE::scene
                 }
             }
 
-            if (preparedBake.lightmapLayout || std::ranges::any_of(preparedBake.sections, [](const auto &section) { return section.layout.has_value(); }))
+            if (bakesLightmaps)
                 progress.stage = BakeStageProgress::Lightmaps;
             if (preparedBake.lightmapLayout && !IsBakeCancelled(cancelRequested))
             {
                 const auto lightmapStart = std::chrono::steady_clock::now();
                 lightmap::LightmapBakeInput input;
                 input.triangles = &preparedBake.triangles;
-                input.acceleration = &preparedBake.acceleration;
+                input.acceleration = &acceleration;
+                input.awaitAcceleration = awaitAcceleration;
                 input.textures = &preparedBake.albedoTextureCache;
                 input.environment = &preparedBake.environment;
                 input.lights = &preparedBake.lights;
                 input.shadowMaskLight = preparedBake.shadowMaskLight;
                 input.settings = preparedBake.lightmapSettings;
+                input.gpu = gpuSession.get();
                 output.lightmapAtlas = lightmap::BakeAtlas(preparedBake.lightmapTargets, *preparedBake.lightmapLayout, input,
                                                            cancelRequested, preparedBake.lightmapProgress.get());
                 LogBakeTiming("Lightmaps", lightmapStart);
@@ -885,12 +1082,14 @@ namespace PlutoGE::scene
                 const auto lightmapStart = std::chrono::steady_clock::now();
                 lightmap::LightmapBakeInput input;
                 input.triangles = &preparedBake.triangles;
-                input.acceleration = &preparedBake.acceleration;
+                input.acceleration = &acceleration;
+                input.awaitAcceleration = awaitAcceleration;
                 input.textures = &preparedBake.albedoTextureCache;
                 input.environment = &preparedBake.environment;
                 input.lights = &preparedBake.lights;
                 input.shadowMaskLight = preparedBake.shadowMaskLight;
                 input.settings = preparedBake.lightmapSettings;
+                input.gpu = gpuSession.get();
                 output.sectionAtlases[index] = lightmap::BakeAtlas(section.targets, *section.layout, input, cancelRequested,
                                                                    preparedBake.lightmapProgress.get());
                 LogBakeTiming("Lightmaps (" + section.reference + ")", lightmapStart);
@@ -962,6 +1161,12 @@ namespace PlutoGE::scene
             };
             if (result.bakedProbeCount > 0)
                 message << "Generated " << result.bakedProbeCount << " probe samples.";
+            else if (preparedBake.automaticProbesOff)
+            {
+                message << "No probes: Automatic Probes is off and the scene has no probe volume.";
+                issue(SceneBakeIssue::Kind::Probes, "No probes were baked: Automatic Probes is off and the scene has no probe "
+                      "volume, so moving objects get no baked light.");
+            }
             else if (preparedBake.probeVolumesInactive)
             {
                 message << "No probes: the Ambient Light Volume is disabled or its object is inactive.";
@@ -984,12 +1189,19 @@ namespace PlutoGE::scene
             }
             if (!report.unusableUvs.empty())
             {
-                message << " " << report.unusableUvs.size() << " have lightmap UVs outside 0..1 (first: " << report.unusableUvs.front() << ").";
+                message << " " << report.unusableUvs.size() << " have overlapping or out-of-range lightmap UVs and are lit by probes (first: "
+                        << report.unusableUvs.front() << ").";
                 issue(SceneBakeIssue::Kind::UnusableLightmapUvs,
-                      std::to_string(report.unusableUvs.size()) + " static mesh(es) have lightmap UVs outside 0..1 or without area, "
-                      "so they were not lightmapped. Fix the model's second UV set, or turn on Generate Lightmap UVs.",
+                      std::to_string(report.unusableUvs.size()) + " static mesh(es) have lightmap UVs that overlap, leave 0..1 "
+                      "or have no area, so probes light them instead of lightmaps. That suits foliage and small props; "
+                      "for lightmaps, turn on Generate Lightmap UVs in the model's import settings.",
                       report.unusableUvEntities);
             }
+            if (!report.cutoutEntities.empty())
+                issue(SceneBakeIssue::Kind::CutoutLightmapped,
+                      std::to_string(report.cutoutEntities.size()) + " lightmapped static mesh(es) have cut-out (alpha-tested) "
+                      "materials, such as leaves or grates. A lightmap texel spans their leaves and gaps, so foliage bakes "
+                      "blotchy; probes light it better.", report.cutoutEntities);
             for (const auto &stage : stages)
             {
                 const std::string where = stage.name.empty() ? std::string() : " in section " + stage.name;
@@ -999,17 +1211,31 @@ namespace PlutoGE::scene
                     first != placements.end())
                 {
                     result.warnings = true;
+                    // On one page a draw may take only a quarter of its width (kMaxTargetAtlasFraction); with more
+                    // pages it may fill one of its own.
+                    const bool onePage = preparedBake.lightmapSettings.maxPages <= 1;
+                    const std::string remedy = onePage
+                        ? "Raise Max Atlas Pages so each can fill a page of its own, lower their Lightmap Scale, or set it to 0 for ground planes."
+                        : "Lower their Lightmap Scale, or set it to 0 for ground planes.";
                     message << " " << capped << " draw(s)" << where << " too large for the atlas were baked at lower density (first: "
                             << (*stage.targets)[std::size_t(first - placements.begin())].name << ", "
-                            << first->texelsPerUnit << " texels/m); lower their Lightmap Scale, or set it to 0 for ground planes.";
+                            << first->texelsPerUnit << " texels/m). " << remedy;
                     std::vector<std::uint32_t> entities;
+                    std::vector<float> fittingScales;
                     if (stage.name.empty())
                         for (std::size_t index = 0; index < placements.size(); ++index)
                             if (placements[index].capped)
+                            {
                                 entities.push_back((*stage.targets)[index].key.entity);
+                                // The density it got, as a share of the layout's; a little under, so the next layout
+                                // fits it without capping.
+                                const float layoutDensity = std::max(stage.layout->texelsPerUnit, 1.0e-6f);
+                                fittingScales.push_back(std::max(placements[index].texelsPerUnit / layoutDensity * 0.95f, 1.0e-4f));
+                            }
                     issue(SceneBakeIssue::Kind::OversizedDraws,
                           std::to_string(capped) + " mesh(es)" + where + " are too large for one lightmap page and were baked "
-                          "blurrier. Lower their Lightmap Scale, or set it to 0 for ground planes.", std::move(entities));
+                          "blurrier. " + remedy, std::move(entities));
+                    result.issues.back().fittingLightmapScales = std::move(fittingScales);
                 }
                 // The whole atlas lost density: say which setting buys it back, and its cost.
                 const auto &layout = *stage.layout;
@@ -1074,12 +1300,29 @@ namespace PlutoGE::scene
             std::string adaptiveMessages;
             for (const auto &adaptive : output.adaptiveVolumes) {
                 if (!adaptive.message.empty()) adaptiveMessages += " " + adaptive.message;
+                if (adaptive.entity == 0) {
+                    // The automatic probes, kept (and saved by the editor) with the scene's Baked Lighting.
+                    auto &bakedLighting = EnsureBakedLighting(scene);
+                    if (adaptive.volume.IsValid()) {
+                        adaptiveProbeCount+=static_cast<int>(adaptive.volume.ProbeCount());
+                        bakedLighting.SetAutomaticProbeVolume(adaptive.volume);
+                    } else
+                        bakedLighting.ClearAutomaticProbeVolume();
+                    continue;
+                }
                 auto *entity=scene.FindEntityByID(adaptive.entity);
                 auto *component=entity ? entity->GetComponent<AdaptiveProbeVolumeComponent>() : nullptr;
                 if (!component || !adaptive.volume.IsValid()) continue;
                 adaptiveProbeCount+=static_cast<int>(adaptive.volume.ProbeCount());
                 component->SetBakedVolume(adaptive.volume);
             }
+
+            // A full probe bake that fitted no automatic probes (a volume is placed, or Automatic Probes is off) drops
+            // older ones, which would describe the scene as it was.
+            if (preparedBake.settings.bakeProbeVolume && !preparedBake.settings.ambientVolumeEntity &&
+                !preparedBake.automaticProbes && !output.cancelled)
+                if (auto *bakedLighting = scene.GetBakedLighting())
+                    bakedLighting->ClearAutomaticProbeVolume();
 
             int componentProbeCount=-1;
             if (!output.componentVolumes.empty()) {
@@ -1158,7 +1401,9 @@ namespace PlutoGE::scene
             if (!output.adaptiveVolumes.empty())
             {
                 const auto rest = result.message.find_first_not_of(' ');
-                result.message = "Adaptive probes: " + std::to_string(adaptiveProbeCount) + "." + adaptiveMessages +
+                result.message = std::string(preparedBake.automaticProbes && output.adaptiveVolumes.size() == 1
+                                                 ? "Automatic probes: " : "Adaptive probes: ") +
+                                 std::to_string(adaptiveProbeCount) + "." + adaptiveMessages +
                                  (rest == std::string::npos ? std::string() : " " + result.message.substr(rest));
                 result.warnings = result.warnings || !adaptiveMessages.empty();
                 if (adaptiveProbeCount > 0)
@@ -1191,6 +1436,32 @@ namespace PlutoGE::scene
             --resolution[axis];
         }
         return resolution;
+    }
+
+    std::vector<ReflectionProbePlacement> SceneBaker::GenerateReflectionProbeLayout(const AdaptiveProbeVolume &volume, int count)
+    {
+        // As a grid of the valid probes alone: positions and ray distances are all the layout reads.
+        std::vector<std::size_t> valid;
+        for (std::size_t index = 0; index < volume.ProbeCount(); ++index)
+            if (volume.probeTexels[(index * kAdaptiveProbeTexels + 8) * 4 + 3] != 0)
+                valid.push_back(index);
+        if (valid.empty())
+            return {};
+        const std::size_t stride = (valid.size() + kMaxReflectionCandidates - 1) / kMaxReflectionCandidates;
+        BakedProbeVolume grid;
+        grid.origin = volume.origin;
+        grid.size = volume.size;
+        for (std::size_t slot = 0; slot < valid.size(); slot += stride)
+        {
+            const auto probe = volume.GetProbe(valid[slot]);
+            grid.positions.push_back(glm::vec4(volume.ProbePosition(valid[slot]), 1.0f));
+            grid.visibility.push_back(probe.distances);
+        }
+        const auto count3 = static_cast<int>(grid.positions.size());
+        grid.resolution = {count3, 1, 1};
+        grid.irradiance.assign(grid.positions.size(), glm::vec3(0.0f));
+        grid.sphericalHarmonics.assign(grid.positions.size(), {});
+        return GenerateReflectionProbeLayout(grid, count);
     }
 
     std::vector<ReflectionProbePlacement> SceneBaker::GenerateReflectionProbeLayout(const BakedProbeVolume &volume, int count)
@@ -1525,7 +1796,21 @@ namespace PlutoGE::scene
         }
 
         const auto cancelRequested = std::make_shared<std::atomic<bool>>(false);
-        const auto backgroundOutput = ExecutePreparedBake(*preparedBake, cancelRequested);
+        if (!settings.gpuBaker)
+        {
+            const auto backgroundOutput = ExecutePreparedBake(*preparedBake, cancelRequested);
+            return FinalizePreparedBake(scene, *preparedBake, backgroundOutput);
+        }
+        // The GPU baker belongs to this thread's device: bake on a worker and pump here until it finishes.
+        auto background = std::async(std::launch::async, [&] { return ExecutePreparedBake(*preparedBake, cancelRequested); });
+        while (background.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready)
+        {
+            if (settings.gpuBaker->Busy())
+                settings.gpuBaker->PumpFrame();
+            else
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        const auto backgroundOutput = background.get();
         return FinalizePreparedBake(scene, *preparedBake, backgroundOutput);
     }
 

@@ -32,6 +32,7 @@ namespace PlutoGE::scene
     class Component;
     class AmbientLightVolumeComponent;
     class AdaptiveProbeVolumeComponent;
+    struct AdaptiveProbeVolume;
     class BakedLightingComponent;
     class RuntimeComponentIndex;
     class AnimationPoseBatch;
@@ -395,6 +396,15 @@ namespace PlutoGE::scene
         // The scene's baked lighting (lightmaps and the runtime lighting mode): the first enabled component on an
         // active entity, or null.
         BakedLightingComponent *GetBakedLighting() const;
+        // Every Baked Lighting component outside streamed sections, switched off or not, in hierarchy order. More than
+        // one is a mistake: only GetBakedLighting's is used, and their bakes share the scene's lightmap file.
+        std::vector<BakedLightingComponent *> GetSceneBakedLightingComponents() const;
+        // The scene's Baked Lighting even while switched off (component disabled or object inactive): the one in use,
+        // else the first switched off. Null when the scene has none.
+        BakedLightingComponent *FindBakedLighting() const;
+        // The Baked Lighting a bake or a lighting setting writes to: the one in use; else the first switched-off one,
+        // switched back on (component and its objects); else a new "Baked Lighting" object. Never a second one.
+        BakedLightingComponent &EnsureBakedLighting();
         const std::vector<VolumetricCloudComponent *> &GetVolumetricCloudComponents() const;
         // Every WindComponent in hierarchy order; the renderer takes the first enabled one on an active entity.
         const std::vector<WindComponent *> &GetWindComponents() const;
@@ -432,6 +442,17 @@ namespace PlutoGE::scene
         std::vector<AdaptiveProbeVolumeComponent *> GetAdaptiveProbeVolumes() const;
         // The adaptive probe volume the renderer draws: the first with a usable bake, or null. One per scene is drawn.
         const AdaptiveProbeVolumeComponent *GetActiveAdaptiveProbeVolume() const;
+        // The adaptive probes the renderer draws, with the settings it reads alongside: the active placed volume's, or
+        // else the Baked Lighting object's automatic probes (BakedLightingComponent::HasUsableAutomaticProbes). A null
+        // volume when there are neither.
+        struct ActiveAdaptiveProbes
+        {
+            std::shared_ptr<const AdaptiveProbeVolume> volume;
+            float reflectionOcclusion = 1.0f;
+            float blendDistance = 0.0f;
+            bool automatic = false;
+        };
+        ActiveAdaptiveProbes GetActiveAdaptiveProbes() const;
         std::vector<AmbientLightVolumeComponent *> GetAmbientLightVolumes() const;
         std::vector<const BakedProbeVolume *> GetBakedProbeVolumes() const;
         bool HasBakedProbeVolume() const { return !GetBakedProbeVolumes().empty(); }

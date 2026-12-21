@@ -6,4 +6,4 @@ IMPORTER_VERSION	10
 OBJECT	14948470241971365015	Material	M_ArenaTrimBlue_0	project://Models/M_ArenaTrimBlue_0.plutomaterial
 OBJECT	5435276673855391956	Mesh	ArenaTrimBlue	project://Models/ArenaTrimBlue.plutomesh
 OUTPUT_HASH	project://Models/M_ArenaTrimBlue_0.plutomaterial	770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720
-OUTPUT_HASH	project://Models/ArenaTrimBlue.plutomesh	3fd643a45d91828c83758539fe22e409e9293d5b36d5ad32efde1a49d0e5310a
+OUTPUT_HASH	project://Models/ArenaTrimBlue.plutomesh	fc2ad102d77cf0adccfb61a1ad8083c1eb95c79df33d039d97a2623a9f79ee1a

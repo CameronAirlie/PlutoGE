@@ -381,6 +381,56 @@ namespace PlutoGE::scene
         Touch(false);
     }
 
+    void BakedLightingComponent::SetLightmapFilter(LightmapFilter filter)
+    {
+        if (filter == m_filter)
+            return;
+        m_filter = filter;
+        Touch(false);
+    }
+
+    void BakedLightingComponent::SetAutomaticProbes(bool automatic)
+    {
+        if (automatic == m_automaticProbes)
+            return;
+        m_automaticProbes = automatic;
+        m_automaticRevision = nextRevision.fetch_add(1);
+        Touch(false);
+    }
+
+    void BakedLightingComponent::SetAutomaticProbeSpacing(float spacing)
+    {
+        spacing = std::isfinite(spacing) ? std::clamp(spacing, kMinAutomaticProbeSpacing, kMaxAutomaticProbeSpacing) : 1.0f;
+        if (spacing == m_automaticProbeSpacing)
+            return;
+        m_automaticProbeSpacing = spacing;
+        Touch(false);
+    }
+
+    void BakedLightingComponent::SetAutomaticProbeVolume(AdaptiveProbeVolume volume)
+    {
+        m_automaticVolume = volume.IsValid() ? std::make_shared<const AdaptiveProbeVolume>(std::move(volume)) : nullptr;
+        m_automaticReference.clear();
+        m_automaticRevision = nextRevision.fetch_add(1);
+        Touch(false);
+    }
+
+    void BakedLightingComponent::ClearAutomaticProbeVolume()
+    {
+        if (!m_automaticVolume && m_automaticReference.empty())
+            return;
+        m_automaticVolume.reset();
+        m_automaticReference.clear();
+        m_automaticRevision = nextRevision.fetch_add(1);
+        Touch(false);
+    }
+
+    bool BakedLightingComponent::HasUsableAutomaticProbes() const
+    {
+        return m_automaticProbes && m_mode == SceneLightingMode::Baked && m_automaticVolume && m_automaticVolume->IsValid() &&
+               IsEnabled() && (!GetOwner() || GetOwner()->IsActive());
+    }
+
     void BakedLightingComponent::SetBakeSettings(LightmapBakeSettings settings)
     {
         SanitizeLightmapBakeSettings(settings);
@@ -767,6 +817,7 @@ namespace PlutoGE::scene
             {"Reflection Occlusion", PropertyType::Float, std::to_string(m_reflectionOcclusion)},
             {"Realtime GI", PropertyType::Enum, std::to_string(static_cast<int>(m_realtimeGi)),
              {"Alongside Bake", "Off While Baked"}},
+            {"Lightmap Filter", PropertyType::Enum, std::to_string(static_cast<int>(m_filter)), {"Bilinear", "Bicubic"}},
             {"Texels Per Unit", PropertyType::Float, std::to_string(m_settings.texelsPerUnit)},
             {"Max Atlas Size", PropertyType::Int, std::to_string(m_settings.maxAtlasSize)},
             {"Max Atlas Pages", PropertyType::Int, std::to_string(m_settings.maxPages)},
@@ -780,6 +831,9 @@ namespace PlutoGE::scene
             {"Directional Lightmaps", PropertyType::Enum, std::to_string(static_cast<int>(m_settings.directionality)),
              {"None", "Dominant Direction"}},
             {"Streamed Sections", PropertyType::String, JoinSections(m_streamedSections)},
+            {"Auto Bake", PropertyType::Bool, m_autoBake ? "true" : "false"},
+            {"Automatic Probes", PropertyType::Bool, m_automaticProbes ? "true" : "false"},
+            {"Automatic Probe Spacing", PropertyType::Float, std::to_string(m_automaticProbeSpacing)},
         };
     }
 
@@ -791,6 +845,8 @@ namespace PlutoGE::scene
     std::vector<Property> BakedLightingComponent::SerializeShared() const
     {
         auto properties = SerializeEditableProperties();
+        if (!m_automaticReference.empty())
+            properties.push_back({"Automatic Probes Data", PropertyType::String, m_automaticReference});
         // Only saved atlases are written: a bake whose files were never written would load without its texels.
         const bool ownSaved = !m_bake.atlasReference.empty() && !m_bake.rects.empty();
         const bool sectionsSaved = std::any_of(m_bake.sections.begin(), m_bake.sections.end(), PersistsSection);
@@ -821,6 +877,7 @@ namespace PlutoGE::scene
         bool sawLightingMode = false, sawMixedShadows = false, sawDirectionality = false, sawRealtimeGi = false,
              sawMaxPages = false;
         std::uint64_t fingerprint = 0;
+        std::optional<std::string> automaticReference;
         for (const auto &property : properties)
         {
             try
@@ -840,6 +897,12 @@ namespace PlutoGE::scene
                     sawRealtimeGi = true;
                     SetRealtimeGi(std::stoi(property.value) == 0 ? RealtimeGiMode::AlongsideBake : RealtimeGiMode::OffWhileBaked);
                 }
+                else if (property.name == "Automatic Probes")
+                    SetAutomaticProbes(property.value == "true" || property.value == "1");
+                else if (property.name == "Automatic Probe Spacing") SetAutomaticProbeSpacing(std::stof(property.value));
+                else if (property.name == "Automatic Probes Data") automaticReference = property.Text();
+                else if (property.name == "Lightmap Filter")
+                    SetLightmapFilter(std::stoi(property.value) == 0 ? LightmapFilter::Bilinear : LightmapFilter::Bicubic);
                 else if (property.name == "Texels Per Unit") settings.texelsPerUnit = std::stof(property.value);
                 else if (property.name == "Bake Fingerprint") fingerprint = std::stoull(property.value);
                 else if (property.name == "Max Atlas Size") settings.maxAtlasSize = std::stoi(property.value);
@@ -876,6 +939,8 @@ namespace PlutoGE::scene
                 }
                 else if (property.name == "Streamed Sections")
                     SetStreamedSections(SplitSections(property.value));
+                else if (property.name == "Auto Bake")
+                    m_autoBake = property.value == "true" || property.value == "1";
             }
             catch (const std::exception &)
             {
@@ -895,6 +960,25 @@ namespace PlutoGE::scene
         if (sawLightingMode && !sawMaxPages)
             settings.maxPages = 1;
         SetBakeSettings(settings);
+        // The same file keeps the probes in memory (inspector edits and undo re-deserialize); text without the
+        // property (a snapshot of an unsaved bake) keeps them too.
+        if (automaticReference && *automaticReference != m_automaticReference)
+        {
+            m_automaticReference = *automaticReference;
+            m_automaticVolume.reset();
+            m_automaticRevision = nextRevision.fetch_add(1);
+            if (!m_automaticReference.empty())
+            {
+                std::string error;
+                const auto path = core::Engine::GetInstance().GetAssetManager().ResolveAssetPath(m_automaticReference);
+                auto volume = path.empty() ? std::nullopt : ReadAdaptiveProbeFile(path, &error);
+                if (volume)
+                    m_automaticVolume = std::make_shared<const AdaptiveProbeVolume>(std::move(*volume));
+                else
+                    std::cerr << "Automatic probes not loaded: " << (path.empty() ? "cannot resolve " + m_automaticReference : error)
+                              << std::endl;
+            }
+        }
         if (bake && sections)
         {
             bake->sections = std::move(sections->sections);
@@ -960,11 +1044,15 @@ namespace PlutoGE::scene
         for (const auto *volume : scene.GetBakedProbeVolumes())
             probesHaveSun |= volume && volume->HasSunVisibility() &&
                              render::SameBakedSunDirection(sun->direction, volume->sunVisibilityDirection);
+        // The adaptive probes drawn, placed or automatic, record it too (AdaptiveProbeSampling.slang).
+        if (const auto adaptive = scene.GetActiveAdaptiveProbes().volume)
+            probesHaveSun |= adaptive->hasSunVisibility &&
+                             render::SameBakedSunDirection(sun->direction, adaptive->sunVisibilityDirection);
         if (!probesHaveSun)
             return {true, true, "Static shadows are baked; only moving objects cast realtime shadows. Moving objects and "
                                 "surfaces without lightmaps are not shadowed by static geometry yet: bake lighting again "
-                                "so the ambient volume records the sun."};
+                                "so the probes record the sun."};
         return {true, false, "Static shadows are baked; only moving objects cast realtime shadows. Moving objects take "
-                             "static shadows from the ambient volume."};
+                             "static shadows from the probes."};
     }
 }

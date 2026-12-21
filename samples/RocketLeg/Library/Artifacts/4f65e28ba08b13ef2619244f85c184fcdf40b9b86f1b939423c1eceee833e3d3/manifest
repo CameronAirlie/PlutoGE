@@ -1,0 +1,8 @@
+PLUTOARTIFACT	1
+KEY 4f65e28ba08b13ef2619244f85c184fcdf40b9b86f1b939423c1eceee833e3d3
+RECIPE "PlutoGE/model-legacy-layout" 10 "portable-native-v1" 118dba2729d32b9a803695b0e35be449f5f5caf3ec8cfc30fff1458c6a2b6b56
+INPUT "source" "C:/Users/cam/dev/PlutoGE/samples/RocketLeg/Assets/Models/SetSkyline.glb" 1dfa35c8b1b289b3e19918052f4017e0259d70c84502a501fcf386c5d622259c
+OUTPUT "Models/M_SetSkyline_0.plutomaterial" 770f1f26a61a02e587b7c07858812df8887e30936d9d83610affad4766006720
+OUTPUT "Models/SetSkyline.glb.plutometa" 444ce37f5b76fce5a933371ad1a516be3235fc97a73b845cfaa8cc7dbf37150e
+OUTPUT "Models/SetSkyline.plutomesh" 762ecc732e5b4edfbed2d98fc5f63e37607c88fabc7081990ce60e75bbd029fe
+OUTPUT "Models/SetSkyline.plutomodel" 3f24d7656151a6ede4c1393878786e080b828efe8f1d619a373ba44ec5e7f49f

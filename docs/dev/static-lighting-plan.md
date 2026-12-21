@@ -1,8 +1,11 @@
 # Static lighting plan: baked GI and probes for whole levels (2026-12-17)
 
 Status: Phase 0, Phase 1 (32 resident reflection captures from 256), Phase 2a (multi-page atlas), Phase 2b
-(section-owned pages, with banded uploads and section volumes) and Phase 4 (sparse adaptive probe volume) done (results
-at the end). Next: Phase 3.
+(section-owned pages, with banded uploads and section volumes) and Phase 4 (sparse adaptive probe volume) done, plus
+the Lighting panel (8ff8f35e: one panel to bake, see status and issues, and pick Draft/Standard/High quality). Phase 3
+(GPU baker): lightmap integration and probe volumes on the GPU, and Auto Bake (rebaking as the scene changes), done
+and uncommitted; lightmap bakes checked in the editor, Auto Bake not yet seen on screen; the compute denoiser and
+progressive preview dropped (results at the end). Remaining work: "Remaining steps" at the end.
 
 PlutoGE already bakes lightmaps (Realtime/Mixed/Baked light modes, shadowmask, directional lightmaps, sky
 visibility), ambient probe volumes with a live sky, and reflection captures relit from those volumes
@@ -15,11 +18,11 @@ precomputed lighting: baked light where nothing moves, realtime work only for wh
 | Limit | Where | Effect |
 | --- | --- | --- |
 | ~~4 reflection captures per frame~~ (Phase 1: 32 resident, 256 per scene) | `float4 iblSettings[4]` (`SceneLightingParameters.slang`) | No capture per room or street in a city or interior level |
-| One lightmap atlas page (default 2048) | BAKED_LIGHTING.md "Limits" | Large scenes lower texel density to fit |
+| ~~One lightmap atlas page (default 2048)~~ (Phase 2: pages, streamed with sections) | BAKED_LIGHTING.md "Limits" | Large scenes lower texel density to fit |
 | ~~8 probe volumes, uniform grids of at most 16384 cells~~ (Phase 4: one adaptive volume per level, 2M probes) | ambient-probe-grids.md | Dense city coverage means many hand-placed volumes |
-| CPU baker | `bake/BakeKernel`, `lightmap/LightmapBake` | 21 s for RocketLeg (16 threads); minutes for a city |
+| ~~CPU baker~~ (Phase 3: lightmap texels on the GPU, 14-45x; probes 10x) | `bake/BakeKernel`, `lightmap/LightmapBake` | 21 s for RocketLeg (16 threads); minutes for a city |
 | Fixed sun | Shadow mask and bounce baked for one direction | No day cycle |
-| GI effects still run over baked scenes | DDGI/SSGI skip lightmapped pixels but keep their update cost | The performance case for baking is not collected |
+| ~~GI effects still run over baked scenes~~ (Phase 0: Realtime GI Off While Baked) | DDGI/SSGI skip lightmapped pixels but keep their update cost | The performance case for baking is not collected |
 
 ## Phases
 
@@ -51,7 +54,7 @@ precomputed lighting: baked light where nothing moves, realtime work only for wh
   with rects keyed by the section file's entity IDs, re-keyed when the section loads.
 - Tests: file round trip, sampling the correct page, streaming a page in and out (2b).
 
-### Phase 3: GPU baker (large)
+### Phase 3: GPU baker (large, done: see results)
 
 - The bake integrator on hardware rays over `RayTracingScene`: gather, sky visibility, shadowmask, directionality and
   the à-trous denoiser in compute, with the same results as the CPU kernel.
@@ -318,3 +321,216 @@ Follow-ups, all done:
   200,000-triangle, 2-million-probe plan went from about 750 to about 160 ms: the probe table from 440 to 116 ms, the
   triangle pass from 52 to 35 ms on mesh-ordered triangles. On randomly ordered triangles the threaded pass is slower,
   because merging the workers' maps costs more than it saves.
+
+## Phase 3 results (2026-12-21, uncommitted)
+
+User documentation: [BAKED_LIGHTING.md](../BAKED_LIGHTING.md) "GPU baking".
+
+Design, as built:
+- **Scope.** Only the per-texel integration moved: Baked lights' direct light, the shadow mask, sky visibility, gather
+  paths with bounces and directionality. Rasterisation, the à-trous denoiser and dilation stay on the CPU (together
+  well under a second on Bistro). Probe volumes and captures still bake on the CPU.
+- **One device.** `render::GpuLightmapBaker` runs on the host's own Vulkan device, not a second one: the backend loads
+  device functions into volk's global table, and DLSS can wrap the device in a Streamline proxy, so two devices in one
+  process are not safe. The bake thread queues jobs; the device's thread records them in `Pump` within a ray budget
+  (32 M rays per pump), and chunks of 65,536 texels come back through `QueueBufferReadback`. The editor pumps between
+  frames (`EditorShell`, beside `StartPendingLightingBake`); the synchronous `SceneBaker::Bake` pumps on its calling
+  thread. A cancelled bake abandons its future at once; the baker drops the job at the next pump. Sessions' GPU memory
+  is only freed on the device's thread (in `Pump`, or in the baker's destructor).
+- **Same integrator.** `LightmapBakeIntegrate.slang` is a line-by-line port of the CPU `Integrator`: the same hash,
+  radical inverse, Cranley-Patterson rotation, per-texel rotation of the sky directions, cosine sampling, light paths,
+  soft-sun cone, `SkyVisibilityAccumulator` and variance estimate, seeded by the atlas index. So CPU and GPU agree
+  texel by texel, not just in the mean.
+- **Scene.** `bake/GpuBakeScene` packs the bake's triangles into four buckets (casting/non-casting x opaque/masked), a
+  BLAS each; TLAS instance masks let shadow rays skip non-casting geometry, and masked buckets are non-opaque and
+  alpha-tested in the ray query loop. Albedo textures go as RGBA8 with the CPU's channel rules, the sky as the
+  cubemap itself (nearest) or a 128² per face table of the physical sky (bilinear).
+- **Shader graphs.** Graph materials run the renderer's bytecode interpreter (`ShaderGraphEvaluation.slang`) at each
+  hit, with the CPU's sampling rules (wrap/clamp, nearest, texel-centre offset, sRGB slots, the material prologue). A
+  first version shaded graph triangles from samples at their corners: fast, but RocketLeg's triplanar, alpha-tested
+  ArenaNet then let through far less sky (sky visibility 0.217 against 0.277).
+- **Edge samples.** Texels snapped to a chart's edge sat exactly in the plane of the surface the triangle meets there
+  (the bottom row of a wall in the floor, 1,429 RocketLeg texels). With a hit distance minimum of 1e-7, whether their
+  downward rays hit the floor was rounding: the CPU's Moller-Trumbore let them through, the hardware's watertight
+  test did not. Samples are now pulled a ray epsilon inside every edge (CPU and GPU alike), which also stops that
+  leak on the CPU: against the old CPU bake it darkens RocketLeg's contact rows (wall bottoms, goal and pitch
+  borders), 7% of texels by more than 10%, and lowers mean sky visibility from 0.2771 to 0.2750.
+
+Bake times (RTX 4070 SUPER, Ryzen 7 9700X with 16 threads, Release, pipeline cache warm; the lightmap stage):
+
+| Scene | CPU | GPU | Speed-up |
+| --- | --- | --- | --- |
+| Bistro (2.83 M triangles, 2 pages, 1 baked light) | 50.1 s | 3.7 s (2.7 s after the passes below) | 14x (18x) |
+| RocketLeg (108,600 triangles, 7,184 graph triangles, physical sky) | 58.0 s | 1.3 s (1.1 s) | 45x (52x) |
+
+A bake's first GPU run after the shader changes also compiles the pipeline (2-3 s). Packing the GPU scene on the CPU
+(`BuildGpuBakeScene`) costs Bistro 1.1 s more; it took 2.4 s until the texture buffer was sized once rather than
+re-reserved per texture. Bistro's whole bake (geometry, BVH, layout, probes, lightmaps) is 7.5 s of wall time against
+52.7 s.
+
+Parity, per texel before denoising (a temporary in-process check that integrated every texel on both):
+- RocketLeg, 682,803 texels: sky visibility agrees everywhere within 2 of 64 rays (none off by more than 0.05);
+  irradiance differs by more than 10% on 0.67% of texels, both ways (1,802 brighter on the GPU, 1,438 on the CPU,
+  0.06% of the total), single gather paths that part ways after a bounce and then catch or miss a thin emissive strip.
+- Bistro atlases: irradiance p99 difference 0, 0.007% of texels more than 10% off; mask and sky identical.
+- RocketLeg atlases (after denoising): irradiance 0.63% of texels more than 10% off, sky visibility 0.004%; means
+  0.03541 against 0.03544 and 0.27731 on both.
+
+Verified:
+- `PlutoGEVulkanGpuLightmapBakeTests` (new: CPU/GPU parity on two scenes, cancel); `PlutoGEBakedLightingTests`,
+  `PlutoGELightmapLayerTests`, `PlutoGEBakedEnvironmentLightingTests`, `PlutoGEMapBakeTests`,
+  `PlutoGEEditorLightingPanelTests`, `PlutoGEVulkanIblCaptureTests` after the edge-sample change.
+- The editor and RenderSceneShot build.
+
+Not verified:
+- Machines without ray queries (the fallback path is the CPU code as before; `Create` returns why).
+- Very large scenes' GPU memory: the CPU fallback on an allocation failure has not been triggered for real.
+
+Editor check on screen (2026-12-21, scratch copy of RocketLeg): Bake Lighting and Ctrl+Alt+B integrate on the GPU,
+the progress bar moves, Cancel Bake stops at once ("The last bake was cancelled"), Use Baked shows a result matching
+the Realtime view's overall light. It found two problems, both fixed:
+- **The editor ran at 3-8 fps during a bake.** Each GPU thread integrated a whole texel, so any dispatch lasted at
+  least one texel's work (100 ms at Standard, several hundred at High) however few texels it covered, and the ray
+  budget could not shorten it. Each chunk now runs in passes, each a share of every texel's sky directions and gather
+  samples (about 64 rays per thread), with running sums in the texel's result record between passes; the sequences
+  depend only on the sample index, so the results are bit for bit those of one pass. `SetFrameBudget(1/30)` then
+  scales the rays per pump from the time between pumps. A High bake: 9.1 s at 3-8 fps before, 6.9 s at about 30 fps
+  after. Headless, the passes are faster too (RocketLeg 1.24 to 1.11 s, Bistro integration about 2.4 to 1.25 s).
+- **The first bake of a session waited about 3 s** for the pipeline to compile. The editor now creates the baker
+  (whose pipeline compiles on the device's compile threads) when the open scene has Baked Lighting.
+
+CPU stages around the GPU, after the GPU made them the larger share (Bistro, before -> after):
+- The BVH is built on the bake thread, beside packing the GPU scene, instead of in `PrepareSceneBake` on the
+  editor's thread: the editor's preparation 2.4 -> 1.0 s. Probes and the CPU integrator wait for it
+  (`LightmapBakeInput::awaitAcceleration`); GPU integration never does.
+- Dilation and half-float packing run on every core: 755 -> 290 ms, the same atlas.
+- Packing the GPU scene: 2.4 -> 1.1 s (texture buffer sized once; vertices in parallel).
+- Whole bake wall time 6.7 -> 5.5 s. Lightmap stage: rasterise 0.40 s, GPU integration 1.25 s, denoise 0.66 s,
+  dilate and pack 0.31 s.
+
+Robustness: a session whose buffers or acceleration structures cannot be created (out of device memory, or a buffer
+over 2 GiB, which every desktop GPU binds but not more) fails its jobs, and those bakes integrate on the CPU; exceptions
+in the device thread's pump become job failures instead of reaching the host's frame loop.
+
+Not done, by decision:
+- **The denoiser in compute.** It takes 0.66 s on Bistro, but by then the results are on the CPU: moving it means a
+  round trip of the whole atlas (positions, normals, owners, values and variances: some 500 MB for Bistro's 8.4 M
+  texels) for perhaps 0.4 s. Worth it only if the integration's results stay on the GPU, which would also move
+  dilation and the atlas build there.
+- **A progressive preview.** A coarse pass shown first pays off when bakes take minutes; at 1-6 s it does not.
+
+Probe volumes on the GPU (done after the on-screen check):
+- `LightmapBakeIntegrate.slang` gained a second entry point, `probeMain` (module `LightmapBakeProbes`): `BakeProbe`
+  line for line, with the lightmap kernel's tracing, materials and lights. The 64 placement directions and the
+  quadrature (with the environment's radiance per direction) are uploaded, so the GPU traces the CPU's exact rays.
+- `GpuLightmapBaker::Session::BakeProbes` shares the texels' queue, chunks (16,384 probes, results 1,184 bytes each in
+  a buffer that exists only while probes bake), per-pass shares of the quadrature, frame budget and cancel. A probe's
+  running SH, sky and irradiance sums live in its result record between passes; placement and the distance map run in
+  the first pass, the sun and Baked lights in the last.
+- `SceneBaker` sends a volume's probes in batches of 32,768, two in flight (results never all in memory), converts
+  them in parallel, and applies the volume's own inside test; grid and adaptive volumes both. Failure falls back to the
+  CPU loop; so do probe diagnostics. GPU probes need no BVH, so they bake while it builds; only the CPU fallback
+  waits. The GPU session now opens for probes-only bakes too (the editor's Bake Probes, `--bake-ambient`).
+- Bistro with an Adaptive Probe Volume over the town (0.5 m asked, 3 levels: 210,310 probes in 7,140 bricks): probes
+  0.19 s against 1.92 s, the probe stage 0.97 s against 3.6 s, the whole probes-only bake 2.9 s against 4.5 s. The
+  files differ in 0.5% of their half floats, nearly all by rounding: one probe of 123,105 valid changes validity, sky
+  and sun visibility are identical, SH differ in a few hundred halves by an ulp, distances in 1% (10 grazing hits more
+  than 10% off).
+- The parity test found that a probe starting exactly on a face or edge is a tie CPU and GPU break differently; the
+  test's volumes sit off the scene's lattice.
+- Basin could not be re-measured: its scene names a library artifact that is no longer on disk (the project needs a
+  reimport, which writes into it). `--fit-adaptive` on Bistro spans 14 km (its 10 km floor plane) and runs out of
+  memory in the layout on both paths (the CPU's bad_alloc, a crash with the GPU scene also resident): a layout limit,
+  not a baking one.
+
+Rebaking as the scene changes: Auto Bake (done; the user asked for the industry-standard behaviour):
+- Modelled on Unity's Auto Generate (Unreal and Godot rebake only on request and show lighting as out of date): an
+  opt-in setting, saved with the scene on its Baked Lighting object (so a scene without baked lighting never bakes by
+  itself, and a team shares the choice), shown as a checkbox under the Lighting panel's status and in the inspector.
+- `EditorShell::UpdateAutoBake`, once a frame: a key (`ComputeAutoBakeKey`: the lighting fingerprint, the bake
+  settings, streamed sections and the probe volumes' boxes), checked four times a second. When it differs from what the
+  lighting matches, and has been still for a second with no mouse button held, a full bake starts at the panel's
+  quality. A change under a running Auto Bake cancels it (quietly: no report) and the next starts after edits settle.
+  Cancel Bake, and a bake that fails or cannot start, count as done for that key, so nothing retries in a loop. A scene
+  opens matched to its saved bake when the saved fingerprint agrees.
+- Results stay in memory: no atlas or `.plutoprobes` files, no scene save, no reflection capture placement (which
+  saves the scene). The scene is marked changed. `SaveSceneToPath` writes the atlas and adaptive probes first
+  (`SaveAutoBakedLighting`), because the scene file names only saved atlases: a scene saved without them would load
+  with no lightmaps. Closing without saving keeps the last saved bake.
+- Tests: Auto Bake persistence (`PlutoGEBakedLightingTests`); the panel test draws the new controls. The scheduling is
+  editor-shell code with no test harness: not yet seen on screen.
+
+## Remaining steps
+
+Verification of what is built:
+1. ~~See Auto Bake on screen~~ done 2026-12-21 (scratch RocketLeg): toggle, edit, settle, editing during a bake,
+   undo, save and reopen all behave. Found and fixed on the way: the editor locked the scene during an Auto Bake
+   (it now stays editable; a change, or Play, cancels it and drops its results); the bake became an undo step, so
+   Ctrl+Z took the lighting back while Auto Bake thought it current; an edit in a bake's last 250 ms could be
+   stamped up to date. The Lighting panel gained a setup guide (docs/BAKED_LIGHTING.md, The Lighting panel).
+2. ~~See a probes-only bake on the GPU in the editor~~ done 2026-12-21 (Bake Probes Only: "Baking probes on the
+   GPU", 3960 cells). Found: its scene save skipped an Auto Bake's unsaved atlas (the scene got the new fingerprint
+   with the old atlas file) and left the scene marked changed; both direct saves now write those files first and mark
+   the scene clean.
+3. A machine without ray queries (or a forced failure) and a real out-of-memory fallback, both still untested.
+4. Basin: reimport the project (writes into it: the user's call), then re-measure its 205,480-probe volume.
+
+Fixes found on the way:
+5. ~~The adaptive layout runs out of memory on huge boxes~~ fixed 2026-12-21: the planner proves a spacing over
+   budget before allocating (largest triangle inside the box over a brick's largest cross-section, and a per-worker
+   cap on marked bricks), then widens as before. Bistro's `--fit-adaptive 0.5 3` now bakes in 3.4 s, at a 73 m
+   finest spacing: the fit itself is the problem. ~~Fit without outliers~~ done 2026-12-21 as automatic probes (below):
+   `FitAutomaticProbeBounds` gives Bistro 132 x 44 x 127 m at 1.33 m. Add Adaptive Probe Volume starts from that box
+   once it is baked; `--fit-adaptive` still fits mesh bounds (it has no triangles to hand).
+6. DDGI over a baked scene darkens it about 25% against bake-only and DDGI-only (suspected double occlusion; see
+   Phase 0 results).
+
+Done 2026-12-21 at the user's request (no volume as a constraint; "baked lighting is pixelated"):
+- **Automatic probes** (docs/ADAPTIVE_PROBE_VOLUMES.md, Automatic probes): with no Adaptive Probe Volume placed, every
+  bake fits an adaptive probe volume to the static geometry without outliers and the Baked Lighting object keeps it
+  (`<scene>_AutoProbes.plutoprobes`). Placed volumes are optional overrides; Ambient Light Volumes are legacy local
+  overrides. The old fallback, a uniform grid in an Ambient Light Volume object the bake created, is gone (kept as
+  `SceneBakeSettings::AutomaticProbes::Grid` for the grid tests). Shadowmask status and automatic reflection captures
+  read adaptive probes too. Bistro: 231,085 probes, 49 MB, 0.2 s on the GPU.
+- **Pixelated lightmaps**, three causes found on RocketLeg and Bistro, each fixed:
+  - bilinear reads showed texel steps on baked shadow edges: bicubic B-spline filtering, 4 bilinear taps per layer,
+    on by default (Lightmap Filter; the panel's "Smooth lightmap filtering");
+  - large draws were capped at a quarter of the page: RocketLeg's arena floor baked at 1.57 texels/m (64 cm texels).
+    With more than one page a draw may now fill a page when that keeps half its density; a 10 km plane keeps the
+    small cap. Scenes saved before Max Atlas Pages still load with 1 page, and the report now says to raise it;
+  - fireflies from small emitters (Bistro's coloured bulbs) spread into texel-sized blotches by the denoiser: a
+    despeckle pass first (a texel over 3x every same-surface neighbour), mean brightness within 0.3%.
+
+Done 2026-12-21, second round (user's Bistro: "still pixelated", two warnings it could not fix, "baked looks different
+to realtime"):
+- **Duplicate Baked Lighting**: the scene held two. The first was switched off on 12-17, so a lighting setting created
+  a second; switching the first back on put it in use again. Both wrote `bistro.plutolightmap`, so whichever had not
+  baked last showed garbled light. `Scene::EnsureBakedLighting` now switches a switched-off one back on (editor and
+  `SceneBaker`); the panel shows "switched off" (**Switch On**) and duplicates (**Keep First / Second**,
+  `EditorShell::KeepOnlyBakedLighting`).
+- **Baked vs realtime**: the user's sun was Baked, so its shadows were lightmap texels and static surfaces had no sun
+  highlights. Guide step 3 now treats a Baked sun as optional and offers **Make Sun Mixed**. With a Mixed sun and
+  "Every object" shadows, Bistro's street matches realtime closely. Remaining differences: alpha-tested foliage
+  (hedges bake blotchy; probe-lit they match) and the 10 km ground plane (20 m texels, so its bounce is too bright).
+  Behind the level, the backs of one-sided facades are black: a lightmap stores one side.
+- **Anti-aliased shadow mask** (and Baked lights' direct shadows): rays over the texel's footprint
+  (`TraceBakeTexelLightVisibility`, CPU and GPU). 14% partial texels in Bistro's mask; bake 17 to 23 s.
+- **Fixable warnings**: Light With Probes (unusable UVs, cut-out meshes), Use Lower Lightmap Scale (oversized draws).
+  Overlapping lightmap UVs are now detected (grid raster, more than 10% covered twice); cut-out lightmapped meshes are
+  reported (Bistro: 124).
+- Still open: the leftover full-level Ambient Light Volume in the user's Bistro hides the automatic probes (delete
+  it); the ground plane should be split or lit from probes.
+  Draft quality (32 samples) stays blotchy on dim surfaces by design; Standard is clean.
+- Not yet seen on screen: the panel's Automatic probes controls and Smooth lightmap filtering checkbox (checked through
+  `PlutoGEEditorLightingPanelTests` and its rendered panel only).
+
+Making Auto Bake cheaper on large scenes:
+7. Gather the scene for a bake off the editor's thread (about a second's pause on Bistro, every Auto Bake).
+8. Rebake only what changed: draws whose charts see the changed objects, and probes near them (the plan's original
+   "editing one object rebakes the draws near it"); keep the GPU scene between bakes and update changed instances.
+9. Watch sky changes too (Physical Sky, environment map), for Auto Bake and the Out of date status.
+
+Later phases:
+10. Phase 5, time of day (optional): bounce baked for 6-8 sun directions, blended at runtime.
+11. Phase 6, polish: chart seam stitching, an L1 SH directional lightmap mode, baked AO for foliage and instances.
+12. The open decision on target scenes (new interiors and arenas, CityDriving): CityDriving's day cycle needs Phase 5.

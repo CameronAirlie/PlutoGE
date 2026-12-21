@@ -131,6 +131,19 @@ namespace PlutoGE::scene
                                                                std::string *message = nullptr,
                                                                std::span<const std::int32_t> triangleSections = {});
 
+    // The box automatic probes cover (docs/ADAPTIVE_PROBE_VOLUMES.md, Automatic probes): where the static geometry is,
+    // fitted without outliers, as Unity's global probe volume and Unreal's volumetric lightmap fit theirs. Bounds are
+    // percentiles of the triangles' centroids (0.1% cut from each end of each axis from 1000 triangles up) grown to
+    // the whole of every triangle centred within a quarter of that core's size of it, except triangles wider than twice its diagonal and
+    // 500 m (a ground plane kilometres wide), then a margin for moving objects beside and above the geometry (5% of the
+    // widest side, at least 2 m). Nothing without triangles.
+    struct ProbeBounds
+    {
+        glm::vec3 origin{0.0f};
+        glm::vec3 size{0.0f};
+    };
+    std::optional<ProbeBounds> FitAutomaticProbeBounds(std::span<const glm::vec3> triangleCorners);
+
     // The lookup stream the shaders read (R32Uint, AdaptiveProbeSampling.slang):
     //   top cells (x + rx * (y + ry * z)): (block offset << 2) | depth, the cell refined `depth` times below the
     //   coarsest level; a block holds 3^depth per axis entries, each 3^(levels - depth) lattice units wide: the brick

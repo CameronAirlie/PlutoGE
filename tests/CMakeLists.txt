@@ -895,6 +895,9 @@ add_test(NAME PlutoGEPhysicalSkyModelTests COMMAND PlutoGEPhysicalSkyModelTests)
 add_executable(PlutoGEBakedLightingTests BakedLightingTests.cpp)
 pluto_link_engine(PlutoGEBakedLightingTests)
 add_test(NAME PlutoGEBakedLightingTests COMMAND PlutoGEBakedLightingTests)
+add_executable(PlutoGEGpuLightmapBakeTests GpuLightmapBakeTests.cpp)
+pluto_link_engine(PlutoGEGpuLightmapBakeTests)
+add_test(NAME PlutoGEVulkanGpuLightmapBakeTests COMMAND PlutoGEGpuLightmapBakeTests)
 
 add_executable(PlutoGEAdaptiveProbeVolumeTests AdaptiveProbeVolumeTests.cpp)
 pluto_link_engine(PlutoGEAdaptiveProbeVolumeTests)
@@ -1591,6 +1594,7 @@ set(PLUTO_GPU_TESTS
     PlutoGEVulkanDdgiCloudBounceTests
     PlutoGEVulkanDdgiMovingCameraTests
     PlutoGEVulkanDdgiSurfaceCacheLeakTests
+    PlutoGEVulkanGpuLightmapBakeTests
 )
 # "known-failure": failing on main's development branch before CI existed (docs/dev/ci.md says why). The hosted runner
 # skips them so CI reports new failures; remove a test from this list when it is fixed.

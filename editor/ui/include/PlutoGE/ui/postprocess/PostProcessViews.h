@@ -14,6 +14,11 @@ namespace PlutoGE::render
     class IPostProcessEffect;
 }
 
+namespace PlutoGE::assets
+{
+    class Project;
+}
+
 namespace PlutoGE::ui
 {
     class PostProcessPresetSession;
@@ -64,6 +69,8 @@ namespace PlutoGE::ui::postprocess
         std::unique_ptr<render::IPostProcessEffect> summaryEffect;
         std::uint64_t summaryRevision = 0;
         int summaryIndex = -1;
+        // The open project, for texture settings' asset pickers (set by the panel each frame).
+        const assets::Project *project = nullptr;
 
         EffectsViewState();
         ~EffectsViewState();

@@ -33,6 +33,9 @@ namespace PlutoGE::render
         // Parameters sharing a group sit under one heading; consecutive parameters should share it.
         std::string group;
         std::string tooltip;
+        // A String parameter holding a texture asset reference: editors offer a texture picker, whose empty choice
+        // is the effect's built-in default.
+        bool textureAsset = false;
     };
 
     class IPostProcessEffect

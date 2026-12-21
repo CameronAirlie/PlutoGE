@@ -1,6 +1,7 @@
 #include "PlutoGE/ui/postprocess/PostProcessViews.h"
 
 #include "PlutoGE/render/postprocess/IPostProcessEffect.h"
+#include "PlutoGE/ui/AssetReferencePicker.h"
 #include "PlutoGE/ui/EditorIcons.h"
 #include "PlutoGE/ui/EditorTheme.h"
 #include "PlutoGE/ui/EditorWidgets.h"
@@ -406,7 +407,8 @@ namespace PlutoGE::ui::postprocess
         }
 
         // One table per heading the effect groups its parameters under (IPostProcessEffect::GetParameterInfo).
-        void DrawParameters(const assets::PostProcessEffectAsset &effect, int effectIndex, std::vector<Edit> &edits)
+        void DrawParameters(const assets::PostProcessEffectAsset &effect, int effectIndex, const assets::Project *project,
+                            std::vector<Edit> &edits)
         {
             // A preset saved before the effect gained a setting lacks it: show the effect's full list, as the effect
             // reads the stored one, so the new setting can be found and changed. Edits address settings by name.
@@ -461,7 +463,15 @@ namespace PlutoGE::ui::postprocess
                 ImGui::TableSetColumnIndex(1);
                 ImGui::SetNextItemWidth(-FLT_MIN);
                 render::PostProcessParameter edited = parameter;
-                if (ParameterControl(edited))
+                if (info && info->textureAsset)
+                {
+                    // A texture asset; the empty choice is the effect's built-in default.
+                    ProjectAssetPickerOptions options;
+                    options.noneLabel = "Default";
+                    if (RenderProjectAssetPicker("##Texture", project, assets::ProjectAssetType::Texture, edited.value, options))
+                        edits.push_back(setValue(parameter.name, edited.value));
+                }
+                else if (ParameterControl(edited))
                     edits.push_back(setValue(parameter.name, edited.value));
 
                 ImGui::TableSetColumnIndex(2);
@@ -565,7 +575,7 @@ namespace PlutoGE::ui::postprocess
             if (effect.parameters.empty())
                 ImGui::TextDisabled("This effect has no settings.");
             else
-                DrawParameters(effect, index, edits);
+                DrawParameters(effect, index, state.project, edits);
             DrawSummary(session, state, effect);
         }
     }

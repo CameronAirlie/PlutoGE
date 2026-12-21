@@ -150,7 +150,6 @@ namespace PlutoGE::render
         addPostProcess(BasicPostProcessEffectType::FXAA, "FXAA");
         addPostProcess(BasicPostProcessEffectType::ColorGrading, "ColorGrading");
         addPostProcess(BasicPostProcessEffectType::ChromaticAberration, "ChromaticAberration");
-        addPostProcess(BasicPostProcessEffectType::LensFlare, "LensFlare");
         addPostProcess(BasicPostProcessEffectType::MotionBlur, "MotionBlur");
         addPostProcess(BasicPostProcessEffectType::DepthOfField, "DepthOfField");
         addPostProcess(BasicPostProcessEffectType::TAA, "TAA");
@@ -173,6 +172,12 @@ namespace PlutoGE::render
         for (std::size_t index = 0; index < bloomModules.size(); ++index)
             result.bloom[index] = {.vertex = Load(bloomModules[index], "vertex"),
                                    .fragment = Load(bloomModules[index], "fragment")};
+        constexpr std::array<std::string_view, 6> lensFlareModules{
+            "LensFlarePrefilter", "LensFlareDownsample", "LensFlareSprites", "LensFlareStreak", "LensFlareGhosts",
+            "LensFlareComposite"};
+        for (std::size_t index = 0; index < lensFlareModules.size(); ++index)
+            result.lensFlare[index] = {.vertex = Load(lensFlareModules[index], "vertex"),
+                                       .fragment = Load(lensFlareModules[index], "fragment")};
         constexpr std::array<std::string_view, 3> ssaoModules{
             "SSAO", "SSAOResolve", "SSAOHorizon"};
         for (std::size_t index = 0; index < ssaoModules.size(); ++index)

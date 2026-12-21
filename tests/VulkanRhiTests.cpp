@@ -54,6 +54,7 @@
 #include "DecalRenderingChecks.h"
 #include "AnisotropyRenderingChecks.h"
 #include "AutoExposureChecks.h"
+#include "LensFlareChecks.h"
 #include "SeeThroughRenderingChecks.h"
 #include "PlutoGE/render/BasicRenderer.h"
 #include "PlutoGE/render/rhi/vulkan/VulkanDevice.h"
@@ -283,7 +284,6 @@ int main(int argc, char **argv)
         loadPostProcess(BasicPostProcessEffectType::FXAA, "FXAA");
         loadPostProcess(BasicPostProcessEffectType::ColorGrading, "ColorGrading");
         loadPostProcess(BasicPostProcessEffectType::ChromaticAberration, "ChromaticAberration");
-        loadPostProcess(BasicPostProcessEffectType::LensFlare, "LensFlare");
         loadPostProcess(BasicPostProcessEffectType::MotionBlur, "MotionBlur");
         // The shipped package fuses tone and color passes; other checks here compare against separate passes.
         if (argc > 1 && std::string_view(argv[1]) == "--post-pass-fusion")
@@ -295,6 +295,11 @@ int main(int argc, char **argv)
             shaders.bloom[index].vertex.spirv = ReadSpirv((std::string(bloomModules[index]) + ".vertex.spv").c_str());
             shaders.bloom[index].fragment.spirv = ReadSpirv((std::string(bloomModules[index]) + ".fragment.spv").c_str());
         }
+        constexpr std::array<const char *, 6> lensFlareModules{
+            "LensFlarePrefilter", "LensFlareDownsample", "LensFlareSprites", "LensFlareStreak", "LensFlareGhosts",
+            "LensFlareComposite"};
+        for (std::size_t index = 0; index < lensFlareModules.size(); ++index)
+            shaders.lensFlare[index] = spirvPass(lensFlareModules[index]);
         shaders.indirectFragments[0].spirv = ReadSpirv("BasicLitIndirect.fragment.spv");
         shaders.indirectFragments[1].spirv = ReadSpirv("BasicLitStandardIndirect.fragment.spv");
         shaders.ssaoDenoise.vertex.spirv=ReadSpirv("SSAODenoise.vertex.spv");
@@ -749,6 +754,11 @@ int main(int argc, char **argv)
         if (argc > 1 && std::string_view(argv[1]) == "--auto-exposure")
         {
             CheckAutoExposureHistogram(renderer, [&](auto texture) { return device.ReadTextureRgba8(texture); });
+            return 0;
+        }
+        if (argc > 1 && std::string_view(argv[1]) == "--lens-flare")
+        {
+            CheckLensFlare(renderer, device, [&](auto texture) { return device.ReadTextureRgba8(texture); });
             return 0;
         }
         if (argc > 1 && std::string_view(argv[1]) == "--decals-only")

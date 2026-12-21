@@ -23,6 +23,7 @@
 #include "PlutoGE/render/Mesh.h"
 #include "PlutoGE/render/RenderSceneFrontend.h"
 #include "PlutoGE/render/RhiPostProcessAdapter.h"
+#include "PlutoGE/render/postprocess/LensFlareEffect.h"
 #include "PlutoGE/render/Texture.h"
 #include "PlutoGE/render/postprocess/IPostProcessEffect.h"
 #include "PlutoGE/render/RenderTexture.h"
@@ -2700,6 +2701,11 @@ namespace PlutoGE::render
                 continue;
             if (auto adapted = AdaptPostProcessEffect(*effect, cameraData.nearPlane, cameraData.farPlane))
             {
+                // The lens flare's cookie, uploaded like a light cookie (sRGB colour).
+                if (const auto *flare = dynamic_cast<const LensFlareEffect *>(effect))
+                    if (const auto *cookie = flare->GetCookieTexture())
+                        adapted->texture = uploadTexture(cookie, rhi::Format::R8G8B8A8Srgb, TextureCacheKind::Srgb,
+                                                         "Lens flare cookie");
                 basicEffects.push_back(std::move(*adapted));
             }
         }

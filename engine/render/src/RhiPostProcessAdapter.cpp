@@ -19,6 +19,8 @@
 #include "PlutoGE/render/postprocess/SSREffect.h"
 #include "PlutoGE/render/postprocess/SceneCompositeEffect.h"
 
+#include <glm/trigonometric.hpp>
+
 #include <algorithm>
 #include <array>
 
@@ -111,9 +113,17 @@ namespace PlutoGE::render
         {
             return AdaptTyped<LensFlareEffect>(effect, [](const LensFlareEffect &typed)
             {
-                const auto settings = typed.GetSettings();
+                // Lanes as LensFlare.slang lists them; the renderer fills 4.w, 6.w and 7.
+                const auto &s = typed.GetSettings();
                 BasicPostProcessEffect result{BasicPostProcessEffectType::LensFlare};
-                result.parameters[0] = {settings.intensity, settings.threshold, settings.scale, settings.ghostDispersal};
+                result.parameters[0] = {s.intensity, s.threshold, s.softKnee, s.cookieSize};
+                result.parameters[1] = {s.ghostIntensity, s.ghostSpacing, s.ghostChromaticShift, s.edgeFade};
+                result.parameters[2] = {s.haloIntensity, s.haloRadius, s.haloWidth, s.haloChromaticShift};
+                result.parameters[3] = {s.streakIntensity, s.streakLength, glm::radians(s.streakAngleDegrees),
+                                        glm::radians(s.cookieRotationDegrees)};
+                result.parameters[4] = glm::vec4(s.streakTint, 0.0f);
+                result.parameters[5] = glm::vec4(s.tint, static_cast<float>(s.apertureBlades));
+                result.parameters[6] = {s.bladeRoundness, 0.0f, 0.0f, 0.0f};
                 return result;
             });
         }

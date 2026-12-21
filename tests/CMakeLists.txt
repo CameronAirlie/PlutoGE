@@ -241,6 +241,7 @@ add_test(NAME PlutoGEVulkanPrepassedCoverageTests COMMAND PlutoGEVulkanRhiTests 
 add_test(NAME PlutoGEVulkanTransparencyTests COMMAND PlutoGEVulkanRhiTests --transparency-only)
 add_test(NAME PlutoGEVulkanTerrainLayerTests COMMAND PlutoGEVulkanRhiTests --terrain-layers)
 add_test(NAME PlutoGEVulkanIblTests COMMAND PlutoGEVulkanRhiTests --ibl-only)
+add_test(NAME PlutoGEVulkanLensFlareTests COMMAND PlutoGEVulkanRhiTests --lens-flare)
 add_test(NAME PlutoGEVulkanOcclusionTests COMMAND PlutoGEVulkanRhiTests --occlusion)
 # Screen-space outlines (OutlineComponent, editor selection): the pass itself, then the scene renderer path.
 add_test(NAME PlutoGEVulkanScreenOutlineTests COMMAND PlutoGEVulkanRhiTests --screen-outline)

@@ -1747,6 +1747,32 @@ namespace PlutoGE::render
                 bloomDescriptor.debugName = bloomNames[index];
                 m_bloomPipelines[index] = rhi::GraphicsPipeline(device, device.CreateGraphicsPipeline(bloomDescriptor));
             }
+            constexpr std::array<const char *, 6> lensFlareNames{
+                "Lens flare prefilter", "Lens flare downsample", "Lens flare sprites", "Lens flare streak",
+                "Lens flare ghosts", "Lens flare composite"};
+            for (std::size_t index = 0; index < m_lensFlarePipelines.size(); ++index)
+            {
+                const auto &stage = shaders.lensFlare[index];
+                if (stage.vertex.spirv.empty() || stage.fragment.spirv.empty())
+                    continue;
+                rhi::GraphicsPipelineDescriptor flare;
+                flare.vertexShader = stage.vertex;
+                flare.fragmentShader = stage.fragment;
+                flare.depthFormat = rhi::Format::Undefined;
+                // Every stage declares the same set (LensFlare.slang), and Vulkan wants each declared slot bound.
+                flare.resourceBindings = {{0, 0, 0, rhi::ResourceBindingType::UniformBuffer, rhi::ShaderStageMask::AllGraphics}};
+                for (const std::uint32_t slot : {1u, 7u, 8u, 9u})
+                    flare.resourceBindings.push_back(
+                        {slot, 0, slot, rhi::ResourceBindingType::SampledTexture, rhi::ShaderStageMask::AllGraphics});
+                flare.cullMode = rhi::CullMode::None;
+                flare.depthTest = false;
+                flare.depthWrite = false;
+                flare.colorFormat = rhi::Format::R16G16B16A16Float;
+                // The sprites add up (premultiplied blend, alpha 0).
+                flare.blend.enabled = index == 2;
+                flare.debugName = lensFlareNames[index];
+                m_lensFlarePipelines[index] = rhi::GraphicsPipeline(device, device.CreateGraphicsPipeline(flare));
+            }
             if (!shaders.vctCompute[0].spirv.empty())
             {
                 rhi::ComputePipelineDescriptor compute;
@@ -2017,6 +2043,7 @@ namespace PlutoGE::render
                     {sizeof(FogMediaParameters), rhi::BufferUsage::Uniform, "No fog media", /*immutable=*/true}, Bytes(noMedia)));
             }
             m_postProcessResourcePool = std::make_unique<PostProcessResourcePool>(device);
+            m_lensFlareResourcePool = std::make_unique<PostProcessResourcePool>(device);
 
             constexpr std::array<std::uint8_t, 4> neutralBaseColor = {255, 255, 255, 255};
             m_fallbackTexture = rhi::Texture(device, device.CreateTexture({1, 1, rhi::Format::R8G8B8A8Srgb, rhi::TextureUsage::Sampled, "BasicRenderer neutral base color"}, Bytes(std::span(neutralBaseColor))));
@@ -2073,6 +2100,8 @@ namespace PlutoGE::render
             m_shadowSampler = rhi::Sampler(device, device.CreateSampler({false, false, "BasicRenderer shadow sampler"}));
             m_vctVolumeSampler = rhi::Sampler(device, device.CreateSampler(
                                                           {true, false, "VCT volume sampler", true}));
+            m_lensFlareCookieSampler = rhi::Sampler(device, device.CreateSampler(
+                {.linearFiltering = true, .repeat = false, .debugName = "Lens flare cookie sampler", .mipFiltering = true}));
             return true;
         }
         catch (...)
@@ -2262,7 +2291,11 @@ namespace PlutoGE::render
         m_fogMediaBuffers.clear();
         m_fogDdgiBuffers.clear();
         m_postProcessResourcePool.reset();
+        m_lensFlareResourcePool.reset();
+        m_lensFlareCookieSampler.Reset();
         for (auto &pipeline : m_bloomPipelines)
+            pipeline.Reset();
+        for (auto &pipeline : m_lensFlarePipelines)
             pipeline.Reset();
         for (auto &pipeline : m_autoExposureHistogramPipelines)
             pipeline.Reset();
@@ -6478,6 +6511,11 @@ namespace PlutoGE::render
                 m_outputColor = RenderAutoExposure(m_outputColor, effect, commands, targetIndex);
                 continue;
             }
+            if (effect.type == BasicPostProcessEffectType::LensFlare)
+            {
+                m_outputColor = RenderLensFlare(m_outputColor, effect);
+                continue;
+            }
             if (effect.type == BasicPostProcessEffectType::SSAO)
             {
                 m_outputColor = RenderSsao(m_outputColor, effect, commands);
@@ -8621,6 +8659,124 @@ namespace PlutoGE::render
         executor.Execute(graph, compiled, *m_postProcessResourcePool,
                          m_postProcessWidth, m_postProcessHeight);
         return m_postProcessResourcePool->Get(result);
+    }
+
+    rhi::TextureHandle BasicRenderer::RenderLensFlare(rhi::TextureHandle source, const BasicPostProcessEffect &effect)
+    {
+        if (!source || !m_lensFlareResourcePool || m_postProcessWidth == 0 || m_postProcessHeight == 0 ||
+            std::ranges::any_of(m_lensFlarePipelines, [](const auto &pipeline) { return !pipeline; }))
+            return source;
+        const bool streaks = effect.parameters[3].x > 0.0f && effect.parameters[3].y > 0.0f;
+        constexpr std::uint32_t kStreakPasses = 4;
+        constexpr auto Format = rhi::Format::R16G16B16A16Float;
+        using Semantic = PostProcessPassDescriptor::InputSemantic;
+
+        PostProcessGraph graph;
+        const auto scene = graph.AddResource({.name = "Lens flare scene", .lifetime = PostProcessResourceLifetime::External});
+        const auto bright = graph.AddResource({.name = "Lens flare bright", .format = Format, .widthScale = 0.25f, .heightScale = 0.25f});
+        const auto spriteGrid = graph.AddResource({.name = "Lens flare sprite grid", .format = Format, .widthScale = 0.125f, .heightScale = 0.125f});
+        const auto sprites = graph.AddResource({.name = "Lens flare sprites", .format = Format, .widthScale = 0.25f, .heightScale = 0.25f});
+        const auto flare = graph.AddResource({.name = "Lens flare", .format = Format, .widthScale = 0.25f, .heightScale = 0.25f});
+        const auto result = graph.AddResource({.name = "Lens flare result", .format = Format});
+        graph.AddPass({.name = "Lens flare prefilter", .implementation = "prefilter", .inputs = {{Semantic::SceneColor, scene}}, .writes = {bright}});
+        graph.AddPass({.name = "Lens flare downsample", .implementation = "downsample", .inputs = {{Semantic::SceneColor, bright}}, .writes = {spriteGrid}});
+        graph.AddPass({.name = "Lens flare sprites", .implementation = "sprites", .inputs = {{Semantic::SceneColor, spriteGrid}}, .writes = {sprites}});
+        // Without streaks, the ghosts pass binds the bright image in their slot and ignores it.
+        auto streak = bright;
+        if (streaks)
+            for (std::uint32_t index = 0; index < kStreakPasses; ++index)
+            {
+                const auto output = graph.AddResource({.name = "Lens flare streak " + std::to_string(index), .format = Format,
+                                                       .widthScale = 0.25f, .heightScale = 0.25f});
+                graph.AddPass({.name = "Lens flare streak " + std::to_string(index), .implementation = "streak",
+                               .inputs = {{Semantic::SceneColor, streak}}, .writes = {output}});
+                streak = output;
+            }
+        graph.AddPass({.name = "Lens flare ghosts", .implementation = "ghosts",
+                       .inputs = {{Semantic::SceneColor, bright}, {Semantic::Auxiliary0, sprites}, {Semantic::Auxiliary1, streak}},
+                       .writes = {flare}});
+        graph.AddPass({.name = "Lens flare composite", .implementation = "composite",
+                       .inputs = {{Semantic::SceneColor, scene}, {Semantic::Auxiliary0, flare}}, .writes = {result}});
+
+        const auto compiled = graph.Compile();
+        m_lensFlareResourcePool->Prepare(graph, compiled, m_postProcessWidth, m_postProcessHeight);
+        m_lensFlareResourcePool->Import(scene, source);
+        const auto scaled = [&](float scale)
+        {
+            return glm::uvec2((std::max)(1u, static_cast<std::uint32_t>(std::ceil(m_postProcessWidth * scale))),
+                              (std::max)(1u, static_cast<std::uint32_t>(std::ceil(m_postProcessHeight * scale))));
+        };
+        const auto texelOf = [](glm::uvec2 size) { return glm::vec2(1.0f) / glm::vec2(size); };
+        const auto quarter = scaled(0.25f), eighth = scaled(0.125f);
+        const bool cookie = static_cast<bool>(effect.texture);
+        std::uint32_t streakPass = 0;
+
+        PostProcessGraphExecutor executor;
+        const auto registerStage = [&](const char *name, std::size_t pipelineIndex)
+        {
+            executor.Register(name, [&, name, pipelineIndex](const PostProcessPassContext &context)
+            {
+                auto lanes = effect.parameters;
+                lanes[4].w = cookie ? 1.0f : 0.0f;
+                lanes[6].w = static_cast<float>(m_postProcessWidth) / static_cast<float>(m_postProcessHeight);
+                const std::string_view stage = name;
+                if (stage == "prefilter")
+                    lanes[7] = glm::vec4(texelOf({m_postProcessWidth, m_postProcessHeight}), 0.0f, 0.0f);
+                else if (stage == "sprites")
+                    lanes[7] = glm::vec4(0.0f, 0.0f, static_cast<float>(eighth.x), static_cast<float>(eighth.y));
+                else if (stage == "streak")
+                    lanes[7] = glm::vec4(texelOf(quarter), std::pow(4.0f, static_cast<float>(streakPass++)), 0.0f);
+                else if (stage == "ghosts")
+                    lanes[7] = glm::vec4(0.0f, 0.0f, streaks ? 1.0f : 0.0f, 0.0f);
+                else if (stage == "composite")
+                    lanes[7] = glm::vec4(texelOf(quarter), 0.0f, 0.0f);
+                const BasicPostProcessParameters parameters{
+                    effect.exposure, (std::max)(effect.gamma, 0.001f), 1u, effect.quality,
+                    glm::vec2(1.0f / static_cast<float>(context.width), 1.0f / static_cast<float>(context.height)),
+                    static_cast<float>((m_frameIndex % 4096u) * (1.0 / 60.0)),
+                    m_device->UsesZeroToOneClipDepth() ? 1u : 0u, lanes,
+                    m_inverseViewProjection, m_postProcessView, m_postProcessProjection,
+                    m_postProcessCameraPosition, effect.worldToLocal};
+                auto &buffer = AcquirePostProcessBuffer(m_postProcessBufferCursor++);
+                m_device->UpdateBuffer(buffer.Get(), 0, Bytes(parameters));
+                rhi::RenderingInfo info;
+                info.colorAttachments.assign(context.outputs.begin(), context.outputs.end());
+                info.width = context.width;
+                info.height = context.height;
+                info.clearDepth = false;
+                info.clearColorValue[3] = 0.0f;
+                auto &commands = m_device->GetImmediateContext();
+                commands.BeginRendering(info);
+                try
+                {
+                    commands.BindPipeline(m_lensFlarePipelines[pipelineIndex].Get());
+                    commands.BindUniformBuffer(0, buffer.Get());
+                    // Every declared slot is bound; passes that do not read one get the scene input there.
+                    const auto first = context.inputs.front().texture;
+                    for (const std::uint32_t slot : {1u, 7u, 8u})
+                    {
+                        const auto input = std::ranges::find(context.inputs, slot, &ResolvedPostProcessInput::slot);
+                        commands.BindTexture(slot, input != context.inputs.end() ? input->texture : first, m_screenSampler.Get());
+                    }
+                    commands.BindTexture(9, cookie ? effect.texture : m_fallbackTexture.Get(), m_lensFlareCookieSampler.Get());
+                    commands.Draw(stage == "sprites" ? 6u * eighth.x * eighth.y : 3u);
+                    commands.EndRendering();
+                }
+                catch (...)
+                {
+                    commands.EndRendering();
+                    throw;
+                }
+            });
+        };
+        registerStage("prefilter", 0);
+        registerStage("downsample", 1);
+        registerStage("sprites", 2);
+        registerStage("streak", 3);
+        registerStage("ghosts", 4);
+        registerStage("composite", 5);
+        executor.Execute(graph, compiled, *m_lensFlareResourcePool, m_postProcessWidth, m_postProcessHeight);
+        return m_lensFlareResourcePool->Get(result);
     }
 
     void BasicTerrainLayers::SetGroundCover(std::span<const TerrainGroundCover> covers)

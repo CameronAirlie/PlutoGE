@@ -41,7 +41,7 @@ graphics driver is still required at runtime.
 | Animation | Skeletal deformation, including the [Vulkan GPU skinning path](dev/vulkan-skinning.md) |
 | Directional shadows | VSM by default in RHI lighting; explicit Cascaded mode remains available |
 | Local lights | Point/spot lighting and shadow paths; see [physical local lights](physical-local-lights.md) and [point filtering](point-shadow-filtering.md) |
-| RHI post-processing | Tone mapping, gamma, FXAA, color grading, chromatic aberration, bloom, lens flare, motion blur, depth of field, TAA, auto exposure, SSAO (including the LSAO alias), [SSGI](SSGI.md), SSR, volumetric fog, scene composite and [DDGI](DDGI.md) |
+| RHI post-processing | Tone mapping, gamma, FXAA, color grading, chromatic aberration, bloom, [lens flare](LENS_FLARE.md), motion blur, depth of field, TAA, auto exposure, SSAO (including the LSAO alias), [SSGI](SSGI.md), SSR, volumetric fog, scene composite and [DDGI](DDGI.md) |
 | Dynamic GI | [DDGI probes](DDGI.md) traced through the voxel scene, and [screen-space GI](SSGI.md); both replace the occluded share of the ambient diffuse light |
 | Baked lighting | [Lightmaps](BAKED_LIGHTING.md) for static geometry (shadows and GI), Realtime/Mixed/Baked light modes and a per-scene Realtime/Baked lighting mode; [ambient volumes](ambient-probe-grids.md) for moving objects |
 | Voxel scene | Voxelized scene DDGI rays march, with an optional [secondary bounce](vct-secondary-bounce.md); Voxel Cone Traced GI was retired and saved stacks load DDGI |

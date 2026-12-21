@@ -121,6 +121,7 @@ namespace PlutoGE::ui
             };
             if (tab("Effects", Tab::Effects))
             {
+                m_effects.project = EditorShell::GetInstance().GetProject();
                 postprocess::DrawEffectsView(*m_session, m_effects, m_analysis);
                 ImGui::EndTabItem();
             }

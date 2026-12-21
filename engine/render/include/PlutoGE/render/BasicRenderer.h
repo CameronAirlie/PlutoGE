@@ -458,6 +458,8 @@ namespace PlutoGE::render
                    static_cast<std::size_t>(BasicPostProcessEffectType::Count)>
             postProcess;
         std::array<BasicPostProcessShaderPackage, 4> bloom;
+        // Lens flare (LensFlare.slang): prefilter, sprite downsample, cookie sprites, streak, ghosts, composite.
+        std::array<BasicPostProcessShaderPackage, 6> lensFlare;
         std::array<BasicPostProcessShaderPackage, 2> autoExposure;
         // Histogram metering (AutoExposureHistogram.slang): clear, build. Without them Histogram meters as Average.
         std::array<rhi::ComputePipelineDescriptor::ShaderCode, 2> autoExposureHistogram;
@@ -1411,6 +1413,9 @@ namespace PlutoGE::render
         // Volumetric trace resolution; 1 retains the full-resolution reference.
         std::uint32_t volumetricResolutionDivisor = 2;
         std::shared_ptr<const OceanParameters> ocean;
+        // LensFlare: the cookie (RhiSceneRenderer uploads LensFlareEffect::GetCookieTexture). Without one the flare
+        // draws its default aperture.
+        rhi::TextureHandle texture;
     };
 
     // The geometry outputs one effect needs with its settings; InputsFor its type covers every setting.
@@ -2057,6 +2062,8 @@ namespace PlutoGE::render
         // when bloom cannot run).
         [[nodiscard]] rhi::TextureHandle RenderBloom(rhi::TextureHandle source,
                                                      const BasicPostProcessEffect &effect, bool composite = true);
+        // The image-based lens flare (docs/LENS_FLARE.md). Returns the source unchanged when its pipelines are missing.
+        [[nodiscard]] rhi::TextureHandle RenderLensFlare(rhi::TextureHandle source, const BasicPostProcessEffect &effect);
         // With `meteredExposure`, only meters: stores the 1x1 exposure texture there (null when exposure cannot run)
         // and returns the source unchanged. `bloomGlow`: a glow not yet composited into the source, which the meter adds
         // to what it measures.
@@ -2444,6 +2451,11 @@ namespace PlutoGE::render
         std::array<rhi::Texture, 2> m_taaDepthHistoryTargets; // Layered NDC depth beside RGBA16F colour history.
         rhi::TextureHandle m_outputCoverage;
         std::array<rhi::GraphicsPipeline, 4> m_bloomPipelines;
+        std::array<rhi::GraphicsPipeline, 6> m_lensFlarePipelines;
+        // The flare's own transients: sharing Bloom's pool would hand Bloom's result (the flare's input) back out as
+        // the flare's output.
+        std::unique_ptr<PostProcessResourcePool> m_lensFlareResourcePool;
+        rhi::Sampler m_lensFlareCookieSampler;
         std::array<rhi::GraphicsPipeline, 2> m_autoExposurePipelines;
         // Histogram metering: clear and build pipelines and the bins (AutoExposureConfig.h).
         std::array<rhi::GraphicsPipeline, 2> m_autoExposureHistogramPipelines;

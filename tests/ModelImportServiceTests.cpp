@@ -726,6 +726,49 @@ Connections: {
         Require(!service.Import(project, request, result, &error) && error.find("provenance") != std::string::npos,
                 "Authored output collision was not reported");
         Require(Snapshot(scratch.root / "Assets").at("Other.plutomesh") == "authored-content", "Authored file overwritten");
+        {
+            // Copies of this import's own outputs lying where it publishes, with no record that it wrote them (an
+            // earlier import's files copied there): identical ones are taken over; differing ones are all listed and
+            // kept.
+            Scratch adopt;
+            assets::Project adoptProject(adopt.root / "Adopt.plutoproject", assets::ProjectManifest{});
+            Write(adopt.root / "Assets/Robot.fbx", fixture);
+            assetimport::ModelImportRequest adoptRequest;
+            adoptRequest.sourceReference = "project://Robot.fbx";
+            assetimport::ModelImportResult adoptResult;
+            Require(service.Import(adoptProject, adoptRequest, adoptResult, &error), "Adoption fixture import failed: " + error);
+            const auto imported = Snapshot(adopt.root / "Assets");
+            const auto sourceMetadataBytes = imported.at("Robot.fbx.plutometa");
+            const auto forget = [&]
+            {
+                // The manifest goes and the source's metadata keeps only its identity; the files it wrote stay.
+                std::filesystem::remove(adopt.root / "Assets/Robot.plutomodel");
+                std::istringstream lines(sourceMetadataBytes);
+                std::string line, identity;
+                for (int index = 0; index < 3 && std::getline(lines, line); ++index) identity += line + "\n";
+                Write(adopt.root / "Assets/Robot.fbx.plutometa", identity);
+                std::error_code ignored;
+                std::filesystem::remove_all(adopt.root / "Library", ignored);
+            };
+            forget();
+            Require(service.Import(adoptProject, adoptRequest, adoptResult, &error),
+                    "Identical unrecorded outputs were not taken over: " + error);
+            for (const auto &[name, bytes] : imported)
+                if (name != "Robot.fbx.plutometa")
+                    Require(Snapshot(adopt.root / "Assets").at(name) == bytes, "Taking over identical outputs changed " + name);
+            std::vector<std::string> materials;
+            for (const auto &[name, bytes] : imported)
+                if (name.ends_with(".plutomaterial")) materials.push_back(name);
+            Require(!materials.empty(), "Adoption fixture wrote no materials");
+            forget();
+            for (const auto &name : materials) Write(adopt.root / "Assets" / name, "someone's own material");
+            Require(!service.Import(adoptProject, adoptRequest, adoptResult, &error) && error.find("provenance") != std::string::npos &&
+                    error.find(std::to_string(materials.size()) + " file(s)") != std::string::npos &&
+                    error.find(std::filesystem::path(materials.front()).filename().string()) != std::string::npos,
+                    "Differing unrecorded outputs were not all reported: " + error);
+            for (const auto &name : materials)
+                Require(Snapshot(adopt.root / "Assets").at(name) == "someone's own material", "Unrecorded file overwritten: " + name);
+        }
         for (const auto &entry : std::filesystem::directory_iterator(scratch.root / ".pluto-import-transactions"))
             Require(false, "Import staging leaked after completion: " + entry.path().string());
         for (const auto extractionVersion : {1u, 2u})

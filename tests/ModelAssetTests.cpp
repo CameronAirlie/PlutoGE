@@ -189,6 +189,25 @@ int main()
     std::ofstream(packageRoot / "Robot.plutomodel") << "canonical";
     assert(FindModelManifestPath(project, sourceReference) == packageRoot / "Robot.plutomodel");
 
+    // Versions 1/2: a source an older importer published into Imported/<stem> keeps publishing there while it has no
+    // manifest beside it, so reimports replace the outputs scenes reference instead of starting a second copy.
+    std::filesystem::remove(packageRoot / "Robot.plutomodel");
+    ModelAsset ownedLegacy{.sourceReference = sourceReference};
+    assert(SaveModelAsset(legacyManifest.string(), ownedLegacy, &error));
+    assert(GetModelArtifactDirectory(project, sourceReference) == legacyManifest.parent_path());
+    assert(GetModelManifestPath(project, sourceReference) == legacyManifest);
+    assert(FindModelManifestPath(project, sourceReference) == legacyManifest);
+    project.GetManifest().assetPipelineVersion = 3; // Library storage keeps its own layout.
+    assert(GetModelArtifactDirectory(project, sourceReference) == packageRoot);
+    project.GetManifest().assetPipelineVersion = 1;
+    std::ofstream(legacyManifest, std::ios::trunc) << "unreadable";
+    assert(GetModelArtifactDirectory(project, sourceReference) == packageRoot); // only a manifest it can read and owns
+    assert(SaveModelAsset(legacyManifest.string(), otherOwner, &error));
+    assert(GetModelArtifactDirectory(project, sourceReference) == packageRoot);
+    assert(SaveModelAsset(legacyManifest.string(), ownedLegacy, &error));
+    std::ofstream(packageRoot / "Robot.plutomodel") << "canonical";
+    assert(GetModelArtifactDirectory(project, sourceReference) == packageRoot); // a manifest beside the source wins
+
     std::filesystem::remove(path);
     std::filesystem::remove_all(projectRoot);
     return 0;

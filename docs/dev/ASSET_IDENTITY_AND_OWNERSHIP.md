@@ -238,3 +238,9 @@ Project version 4 is an explicit format opt-in for affine scenes. New projects s
 This is a scene representation prerequisite, not generated hierarchy placement. Source/node linkage distinct from scene EntityID, draw-time static binding compensation, animated/skinned ownership, override reconciliation and interactive rendering/physics acceptance remain outstanding. Do not enable generated placement or claim shear-correct collision/gizmo behavior solely because serialization passes.
 
 Validation for the affine slice: editor/runtime/CLI and the asset verification graph built successfully; all 25 focused regressions passed in 6.96 seconds. Prefab cache entries now include the effective project format policy, preventing a cached version-4 affine variant from bypassing compatibility checks in a later older project context. No existing project was converted.
+
+## Legacy Imported/ output directory on reimport — 21 December 2026
+
+Projects with asset pipeline version 1 or 2 whose model was first imported into the legacy `Assets/Imported/<stem>/` package (no manifest beside the source) now reimport into that same directory. `GetModelArtifactDirectory` chooses it only when the manifest there parses and its owner matches the source (source asset ID, else source reference or an equivalent path); a canonical manifest beside the source still wins, and version 3+ projects are unchanged. Before this, reimport wrote beside the source, where earlier stray copies (such as materials the mesh's binding overrides point at) made the provenance check refuse the import.
+
+The provenance check now treats an existing destination whose bytes equal the staged output as no conflict, and reports every remaining conflict at once with a count, the first few names and the folder, instead of only the first file. It still never overwrites unclaimed content.

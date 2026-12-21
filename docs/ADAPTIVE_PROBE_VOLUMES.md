@@ -96,7 +96,11 @@ smaller box and a finer spacing. Interiors are cheap: an eight-room corridor at 
   3^depth per axis, each the brick index with its level in the top two bits. Bricks are aligned to their own size, so
   the level places the brick without reading its record. Then the brick's eight probes around the receiver are
   sampled as grid probes are: probes behind the receiver and occluded probes are rejected (distance-only visibility,
-  the grids' path without hit normals), and the rest are weighted trilinearly and by facing.
+  the grids' path without hit normals), and the rest are weighted trilinearly and by facing. Where that rejects all
+  eight, a relaxed pass runs: a probe is occluded only if the receiver lies beyond all four ray hits of its octahedral
+  cell. Beside an edge (a cornice, a window frame) the strict test's triangle between one near and three far hits
+  passes in front of a wall the probe does see, and open facades went black in hard-edged triangles. A wall all four
+  rays hit still hides what is behind it, and a receiver no probe sees is still dark.
 - **Composition.** `sampleDiffuseGrid` composites the grid volumes first, most specific first; the adaptive volume
   fills the coverage they leave, faded over its blend distance at the box's faces. `selectDiffuseVolume` reports it as
   volume `PLUTO_AMBIENT_PROBE_VOLUMES`, so every path that tests for a volume (the deferred probe resolve, reflection

@@ -198,6 +198,15 @@ inline void CheckAdaptiveProbeRendering(PlutoGE::render::rhi::IRenderDevice &dev
             probe.distances.fill(.01f);
         }));
         require(glm::length(center(image())) < .01f, "Adaptive probes leak through their visibility walls" + path);
+        // Beside an edge (a cornice, a window frame) most of a probe's rays stop close while the rest reach the wall:
+        // here three rays in every four stop a centimetre away. Strict visibility can reject every probe there; the
+        // receiver must still take light, not go black (AdaptiveProbeSampling.slang's relaxed pass).
+        adaptive->SetBakedVolume(filled([&](glm::vec3 position, scene::AdaptiveProbe &probe) {
+            probe.sh[0] = field(position);
+            for (std::size_t ray = 0; ray < probe.distances.size(); ++ray)
+                probe.distances[ray] = (ray % 8) % 2 == 1 && (ray / 8) % 2 == 1 ? 100.0f : .01f;
+        }));
+        require(center(image()).g > .5f * center(adaptiveImage).g, "Adaptive probes beside an edge leave the receiver black" + path);
         adaptive->SetBakedVolume(filled([&](glm::vec3 position, scene::AdaptiveProbe &probe) {
             probe.sh[0] = field(position);
             probe.valid = false;

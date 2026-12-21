@@ -33,7 +33,12 @@ float3 adaptiveRayDirection(int2 texel)
 // Whether the receiver is in front of the geometry the probe sees along `direction`: the grids' path for probes
 // without hit normals (probeVisibility), on the probe's ray distances. The cell is clamped inside the map, so its four
 // corners never wrap.
-float adaptiveProbeVisibility(int2 address, float3 direction, float receiverDistance, float bias)
+//
+// Relaxed: hidden only when the receiver is beyond all four of the cell's ray hits. Next to an edge (a cornice, a window
+// frame) the triangle between one near hit and three far ones passes in front of a wall the probe does see, so the strict
+// test can reject every probe of an open facade, which then goes black; sampleAdaptiveVolume falls back to this when the
+// strict test leaves nothing. A wall all four rays hit still hides what is behind it.
+float adaptiveProbeVisibility(int2 address, float3 direction, float receiverDistance, float bias, bool relaxed)
 {
     float2 oct = direction.xy / max(abs(direction.x) + abs(direction.y) + abs(direction.z), 0.0001);
     if (direction.z < 0)
@@ -45,6 +50,8 @@ float adaptiveProbeVisibility(int2 address, float3 direction, float receiverDist
     const float3 b = adaptiveRayDirection(cell + int2(1, 0)) * adaptiveProbeDistance(address, cell + int2(1, 0));
     const float3 c = adaptiveRayDirection(cell + int2(0, 1)) * adaptiveProbeDistance(address, cell + int2(0, 1));
     const float3 d = adaptiveRayDirection(cell + int2(1, 1)) * adaptiveProbeDistance(address, cell + int2(1, 1));
+    if (relaxed)
+        return receiverDistance <= max(max(length(a), length(b)), max(length(c), length(d))) + bias ? 1 : 0;
     const float3 planeNormal = fraction.x + fraction.y <= 1 ? cross(b-a, c-a) : cross(c-d, b-d);
     const float3 planePoint = fraction.x + fraction.y <= 1 ? a : d;
     const float denominator = dot(planeNormal, direction);
@@ -64,7 +71,10 @@ DiffuseGridSample sampleAdaptiveVolume(float3 position, float3 normal, float3 re
     float3 irradiance = float3(0);
     float4 skyVisibility = float4(0);
     float sum = 0;
-    // A real loop, as sampleDiffuseVolume's: one copy of the visibility test.
+    // Strict visibility first; the relaxed test (adaptiveProbeVisibility) only where it rejected every probe, so an
+    // open wall beside an edge never goes black while a receiver no probe can see past a wall still does.
+    // Real loops, as sampleDiffuseVolume's: one copy of the visibility test.
+    [loop] for (int pass = 0; pass < 2 && sum <= 0; ++pass)
     [loop] for (int neighbour = 0; neighbour < 8; ++neighbour) {
         const int3 corner = int3(neighbour & 1, (neighbour >> 1) & 1, neighbour >> 2);
         const int2 probe = adaptiveProbeAddress(adaptiveCellProbe(cell, corner));
@@ -76,7 +86,7 @@ DiffuseGridSample sampleAdaptiveVolume(float3 position, float3 normal, float3 re
         const float3 delta = position + receiverNormal * bias - probePosition;
         const float distance = length(delta);
         const float3 direction = delta / max(distance, 0.0001);
-        const float visibility = adaptiveProbeVisibility(probe, direction, distance, bias);
+        const float visibility = adaptiveProbeVisibility(probe, direction, distance, bias, pass == 1);
         if (visibility <= 0) continue;
         const float3 w = lerp(1 - cell.fraction, cell.fraction, float3(corner));
         const float weight = w.x * w.y * w.z * max(0.05, dot(receiverNormal, -direction)) * visibility;

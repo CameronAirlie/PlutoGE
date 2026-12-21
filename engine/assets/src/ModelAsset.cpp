@@ -42,6 +42,31 @@ namespace PlutoGE::assets
         return hash == 0 ? 1 : hash;
     }
 
+    namespace
+    {
+        // An older importer's manifest, Assets/Imported/<stem>/<stem>.plutomodel, when it parses and belongs to this
+        // source (by source identity, else by source path). Empty otherwise.
+        std::filesystem::path FindOwnedLegacyModelManifest(const Project &project, std::string_view sourceReference,
+                                                           const std::filesystem::path &sourcePath)
+        {
+            const auto legacyPath = project.GetAssetDirectoryPath() / "Imported" / sourcePath.stem() /
+                                    (sourcePath.stem().string() + ".plutomodel");
+            std::error_code error;
+            if (!content::IsRegularFile(legacyPath, error)) return {};
+            ModelAsset legacy;
+            if (!LoadModelAsset(legacyPath.string(), legacy)) return {};
+            AssetMetadata sourceMetadata;
+            if (!legacy.sourceAssetId.empty() &&
+                LoadAssetMetadata(GetAssetMetadataPath(sourcePath), sourceMetadata) == AssetMetadataStatus::Success)
+                return legacy.sourceAssetId == sourceMetadata.id ? legacyPath : std::filesystem::path{};
+            if (legacy.sourceReference.empty()) return {};
+            if (legacy.sourceReference == sourceReference) return legacyPath;
+            error.clear();
+            return std::filesystem::equivalent(project.ResolveAssetReference(legacy.sourceReference), sourcePath, error)
+                ? legacyPath : std::filesystem::path{};
+        }
+    }
+
     std::filesystem::path GetModelArtifactDirectory(const Project &project, std::string_view sourceReference)
     {
         const auto sourcePath = project.ResolveAssetReference(sourceReference);
@@ -70,7 +95,20 @@ namespace PlutoGE::assets
                 !content::IsPathWithinDirectory(selected, root))
                 throw std::runtime_error("Model output directory escapes the authored asset root.");
         }
-        return selected.empty() ? sourcePath.parent_path() : selected;
+        if (!selected.empty()) return selected;
+        // Versions 1 and 2 publish native files that scenes reference by path. A source an older importer published
+        // into Imported/<stem>/ keeps publishing there until it has a manifest beside it: moving its outputs would
+        // leave every existing reference on the old copy, and a reimport would collide with whatever already lies
+        // beside the source.
+        if (project.GetManifest().assetPipelineVersion < 3)
+        {
+            std::error_code error;
+            const auto besideSource = sourcePath.parent_path() / (sourcePath.stem().string() + ".plutomodel");
+            if (!content::IsRegularFile(besideSource, error))
+                if (const auto legacy = FindOwnedLegacyModelManifest(project, sourceReference, sourcePath); !legacy.empty())
+                    return legacy.parent_path();
+        }
+        return sourcePath.parent_path();
     }
 
     std::filesystem::path GetModelManifestPath(const Project &project, std::string_view sourceReference)

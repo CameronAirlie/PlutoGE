@@ -42,6 +42,9 @@ namespace PlutoGE::assets
     // immutable Library generation selected by persistent source metadata.
     // Version 3 optionally uses the strict MODEL_OUTPUT_DIRECTORY v1 source
     // setting to isolate virtual products from preserved legacy authored files.
+    // Versions 1/2: a source whose only manifest is an older importer's
+    // Imported/<stem>/<stem>.plutomodel (owned by it) keeps that directory, so
+    // reimports replace the outputs scenes already reference.
     std::filesystem::path GetModelArtifactDirectory(const Project &project, std::string_view sourceReference);
     std::filesystem::path GetModelManifestPath(const Project &project, std::string_view sourceReference);
     // Reads old Imported/<name> manifests only as a compatibility fallback.

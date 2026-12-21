@@ -36,6 +36,24 @@ namespace PlutoGE::assetimport
 {
     namespace
     {
+        // Whether two files hold the same bytes (sizes first, then content in chunks).
+        bool SameFileContent(const std::filesystem::path &first, const std::filesystem::path &second)
+        {
+            std::error_code error;
+            const auto size = std::filesystem::file_size(first, error);
+            if (error || std::filesystem::file_size(second, error) != size || error) return false;
+            std::ifstream a(first, std::ios::binary), b(second, std::ios::binary);
+            if (!a || !b) return false;
+            std::vector<char> left(1 << 20), right(1 << 20);
+            while (a && b)
+            {
+                a.read(left.data(), static_cast<std::streamsize>(left.size()));
+                b.read(right.data(), static_cast<std::streamsize>(right.size()));
+                if (a.gcount() != b.gcount() || !std::equal(left.begin(), left.begin() + a.gcount(), right.begin())) return false;
+            }
+            return a.eof() && b.eof();
+        }
+
         std::string LogicalReference(const assets::AssetReference &reference)
         {
             std::string text, error;
@@ -628,11 +646,26 @@ namespace PlutoGE::assetimport
             for (const auto &object : model.objects)
                 descriptors.push_back({{model.sourceAssetId, object.localId}, object.type, assets::AssetOwnership::Imported, object.name, object.reference});
             if (!validation.Replace(std::move(descriptors), errorMessage)) return false;
+            // A file already at an output's place that no previous generation wrote may be someone's own work: never
+            // replace it. One holding exactly the bytes this import writes loses nothing and is taken over (a copy of an
+            // earlier import's output, say). Every conflict is listed at once, so one fix clears them all.
+            std::vector<std::filesystem::path> unclaimed;
             for (const auto &relative : outputs)
             {
                 const auto destination = assetRoot / relative;
-                if (std::filesystem::exists(destination) && !previousOutputs.contains(projectReference(destination)))
-                    throw std::runtime_error("Import would overwrite content without generated provenance: " + destination.string());
+                if (std::filesystem::exists(destination) && !previousOutputs.contains(projectReference(destination)) &&
+                    !SameFileContent(destination, transaction.GetOutputRoot() / relative))
+                    unclaimed.push_back(destination);
+            }
+            if (!unclaimed.empty())
+            {
+                std::string message = "Import would overwrite content without generated provenance: " +
+                                      std::to_string(unclaimed.size()) + " file(s) in " + importDirectory.string() +
+                                      " were not written by this model's import, such as " + unclaimed.front().filename().string();
+                for (std::size_t index = 1; index < std::min<std::size_t>(unclaimed.size(), 3); ++index)
+                    message += ", " + unclaimed[index].filename().string();
+                message += ". Move them out of that folder (or delete them if they are stale copies), then import again.";
+                throw std::runtime_error(message);
             }
             progress("Publishing artifacts");
             if (assets::AssetDatabase::HashFile(sourcePath) != sourceHash)

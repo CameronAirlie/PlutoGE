@@ -1,5 +1,6 @@
 #pragma once
 
+#include "PlutoGE/render/Material.h"
 #include "PlutoGE/render/Mesh.h"
 #include "PlutoGE/render/RenderCommand.h"
 #include "PlutoGE/scene/TerrainBrush.h"

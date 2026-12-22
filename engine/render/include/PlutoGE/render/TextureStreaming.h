@@ -35,7 +35,9 @@ namespace PlutoGE::render
 
         // PLUTO_TEXTURE_STREAMING=1 enables, =0 disables; PLUTO_TEXTURE_STREAMING_BUDGET_MB sets budgetBytes.
         // `base` with PLUTO_TEXTURE_STREAMING (0 or 1) and PLUTO_TEXTURE_STREAMING_BUDGET_MB applied where they are set.
-        [[nodiscard]] static TextureStreamingSettings FromEnvironment(TextureStreamingSettings base = {});
+        [[nodiscard]] static TextureStreamingSettings FromEnvironment(TextureStreamingSettings base);
+        [[nodiscard]] static TextureStreamingSettings FromEnvironment()
+        { return FromEnvironment(TextureStreamingSettings{}); }
     };
 
     struct StreamedTexture

@@ -1,5 +1,7 @@
 #pragma once
 #include "PlutoGE/assets/LoadingScreenAsset.h"
+#include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>

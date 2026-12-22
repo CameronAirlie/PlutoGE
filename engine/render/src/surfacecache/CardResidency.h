@@ -69,7 +69,8 @@ namespace PlutoGE::render
             AtlasRect from, to;
         };
 
-        explicit CardResidency(const Settings &settings = {}) { Reset(settings); }
+        CardResidency() : CardResidency(Settings{}) {}
+        explicit CardResidency(const Settings &settings) { Reset(settings); }
         // Evicts everything; the atlas becomes `settings.atlasSize` square.
         void Reset(const Settings &settings);
         [[nodiscard]] const Settings &GetSettings() const noexcept { return m_settings; }

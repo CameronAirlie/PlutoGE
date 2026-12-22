@@ -2054,7 +2054,14 @@ namespace PlutoGE::render
         };
         [[nodiscard]] rhi::TextureHandle RenderFusedColor(rhi::TextureHandle source,
             std::span<const BasicPostProcessEffect> effects, rhi::ICommandContext &commands,
-            std::size_t bufferIndex, std::size_t &targetIndex, const FusedColorPrefix &prefix = {});
+            std::size_t bufferIndex, std::size_t &targetIndex, const FusedColorPrefix &prefix);
+        // An overload, not a default argument: GCC rejects `= {}` for a nested struct with member initializers here.
+        [[nodiscard]] rhi::TextureHandle RenderFusedColor(rhi::TextureHandle source,
+            std::span<const BasicPostProcessEffect> effects, rhi::ICommandContext &commands,
+            std::size_t bufferIndex, std::size_t &targetIndex)
+        {
+            return RenderFusedColor(source, effects, commands, bufferIndex, targetIndex, FusedColorPrefix{});
+        }
         [[nodiscard]] rhi::TextureHandle CompositeVolumetric(rhi::TextureHandle source,
             rhi::TextureHandle trace, std::uint32_t traceWidth, std::uint32_t traceHeight,
             rhi::ICommandContext &commands, std::size_t &targetIndex, rhi::TextureHandle oceanVolumeDepth = {});

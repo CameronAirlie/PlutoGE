@@ -335,9 +335,7 @@ add_executable(PlutoGEModelAssetTests
     ModelAssetTests.cpp
 )
 
-target_link_libraries(PlutoGEModelAssetTests PRIVATE
-    PlutoGE::Assets
-)
+pluto_link_engine(PlutoGEModelAssetTests)
 
 add_test(NAME PlutoGEModelAssetTests COMMAND PlutoGEModelAssetTests)
 

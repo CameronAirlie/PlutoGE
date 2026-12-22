@@ -42,7 +42,9 @@ namespace PlutoGE::render
         };
 
         // False without the capture shaders.
-        bool Initialize(rhi::IRenderDevice &device, const Shaders &shaders, const Settings &settings = {});
+        bool Initialize(rhi::IRenderDevice &device, const Shaders &shaders, const Settings &settings);
+        bool Initialize(rhi::IRenderDevice &device, const Shaders &shaders)
+        { return Initialize(device, shaders, Settings{}); }
         void Shutdown();
         [[nodiscard]] bool Available() const noexcept { return m_device != nullptr; }
         // A different atlas size starts over with a new atlas.

@@ -55,6 +55,8 @@ namespace PlutoGE::render
                                                       float coneSpread = 0.0f);
         // Binds `scene` with the parameters Upload returned, at `slots`.
         static void Bind(rhi::ICommandContext &commands, rhi::BufferHandle parameters, const DdgiVoxelScene &scene,
-                         Slots slots = {});
+                         Slots slots);
+        static void Bind(rhi::ICommandContext &commands, rhi::BufferHandle parameters, const DdgiVoxelScene &scene)
+        { Bind(commands, parameters, scene, Slots{}); }
     };
 }

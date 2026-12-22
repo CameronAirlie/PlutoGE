@@ -99,7 +99,9 @@ namespace PlutoGE::render
             bool operator==(const Settings &) const = default;
         };
 
-        bool Initialize(rhi::IRenderDevice &device, const Shaders &shaders, const Settings &settings = {});
+        bool Initialize(rhi::IRenderDevice &device, const Shaders &shaders, const Settings &settings);
+        bool Initialize(rhi::IRenderDevice &device, const Shaders &shaders)
+        { return Initialize(device, shaders, Settings{}); }
         void Shutdown();
         [[nodiscard]] bool Available() const noexcept { return m_device != nullptr; }
         void SetSettings(const Settings &settings);

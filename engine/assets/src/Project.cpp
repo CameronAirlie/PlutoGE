@@ -746,6 +746,8 @@ namespace PlutoGE::assets
         std::string line;
         while (std::getline(input, line))
         {
+            // Manifests saved on Windows have CRLF line endings.
+            if (!line.empty() && line.back() == '\r') line.pop_back();
             const auto tokens = SplitEscaped(line, '\t');
             if (tokens.empty())
             {

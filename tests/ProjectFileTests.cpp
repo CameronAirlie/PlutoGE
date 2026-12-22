@@ -91,6 +91,23 @@ int main()
         auto built = assets::Project::Load(manifestPath, &error);
         Require(built && built->GetManifest().buildShipping && built->GetManifest().buildOutput == "Build/My Game.exe",
                 "Build profile and output did not round-trip");
+
+        // A project saved on Windows has CRLF line endings; it must load the same everywhere.
+        const auto lfManifest = ReadFile(manifestPath);
+        {
+            std::ofstream crlf(manifestPath, std::ios::binary | std::ios::trunc);
+            for (const char character : lfManifest)
+            {
+                if (character == '\n')
+                    crlf << '\r';
+                crlf << character;
+            }
+        }
+        auto windows = assets::Project::Load(manifestPath, &error);
+        Require(windows != nullptr, "CRLF manifest: " + error);
+        Require(windows->GetManifest().name == "Demo" && windows->GetManifest().buildShipping &&
+                    windows->GetManifest().buildOutput == "Build/My Game.exe",
+                "CRLF manifest values kept their carriage returns");
     }
     catch (const std::exception &exception)
     {

@@ -1477,8 +1477,11 @@ namespace PlutoGE::scene
                 const std::string resolvedMeshPath = manager.ResolveMeshAssetSourcePath(sourceMeshPath);
                 assetimport::MeshImportOptions importOptions;
                 importOptions.generateLightmapUvs = m_generateLightmapUvs;
-                auto importedMeshAsset = useGeneratedLods ? engine.GenerateMeshAssetLods(resolvedMeshPath, importOptions)
-                                                          : engine.ImportMeshAsset(resolvedMeshPath, importOptions);
+                // No path when the model has not been imported yet. (Making an empty path absolute throws on libstdc++.)
+                decltype(engine.ImportMeshAsset(resolvedMeshPath, importOptions)) importedMeshAsset{};
+                if (!resolvedMeshPath.empty())
+                    importedMeshAsset = useGeneratedLods ? engine.GenerateMeshAssetLods(resolvedMeshPath, importOptions)
+                                                         : engine.ImportMeshAsset(resolvedMeshPath, importOptions);
                 if (importedMeshAsset.mesh)
                 {
                     SetMesh(importedMeshAsset.mesh);
@@ -1498,6 +1501,15 @@ namespace PlutoGE::scene
                             }
                         }
                     }
+                }
+                else
+                {
+                    // Not loadable yet (a fresh checkout opens before its models are imported) or missing: keep what was
+                    // asked for, so Scene::ApplyModelAssetGeneration can bind it later and saving does not erase it.
+                    m_sourceMeshPath = sourceMeshPath;
+                    m_modelAssetId = modelAssetId;
+                    m_modelObjectId = modelObjectId;
+                    m_useGeneratedLods = useGeneratedLods;
                 }
             }
         }

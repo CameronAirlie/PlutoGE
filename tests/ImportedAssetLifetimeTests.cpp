@@ -217,6 +217,12 @@ int main() try
         const auto unresolved = publicationScene.ApplyModelAssetGeneration(owner, "project://Reconciled.fbx", manager, before);
         require(unresolved.unresolvedMeshes == 3 && inherited->GetMesh() == publishedMesh,
                 "Missing source objects redirected instances or destroyed the retained generation");
+
+        // A scene opened before its models are imported keeps their references for the import to bind.
+        scene::MeshComponent unloaded{scene::MeshComponentConfig{}};
+        unloaded.Deserialize({{"MeshAssetReference", scene::PropertyType::String, "asset://not-imported-yet#42"}});
+        require(!unloaded.GetMesh() && unloaded.GetMeshAssetReference() == "asset://not-imported-yet#42",
+                "An unloadable mesh reference was dropped");
     }
     std::cout << "Imported materials, meshes and prefab serialization survive 80 assets and 80 reimports\n";
     return 0;

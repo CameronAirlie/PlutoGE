@@ -91,8 +91,10 @@ namespace PlutoGE::ui
         // The size the scene renders at: the output scaled by the render scale,
         // unless a temporal upscaler reconstructs the output itself.
         [[nodiscard]] ViewportExtent GetRenderExtent() const noexcept;
-        bool IsViewportHovered() const { return m_isViewportHovered; }
-        bool IsViewportFocused() const { return m_isViewportFocused; }
+        // Render refreshes these flags, and a panel behind another tab is not rendered: without the visibility check it
+        // would stay hovered from the frame it was hidden in, and right-clicks in the game would fly the scene camera.
+        bool IsViewportHovered() const { return m_isViewportHovered && IsOpen() && WasVisibleLastFrame(); }
+        bool IsViewportFocused() const { return m_isViewportFocused && IsOpen() && WasVisibleLastFrame(); }
         bool IsTransformGizmoUsing() const { return m_isTransformGizmoUsing; }
         bool IsGridVisible() const { return m_showGrid; }
         glm::vec2 GetViewportMin() const { return m_viewportMin; }

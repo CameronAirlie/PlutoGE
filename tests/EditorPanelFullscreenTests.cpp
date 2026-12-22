@@ -25,9 +25,11 @@ namespace
     public:
         using Panel::Panel;
         ImVec2 contentSize{};
+        int renderCount = 0;
 
         void Render() override
         {
+            ++renderCount;
             contentSize = ImGui::GetContentRegionAvail();
             // Stands in for the viewport's overlay toolbars, which are separate windows.
             ImGui::SetNextWindowPos(ImGui::GetWindowPos());
@@ -140,6 +142,19 @@ int main()
         Frame(game, other);
     docked = ImGui::FindWindowByName("Game");
     Check(docked && docked->Active && docked->DockId == g_dockId, "reopened panel is docked");
+
+    // A panel behind another tab is not rendered, so state its Render refreshes (such as viewport hover) goes stale;
+    // WasVisibleLastFrame is what its readers must check.
+    ImGui::DockBuilderDockWindow("Other", g_dockId);
+    for (int i = 0; i < 2; ++i)
+        Frame(game, other);
+    ImGui::SetWindowFocus("Game");
+    for (int i = 0; i < 2; ++i)
+        Frame(game, other);
+    Check(game.WasVisibleLastFrame() && !other.WasVisibleLastFrame(), "only the selected tab reports itself visible");
+    const int hiddenRenderCount = other.renderCount;
+    Frame(game, other);
+    Check(other.renderCount == hiddenRenderCount, "a panel behind another tab is not rendered");
 
     ImGui::DestroyContext();
     if (g_failures == 0)
